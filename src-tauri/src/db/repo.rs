@@ -2378,12 +2378,31 @@ pub fn move_node(
                 }
             }
             // Session parent modes are exclusive: group/project-root clears parent_session_id;
-            // nesting uses the parent's group and session ID.
-            conn.execute(
-                "UPDATE sessions SET project_id = ?1, group_id = ?2, parent_session_id = ?3, sort_order = ?4 WHERE id = ?5",
-                params![target_project_id, target_group_id, target_parent_session_id, sort_order, id],
-            )
-            .map_err(|e| format!("Failed to move session: {e}"))?;
+            // nesting uses the parent's group and session ID. Descendants are drawn under the moved session, so
+            // they move to its project and group too, keeping their parent links and own directories; a
+            // savepoint keeps the subtree consistent.
+            conn.execute_batch("SAVEPOINT move_session")
+                .map_err(|e| format!("Failed to begin session move: {e}"))?;
+            let moved = conn
+                .execute(
+                    "UPDATE sessions SET project_id = ?1, group_id = ?2, parent_session_id = ?3, sort_order = ?4 WHERE id = ?5",
+                    params![target_project_id, target_group_id, target_parent_session_id, sort_order, id],
+                )
+                .and_then(|_| {
+                    conn.execute(
+                        "WITH RECURSIVE sub(id) AS (
+                           SELECT id FROM sessions WHERE parent_session_id = ?3
+                           UNION
+                           SELECT s.id FROM sessions s JOIN sub ON s.parent_session_id = sub.id
+                         )
+                         UPDATE sessions SET project_id = ?1, group_id = ?2 WHERE id IN (SELECT id FROM sub)",
+                        params![target_project_id, target_group_id, id],
+                    )
+                })
+                .map_err(|e| format!("Failed to move session: {e}"));
+            let end = if moved.is_ok() { "RELEASE move_session" } else { "ROLLBACK TO move_session; RELEASE move_session" };
+            conn.execute_batch(end).map_err(|e| format!("Failed to finish session move: {e}"))?;
+            moved?;
         }
         NodeKind::Project => {
             conn.execute(
@@ -3195,6 +3214,40 @@ mod tests {
         let g = tree.groups.iter().find(|g| g.id == group.id).unwrap();
         assert_eq!(g.worktree_path.as_deref(), Some("/tmp/other"));
         assert_eq!(g.worktree_base_ref, None);
+    }
+
+    #[test]
+    fn moving_a_parent_session_carries_its_descendants() {
+        let conn = mem_conn();
+        let project = |name: &str| {
+            let dir = std::env::temp_dir().join(format!("vlx-move-{name}-{}", new_id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            import_project(&conn, dir.to_str().unwrap()).unwrap()
+        };
+        let source = project("source");
+        let target = project("target");
+        let from = create_group(&conn, &source.id, None, "from").unwrap();
+        let to = create_group(&conn, &target.id, None, "to").unwrap();
+        let parent = create_session(&conn, &source.id, Some(&from.id), "p", SessionKind::Terminal, None, None,
+            None, None, None).unwrap();
+        let child = create_session(&conn, &source.id, Some(&from.id), "c", SessionKind::Terminal, None, None,
+            None, Some(&parent.id), None).unwrap();
+        let grandchild = create_session(&conn, &source.id, Some(&from.id), "g", SessionKind::Terminal, None,
+            Some("/own"), None, Some(&child.id), None).unwrap();
+
+        move_node(&conn, NodeKind::Session, &parent.id, Some(&target.id), Some(&to.id), None, 1).unwrap();
+
+        let tree = list_tree(&conn).unwrap();
+        for (id, parent_id, cwd) in [
+            (&child.id, Some(parent.id.as_str()), None),
+            (&grandchild.id, Some(child.id.as_str()), Some("/own")),
+        ] {
+            let s = tree.sessions.iter().find(|s| &s.id == id).unwrap();
+            assert_eq!(s.project_id, target.id);
+            assert_eq!(s.group_id.as_deref(), Some(to.id.as_str()));
+            assert_eq!(s.parent_session_id.as_deref(), parent_id);
+            assert_eq!(s.cwd.as_deref(), cwd);
+        }
     }
 
     #[test]
