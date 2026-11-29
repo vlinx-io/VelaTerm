@@ -9,8 +9,11 @@ fn is_ephemeral_session(id: &str) -> bool {
     id.strip_prefix("eph-").is_some_and(|rest| !rest.is_empty())
 }
 
-fn find_matching_index(items: &Value, cwd: &Path, current_checkout: &Option<PathBuf>) -> Option<Value> {
-    items.as_array()?.iter()
+// Only the project's current roots qualify; indexes kept for saved links are reached through those links.
+fn find_matching_index(targets: &Value, cwd: &Path, current_checkout: &Option<PathBuf>) -> Option<Value> {
+    let current = targets["currentRoots"].as_array()?;
+    targets["indexes"].as_array()?.iter()
+        .filter(|i| current.contains(&i["root"]))
         .filter(|i| i["root"].as_str().is_some_and(|r| cwd.starts_with(r) && git_root(Path::new(r)) == *current_checkout))
         .max_by_key(|i| i["root"].as_str().map(str::len).unwrap_or(0))
         .cloned()
@@ -23,7 +26,7 @@ fn resolve_target_index(app: &AppCtx, preferred_project_id: Option<&str>, cwd: &
     let current_checkout = git_root(cwd);
     if let Some(pid) = preferred_project_id {
         if let Ok(targets) = list(app, pid) {
-            if let Some(index) = find_matching_index(&targets["indexes"], cwd, &current_checkout) {
+            if let Some(index) = find_matching_index(&targets, cwd, &current_checkout) {
                 return Ok((Some(index), targets["runtime"].clone()));
             }
         }
@@ -49,7 +52,7 @@ fn resolve_target_index(app: &AppCtx, preferred_project_id: Option<&str>, cwd: &
         if !candidate { continue; }
         let targets = list(app, &project.id)?;
         if runtime.is_none() { runtime = Some(targets["runtime"].clone()); }
-        if let Some(index) = find_matching_index(&targets["indexes"], cwd, &current_checkout) {
+        if let Some(index) = find_matching_index(&targets, cwd, &current_checkout) {
             let len = index["root"].as_str().map(str::len).unwrap_or(0);
             if best.as_ref().and_then(|b| b["root"].as_str()).map_or(true, |r| len > r.len()) {
                 best = Some(index);

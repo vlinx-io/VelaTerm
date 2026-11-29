@@ -7,7 +7,7 @@ import { useKnowledgeLoad } from "./shared";
 import { knowledgeUrl } from "./navigation";
 
 vi.mock("../../ipc/transport", () => ({
-  invoke: vi.fn().mockResolvedValue({ indexes: [], runtime: { available: true } }),
+  invoke: vi.fn().mockResolvedValue({ indexes: [], currentRoots: [], runtime: { available: true } }),
   listen: vi.fn().mockResolvedValue(() => {}),
 }));
 vi.mock("../../store/termStore", () => ({
@@ -60,6 +60,7 @@ describe("代码图谱后台刷新", () => {
     const data = (status: string) => ({
       runtime: { available: true, status: "ready" },
       indexes: [{ id: "index", root: "/project", enabled: true, status, stats: {} }],
+      currentRoots: ["/project"],
     });
     let finish!: (value: unknown) => void;
     vi.mocked(invoke).mockResolvedValueOnce(data("indexing"))
@@ -74,6 +75,25 @@ describe("代码图谱后台刷新", () => {
   });
 });
 
+describe("代码图谱默认目录", () => {
+  const index = { id: "index", root: "/project", enabled: false, status: "disabled", stats: {} };
+  beforeEach(() => window.history.replaceState(null, "", "/?knowledge=project"));
+
+  it("旧后端未返回 currentRoots 时默认选择第一个索引", async () => {
+    const { invoke } = await import("../../ipc/transport");
+    vi.mocked(invoke).mockResolvedValueOnce({ runtime: { available: true }, indexes: [index] });
+    render(<KnowledgeRoute />);
+    await waitFor(() => expect(new URLSearchParams(location.search).get("knowledgeIndex")).toBe("index"));
+  });
+
+  it("currentRoots 为空时不自动选择已移出的目录", async () => {
+    const { invoke } = await import("../../ipc/transport");
+    vi.mocked(invoke).mockResolvedValueOnce({ runtime: { available: true }, currentRoots: [], indexes: [index] });
+    render(<KnowledgeRoute />);
+    await screen.findByRole("link", { name: "/project" });
+    expect(new URLSearchParams(location.search).get("knowledgeIndex")).toBeNull();
+  });
+});
 
 describe("保留刷新数据的加载器", () => {
   it("刷新失败显示错误，重试后恢复", async () => {
@@ -109,7 +129,7 @@ describe("代码图谱完整工作区", () => {
   beforeEach(async () => {
     const { invoke } = await import("../../ipc/transport");
     vi.mocked(invoke).mockImplementation(async (cmd, args: any) => {
-      if (cmd === "knowledge_list") return { runtime: { available: true }, indexes: [{ id: "index", projectId: "project", root: "/project", enabled: true, status: "ready", stats: { nodes: 2, files: 1, edges: 1 } }] };
+      if (cmd === "knowledge_list") return { runtime: { available: true }, currentRoots: ["/project"], indexes: [{ id: "index", projectId: "project", root: "/project", enabled: true, status: "ready", stats: { nodes: 2, files: 1, edges: 1 } }] };
       if (cmd === "knowledge_node") return { node, source: "export function run() {\n  return helper(); }", incoming: [], outgoing: [{ node: { ...node, id: "helper", name: "helper" }, kind: "calls", line: 2, inferred: true }], memories: [] };
       if (args?.action === "search") return { nodes: [node], pageSize: 40, hasMore: true };
       if (args?.action === "explore") return { content: [{ type: "text", text: "## Flow\nrun calls helper" }] };

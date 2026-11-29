@@ -6,7 +6,7 @@ export interface CodeNode { id: string; name: string; qualifiedName: string; kin
 export interface CodeEdge { inferred?: boolean; node: CodeNode; kind: string; line: number | null; provenance: string | null; metadata: string | null }
 export interface CodeLink { id: string; entryId: string; indexId: string; projectId: string; root: string; filePath: string; symbol: string; kind: string; title: string; digest: string; nodeId: string | null; status: string; reviewedAt: number }
 export interface CodeDetail { incomingTotal?: number; outgoingTotal?: number; node: CodeNode; incoming: CodeEdge[]; outgoing: CodeEdge[]; source: string; digest: string; changedDuringRead: boolean; truncated: boolean; sourceTruncated: boolean; memories: CodeLink[] }
-export const knowledgeList = (projectId: string) => invoke<{ indexes: KnowledgeIndex[]; runtime: KnowledgeRuntime }>("knowledge_list", { projectId });
+export const knowledgeList = (projectId: string) => invoke<{ indexes: KnowledgeIndex[]; currentRoots?: string[]; runtime: KnowledgeRuntime }>("knowledge_list", { projectId });
 export const knowledgeInstall = () => invoke<KnowledgeRuntime>("knowledge_install");
 export const knowledgeStart = (id: string) => invoke("knowledge_start", { id });
 export const knowledgeDisable = (id: string) => invoke("knowledge_disable", { id });

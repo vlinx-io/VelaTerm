@@ -17,6 +17,8 @@ export function KnowledgeRoute() {
   return projectId ? <KnowledgeSurface key={projectId} projectId={projectId} params={params} /> : null;
 }
 const views = ["overview", "symbols", "explore", "files"] as const;
+/** Older backends omit `currentRoots`; they keep the first index as the default. */
+const defaultIndex = (indexes: KnowledgeIndex[], currentRoots?: string[]) => currentRoots ? indexes.find(i => currentRoots.includes(i.root)) : indexes[0];
 export const directoryName = (root: string) => root.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || root;
 function KnowledgeSurface({ projectId, params }: { projectId: string; params: URLSearchParams }) {
   const t = useT(); const ref = useRef<HTMLElement>(null);
@@ -24,7 +26,7 @@ function KnowledgeSurface({ projectId, params }: { projectId: string; params: UR
   const { data, error, reload, loading } = useKnowledgeLoad(() => knowledgeList(projectId), [projectId], true);
   const [failure, setFailure] = useState(""); const [busy, setBusy] = useState(false); const [revision, setRevision] = useState(0);
   const indexId = params.get("knowledgeIndex"); const nodeId = params.get("knowledgeNode");
-  const index = data?.indexes.find(i => i.id === indexId) ?? (!indexId ? data?.indexes[0] : undefined);
+  const index = data?.indexes.find(i => i.id === indexId) ?? (!indexId && data ? defaultIndex(data.indexes, data.currentRoots) : undefined);
   const requestedView = params.get("knowledgeView") || (nodeId || params.has("knowledgeQuery") ? "symbols" : "overview");
   const view = views.find(v => v === requestedView) || "overview";
   const close = () => memoryNavigate(knowledgeUrl(""));
