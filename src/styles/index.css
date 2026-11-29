@@ -3,6 +3,7 @@
    window had to load before its first paint. */
 @import "tailwindcss" source("..");
 @import "./vlinx.css";
+@import "./shadcn.css";
 
 /* ============================================================================
    index.css does three things on top of the Vlinx design system (vlinx.css):

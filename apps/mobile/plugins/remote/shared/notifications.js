@@ -28,6 +28,7 @@ if (window === window.top) {
       getPermission: () => call({action: 'permission', request: false}),
       requestPermission: () => call({action: 'permission', request: true}),
       send: payload => call({...payload, action: 'send'}),
+      dismiss: sessionId => call({action: 'dismiss', sessionId: sessionId ?? ''}),
       getSubscription: () => call({action: 'subscription'}),
       setBound: active => call({action: 'bound', active}),
     };

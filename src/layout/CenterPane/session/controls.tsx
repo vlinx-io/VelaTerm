@@ -1,28 +1,19 @@
 //! The chips on the composer's control row: model, thinking effort, collaboration style, permission mode.
 //!
-//! Each is a borderless 28px chip — a glyph, a label, and a caret — that opens its list upward, because
-//! the row sits at the bottom of the pane and a downward menu would fall off the window. The popup reuses
-//! the panel and row styling of the app's shared `Select`, so a menu opened here looks like every other
-//! menu in the app even though the trigger deliberately does not.
+//! Each is a compact borderless chip that opens a shadcn Popover menu (`Popover`, `Input`, `Checkbox`,
+//! `Badge`, `Separator`), aligned with the rest of VelaTerm's shadcn/ui dropdowns.
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-
-import Icons from "../../../components/Icons";
-import { SELECT_PANEL, selectRowStyle } from "../../../components/Select";
+import { useEffect, useState, type ReactNode } from "react";
+import { Check, ChevronDown, Search } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 
 /** Lists longer than this get a filter box; shorter ones are read at a glance. */
 const FILTER_THRESHOLD = 12;
-
-/** Trailing notes on a row: the saved default, and a choice that has not taken effect yet. */
-const ROW_NOTE: CSSProperties = {
-  flexShrink: 0,
-  padding: "1px 5px",
-  border: "1px solid var(--border)",
-  borderRadius: 4,
-  color: "var(--text-dim)",
-  fontSize: 10,
-  lineHeight: 1.4,
-};
 
 export interface ChipOption<T extends string> {
   value: T;
@@ -36,31 +27,29 @@ export interface ChipOption<T extends string> {
 }
 
 /**
- * A level on a five-step scale, drawn as a short bar filled to that step over a faint track. The plainest
- * way to show that a list of five values is ordered, and where one of them sits, without inventing a
- * symbol for it.
+ * A level on a five-step scale, drawn as a short bar filled to that step over a faint track.
  */
 export function LevelBar({ level, of = 5 }: { level: number; of?: number }) {
-  const track = 16;
+  const track = 18;
   const filled = (track * Math.max(0, Math.min(level, of))) / of;
   return (
-    <svg width={18} height={14} viewBox="0 0 20 16" aria-hidden="true">
+    <svg width={20} height={14} viewBox="0 0 22 16" aria-hidden="true">
       <rect
         x={2}
-        y={6}
+        y={5.5}
         width={track}
-        height={4}
-        rx={2}
+        height={5}
+        rx={2.5}
         fill="currentColor"
         opacity={0.22}
       />
       {filled > 0 && (
         <rect
           x={2}
-          y={6}
+          y={5.5}
           width={filled}
-          height={4}
-          rx={2}
+          height={5}
+          rx={2.5}
           fill="var(--accent)"
         />
       )}
@@ -82,7 +71,7 @@ export function ControlChip<T extends string>({
   options,
   onPick,
   disabled,
-  menuWidth = 220,
+  menuWidth = 300,
   keepLabel,
   onKeepCurrent,
   filterPlaceholder,
@@ -102,17 +91,11 @@ export function ControlChip<T extends string>({
   onPick: (value: T, keep: boolean) => void;
   disabled?: boolean;
   menuWidth?: number;
-  /**
-   * Label for a box under the list that carries the choice beyond this conversation. Leaving it out
-   * drops the box, which is how a control that has nothing to remember keeps its menu plain.
-   */
+  /** Label for a box under the list that carries the choice beyond this conversation. */
   keepLabel?: string;
   /** Save the value already shown by the chip when the box itself is ticked. */
   onKeepCurrent?: (value: T) => void;
-  /**
-   * Placeholder of a filter box above the list, shown only once the list is long enough to need one. A
-   * catalogue of a few hundred models cannot be scrolled through; it can be typed into.
-   */
+  /** Placeholder of a filter box above the list, shown only once the list is long enough to need one. */
   filterPlaceholder?: string;
   /** Saved default, independent of the current conversation's selection. */
   defaultValue?: T;
@@ -121,39 +104,17 @@ export function ControlChip<T extends string>({
   footer?: ReactNode;
   /** Diagnostic details under the list, revealed only when the menu is opened with Option held. */
   advancedFooter?: ReactNode;
-  /**
-   * Which way the menu opens. The composer row sits at the bottom of its pane, so "up" is the default;
-   * "auto" opens downward when the space below the chip is enough for the menu, for rows placed mid-page.
-   */
+  /** Which way the menu opens. The composer row sits at the bottom of its pane, so "up" is the default. */
   placement?: "up" | "auto";
-  /** Commands listed under the values, set off by a rule (e.g. "Import Project" under the project list).
-   * Choosing one closes the menu and runs it; it never changes the chip's value. */
+  /** Commands listed under the values, set off by a rule. */
   actions?: { id: string; label: string; glyph?: ReactNode; onSelect: () => void }[];
 }) {
   const [open, setOpen] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [query, setQuery] = useState("");
-  // Whether this choice should outlast the conversation. It starts unticked every time the menu opens:
-  // changing what answers you right now is the ordinary act, and changing what every future conversation
-  // starts with is the deliberate one.
   const [keep, setKeep] = useState(false);
-  const [hover, setHover] = useState(false);
-  const [downward, setDownward] = useState(false);
-  const boxRef = useRef<HTMLDivElement | null>(null);
-  const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
-  useEffect(() => {
-    if (!open) return;
-    const resize = () => setViewportWidth(window.innerWidth);
-    resize();
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, [open]);
-  const panelWidth = Math.min(menuWidth, Math.max(0, viewportWidth - 16));
-  const anchorLeft = boxRef.current?.getBoundingClientRect().left ?? 0;
-  const panelLeft = Math.max(8 - anchorLeft, Math.min(0, viewportWidth - anchorLeft - panelWidth - 8));
 
-  // Every opening starts from the same place: the box is a decision about this one choice, not a setting
-  // of its own that stays ticked.
+  // Every opening starts fresh: the checkbox is a decision about this one choice, not a sticky toggle.
   useEffect(() => {
     if (open) {
       setKeep(false);
@@ -161,10 +122,24 @@ export function ControlChip<T extends string>({
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open]);
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
   const filtering = filterPlaceholder !== undefined && options.length > FILTER_THRESHOLD;
-  // Words are matched one at a time against the whole row, so a query can mix a word from the name with
-  // one from the explanation ("opencode go flash"). Every word has to land somewhere; fields are joined
-  // rather than searched separately so that a word cannot be required in each of them at once.
   const needles = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown =
     filtering && needles.length > 0
@@ -174,204 +149,175 @@ export function ControlChip<T extends string>({
         })
       : options;
 
-  // Close on any click outside. mousedown rather than click, so the menu is gone before the click lands
-  // on whatever is underneath it.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   return (
-    <div className="sv-chip-box" ref={boxRef}>
-      <button
-        // A chip inside a form (the New Session composer) must open its menu, not submit the form.
-        type="button"
-        className="sv-chip"
-        title={title}
-        disabled={disabled}
-        style={open || hover ? { background: "var(--bg-hover)" } : undefined}
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={() => setHover(false)}
-        onClick={(e) => {
-          if (!open) {
-            setAdvanced(e.altKey);
-            const rect = boxRef.current?.getBoundingClientRect();
-            const below = rect ? window.innerHeight - rect.bottom : 0;
-            setDownward(placement === "auto" && !!rect && (below >= 320 || below > rect.top));
-          }
-          setOpen(!open);
+    <Popover open={open} onOpenChange={(next) => !disabled && setOpen(next)}>
+      <div className="sv-chip-box">
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="sv-chip"
+            title={title}
+            disabled={disabled}
+            data-state={open ? "open" : "closed"}
+            style={open ? { background: "var(--bg-hover)" } : undefined}
+            onClick={(e) => {
+              if (!open) setAdvanced(e.altKey);
+            }}
+          >
+            <span className="sv-chip-glyph">{glyph}</span>
+            {label ? <span className="sv-chip-label">{label}</span> : null}
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
+        </PopoverTrigger>
+      </div>
+
+      <PopoverContent
+        side={placement === "up" ? "top" : "bottom"}
+        align="start"
+        sideOffset={6}
+        collisionPadding={8}
+        data-slot="select-content"
+        className="flex flex-col overflow-hidden p-1.5"
+        style={{
+          width: menuWidth,
+          maxWidth: "calc(100vw - 16px)",
+          fontFamily: "var(--chat-font)",
+        }}
+        onOpenAutoFocus={(e) => {
+          if (!filtering) e.preventDefault();
         }}
       >
-        <span className="sv-chip-glyph">{glyph}</span>
-        {label ? <span className="sv-chip-label">{label}</span> : null}
-        <Icons.chevD size={12} />
-      </button>
-      {open && (
-        // Anchored to the bottom edge: this row lives at the bottom of the pane.
-        // The panel scrolls its list, not the box under it: a menu of a dozen models would otherwise hide
-        // that box below the fold, where nobody would find it.
-        <div
-          style={{
-            ...SELECT_PANEL,
-            fontFamily: "var(--chat-font)",
-            top: downward ? "calc(100% + 4px)" : "auto",
-            bottom: downward ? "auto" : "calc(100% + 4px)",
-            left: panelLeft,
-            width: panelWidth,
-            maxHeight: "none",
-            overflow: "visible",
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          {filtering ? (
-            <input
-              className="sv-chip-filter"
-              type="text"
-              autoFocus
-              value={query}
-              placeholder={filterPlaceholder}
-              onChange={(e) => setQuery(e.target.value)}
-              // Typing into the box is not choosing a value, so the menu stays open under it.
-              onMouseDown={(e) => e.stopPropagation()}
-              onKeyDown={(e) => {
-                // Enter never leaves the box: with no match it would otherwise submit a surrounding form.
-                if (e.key === "Enter") e.preventDefault();
-                if (e.key === "Enter" && shown.length > 0) {
-                  onPick(shown[0].value, keep);
-                  setOpen(false);
-                }
-              }}
-            />
-          ) : null}
-          <div style={{ maxHeight: 260, overflowY: "auto", minHeight: 0 }}>
-            {shown.map((option) => (
+        {filtering ? (
+          <div className="mb-1.5 border-b border-border pb-1.5">
+            <div className="relative flex w-full items-center">
+              <Search className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" aria-hidden="true" />
+              <Input
+                type="text"
+                autoFocus
+                value={query}
+                placeholder={filterPlaceholder}
+                className="h-8 pl-8 pr-2.5 text-[length:var(--ui-fs,12.5px)] shadow-none"
+                onChange={(e) => setQuery(e.target.value)}
+                onMouseDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.preventDefault();
+                  if (e.key === "Enter" && shown.length > 0) {
+                    onPick(shown[0].value, keep);
+                    setOpen(false);
+                  }
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        <div className="max-h-[min(460px,calc(100vh-160px))] min-h-0 space-y-0.5 overflow-y-auto overscroll-contain">
+          {shown.map((option) => {
+            const selected = option.value === value;
+            return (
               <div
                 key={option.value}
                 role="option"
-                aria-selected={option.value === value}
-                // A row that explains itself stacks: name, then the explanation under it. Side by side, a
-                // long explanation squeezes the name until it wraps, and since each one is a different
-                // length no two rows break in the same place — the list ends up looking shuffled.
-                style={{
-                  ...selectRowStyle(option.value === value, false, "sm"),
-                  flexDirection: "column",
-                  alignItems: "stretch",
-                  gap: 1,
-                }}
+                data-slot="select-item"
+                aria-selected={selected}
+                className={cn(
+                  "flex cursor-pointer select-none flex-col items-stretch gap-1 rounded-md px-2.5 py-2 text-[length:calc(var(--ui-fs,12.5px)+0.5px)] leading-snug transition-colors",
+                  selected
+                    ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                    : "text-popover-foreground hover:bg-accent hover:text-accent-foreground",
+                )}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   onPick(option.value, keep);
                   setOpen(false);
                 }}
               >
-                <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                <span className="flex items-center gap-2.5">
                   {option.glyph ? (
-                    <span
-                      style={{
-                        flex: "none",
-                        display: "grid",
-                        placeItems: "center",
-                        width: 18,
-                        color: "var(--text-dim)",
-                        // A mark that carries its own colour keeps it; only the track and the like stay faint.
-                      }}
-                    >
+                    <span className="grid w-5 flex-none place-items-center text-muted-foreground">
                       {option.glyph}
                     </span>
                   ) : null}
-                  {option.label}
-                  {(option.tag || option.value === defaultValue) && (
-                    <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-                      {option.tag ? <span style={ROW_NOTE}>{option.tag}</span> : null}
-                      {option.value === defaultValue ? <span style={ROW_NOTE}>{defaultLabel}</span> : null}
+                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  {(option.tag || option.value === defaultValue || selected) && (
+                    <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                      {option.tag ? (
+                        <Badge variant="outline" className="px-1.5 py-0.5 text-[11px] font-normal">
+                          {option.tag}
+                        </Badge>
+                      ) : null}
+                      {option.value === defaultValue ? (
+                        <Badge variant="outline" className="px-1.5 py-0.5 text-[11px] font-normal">
+                          {defaultLabel}
+                        </Badge>
+                      ) : null}
+                      {selected ? <Check className="size-4 shrink-0 text-primary" aria-hidden="true" /> : null}
                     </span>
                   )}
                 </span>
                 {option.hint ? (
                   <span
-                    style={{
-                      color: "var(--text-faint)",
-                      fontSize: 11,
-                      lineHeight: 1.4,
-                      overflowWrap: "anywhere",
-                      // Indent under the name rather than under the mark, so the explanation reads as
-                      // belonging to the row's text.
-                      paddingLeft: option.glyph ? 25 : 0,
-                    }}
+                    className="break-words text-[length:calc(var(--ui-fs,12.5px)-0.5px)] font-normal leading-relaxed text-muted-foreground"
+                    style={{ paddingLeft: option.glyph ? 30 : 0 }}
                   >
                     {option.hint}
                   </span>
                 ) : null}
               </div>
-            ))}
-          </div>
-          {actions?.length ? (
-            <div role="group" style={{ marginTop: 4, paddingTop: 4, borderTop: "1px solid var(--border)" }}>
+            );
+          })}
+        </div>
+
+        {actions?.length ? (
+          <>
+            <Separator className="my-1.5" />
+            <div role="group" className="space-y-0.5">
               {actions.map((action) => (
                 <div
                   key={action.id}
                   role="menuitem"
-                  // Colours come from .sv-chip-action so the row can take a hover state.
-                  style={{ ...selectRowStyle(false, false, "sm"), gap: 7, color: undefined, background: undefined }}
-                  className="sv-chip-action"
+                  className="sv-chip-action flex cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-2 text-[length:calc(var(--ui-fs,12.5px)+0.5px)] text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                   onMouseDown={(e) => {
                     e.preventDefault();
                     setOpen(false);
                     action.onSelect();
                   }}
                 >
-                  {action.glyph ? <span style={{ flex: "none", display: "grid", placeItems: "center", width: 18, color: "var(--text-dim)" }}>{action.glyph}</span> : null}
+                  {action.glyph ? (
+                    <span className="grid w-5 flex-none place-items-center text-muted-foreground">
+                      {action.glyph}
+                    </span>
+                  ) : null}
                   {action.label}
                 </div>
               ))}
             </div>
-          ) : null}
-          {footer}
-          {advanced && advancedFooter}
-          {keepLabel ? (
+          </>
+        ) : null}
+
+        {footer}
+        {advanced && advancedFooter}
+
+        {keepLabel ? (
+          <>
+            <Separator className="my-1.5" />
             <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 7,
-                marginTop: 4,
-                padding: "7px 8px",
-                borderTop: "1px solid var(--border)",
-                color: "var(--text-dim)",
-                fontSize: 11.5,
-                cursor: "pointer",
-              }}
-              // The box is a modifier for the click that follows, not a command of its own, so ticking it
-              // must not close the menu the way choosing a value does.
+              className="flex cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-2 text-[length:var(--ui-fs,12.5px)] text-muted-foreground transition-colors hover:bg-accent/50 hover:text-popover-foreground"
               onMouseDown={(e) => e.stopPropagation()}
             >
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={keep}
-                onChange={(e) => {
-                  const checked = e.target.checked;
+                onCheckedChange={(next) => {
+                  const checked = next === true;
                   setKeep(checked);
                   if (checked) onKeepCurrent?.(value);
                 }}
-                style={{ margin: 0, accentColor: "var(--accent)" }}
               />
-              {keepLabel}
+              <span>{keepLabel}</span>
             </label>
-          ) : null}
-        </div>
-      )}
-    </div>
+          </>
+        ) : null}
+      </PopoverContent>
+    </Popover>
   );
 }

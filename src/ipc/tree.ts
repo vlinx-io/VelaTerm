@@ -21,9 +21,29 @@ export function importProject(rootPath: string, collectionId?: string | null): P
   return invoke<Project>("import_project", { rootPath, ...(collectionId ? { collectionId } : {}) });
 }
 
-/** Create a collection with no directory of its own. It can contain projects, groups and sessions. */
-export function createVirtualProject(name: string, collectionId?: string | null): Promise<Project> {
-  return invoke<Project>("create_virtual_project", { name, ...(collectionId ? { collectionId } : {}) });
+/** Create a collection, optionally inside a parent collection and bound to a working directory. */
+export function createVirtualProject(
+  name: string,
+  collectionId?: string | null,
+  workingDir?: string | null,
+): Promise<Project> {
+  const trimmedDir = workingDir?.trim();
+  return invoke<Project>("create_virtual_project", {
+    name,
+    ...(collectionId ? { collectionId } : {}),
+    ...(trimmedDir ? { workingDir: trimmedDir } : {}),
+  });
+}
+
+/** Bind or clear a user collection's working directory. */
+export function setCollectionWorkingDir(
+  projectId: string,
+  workingDir: string | null,
+): Promise<string | null> {
+  return invoke<string | null>("set_collection_working_dir", {
+    projectId,
+    workingDir: workingDir?.trim() || null,
+  });
 }
 
 /** Clone a remote repository under parentDir and import it as a project. Derive an empty folderName
@@ -166,6 +186,12 @@ export function setNodeMark(
   mark: string | null,
 ): Promise<void> {
   return invoke("set_node_mark", { kind, id, mark: mark ?? "" });
+}
+
+/** Record activity on a session for the sidebar's activity order. Resolves to whether the timestamp was
+ *  written; the backend coalesces bursts to one write per second per session and broadcasts the tree only then. */
+export function touchSessionActivity(id: string): Promise<boolean> {
+  return invoke("touch_session_activity", { id });
 }
 
 export interface UpdateSessionInput {

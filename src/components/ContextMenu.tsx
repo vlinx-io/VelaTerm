@@ -1,6 +1,7 @@
 //! Shared pointer and keyboard menus. Pointer interaction preserves the editor's selection;
 //! keyboard navigation moves focus into the menu and restores its invoking control on dismissal.
 import { type ReactNode, type Ref, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronRight } from "lucide-react";
 import { useSuspendNativeViews } from "../hooks/nativeViewSuspend";
 
 export interface MenuItem {
@@ -97,9 +98,16 @@ interface PanelProps {
   setActive: (path: number[]) => void; setOpen: (path: number[]) => void; onClose: () => void;
 }
 const panelStyle: React.CSSProperties = {
-  background: "var(--bg-elevated)", border: "1px solid var(--border-strong)", borderRadius: 8, padding: 4,
-  minWidth: 188, maxWidth: "calc(100vw - 16px)", maxHeight: "min(70vh, calc(100vh - 16px))", overflowY: "auto",
-  boxShadow: "var(--shadow)",
+  background: "var(--sh-popover)",
+  color: "var(--sh-popover-foreground)",
+  border: "1px solid var(--sh-border)",
+  borderRadius: "calc(var(--sh-radius) + 2px)",
+  padding: 4,
+  minWidth: 188,
+  maxWidth: "calc(100vw - 16px)",
+  maxHeight: "min(70vh, calc(100vh - 16px))",
+  overflowY: "auto",
+  boxShadow: "var(--sh-shadow-md)",
 };
 function MenuPanel(props: PanelProps) {
   const { panelRef, items, path, active, open, id, setActive, setOpen, onClose } = props;
@@ -110,10 +118,20 @@ function MenuPanel(props: PanelProps) {
     {items.map((item, i) => {
       if (item.separator) return <div key={i} role="separator" style={{ height: 1, background: "var(--border)", margin: "5px 4px" }} />;
       const itemPath = [...path, i]; const isActive = same(active, itemPath); const expanded = item.submenu && open[path.length] === i && same(open.slice(0, path.length), path);
-      const style: React.CSSProperties = { display: "flex", alignItems: "center", gap: 8, minHeight: 30, padding: "5px 8px", borderRadius: 5,
-        color: item.disabled ? "var(--text-muted)" : item.danger ? "var(--status-error)" : "var(--text-primary)",
-        opacity: item.disabled ? .45 : 1, cursor: item.disabled ? "default" : "pointer", textDecoration: "none", outline: "none",
-        background: isActive ? "var(--accent-soft)" : undefined };
+      const style: React.CSSProperties = {
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 28,
+        padding: "5px 8px",
+        borderRadius: "calc(var(--sh-radius) - 1px)",
+        color: item.disabled ? "var(--sh-muted-foreground)" : item.danger ? "var(--sh-destructive)" : "var(--sh-popover-foreground)",
+        opacity: item.disabled ? 0.45 : 1,
+        cursor: item.disabled ? "default" : "pointer",
+        textDecoration: "none",
+        outline: "none",
+        background: isActive ? (item.danger ? "color-mix(in oklch, var(--sh-destructive) 12%, transparent)" : "var(--accent-soft)") : undefined,
+      };
       const activate = (e: React.MouseEvent) => {
         if (item.disabled) { e.preventDefault(); return; }
         if (item.submenu) { e.preventDefault(); setAnchor(e.currentTarget.getBoundingClientRect()); setActive(itemPath); setOpen(expanded ? path : itemPath); return; }
@@ -129,7 +147,7 @@ function MenuPanel(props: PanelProps) {
         },
         onFocus: (e: React.FocusEvent<HTMLElement>) => { setAnchor(e.currentTarget.getBoundingClientRect()); },
       };
-      const content = <>{aligned && <span aria-hidden style={{ width: 16, flex: "0 0 16px", display: "grid", placeItems: "center", color: item.checked ? "var(--accent)" : "inherit" }}>{item.checked ? "✓" : item.icon}</span>}<span style={{ flex: 1, overflowWrap: "anywhere" }}>{item.label}</span>{item.shortcut && <span aria-hidden style={{ color: "var(--text-muted)", whiteSpace: "nowrap", paddingLeft: 24 }}>{item.shortcut}</span>}{item.submenu && <span aria-hidden style={{ color: "var(--text-muted)" }}>›</span>}</>;
+      const content = <>{aligned && <span aria-hidden style={{ width: 16, flex: "0 0 16px", display: "grid", placeItems: "center", color: item.checked ? "var(--sh-primary)" : "inherit" }}>{item.checked ? <Check className="size-3.5" /> : item.icon}</span>}<span style={{ flex: 1, overflowWrap: "anywhere" }}>{item.label}</span>{item.shortcut && <span aria-hidden style={{ color: "var(--sh-muted-foreground)", fontFamily: "var(--font-mono)", fontSize: 10.5, whiteSpace: "nowrap", paddingLeft: 24 }}>{item.shortcut}</span>}{item.submenu && <ChevronRight aria-hidden className="size-3.5 text-muted-foreground" />}</>;
       return <div key={i} onMouseLeave={() => { if (expanded) { setOpen(path); setActive(itemPath); } }}>
         {item.href && !item.submenu ? <a {...attrs} href={item.disabled ? undefined : item.href}>{content}</a> : <div {...attrs}>{content}</div>}
         {expanded && anchor && <Submenu {...props} panelRef={undefined} path={itemPath} items={item.submenu!} anchor={anchor} />}

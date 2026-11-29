@@ -56,15 +56,16 @@ export function DockDocView({ path, reloadKey, onClose, style }: {
         <span className="artifact-dock-title" title={path}>
           {baseName(path)}
         </span>
-        <span className="grow" />
-        <button className="artifact-icon-btn" title={t("artifact.openAsTab")} aria-label={t("artifact.openAsTab")}
-          onClick={() => useTermStore.getState().openDocTab(path)}>
-          <Icons.external size={14} />
-        </button>
-        <button className="artifact-icon-btn" title={t("artifact.closePanel")} aria-label={t("artifact.closePanel")}
-          onClick={() => (id ? useTermStore.getState().requestCloseDocTab(id) : onClose())}>
-          <Icons.close size={14} />
-        </button>
+        <div className="artifact-dock-actions">
+          <button className="artifact-icon-btn" title={t("artifact.openAsTab")} aria-label={t("artifact.openAsTab")}
+            onClick={() => useTermStore.getState().openDocTab(path)}>
+            <Icons.external size={14} />
+          </button>
+          <button className="artifact-icon-btn" title={t("artifact.closePanel")} aria-label={t("artifact.closePanel")}
+            onClick={() => (id ? useTermStore.getState().requestCloseDocTab(id) : onClose())}>
+            <Icons.close size={14} />
+          </button>
+        </div>
       </div>
       <div className="dock-doc-body" data-dock-doc-id={id ?? undefined}>
         {tab && (

@@ -4,6 +4,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import Icons from "../../../../components/Icons";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { useT } from "../../../../i18n";
 import { isTauri } from "../../../../ipc/transport";
 import { env, platform } from "../../../../platform";
@@ -378,15 +380,15 @@ function ArtifactReviewDrawer({ state, path }: { state: ArtifactState; path: str
         <div className="artifact-review-hint" role="status">
           <Icons.feedback size={13} />
           <span className="grow">{t("artifact.pickHint")}</span>
-          <button className="vlx-btn" onClick={() => setPicking(path, false)}>{t("common.cancel")}</button>
+          <Button variant="outline" size="xs" onClick={() => setPicking(path, false)}>{t("common.cancel")}</Button>
         </div>
       )}
       {review.draft && (
         <div className="artifact-review-draft">
           <div className="artifact-review-target">{t("artifact.commentOn", describeTarget(review.draft))}</div>
-          <textarea
+          <Textarea
             ref={input}
-            className="vlx-input artifact-review-input"
+            className="artifact-review-input"
             rows={2}
             value={note}
             placeholder={t("artifact.commentPlaceholder")}
@@ -399,8 +401,8 @@ function ArtifactReviewDrawer({ state, path }: { state: ArtifactState; path: str
             }}
           />
           <div className="artifact-review-actions">
-            <button className="vlx-btn" onClick={() => setDraft(path, null)}>{t("common.cancel")}</button>
-            <button className="vlx-btn vlx-btn-primary" disabled={!note.trim()} onClick={add}>{t("artifact.commentAdd")}</button>
+            <Button variant="outline" size="sm" onClick={() => setDraft(path, null)}>{t("common.cancel")}</Button>
+            <Button variant="default" size="sm" disabled={!note.trim()} onClick={add}>{t("artifact.commentAdd")}</Button>
           </div>
         </div>
       )}

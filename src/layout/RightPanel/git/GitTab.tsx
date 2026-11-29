@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ContextMenu, type MenuItem } from "../../../components/ContextMenu";
 import Icons from "../../../components/Icons";
 import Select from "../../../components/Select";
+import { Input } from "@/components/ui/input";
 import { useT } from "../../../i18n";
 import {
   gitAbortOperation,
@@ -47,6 +48,7 @@ import { GitSyncBar, type RemoteAction } from "./GitSyncBar";
 import { buildGitRows, type GitViewMode } from "./gitTree";
 import { useGitPanel } from "./useGitPanel";
 import { filesForSide } from "../../../components/diff/changeGroups";
+import { RebasedPluginLink, useRebasedPluginActive } from "../../../plugins/rebasedLink";
 import { useRepoTarget } from "./useRepoTarget";
 
 /** Which groups start open. Committed history stays closed so a big repository costs nothing. */
@@ -93,6 +95,7 @@ export function rangeBetween(order: string[], from: string, to: string): string[
 
 export function GitTab({ path, session }: { path: string | null; session?: Session }) {
   const t = useT();
+  const rebasedActive = useRebasedPluginActive();
   // On a folder holding several repositories, the tab works on the one picked above the branch row.
   const target = useRepoTarget(path);
   const panel = useGitPanel(target.repoPath);
@@ -449,6 +452,14 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
         </button>
       </div>
 
+      {isRepo && rebasedActive && (
+        <div className="git-pad">
+          <RebasedPluginLink cwd={cwd} className="vlx-btn">
+            {t("gw.title")}
+          </RebasedPluginLink>
+        </div>
+      )}
+
       {isRepo && status && (
         <GitSyncBar
           status={status}
@@ -475,7 +486,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
             {viewMode === "tree" ? <Icons.menu size={13} /> : <Icons.folder size={13} />}
           </button>
         </div>
-        <input id="git-file-filter" className="vlx-input" type="search" value={filter}
+        <Input id="git-file-filter" className="h-[var(--sh-ctrl-h-sm,26px)]" type="search" value={filter}
           onChange={(e) => setFilter(e.target.value)} placeholder={t("git.filterFiles")} />
         {query && !panel.files.some(matches) && <div className="insp-empty">{t("git.noMatchingFiles")}</div>}
       </div>}

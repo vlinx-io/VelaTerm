@@ -193,6 +193,6 @@ describe("QuitConfirmModal", () => {
   it("preticks the box from the remembered preference", async () => {
     store.saveWorkspaceOnQuit = true;
     await open();
-    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
   });
 });

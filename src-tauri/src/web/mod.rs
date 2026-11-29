@@ -803,6 +803,11 @@ fn build_router(ctx: Ctx) -> Router {
         // Artifact previews load into a sandboxed iframe whose requests carry no credentials, so the
         // grant ID in the path is the credential, minted over the authenticated socket (see artifact.rs).
         .route("/api/artifact/*rest", get(artifact_handler))
+        // Inbound plugin webhooks: independent of login session; verified inside the plugin sidecar.
+        .route(
+            "/api/plugins/:plugin_id/webhook/:hook_id",
+            post(plugin_webhook_handler).get(plugin_webhook_handler),
+        )
         .route("/ws", get(ws::ws_handler))
         .fallback(static_handler)
         .layer(axum::middleware::from_fn(audit_http))
@@ -811,6 +816,71 @@ fn build_router(ctx: Ctx) -> Router {
             tunnel_gate,
         ))
         .with_state(ctx)
+}
+
+/// Forward inbound webhook payloads (up to 2 MiB) to an enabled plugin sidecar without requiring login.
+async fn plugin_webhook_handler(
+    State(ctx): State<Ctx>,
+    axum::extract::Path((plugin_id, hook_id)): axum::extract::Path<(String, String)>,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
+    const MAX_WEBHOOK_BYTES: usize = 2 * 1024 * 1024;
+    if body.len() > MAX_WEBHOOK_BYTES {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "Webhook payload exceeds 2 MiB").into_response();
+    }
+    let mut filtered = serde_json::Map::new();
+    for (k, v) in headers.iter() {
+        let name = k.as_str().to_ascii_lowercase();
+        if matches!(name.as_str(), "cookie" | "x-vlx-tunnel-secret" | "host") {
+            continue;
+        }
+        if let Ok(val) = v.to_str() {
+            filtered.insert(name, serde_json::Value::String(val.to_string()));
+        }
+    }
+    let body_b64 = base64::engine::general_purpose::STANDARD.encode(&body);
+    let method_str = method.as_str().to_string();
+    let app = ctx.app.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        app.plugins().handle_webhook(
+            &plugin_id,
+            &hook_id,
+            &method_str,
+            serde_json::Value::Object(filtered),
+            &body_b64,
+        )
+    })
+    .await;
+
+    match res {
+        Ok(Ok(val)) => {
+            let status = val
+                .get("status")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| u16::try_from(n).ok())
+                .and_then(|c| StatusCode::from_u16(c).ok())
+                .unwrap_or(StatusCode::OK);
+            let resp_body = val
+                .get("body")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("{\"ok\":true}")
+                .to_string();
+            let content_type = val
+                .get("contentType")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("application/json");
+            let mut resp = axum::response::Response::new(axum::body::Body::from(resp_body));
+            *resp.status_mut() = status;
+            if let Ok(ct) = axum::http::HeaderValue::from_str(content_type) {
+                resp.headers_mut().insert(axum::http::header::CONTENT_TYPE, ct);
+            }
+            resp
+        }
+        Ok(Err(err)) => (StatusCode::BAD_REQUEST, err).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// Serves one file under an artifact grant. File reads run on the blocking pool.
@@ -857,7 +927,7 @@ async fn audit_http(mut request: axum::extract::Request, next: axum::middleware:
         .filter(|s|s.len()==36 && uuid::Uuid::parse_str(s).is_ok())
         .map(str::to_owned).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
     let method=request.method().as_str().to_owned();
-    let path=match request.uri().path() {"/api/login"=>"/api/login","/api/me"=>"/api/me","/api/mode"=>"/api/mode","/api/logout"=>"/api/logout","/api/download"=>"/api/download","/ws"=>"/ws",_=>"static"};
+    let path=match request.uri().path() {"/api/login"=>"/api/login","/api/me"=>"/api/me","/api/mode"=>"/api/mode","/api/logout"=>"/api/logout","/api/download"=>"/api/download","/ws"=>"/ws",p if p.starts_with("/api/plugins/")=>"/api/plugins/webhook",_=>"static"};
     // Diagnostic IDs are UUIDs; arbitrary header text is never copied to either log sink.
     let diagnostic_id=uuid::Uuid::parse_str(&id).map(|u|u.to_string()).unwrap_or_else(|_|uuid::Uuid::new_v4().to_string());
     request.headers_mut().insert("X-Request-Id",axum::http::HeaderValue::from_str(&id).expect("validated request id"));

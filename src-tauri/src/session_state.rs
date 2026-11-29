@@ -106,6 +106,14 @@ pub struct SessionState {
 /// permission question that follows an answered one.
 const WORKING_HOLD: Duration = Duration::from_millis(1200);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UserTurnPhase {
+    /// A direct user message is running in the current turn.
+    Active,
+    /// A direct user message is queued behind an already-running turn.
+    Queued,
+}
+
 struct Hub {
     states: HashMap<String, SessionState>,
     /// Sessions changed since the last broadcast.
@@ -113,6 +121,14 @@ struct Hub {
     /// When each session last reported that it started working, for the hold above. Kept out of the
     /// record because it changes on every working signal and would make every one of them a broadcast.
     working_since: HashMap<String, Instant>,
+    /// Executor/reviewer sessions whose `workflow_wait = "parent"` cleared while a turn was still
+    /// running (`working` or `background`), keeping that single finishing worker turn from raising
+    /// user-facing Pending after the planner already finished or stopped the workflow.
+    draining_workflow_turns: HashSet<String>,
+    /// Active workflow sessions (`"children"` or `"parent"`) that received a direct user prompt
+    /// via `chat_send`, allowing that user-initiated reply to raise Pending unless a worker hands
+    /// the turn back to its workflow peer via `vtell --report` / `vflow`.
+    workflow_user_turns: HashMap<String, UserTurnPhase>,
 }
 
 fn hub() -> &'static Mutex<Hub> {
@@ -122,6 +138,8 @@ fn hub() -> &'static Mutex<Hub> {
             states: HashMap::new(),
             dirty: HashSet::new(),
             working_since: HashMap::new(),
+            draining_workflow_turns: HashSet::new(),
+            workflow_user_turns: HashMap::new(),
         })
     })
 }
@@ -163,6 +181,8 @@ pub fn forget(session_id: &str) {
     guard.states.remove(session_id);
     guard.dirty.remove(session_id);
     guard.working_since.remove(session_id);
+    guard.draining_workflow_turns.remove(session_id);
+    guard.workflow_user_turns.remove(session_id);
 }
 
 /// Apply `edit` to a session's record and broadcast if anything actually changed.
@@ -189,12 +209,21 @@ fn update_with(
     hold: bool,
     edit: impl FnOnce(&mut SessionState),
 ) -> bool {
+    update_hub(ctx, session_id, hold, |_, s| edit(s))
+}
+
+fn update_hub(
+    ctx: &AppCtx,
+    session_id: &str,
+    hold: bool,
+    edit: impl FnOnce(&mut Hub, &mut SessionState),
+) -> bool {
     let mut deferred: Option<(Option<String>, Duration)> = None;
     let changed = {
         let mut guard = hub().lock().unwrap();
         let before = guard.states.get(session_id).cloned().unwrap_or_default();
         let mut candidate = before.clone();
-        edit(&mut candidate);
+        edit(&mut guard, &mut candidate);
 
         let left_working =
             before.agent_state.as_deref() == Some("working") && candidate.agent_state.as_deref() != Some("working");
@@ -341,6 +370,18 @@ pub fn sync_workflow_waits(ctx: &AppCtx, desired: HashMap<String, &'static str>)
             };
             let mut candidate = before.clone();
             let entered_wait = before.workflow_wait.is_none() && next.is_some();
+            let left_parent_wait =
+                before.workflow_wait.as_deref() == Some("parent") && next.is_none();
+            let had_user_turn =
+                next.is_none() && guard.workflow_user_turns.remove(&session_id).is_some();
+            if next.is_some() {
+                guard.draining_workflow_turns.remove(&session_id);
+            } else if left_parent_wait
+                && !had_user_turn
+                && matches!(before.agent_state.as_deref(), Some("working" | "background"))
+            {
+                guard.draining_workflow_turns.insert(session_id.clone());
+            }
             candidate.workflow_wait = next;
             if entered_wait
                 && !candidate.unread_manual
@@ -364,10 +405,70 @@ pub fn sync_workflow_waits(ctx: &AppCtx, desired: HashMap<String, &'static str>)
     changed
 }
 
+/// Record a direct user submission (`chat_send`) so any workflow session (`"children"` planner or
+/// `"parent"` child executor/reviewer) raises Pending when replying to the user, and a non-queued
+/// user turn on a former worker cancels any in-flight workflow drain.
+pub fn note_user_prompt(session_id: &str, behavior: &str) {
+    let mut guard = hub().lock().unwrap();
+    if behavior != "queue" {
+        guard.draining_workflow_turns.remove(session_id);
+    }
+    if let Some(record) = guard.states.get(session_id) {
+        if record.workflow_wait.is_some() {
+            let phase = if behavior == "queue"
+                && record.agent_state.as_deref() == Some("working")
+            {
+                UserTurnPhase::Queued
+            } else {
+                UserTurnPhase::Active
+            };
+            guard.workflow_user_turns.insert(session_id.to_string(), phase);
+        }
+    }
+}
+
+/// Reconcile the recorded user-prompt phase with the actual `chat_send` delivery outcome.
+pub fn finalize_user_prompt(session_id: &str, outcome: Option<&str>) {
+    let mut guard = hub().lock().unwrap();
+    match outcome {
+        Some("sent" | "steered") => {
+            if let Some(phase) = guard.workflow_user_turns.get_mut(session_id) {
+                *phase = UserTurnPhase::Active;
+            }
+        }
+        Some("queued") => {
+            if let Some(phase) = guard.workflow_user_turns.get_mut(session_id) {
+                *phase = UserTurnPhase::Queued;
+            }
+        }
+        _ => {
+            guard.workflow_user_turns.remove(session_id);
+        }
+    }
+}
+
+/// Record that an executor or reviewer handed its current turn back to a workflow peer (such as
+/// `vtell --report` or `vflow accept`). An active user-prompted turn is now owned by that peer and
+/// settles quietly, whereas a user message queued behind an automated turn promotes to `Active`.
+pub fn note_worker_handoff(session_id: &str) {
+    let mut guard = hub().lock().unwrap();
+    match guard.workflow_user_turns.get(session_id).copied() {
+        Some(UserTurnPhase::Active) => {
+            guard.workflow_user_turns.remove(session_id);
+        }
+        Some(UserTurnPhase::Queued) => {
+            guard.workflow_user_turns.insert(session_id.to_string(), UserTurnPhase::Active);
+        }
+        None => {}
+    }
+}
+
 /// A deliberately stopped chat process has no active turn. Apply this immediately, without the
 /// display hold, so a delayed Waiting transition cannot overwrite a replacement's Working state.
 pub fn set_stopped(ctx: &AppCtx, session_id: &str) -> bool {
-    update_with(ctx, session_id, false, |record| {
+    update_hub(ctx, session_id, false, |hub, record| {
+        hub.draining_workflow_turns.remove(session_id);
+        hub.workflow_user_turns.remove(session_id);
         record.alive = false;
         record.agent_state = Some("waiting".to_string());
     })
@@ -375,7 +476,9 @@ pub fn set_stopped(ctx: &AppCtx, session_id: &str) -> bool {
 
 /// A restarted host explicitly declares dormant chat sessions instead of retaining a client's old work state.
 pub fn restore_stopped_chat(ctx: &AppCtx, session_id: &str, kind: &str) {
-    update_with(ctx,session_id,false,|record| {
+    update_hub(ctx, session_id, false, |hub, record| {
+        hub.draining_workflow_turns.remove(session_id);
+        hub.workflow_user_turns.remove(session_id);
         record.alive=false;
         record.agent=Some(kind.to_string());
         record.agent_state=Some("waiting".into());
@@ -439,11 +542,29 @@ pub fn observe_status(
     let resumed = entered == Some("working");
     let mut notify_state: Option<&str> = None;
     // One update for both, so a signal that changes state and raises the marker produces one broadcast.
-    update(ctx, session_id, |record| {
+    update_hub(ctx, session_id, true, |hub, record| {
         apply_signal(record, payload);
-        // Active workflow sessions awaiting a parent or child peer do not need user attention for
-        // ordinary turn completions; only interactive `asking` prompts still raise Pending.
-        let suppress_unread = record.workflow_wait.is_some() && entered != Some("asking");
+        if resumed {
+            hub.draining_workflow_turns.remove(session_id);
+        }
+        if entered == Some("asking") {
+            hub.draining_workflow_turns.remove(session_id);
+            hub.workflow_user_turns.remove(session_id);
+        }
+        let draining = hub.draining_workflow_turns.contains(session_id);
+        let user_turn = record.workflow_wait.is_some()
+            && hub.workflow_user_turns.contains_key(session_id);
+        if entered == Some("waiting") {
+            hub.draining_workflow_turns.remove(session_id);
+            hub.workflow_user_turns.remove(session_id);
+        }
+        // Active workflow sessions awaiting a parent or child peer (or draining their final
+        // worker turn right after the workflow ended) do not need user attention for ordinary
+        // turn completions; interactive `asking` prompts and replies to direct user prompts
+        // (`chat_send`) still raise Pending.
+        let suppress_unread = (record.workflow_wait.is_some() || draining)
+            && entered != Some("asking")
+            && !user_turn;
         if notable && !suppress_unread {
             record.unread = true;
             record.unread_manual = false;
@@ -672,6 +793,8 @@ pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     hub.states.clear();
     hub.dirty.clear();
     hub.working_since.clear();
+    hub.draining_workflow_turns.clear();
+    hub.workflow_user_turns.clear();
     flush_scheduled().store(false, Ordering::SeqCst);
     guard
 }
@@ -1298,5 +1421,172 @@ mod tests {
             ],
         );
         assert!(snapshot()["exec"].unread, "ended workflow session notifies like a normal session");
+    }
+
+    #[test]
+    fn draining_parent_wait_suppresses_inflight_turn_while_parent_planner_shows_pending() {
+        let _lock = test_lock();
+        let app = ctx("workflow-drain");
+
+        let mut waits = HashMap::new();
+        waits.insert("agy-exec".to_string(), "parent");
+        sync_workflow_waits(&app, waits);
+
+        // Both the Antigravity executor and the parent planner are mid-turn when the planner
+        // finishes the workflow (`workflow_wait` clears before the executor's turn settles).
+        feed(
+            &app,
+            "agy-exec",
+            &[
+                json!({ "kind": "agent", "agent": "antigravity", "state_source": "chat" }),
+                json!({ "kind": "state", "state": "working", "authoritative": true }),
+            ],
+        );
+        feed(
+            &app,
+            "agy-plan",
+            &[
+                json!({ "kind": "agent", "agent": "antigravity", "state_source": "chat" }),
+                json!({ "kind": "state", "state": "working", "authoritative": true }),
+            ],
+        );
+
+        sync_workflow_waits(&app, HashMap::new());
+        assert_eq!(snapshot()["agy-exec"].workflow_wait, None);
+
+        // Parent planner finishes its summary turn and MUST raise Pending.
+        feed(
+            &app,
+            "agy-plan",
+            &[json!({ "kind": "state", "state": "waiting", "authoritative": true })],
+        );
+        assert!(snapshot()["agy-plan"].unread, "parent orchestration summary must raise Pending");
+
+        // Executor finishes its tail report turn seconds later (even via `background` -> `waiting`)
+        // and must stay quiet rather than raising a human-facing Pending marker.
+        feed(
+            &app,
+            "agy-exec",
+            &[
+                json!({ "kind": "state", "state": "background", "authoritative": true }),
+                json!({ "kind": "state", "state": "waiting", "authoritative": true }),
+            ],
+        );
+        assert!(!snapshot()["agy-exec"].unread, "draining worker turn must not raise Pending");
+
+        // A subsequent user-initiated turn on the former executor notifies normally.
+        feed(
+            &app,
+            "agy-exec",
+            &[
+                json!({ "kind": "state", "state": "working", "authoritative": true }),
+                json!({ "kind": "state", "state": "waiting", "authoritative": true }),
+            ],
+        );
+        assert!(snapshot()["agy-exec"].unread);
+        set_unread(&app, "agy-exec", false);
+
+        // Interactive `asking` during a draining turn still alerts the user.
+        let mut waits = HashMap::new();
+        waits.insert("agy-exec".to_string(), "parent");
+        sync_workflow_waits(&app, waits);
+        feed(
+            &app,
+            "agy-exec",
+            &[json!({ "kind": "state", "state": "working", "authoritative": true })],
+        );
+        sync_workflow_waits(&app, HashMap::new());
+        feed(
+            &app,
+            "agy-exec",
+            &[json!({ "kind": "state", "state": "asking", "authoritative": true })],
+        );
+        assert!(snapshot()["agy-exec"].unread, "asking must still alert during drain");
+
+        // A parent planner waiting on active children still raises Pending when replying to a
+        // direct user message (`chat_send`), then returns to quiet `children` wait afterward.
+        set_unread(&app, "agy-plan", false);
+        let mut planner_wait = HashMap::new();
+        planner_wait.insert("agy-plan".to_string(), "children");
+        sync_workflow_waits(&app, planner_wait);
+        note_user_prompt("agy-plan", "queue");
+        feed(
+            &app,
+            "agy-plan",
+            &[
+                json!({ "kind": "state", "state": "working", "authoritative": true }),
+                json!({ "kind": "state", "state": "waiting", "authoritative": true }),
+            ],
+        );
+        assert!(snapshot()["agy-plan"].unread, "direct user turn on parent planner must raise Pending");
+
+        set_unread(&app, "agy-plan", false);
+        feed(
+            &app,
+            "agy-plan",
+            &[
+                json!({ "kind": "state", "state": "working", "authoritative": true }),
+                json!({ "kind": "state", "state": "waiting", "authoritative": true }),
+            ],
+        );
+        assert!(!snapshot()["agy-plan"].unread, "subsequent automated child handoff stays quiet");
+
+        // Direct user input on a child executor (`workflow_wait = "parent"`) raises Pending when
+        // replying to the user, stays quiet if the turn hands back to the parent via `vtell --report`,
+        // and preserves Pending when a user prompt was queued behind an automated report turn.
+        let mut child_wait = HashMap::new();
+        child_wait.insert("agy-exec".to_string(), "parent");
+        sync_workflow_waits(&app, child_wait);
+        set_unread(&app, "agy-exec", false);
+
+        note_user_prompt("agy-exec", "queue");
+        finalize_user_prompt("agy-exec", Some("sent"));
+        feed(
+            &app,
+            "agy-exec",
+            &[
+                json!({ "kind": "state", "state": "working", "authoritative": true }),
+                json!({ "kind": "state", "state": "waiting", "authoritative": true }),
+            ],
+        );
+        assert!(snapshot()["agy-exec"].unread, "direct user prompt on child executor must raise Pending");
+        assert_eq!(
+            snapshot()["agy-exec"].workflow_wait.as_deref(),
+            Some("parent"),
+            "child executor returns to awaiting_parent once Pending is cleared"
+        );
+        set_unread(&app, "agy-exec", false);
+
+        // User unblocks child executor and it hands off via `vtell --report` in that same turn -> quiet.
+        note_user_prompt("agy-exec", "queue");
+        finalize_user_prompt("agy-exec", Some("sent"));
+        feed(
+            &app,
+            "agy-exec",
+            &[json!({ "kind": "state", "state": "working", "authoritative": true })],
+        );
+        note_worker_handoff("agy-exec");
+        feed(
+            &app,
+            "agy-exec",
+            &[json!({ "kind": "state", "state": "waiting", "authoritative": true })],
+        );
+        assert!(!snapshot()["agy-exec"].unread, "worker turn handed off via report stays quiet");
+
+        // User queues a question while an automated turn is working; Turn 1 reports, Turn 2 answers user -> Pending.
+        feed(
+            &app,
+            "agy-exec",
+            &[json!({ "kind": "state", "state": "working", "authoritative": true })],
+        );
+        note_user_prompt("agy-exec", "queue");
+        finalize_user_prompt("agy-exec", Some("queued"));
+        note_worker_handoff("agy-exec");
+        feed(
+            &app,
+            "agy-exec",
+            &[json!({ "kind": "state", "state": "waiting", "authoritative": true })],
+        );
+        assert!(snapshot()["agy-exec"].unread, "queued user prompt after automated report must raise Pending");
     }
 }

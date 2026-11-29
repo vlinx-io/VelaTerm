@@ -42,7 +42,7 @@ export function supportsPermissionToggle(kind: SessionKind): boolean {
 export type SessionEngine = "tui" | "chat";
 
 /** Agent kinds the chat engine can drive. The backend refuses the rest, so nothing may offer them. */
-export const CHAT_ENGINE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "pi", "omp", "antigravity", "zcode", "copilot", "cursor", "kimi", "grok", "deepseek"];
+export const CHAT_ENGINE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "pi", "omp", "antigravity", "zcode", "copilot", "cursor", "cline", "kimi", "grok", "deepseek"];
 export function supportsChatEngine(kind: SessionKind): boolean {
   return CHAT_ENGINE_KINDS.includes(kind);
 }
@@ -61,7 +61,7 @@ export function hasTerminalInterface(kind: SessionKind): boolean {
 }
 
 /** Agents driven over the Agent Client Protocol. ACP has no way to add a message to a running turn. */
-export const ACP_CHAT_KINDS: SessionKind[] = ["antigravity", "copilot", "cursor", "kimi", "grok"];
+export const ACP_CHAT_KINDS: SessionKind[] = ["antigravity", "copilot", "cursor", "cline", "kimi", "grok"];
 
 /** Whether a message can be added to the turn already running, rather than waiting behind it. Most ACP
  * agents queue a message sent mid-turn; Antigravity's server accepts another prompt and delivers it at the
@@ -72,9 +72,10 @@ export function supportsSteering(kind: SessionKind): boolean {
 }
 
 /** Whether the conversation view can offer images to this agent at all. Grok's ACP server declines image
- * prompts; Antigravity's accepts them, and OpenCode, including DeepSeek, leaves the model to decide. */
+ * prompts and Cline's ACP server drops image blocks; Antigravity's accepts them, and OpenCode, including
+ * DeepSeek, leaves the model to decide. */
 export function acceptsChatImages(kind: SessionKind): boolean {
-  return kind !== "grok";
+  return kind !== "grok" && kind !== "cline";
 }
 
 /** Whether rewinding works only from the latest message, by replacing it. ZCode moves a conversation back
@@ -134,6 +135,8 @@ export interface Project {
   mark?: string | null;
   /** Containing collection; absent or null means top level. */
   collectionId?: string | null;
+  /** Optional working directory bound to a collection. Child collections without one inherit from the nearest ancestor collection with one. */
+  workingDir?: string | null;
   createdAt: number;
 }
 
@@ -147,6 +150,50 @@ export function projectRoot(p: Project | null | undefined): string | null {
 /** True for a collection: a container with no directory of its own. */
 export function isVirtualProject(p: Project | null | undefined): boolean {
   return !!p && !p.rootPath.trim();
+}
+
+/** Bound working directory for a collection, walking up `collectionId` to the nearest ancestor collection that
+ *  has one. Returns null for folder projects or when neither the collection nor any ancestor binds a directory. */
+export function resolveCollectionPath(
+  projects: readonly Project[],
+  project: Project | null | undefined,
+): { path: string; source: Project; inherited: boolean } | null {
+  if (!project || !isVirtualProject(project)) return null;
+  const seen = new Set<string>();
+  let current: Project | undefined = project;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    const dir = current.workingDir?.trim();
+    if (dir) {
+      return { path: dir, source: current, inherited: current.id !== project.id };
+    }
+    current = current.collectionId
+      ? projects.find((item) => item.id === current!.collectionId)
+      : undefined;
+  }
+  return null;
+}
+
+/** Working directory inherited from a parent collection chain, used when a collection's own path is left empty. */
+export function inheritedCollectionPath(
+  projects: readonly Project[],
+  parentId: string | null | undefined,
+): { path: string; source: Project } | null {
+  if (!parentId) return null;
+  const parent = projects.find((item) => item.id === parentId);
+  const resolved = resolveCollectionPath(projects, parent);
+  return resolved ? { path: resolved.path, source: resolved.source } : null;
+}
+
+/** Effective working directory for a project or collection: a folder project's `rootPath`, or for a collection,
+ *  its own bound directory walking up `collectionId` to the nearest bound ancestor collection. */
+export function resolveProjectPath(
+  projects: readonly Project[],
+  project: Project | null | undefined,
+): string | null {
+  const root = projectRoot(project);
+  if (root) return root;
+  return resolveCollectionPath(projects, project)?.path ?? null;
 }
 
 /** Whether another collection already uses `name`, ignoring case and surrounding whitespace. Mirrors the
@@ -253,6 +300,9 @@ export interface Session {
   worktreeBaseRef?: string | null;
   /** Archive timestamp in seconds, or empty when active. Archiving hides the session from the normal tree for read-only replay and is reversible. */
   archivedAt?: number | null;
+  /** Last recorded activity in milliseconds, or empty when never active. This is the persisted seed the tree
+   *  snapshot carries; the live copy the sidebar orders by is `sessionActivity` in the store. */
+  lastActiveAt?: number | null;
   /** Last URL visited by a browser node (kind=browser); empty for other kinds (architecture document §17). */
   browserUrl?: string | null;
   /** Optional user-chosen emoji marker such as `🔥`, rendered before the node name in the sidebar and usable as a

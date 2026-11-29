@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { normalizeUiZoom, parseUiZoomPercent, stepUiZoom, UI_ZOOM_MAX, UI_ZOOM_MIN } from "./uiZoom";
+import { normalizeUiZoom, parseUiZoomPercent, stepUiZoom, UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEPS } from "./uiZoom";
 
 afterEach(() => {
   vi.resetModules();
@@ -29,9 +29,30 @@ describe("ui zoom", () => {
     expect(normalizeUiZoom(Number.NaN)).toBe(1);
   });
 
-  it("steps to the neighbouring presets from the default level", () => {
-    expect(stepUiZoom(1)).toBe(1.1);
-    expect(stepUiZoom(-1)).toBe(0.9);
+  it("steps in 5% increments across the supported range", async () => {
+    expect(UI_ZOOM_STEPS[0]).toBe(0.8);
+    expect(UI_ZOOM_STEPS[UI_ZOOM_STEPS.length - 1]).toBe(2);
+    for (let i = 1; i < UI_ZOOM_STEPS.length; i++) {
+      expect(Math.round((UI_ZOOM_STEPS[i] - UI_ZOOM_STEPS[i - 1]) * 100)).toBe(5);
+    }
+
+    expect(stepUiZoom(1)).toBe(1.05);
+    expect(stepUiZoom(-1)).toBe(0.95);
+
+    const mod = await loadUiZoomWithEnv({ isElectron: true, isTauri: false, isRemoteWindow: false });
+    mod.setUiZoom(1.05);
+    expect(mod.stepUiZoom(1)).toBe(1.1);
+    expect(mod.stepUiZoom(-1)).toBe(1);
+
+    // Off-grid typed values snap to the neighbouring 5% step.
+    mod.setUiZoom(1.03);
+    expect(mod.stepUiZoom(1)).toBe(1.05);
+    expect(mod.stepUiZoom(-1)).toBe(1);
+
+    mod.setUiZoom(UI_ZOOM_MIN);
+    expect(mod.stepUiZoom(-1)).toBe(UI_ZOOM_MIN);
+    mod.setUiZoom(UI_ZOOM_MAX);
+    expect(mod.stepUiZoom(1)).toBe(UI_ZOOM_MAX);
   });
 
   it("parses a typed percentage with an optional percent sign", () => {

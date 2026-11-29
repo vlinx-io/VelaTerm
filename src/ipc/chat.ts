@@ -407,7 +407,13 @@ export const chatAuthSubmit = (sessionId: string, code: string) => invoke<void>(
 export const chatAuthCancel = (sessionId: string) => invoke<void>("chat_auth_cancel", { sessionId });
 
 /** What the session's agent needs before it can take a message. `signedIn` is absent or null when unknown. */
-export interface AgentReadiness { installed: boolean; signedIn?: boolean | null }
+export interface AgentReadiness {
+  installed: boolean;
+  signedIn?: boolean | null;
+  outdated?: boolean;
+  installedVersion?: string | null;
+  minimumVersion?: string | null;
+}
 export const chatAgentReadiness = (sessionId: string) => invoke<AgentReadiness>("chat_agent_readiness", { sessionId });
 
 export interface ChatExtras {

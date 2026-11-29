@@ -26,10 +26,20 @@ pub fn run_cli(args: &[String]) -> ! {
         std::process::exit(2);
     }
 
-    let port = match std::env::var("VLX_HOOK_PORT").ok().filter(|s| !s.is_empty()) {
-        Some(p) => p,
+    let base_url = std::env::var("VLX_TERM_HOST_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            std::env::var("VLX_HOOK_PORT")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(|p| format!("http://127.0.0.1:{p}"))
+        });
+    let base_url = match base_url {
+        Some(u) => u,
         None => {
-            eprintln!("{cli_name}: must run inside a VelaTerm session (VLX_HOOK_PORT not set).");
+            eprintln!("{cli_name}: must run inside a VelaTerm session (VLX_TERM_HOST_URL / VLX_HOOK_PORT not set).");
             std::process::exit(1);
         }
     };
@@ -37,22 +47,28 @@ pub fn run_cli(args: &[String]) -> ! {
         .or_else(|| std::env::var("VLX_HOOK_TOKEN").ok())
         .unwrap_or_default();
     if token.is_empty() {
-        eprintln!("{cli_name}: VLX_HOOK_TOKEN not found.");
+        eprintln!("{cli_name}: VLX_TOKEN / VLX_AUTH not found.");
         std::process::exit(1);
     }
 
     let cwd = std::env::current_dir()
         .ok()
         .map(|p| p.to_string_lossy().into_owned());
+    let caller_session_id = std::env::var("VLX_SESSION_ID")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let user_args: Vec<String> = args.iter().skip(4).cloned().collect();
-    let url = format!("http://127.0.0.1:{port}/plugin/{plugin_id}/cli");
+    let url = format!("{base_url}/plugin/{plugin_id}/cli");
     let body = json!({
         "cli": cli_name,
         "args": user_args,
         "cwd": cwd,
+        "callerSessionId": caller_session_id,
     });
 
     let agent = ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(600))
         .build();
@@ -147,8 +163,12 @@ pub fn handle_http(
                     })
                     .unwrap_or_default();
                 let cwd = req.get("cwd").and_then(Value::as_str).map(str::to_string);
+                let caller_session_id = req
+                    .get("callerSessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
                 app.plugins()
-                    .exec_cli(&plugin_id, cli, &args, cwd.as_deref())
+                    .exec_cli(&plugin_id, cli, &args, cwd.as_deref(), caller_session_id.as_deref())
                     .map_err(|e| (400, e))
             })
     };

@@ -78,4 +78,28 @@ describe("status-bar zoom input", () => {
     expect(getUiZoom()).toBe(1.5);
     expect(valueButton().textContent).toBe("150%");
   });
+
+  it("steps up and down in 5% increments with the +/- buttons", () => {
+    render(<ZoomSeg />);
+    const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+    const zoomOut = screen.getByRole("button", { name: "Zoom out" });
+
+    expect(valueButton().textContent).toBe("100%");
+    fireEvent.click(zoomIn);
+    expect(getUiZoom()).toBe(1.05);
+    expect(valueButton().textContent).toBe("105%");
+
+    fireEvent.click(zoomIn);
+    expect(getUiZoom()).toBe(1.1);
+    expect(valueButton().textContent).toBe("110%");
+
+    fireEvent.click(zoomOut);
+    expect(getUiZoom()).toBe(1.05);
+    expect(valueButton().textContent).toBe("105%");
+
+    fireEvent.click(zoomOut);
+    fireEvent.click(zoomOut);
+    expect(getUiZoom()).toBe(0.95);
+    expect(valueButton().textContent).toBe("95%");
+  });
 });

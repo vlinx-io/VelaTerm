@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FormModal, type FieldDef } from "../../../components/FormModal";
 import Icons from "../../../components/Icons";
 import Select from "../../../components/Select";
+import { Textarea } from "@/components/ui/textarea";
 import { invalidateGitBranch } from "../../../hooks/useGitBranch";
 import { useT } from "../../../i18n";
 import {
@@ -357,7 +358,7 @@ export function BranchCompareSection({
               key: "body",
               label: t("git.pr.bodyField"),
               render: (value, onChange, context) => (
-                <textarea className="vlx-input git-pr-body" rows={5} value={value} disabled={context.disabled}
+                <Textarea className="git-pr-body" rows={5} value={value} disabled={context.disabled}
                   onChange={(e) => onChange(e.target.value)} />
               ),
             },

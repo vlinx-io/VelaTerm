@@ -5,6 +5,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Icons from "../../components/Icons";
 import { Backdrop } from "../../components/Backdrop";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { fileIcon } from "./fileIcons";
 import { highlight } from "./highlight";
 import {
@@ -77,8 +79,18 @@ import { env, platform } from "../../platform";
 import { safeError } from "../../ipc/diagnosticSafety";
 import { baseName, detectFlavor } from "../../remote/serverPath";
 import { useTermStore } from "../../store/termStore";
+import { isShareSurface } from "../../ipc/shareBase";
+import { explorerPluginUrl, isExplorerPluginActive, useExplorerPluginActive } from "../../plugins/explorerLink";
+import { pluginNavigate } from "../../plugins/navigation";
 import { onFsChanged } from "../../ipc/events";
+import { isMobileView } from "../../mobile/detect";
 /* ===================== Files: real tree, preview, and one-level lazy loading ===================== */
+
+/** Open a directory in its own File Manager plugin tab without inheriting another tab's filters or dialogs. */
+function fileBrowserUrl(node: FileNodeT): string {
+  const path = node.isDir ? node.path : parentPathOf(node.path);
+  return explorerPluginUrl({ id: `directory:${path}`, path });
+}
 
 /** Find a tree node by path to locate directories that need refreshing. */
 function findNodeByPath(root: FileNodeT | null, path: string): FileNodeT | null {
@@ -299,6 +311,7 @@ export function FilesTab({
   onMissingRoot?: (missingPath: string) => void;
 }) {
   const t = useT();
+  const explorerPluginActive = useExplorerPluginActive();
   const onMissingRootRef = useRef(onMissingRoot);
   onMissingRootRef.current = onMissingRoot;
   const [root, setRoot] = useState<FileNodeT | null>(null);
@@ -695,9 +708,12 @@ export function FilesTab({
     }
   };
 
-  // Clicking a file selects it without previewing; Preview is an explicit context-menu action.
+  // On desktop, clicking selects without previewing; on mobile touch screens, tapping opens the file sheet directly.
   const onFile = (node: FileNodeT, e?: React.MouseEvent) => {
     applyClickSelection(node, e);
+    if (isMobileView() && !node.isDir) {
+      useTermStore.getState().openDocTab(node.path);
+    }
   };
 
   // Preview selects a file and loads its contents into the bottom pane.
@@ -1325,6 +1341,21 @@ export function FilesTab({
               icon: <Icons.code size={14} />,
               onClick: () => onOpen(node),
             },
+            ...(env.isTauri || env.isElectron
+              ? [
+                  {
+                    label: t("chat.openWithDefaultApp"),
+                    icon: <Icons.external size={14} />,
+                    onClick: () => {
+                      setErr(null);
+                      void platform.opener.openPath(node.path).catch((e: unknown) => {
+                        console.warn("[files] failed to open file with default app", safeError(e));
+                        setErr(t("chat.openWithDefaultAppFailed"));
+                      });
+                    },
+                  },
+                ]
+              : []),
           ] as MenuItem[])
         : []),
       // Transfer actions, shown only for remote access where the server is a different machine.
@@ -1355,6 +1386,12 @@ export function FilesTab({
         icon: <Icons.terminal size={14} />,
         onClick: () => openInTerminal(node),
       },
+      ...(!isShareSurface && isExplorerPluginActive() ? [{
+        label: t("files.openInBrowser"),
+        icon: <Icons.folderOpen size={14} />,
+        href: fileBrowserUrl(node),
+        onClick: () => pluginNavigate(fileBrowserUrl(node)),
+      }] : []),
       {
         label: t("files.revealInFinder"),
         icon: <Icons.reveal size={14} />,
@@ -1474,6 +1511,21 @@ export function FilesTab({
     <div ref={wrapRef} style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
       <div className="files-head">
         <span className="files-path" title={root.path}>{root.name}</span>
+        {!isShareSurface && explorerPluginActive && (
+          <a
+            className="files-toggle"
+            title={t("files.openInBrowser")}
+            aria-label={t("files.openInBrowser")}
+            href={fileBrowserUrl(root)}
+            onClick={(event) => {
+              if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              pluginNavigate(fileBrowserUrl(root));
+            }}
+          >
+            <Icons.folderOpen size={13} />
+          </a>
+        )}
         {/* Disabled rather than hidden when nothing is expanded so the button stays discoverable and
             keeps toolbar alignment steady; while filtering, collapses only the active filter view. */}
         <button
@@ -1960,27 +2012,26 @@ function PasteConflictModal({
               userSelect: "none",
             }}
           >
-            <input
-              type="checkbox"
+            <Checkbox
               checked={applyAll}
-              onChange={(e) => setApplyAll(e.target.checked)}
+              onCheckedChange={(next) => setApplyAll(next === true)}
             />
             <span>{t("files.pasteConflictApplyAll")}</span>
           </label>
         )}
         <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }}>
-          <button className="vlx-btn" onClick={onCancel}>
+          <Button variant="outline" size="sm" onClick={onCancel}>
             {t("common.cancel")}
-          </button>
-          <button className="vlx-btn" onClick={() => onResolve("skip", applyAll)}>
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => onResolve("skip", applyAll)}>
             {t("files.pasteSkip")}
-          </button>
-          <button className="vlx-btn" autoFocus onClick={() => onResolve("keepBoth", applyAll)}>
+          </Button>
+          <Button variant="outline" size="sm" autoFocus onClick={() => onResolve("keepBoth", applyAll)}>
             {t("files.pasteKeepBoth")}
-          </button>
-          <button className="vlx-btn vlx-btn-primary" onClick={() => onResolve("replace", applyAll)}>
+          </Button>
+          <Button variant="default" size="sm" onClick={() => onResolve("replace", applyAll)}>
             {t("files.pasteReplace")}
-          </button>
+          </Button>
         </div>
       </div>
     </Backdrop>

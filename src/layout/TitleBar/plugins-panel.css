@@ -49,7 +49,7 @@
 .plugins-panel-btn-danger-solid {
   background: var(--red);
   border-color: var(--red);
-  color: var(--text-on-accent);
+  color: var(--sh-destructive-foreground, #ffffff);
 }
 
 .plugins-panel-btn-danger-solid:hover:not(:disabled) {

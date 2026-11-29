@@ -67,7 +67,10 @@ impl SessionKind {
     /// Antigravity's print-mode `stream-json` driver only accepts text blocks, so the conversation view
     /// uses `agy acp` instead: it carries images, interactive approvals, modes and `session/load`.
     pub fn uses_acp(self) -> bool {
-        matches!(self, Self::Antigravity | Self::Copilot | Self::Cursor | Self::Kimi | Self::Grok)
+        matches!(
+            self,
+            Self::Antigravity | Self::Copilot | Self::Cursor | Self::Cline | Self::Kimi | Self::Grok
+        )
     }
 
     /// Agents the chat engine drives through OpenCode's local server. DeepSeek is a separate session kind
@@ -191,6 +194,11 @@ pub struct Project {
     /// Collection containing this project; None keeps it at the top level.
     #[serde(default)]
     pub collection_id: Option<String>,
+    /// Optional working directory bound to a collection. Sessions created inside it start here, and
+    /// child collections without one walk up `collection_id` to the nearest ancestor that has one.
+    /// Always None for folder projects (which use `root_path`) and fixed system collections.
+    #[serde(default)]
+    pub working_dir: Option<String>,
     pub created_at: i64,
 }
 
@@ -277,6 +285,10 @@ pub struct Session {
     pub worktree_base_ref: Option<String>,
     /// Archive timestamp in seconds. Archived sessions are reversibly hidden and available read-only.
     pub archived_at: Option<i64>,
+    /// Last recorded activity in milliseconds since the epoch (agent state change or user input),
+    /// None when never active. Written through `touch_session_activity` at most once per second and read
+    /// back with the tree snapshot so the sidebar's optional activity order is right after a restart.
+    pub last_active_at: Option<i64>,
     /// Last URL for browser nodes, empty for other types. The frontend debounces navigation updates through
     /// `set_browser_url` and reloads this value next time.
     pub browser_url: Option<String>,
@@ -312,6 +324,32 @@ impl Tree {
                 return Some(group);
             }
             current = group.parent_group_id.as_deref();
+        }
+        None
+    }
+
+    /// Effective working directory for a project or collection: a folder project's `root_path`, or
+    /// for a collection, its own `working_dir` walking up `collection_id` to the nearest ancestor
+    /// collection that has one. Returns `None` when neither the collection nor any ancestor binds a path.
+    pub fn effective_project_dir(&self, project_id: &str) -> Option<String> {
+        let project = self.projects.iter().find(|p| p.id == project_id)?;
+        let root = project.root_path.trim();
+        if !root.is_empty() {
+            return Some(root.to_string());
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut current = Some(project);
+        while let Some(col) = current {
+            if !seen.insert(col.id.as_str()) {
+                return None;
+            }
+            if let Some(dir) = col.working_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                return Some(dir.to_string());
+            }
+            current = col
+                .collection_id
+                .as_deref()
+                .and_then(|pid| self.projects.iter().find(|p| p.id == pid));
         }
         None
     }

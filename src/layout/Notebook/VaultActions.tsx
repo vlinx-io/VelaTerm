@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Backdrop } from "../../components/Backdrop";
+import { Input } from "@/components/ui/input";
 import { useT } from "../../i18n";
 import { notebookOverview, notebookRegister } from "../../ipc/notebook";
 import { platform } from "../../platform";
@@ -139,8 +140,8 @@ function CreateVaultForm({ defaultRoot }: { defaultRoot: string }) {
   return <VaultModal title={t(browsing ? "nb.folder" : "nb.createVault")} busy={busy}>
     <form onSubmit={e => { e.preventDefault(); if (!busy && !browsing) void submit(); }}>
       {!browsing && <fieldset disabled={busy}>
-        <label>{t("nb.name")}<input className="input" required autoFocus value={name} onChange={e => { setName(e.target.value); setError(""); }} /></label>
-        <label>{t("nb.folder")}<div className="nb-inline"><input className="input" required value={parent} onChange={e => { setParent(e.target.value); setError(""); }} /><button className="btn" type="button" onClick={() => void chooseParent()}>{t("nb.browse")}</button></div></label>
+        <label>{t("nb.name")}<Input className="input" required autoFocus value={name} onChange={e => { setName(e.target.value); setError(""); }} /></label>
+        <label>{t("nb.folder")}<div className="nb-inline"><Input className="input" required value={parent} onChange={e => { setParent(e.target.value); setError(""); }} /><button className="btn" type="button" onClick={() => void chooseParent()}>{t("nb.browse")}</button></div></label>
         {parent && name && <p className="nb-vault-target">{joinPath(parent, name)}</p>}
       </fieldset>}
       {browsing && <><ServerBrowserView browser={browser} /><div className="nb-vault-pick"><button type="button" className="btn" onClick={() => setBrowsing(false)}>{t("common.cancel")}</button><button type="button" className="btn" disabled={!browser.selectedDir} onClick={() => { setParent(browser.selectedDir); setBrowsing(false); }}>{t("dir.choose")}</button></div></>}

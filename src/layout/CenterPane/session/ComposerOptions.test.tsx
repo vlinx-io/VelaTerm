@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { ComposerOptionsButton, useComposerOptions } from "./ComposerOptions";
 import { ControlChip } from "./controls";
+import { handleMobileBack } from "../../../mobile/backStack";
 
 function Harness({ mobile = true }: { mobile?: boolean }) {
   const options = useComposerOptions(mobile);
@@ -69,7 +70,22 @@ describe("compact composer options", () => {
   it("keeps desktop controls visible without a compact toggle", () => {
     render(<Harness mobile={false} />);
     expect(screen.getByTitle("Model")).toBeTruthy();
-    expect(screen.queryByRole("button", { expanded: false })).toBeNull();
+    expect(screen.queryByRole("button", { name: /input options/i })).toBeNull();
+    expect(handleMobileBack()).toBe(false);
+  });
+
+  it("collapses expanded mobile options on system Back before leaving the session", () => {
+    render(<Harness mobile={true} />);
+    expect(handleMobileBack()).toBe(false);
+    const toggle = screen.getByRole("button", { expanded: false });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    act(() => {
+      expect(handleMobileBack()).toBe(true);
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(handleMobileBack()).toBe(false);
   });
 });
 

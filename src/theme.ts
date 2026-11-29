@@ -21,6 +21,12 @@ export type { DarkStyle, LightStyle } from "./themes";
 /** Accent color: 'auto' follows the scheme (dark→green, light→blue); other choices are fixed. */
 export type AccentName = "green" | "blue" | "amber" | "violet";
 export type AccentChoice = AccentName | "auto";
+export const ACCENT_NAMES: readonly AccentName[] = ["green", "blue", "amber", "violet"];
+export function sanitizeAccentName(value: unknown, fallback: AccentName): AccentName {
+  return typeof value === "string" && (ACCENT_NAMES as readonly string[]).includes(value)
+    ? (value as AccentName)
+    : fallback;
+}
 /** Interface density. */
 export type Density = "compact" | "regular" | "comfy";
 /** Pane style: flush for seamless iTerm2-style panes, or card for rounded cards. */
@@ -52,6 +58,11 @@ export interface VisualSettings {
   darkStyle: DarkStyle;
   /** Theme used in light mode: "classic" or a named light theme. */
   lightStyle: LightStyle;
+  /** Accent color applied when rendering dark mode. */
+  darkAccent?: AccentName;
+  /** Accent color applied when rendering light mode. */
+  lightAccent?: AccentName;
+  /** Legacy shared accent choice kept for backward compatibility and Assist commands. */
   accent: AccentChoice;
   density: Density;
   paneStyle: PaneStyle;
@@ -71,6 +82,17 @@ export interface VisualSettings {
   /** Conversation letter spacing in pixels; null picks the spacing tuned for the active face. */
   chatLetterSpacing: number | null;
 }
+
+/** Display names for the bundled default interface and monospace faces. */
+export const DEFAULT_UI_FONT_NAME = "Inter";
+export const DEFAULT_MONO_FONT_NAME = "JetBrains Mono";
+
+/** Interface font size in pixels for each density preset, matching --ui-fs in vlinx.css. */
+export const DEFAULT_UI_FONT_SIZE: Record<Density, number> = {
+  compact: 12,
+  regular: 12.5,
+  comfy: 13,
+};
 
 /** Initial typography; terminal and conversation preferences are saved independently. */
 export const DEFAULT_TERMINAL_FONT_SIZE = 13;
@@ -324,6 +346,16 @@ export function effectiveAccent(
   return accent;
 }
 
+/** Resolve the active accent from independent dark/light preferences, falling back to the legacy accent choice. */
+export function resolveVisualAccent(
+  s: Pick<VisualSettings, "accent" | "darkAccent" | "lightAccent">,
+  resolved: ResolvedTheme,
+): AccentName {
+  const perMode = resolved === "dark" ? s.darkAccent : s.lightAccent;
+  if (perMode) return perMode;
+  return effectiveAccent(s.accent, resolved);
+}
+
 /**
  * Match the native window chrome to the scheme. The app keeps the system title bar, and Windows paints it
  * light until DWM is told otherwise, so a dark UI carries a white strip above it. macOS paints the strip its
@@ -339,11 +371,40 @@ export function effectiveAccent(
  * transport and cannot reach native commands; the backend applies the same value to every window it owns and
  * builds later ones with it, so they follow without asking.
  */
+function parseCssColorToHex(value: string): string | null {
+  const trimmed = value.trim();
+  if (/^#([0-9a-f]{6})$/i.test(trimmed)) return trimmed;
+  const match = trimmed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (!match) return null;
+  const hex = [match[1], match[2], match[3]]
+    .map((n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, "0"))
+    .join("");
+  return `#${hex}`;
+}
+
 function syncNativeChrome(mode: ThemeMode, resolved: ResolvedTheme) {
-  if (!isTauri) return;
-  void invoke("set_native_theme", { mode, dark: resolved === "dark" }).catch(() => {
-    /* Chrome tinting is cosmetic; an older backend without the command must not break theming. */
-  });
+  if (isTauri) {
+    void invoke("set_native_theme", { mode, dark: resolved === "dark" }).catch(() => {
+      /* Chrome tinting is cosmetic; an older backend without the command must not break theming. */
+    });
+  }
+  const winOverlay = (window as unknown as {
+    vlxNative?: { windowControls?: { setTitlebarOverlayTheme?: (opts: { dark: boolean; color?: string }) => Promise<void> } };
+  }).vlxNative?.windowControls?.setTitlebarOverlayTheme;
+  if (winOverlay) {
+    // Read the live computed header background (falls back to default dark/light hex) so Electron Windows
+    // titleBarOverlay stays flush with both classic and named themes.
+    const titlebarEl = typeof document !== "undefined" ? document.querySelector(".titlebar") : null;
+    const computedBg = titlebarEl
+      ? getComputedStyle(titlebarEl).backgroundColor
+      : typeof document !== "undefined"
+        ? getComputedStyle(document.documentElement).getPropertyValue("--bg-2")
+        : "";
+    const color =
+      parseCssColorToHex(computedBg) ??
+      (resolved === "dark" ? "#23262b" : "#ffffff");
+    void winOverlay({ dark: resolved === "dark", color }).catch(() => {});
+  }
 }
 
 /** Apply a scheme: resolve it, write data-theme and color-scheme, persist the mode, and synchronize xterm colors. */
@@ -372,7 +433,7 @@ export function applyVisual(s: VisualSettings) {
   const resolved = (root.dataset.theme as ResolvedTheme) || resolveTheme("system");
   activeDarkStyle = s.darkStyle;
   activeLightStyle = s.lightStyle;
-  root.dataset.accent = effectiveAccent(s.accent, resolved);
+  root.dataset.accent = resolveVisualAccent(s, resolved);
   // The accent picks which of the theme's hues the accent tokens take, so repaint after it is known.
   applyThemeChrome(resolved);
   setXtermTheme(xtermTheme(resolved));

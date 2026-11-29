@@ -64,6 +64,8 @@ vi.mock("./host", () => ({
         }
       : null,
   translatePluginKey: (_id: string, key: string) => key,
+  usePluginTabs: () => [],
+  pluginHasManagedTabs: () => false,
 }));
 
 vi.mock("../ipc/plugins", () => ({
@@ -111,6 +113,47 @@ describe("plugin navigation URLs", () => {
     });
 
     clearPluginSearchParams("colab");
+    expect(replaceState).toHaveBeenCalledWith(null, "", "tauri://localhost");
+    expect(dispatchEvent).toHaveBeenCalled();
+  });
+
+  it("preserves and clears nested bots sub-routes on tauri://localhost", () => {
+    vi.stubGlobal("window", {
+      location: { href: "tauri://localhost?plugin=bots&pluginRoute=bot%2Fb1%2Fitems" },
+    });
+    expect(readPluginRoute("?plugin=bots&pluginRoute=bot%2Fb1%2Fitems")).toEqual({
+      pluginId: "bots",
+      route: "bot/b1/items",
+    });
+    expect(pluginUrl("bots", "bot/b1/memory")).toBe(
+      "tauri://localhost?plugin=bots&pluginRoute=bot%2Fb1%2Fmemory",
+    );
+    expect(pluginUrl(null)).toBe("tauri://localhost");
+  });
+
+  it("preserves explorer* params within plugin=explorer and clears them on switch or close", () => {
+    const replaceState = vi.fn();
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal("window", {
+      location: {
+        href: "tauri://localhost?plugin=explorer&explorerPath=%2Ftmp%2Fwork&explorerView=list",
+      },
+      history: { replaceState },
+      dispatchEvent,
+    });
+
+    // Staying inside explorer preserves explorer* query parameters.
+    expect(pluginUrl("explorer", "browse")).toBe(
+      "tauri://localhost?plugin=explorer&explorerPath=%2Ftmp%2Fwork&explorerView=list&pluginRoute=browse",
+    );
+    // Switching to another plugin clears explorer* query parameters.
+    expect(pluginUrl("colab", "overview")).toBe(
+      "tauri://localhost?plugin=colab&pluginRoute=overview",
+    );
+    // Closing the plugin produces a full base URL without explorer* parameters.
+    expect(pluginUrl(null)).toBe("tauri://localhost");
+
+    clearPluginSearchParams("explorer");
     expect(replaceState).toHaveBeenCalledWith(null, "", "tauri://localhost");
     expect(dispatchEvent).toHaveBeenCalled();
   });

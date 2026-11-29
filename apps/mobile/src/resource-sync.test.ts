@@ -18,7 +18,7 @@ async function fixture(run: (root: URL, write: (name: string, text: string) => P
     await write('apps/mobile/package.json', '{"version":"0.1.0"}');
     await write('apps/mobile/plugins/remote/shared/bootstrap.py', 'VERSION = "0.1.108"\nprint(VERSION)\n');
     await write('apps/mobile/plugins/remote/shared/runtime.json', '{"version":"0.1.108","protocolVersion":1,"minimumPort":10000}');
-    for (const name of ['discover.json', 'login.js', 'notifications.js', 'page-readiness.js']) await write('apps/mobile/plugins/remote/shared/' + name, 'fixture\n');
+    for (const name of ['discover.json', 'login.js', 'notifications.js', 'haptics.js', 'page-readiness.js']) await write('apps/mobile/plugins/remote/shared/' + name, 'fixture\n');
     await write('apps/mobile/ios/App/App/Info.plist', '<key>NSCameraUsageDescription</key><string>old</string>\n<key>NSLocalNetworkUsageDescription</key><string>old</string>\n');
     await write('apps/mobile/ios/App/App.xcodeproj/project.pbxproj', 'MARKETING_VERSION = 0.1.0;');
     await write('apps/mobile/android/app/build.gradle', 'versionName "0.1.0"');

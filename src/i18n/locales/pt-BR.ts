@@ -1,7 +1,7 @@
 //! Brazilian Portuguese dictionary. Each entry includes its English source in a trailing review comment; en.ts enforces the complete key set.
 
 import type en from "./en";
-import assist from "../assist/pt-BR";
+import assist from "../assist/pt-BR.ts";
 
 const ptBR: typeof en = {
   "panel.turnStats": "Estatísticas do turno",
@@ -415,10 +415,13 @@ const ptBR: typeof en = {
   "common.close": "Fechar", // Close
   "chat.copyAsMarkdown": "Copiar como Markdown",
   "chat.copyEntireMessage": "Copiar a mensagem inteira",
+  "chat.quoteSelection": "Citar na resposta",
   "chat.imageViewOriginal": "Ver imagem original",
   "chat.imageCopy": "Copiar imagem",
   "chat.imageSave": "Salvar imagem",
   "chat.imageActionFailed": "Não foi possível concluir a operação com a imagem. Tente novamente.",
+  "chat.openWithDefaultApp": "Abrir com o aplicativo padrão",
+  "chat.openWithDefaultAppFailed": "Não foi possível abrir este arquivo com o aplicativo padrão.",
   "clipboard.unresponsive":
     "O aplicativo de origem da área de transferência não está respondendo, então nada foi colado. Tente novamente em instantes.",
   "service.restartedNotice":
@@ -529,6 +532,20 @@ const ptBR: typeof en = {
   "titlebar.hideLeft": "Ocultar barra lateral", // Hide sidebar
   "titlebar.showRight": "Mostrar painel de info", // Show info panel
   "titlebar.hideRight": "Ocultar painel de info", // Hide info panel
+  "titlebar.searchPlaceholder": "Pesquisar sessões, conteúdo e conhecimento…",
+  "titlebar.searchTitle": (shortcut: string) => `Pesquisar sessões, conteúdo e conhecimento (${shortcut})`,
+  "titlebar.remoteConnectionTitle": "Conexão remota", // Remote connection
+  "titlebar.remoteHostLabel": "Servidor", // Host
+  "titlebar.remoteBuildLabel": "Versão", // Version
+  "titlebar.remoteMirrorLabel": "Espelhamento", // Mirroring
+  "titlebar.remoteMirrorOn": "Ativo", // Active
+  "titlebar.remoteMirrorOff": "Desativado", // Off
+  "titlebar.copyAddress": "Copiar endereço", // Copy address
+  "titlebar.addressCopied": "Copiado", // Copied
+  "titlebar.winMinimize": "Minimizar", // Minimize
+  "titlebar.winMaximize": "Maximizar", // Maximize
+  "titlebar.winRestore": "Restaurar", // Restore
+  "titlebar.winClose": "Fechar", // Close
 
   // ── Settings ──
   "settings.title": "Configurações", // Settings
@@ -589,6 +606,12 @@ const ptBR: typeof en = {
   "settings.lightTheme": "Tema claro", // Light theme
   "settings.themeClassic": "Clássico", // Classic
   "settings.accent": "Destaque", // Accent
+  "settings.darkAccent": "Destaque escuro", // Dark accent
+  "settings.lightAccent": "Destaque claro", // Light accent
+  "settings.accentGreen": "Verde", // Green
+  "settings.accentBlue": "Azul", // Blue
+  "settings.accentAmber": "Âmbar", // Amber
+  "settings.accentViolet": "Violeta", // Violet
   "settings.accentAuto": "Seguir o tema", // Follow theme
   "settings.density": "Densidade", // Density
   "settings.densityCompact": "Compacta", // Compact
@@ -990,11 +1013,13 @@ const ptBR: typeof en = {
   "settings.composerChip.account": "Conta",
   "settings.composerChip.codexCredits": "Créditos de redefinição do Codex",
   "settings.fontDefault": "Padrão",
+  "settings.fontDefaultWithName": (name: string) => `${name} (padrão)`,
   "settings.fontSearch": "Pesquisar fontes…",
   "settings.fontUseCustom": (query: string) => `Usar “${query}”`,
   "settings.fontListUnavailable": "Não foi possível obter a lista de fontes do sistema. Você pode digitar o nome de uma fonte manualmente.",
   "settings.fontUnconfirmed": "Não foi possível confirmar se esta fonte está disponível.",
   "settings.fontAuto": "Auto",
+  "settings.fontAutoWithValue": (value: string) => `${value} (auto)`,
   "settings.fontSmaller": "Menor",
   "settings.fontLarger": "Maior",
   "settings.fontReset": "Redefinir",
@@ -1287,6 +1312,17 @@ const ptBR: typeof en = {
   "collection.renameTitle": "Renomear coleção",
   "collection.moveTo": "Mover para coleção",
   "collection.none": "Nível superior",
+  "collection.setWorkingDir": "Definir diretório de trabalho…",
+  "collection.setWorkingDirTitle": "Diretório de trabalho da coleção",
+  "collection.workingDir": "Diretório de trabalho",
+  "collection.workingDirOptional": "Diretório de trabalho (opcional)",
+  "collection.workingDirPlaceholder": "Deixe vazio para não definir diretório padrão",
+  "collection.workingDirDesc": "As novas sessões criadas nesta coleção começam neste diretório. As subcoleções sem diretório próprio herdam esse caminho.",
+  "collection.workingDirHint": "Deixe vazio para não vincular um diretório padrão. As sessões serão iniciadas no diretório inicial.",
+  "collection.workingDirInheritHint": (parentName, path) =>
+    `Deixe vazio para herdar de “${parentName}” (${path}).`,
+  "collection.inheritedFrom": (parentName) => `Herdado de ${parentName}`,
+  "collection.clearWorkingDir": "Limpar",
   "tree.cloneProject": "Clonar do Git", // Clone from Git
   "createProject.title": "Criar projeto",
   "createProject.name": "Nome do projeto",
@@ -1330,6 +1366,9 @@ const ptBR: typeof en = {
   "tree.setStatus": "Definir status", // Set Status
   "tree.filterStatusSection": "Status", // Status
   "tree.filterMarkSection": "Marca", // Mark
+  "tree.sortSection": "Ordem", // Order
+  "tree.sortByActivity": "Ordenar por atividade", // Sort by activity
+  "tree.sortByActivityHint": "Mantém no topo os projetos e sessões com atividade mais recente; ao desativar, restaura a ordem manual.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Principal",
   "tree.viewUntitled": "Visualização sem nome",
   "tree.viewDefaultName": (n) => `Visualização ${n}`,
@@ -1380,6 +1419,7 @@ const ptBR: typeof en = {
   "gitbash.done": "Git Bash completo está pronto.",
   "gitbash.failed": "Falha ao baixar o Git Bash",
   "tree.shellSystemDefault": "Padrão do sistema", // System default
+  "tree.shellSystemDefaultWithName": (name: string) => `${name} (padrão)`,
   "form.customOption": "Personalizado…", // Custom…
   "tree.cwdLabel": "Diretório de trabalho (vazio = raiz do projeto)", // Working directory (leave empty for project root)
   "tree.initCmdLabel": "Comando de inicialização (opcional)", // Startup command (optional)
@@ -1522,7 +1562,7 @@ const ptBR: typeof en = {
   "archive.loadingTranscript": "Carregando transcrição…", // Loading transcript…
 
   // ── Global session-content search ──
-  "search.allPlaceholder": "Pesquisar em todo o conteúdo das sessões…", // Search across all session content…
+  "search.allPlaceholder": "Pesquisar sessões, conteúdo e conhecimento…",
   "search.inLocationPlaceholder": (name) => `Pesquisar em ${name}…`, // Search in {name}…
   "search.allLocations": "Todos os projetos e coleções", // All projects & collections
   "search.filterLocation": "Filtrar por projeto ou coleção", // Filter by project or collection
@@ -1551,6 +1591,47 @@ const ptBR: typeof en = {
   "search.collapseGroup": "Recolher", // Collapse
   "search.expandGroup": "Expandir", // Expand
   "search.cappedNote": (l, total) => `${l} de ${total} localizáveis`, // L of total locatable
+  "search.resultCount": (n) => (n === 1 ? "1 resultado" : `${n} resultados`),
+  "search.scopeAll": "Tudo",
+  "search.scopeSessions": "Sessões",
+  "search.scopeContent": "Conteúdo",
+  "search.scopeKnowledge": "Conhecimento",
+  "search.sectionAttention": "Requer atenção",
+  "search.sectionRecent": "Abertas e recentes",
+  "search.sectionSessions": "Sessões",
+  "search.sectionContent": "Conteúdo das sessões",
+  "search.sectionKnowledge": "Base de conhecimento",
+  "search.sectionNotes": "Notas",
+  "search.sectionMemories": "Conhecimento de sessão",
+  "search.recentQueries": "Pesquisas recentes",
+  "search.clearRecent": "Limpar",
+  "search.clearInput": "Limpar pesquisa",
+  "search.viewAll": (n) => `Ver todos (${n})`,
+  "search.filterAgent": "Filtrar por tipo",
+  "search.allAgents": "Todos os tipos",
+  "search.badgeOpen": "Aberta",
+  "search.badgeAttention": "Atenção",
+  "search.openInArchive": "Abrir no arquivo",
+  "search.openEntry": "Abrir entrada",
+  "search.openNote": "Abrir nota",
+  "search.keyNavigate": "Navegar",
+  "search.keyOpen": "Abrir",
+  "search.keyScope": "Escopo",
+  "search.keyClose": "Fechar",
+  "search.emptyLandingTitle": "Ir para qualquer lugar no VelaTerm",
+  "search.emptyLandingDesc":
+    "Encontre sessões por nome ou caminho, pesquise no histórico de conversas e terminais ou consulte notas da base de conhecimento.",
+  "search.sectionAllSessions": "Todas as sessões",
+  "search.emptyContentTitle": "Pesquisar conteúdo das sessões",
+  "search.emptyContentDesc":
+    "Digite palavras-chave para pesquisar no histórico de conversas e na saída do terminal.",
+  "search.emptyKnowledgeTitle": "Ainda não há entradas de conhecimento nem notas",
+  "search.emptyKnowledgeDesc":
+    "As entradas de conhecimento de sessão e as notas Markdown locais aparecerão aqui assim que forem criadas.",
+  "search.emptyKnowledge":
+    "Digite para pesquisar entradas de conhecimento de sessão e notas locais.",
+  "search.noKnowledgeResults": "Nenhuma entrada ou nota correspondente encontrada.",
+  "search.lineLabel": (line) => `Linha ${line}`,
 
   // ── Center pane ──
   "center.noSession": "Sem sessão", // No session
@@ -1681,6 +1762,62 @@ const ptBR: typeof en = {
   "agentInstall.pathHint": "Já instalado fora do PATH? Informe o caminho completo do executável.", // Already installed outside PATH?
   "agentInstall.pathSave": "Usar este caminho", // Use this path
   "agentInstall.pathBrowse": "Procurar…", // Browse…
+  "agentInstall.openTerminal": "Instalar no terminal",
+  "agentInstall.cancelling": "Cancelando…",
+  "agentInstall.phaseDownload": "Download",
+  "agentInstall.phaseExtract": "Extração",
+  "agentInstall.phaseVerify": "Verificação",
+  "agentInstall.phaseRemove": "Removendo…",
+  "agentInstall.progressMb": (done: string, total: string) => `${done} / ${total} MB`,
+  "agentInstall.progressDownloaded": (done: string) => `${done} MB baixados`,
+  "agentInstall.notInstalledBadge": "Não instalado",
+  "agentInstall.statusInstalled": "Instalado",
+  "agentInstall.statusManaged": "Instalado pelo VelaTerm",
+  "agentInstall.statusCustom": "Caminho personalizado",
+  "agentInstall.statusBroken": "Não é possível iniciar",
+  "agentInstall.reinstall": "Reinstalar",
+  "agentInstall.removeManaged": "Remover",
+  "agentInstall.managedReadyDesc": (label: string) =>
+    `O VelaTerm baixou e verificou o ${label}. Reinicie esta sessão para começar a usá-lo.`,
+  "agentInstall.errNetwork":
+    "Não foi possível baixar o pacote de instalação. Verifique sua conexão de rede e tente novamente.",
+  "agentInstall.errChecksum":
+    "O pacote baixado falhou na verificação de integridade. Tente novamente.",
+  "agentInstall.errCorrupt":
+    "Não foi possível extrair o pacote de instalação baixado. Tente novamente.",
+  "agentInstall.errBroken":
+    "A instalação terminou, mas o executável não pôde ser iniciado. Tente reinstalar ou consulte a documentação oficial.",
+  "agentInstall.errNodeMissing":
+    "Node.js e npm são necessários para instalar este agente. Instale o Node.js primeiro e tente novamente.",
+  "agentInstall.errIo":
+    "Não foi possível gravar os arquivos de instalação no disco. Verifique o espaço livre e as permissões.",
+  "agentInstall.errFailed":
+    "Não foi possível concluir a instalação. Tente novamente ou execute o comando abaixo em um terminal.",
+  "agentInstall.errUnsupported":
+    "A instalação automática não está disponível para este agente no seu sistema.",
+  "agentInstall.errBusy":
+    "Outra tarefa de instalação deste agente ainda está sendo concluída. Aguarde um instante.",
+  "agentInstall.errRemoveFailed":
+    "Não foi possível remover os arquivos instalados. Feche as sessões em execução e tente novamente.",
+  "agentInstall.errInUse": (label: string) =>
+    `Feche as sessões em execução do ${label} antes de remover esta instalação.`,
+  "agentInstall.errDiskFull": (mb: string) =>
+    `Espaço livre em disco insuficiente (pelo menos ${mb} MB necessários). Libere espaço e tente novamente.`,
+  "agentInstall.outdatedTitle": (label: string) => `${label} precisa ser atualizado`,
+  "agentInstall.outdatedDesc": (label: string, current: string, minimum: string) =>
+    `A versão instalada do ${label} (v${current}) é anterior à versão mínima compatível (v${minimum}) para a visualização de conversa.`,
+  "agentInstall.updateNow": "Atualizar agora",
+  "agentInstall.updateAvailable": "Atualizar",
+  "agentInstall.statusOutdated": "Atualização necessária",
+  "agentInstall.catalogInstalled": (count: number) => `Instalados (${count})`,
+  "agentInstall.catalogAvailable": (count: number) => `Disponíveis para instalar (${count})`,
+  "agentInstall.catalogRefresh": "Atualizar",
+  "agentInstall.catalogRefreshing": "Atualizando…",
+  "agentInstall.catalogConfigure": "Configurar",
+  "agentInstall.catalogHideConfig": "Concluir",
+  "agentInstall.autoUpdateLabel": "Atualizar automaticamente agentes instalados pelo VelaTerm",
+  "agentInstall.autoUpdateHint":
+    "Baixa novas versões silenciosamente em segundo plano quando um agente gerenciado pelo VelaTerm é usado, sem interromper sessões ativas.",
   "search.placeholder": "Buscar no terminal", // Search in terminal
 
   // ── Document tabs ──
@@ -1767,6 +1904,7 @@ const ptBR: typeof en = {
   "files.newTooltip": "Novo arquivo ou pasta", // New file or folder
   "files.openInTerminal": "Open in Terminal",
   "files.collapseAll": "Recolher tudo", // Collapse All
+  "files.openInBrowser": "Abrir no explorador de arquivos",
   "files.revealInFinder": "Show in File Manager",
   "files.copyPath": "Copy Path",
   "files.copyRelPath": "Copy Relative Path",
@@ -2003,6 +2141,14 @@ const ptBR: typeof en = {
   "mobile.composePlaceholder": "Escreva uma mensagem para enviar ao terminal",
   "mobile.showTranscript": "Transcrição",
   "mobile.showTerminal": "Terminal",
+  "mobile.newSession": "Nova sessão",
+  "mobile.newTerminal": "Novo terminal",
+  "mobile.directInput": "Entrada direta pelo teclado",
+  "mobile.workspaceTools": "Espaço de trabalho",
+  "mobile.filesTab": "Arquivos",
+  "mobile.gitTab": "Git",
+  "mobile.infoTab": "Detalhes",
+  "mobile.switchServer": "Conexões",
 
   // ── Mobile connection client (apps/mobile start page) ──
   "mobile.phaseConnecting": "Conectando por SSH…",
@@ -2815,6 +2961,12 @@ const ptBR: typeof en = {
   "sidebarSection.noChats": "Ainda não há sessões de chat.",
   "sidebarSection.setDefaultView": "Definir como visualização padrão",
   "sidebarSection.clearDefaultView": "Remover a visualização padrão",
+  "sidebarSection.moveUp": "Mover para cima",
+  "sidebarSection.moveDown": "Mover para baixo",
+  "sidebarSection.addDividerAbove": "Adicionar divisória acima",
+  "sidebarSection.removeDividerAbove": "Remover divisória acima",
+  "sidebarSection.addDividerBelow": "Adicionar divisória abaixo",
+  "sidebarSection.removeDividerBelow": "Remover divisória abaixo",
   "artifact.comment": "Comentar", // Comment
   "artifact.commentTitle": "Clique em elementos da página para deixar comentários para o agente", // Click elements in the page to leave comments for the agent
   "artifact.pickHint": "Clique em um elemento da página para comentá-lo. Pressione Esc para parar.", // Click an element in the page to comment on it. Press Esc to stop.
@@ -2881,6 +3033,9 @@ const ptBR: typeof en = {
   "archive.sessionsCount": (count: string) => `${count} ${count === "1" ? "sessão" : "sessões"}`,
 
 
+  "gw.title": "Área de trabalho Git",
+  "gw.commitTemplate": "Carregar modelo de commit",
+  "gw.conflicts": "Resolver conflitos",
   ...assist,
   "plugins.title": "Plugins",
   "plugins.subtitle": "Instale, vincule, ative ou recarregue plugins externos do VelaTerm. Cada plugin executa em seu próprio processo de backend isolado e carrega sua interface dinamicamente.",
@@ -2909,6 +3064,9 @@ const ptBR: typeof en = {
   "ports.activeEmpty": "Nenhuma porta encaminhada", // No forwarded ports
   "ports.detected": "Detectadas", // Detected
   "ports.detectedEmpty": "Nenhuma porta em escuta encontrada", // No listening ports found
+  "ports.selectDetected": "Selecionar uma porta…", // Select a port…
+  "ports.filterDetected": "Filtrar portas…", // Filter ports…
+  "ports.forwardDetected": "Encaminhar porta detectada", // Forward detected port
   "ports.detectionUnavailable": "A detecção de portas não está disponível neste host", // Port detection is not available on this host
   "ports.manual": "Encaminhar uma porta", // Forward a port
   "ports.portPlaceholder": "Porta remota", // Remote port
@@ -2923,6 +3081,216 @@ const ptBR: typeof en = {
   "ports.limit": (max) => `No máximo ${max} portas podem ser encaminhadas por conexão`, // At most {max} ports can be forwarded per connection
   "ports.notForwarded": (port) => `A porta ${port} não está encaminhada`, // Port {port} is not forwarded
   "statusbar.ports": (n) => (n === 1 ? "1 porta encaminhada" : `${n} portas encaminhadas`), // {n} forwarded ports
+  "settings.showMobileRail": "App móvel na barra lateral", // Mobile App in sidebar
+  "settings.showMobileRailHint": "Exibir o atalho do app móvel na barra de atividades à esquerda.", // Show the Mobile App shortcut in the left activity bar.
+  "mobileApp.railTitle": "App móvel", // Mobile App
+  "mobileApp.eyebrow": "VELATERM MOBILE", // VELATERM MOBILE
+  "mobileApp.headline": "Suas sessões, no seu bolso.", // Your sessions, in your pocket.
+  "mobileApp.subtitle":
+    "Controle o VelaTerm pelo celular. Acompanhe agentes, revise respostas, aprove ações e inicie tarefas mesmo longe da mesa.", // Control VelaTerm from your phone...
+  "mobileApp.availableOn": "Disponível para", // Available on
+  "mobileApp.ios": "iOS", // iOS
+  "mobileApp.android": "Android", // Android
+  "mobileApp.getStarted": "Começar", // Get started
+  "mobileApp.hideFromSidebar": "Ocultar da barra lateral", // Hide from sidebar
+  "mobileApp.back": "Voltar", // Back
+  "mobileApp.setupTitle": "Conectar seu celular", // Connect your phone
+  "mobileApp.setupSubtitle":
+    "Instale o app móvel do VelaTerm e conecte-o a este computador via rede local, sua conta VelaTerm ou SSH.", // Install the VelaTerm mobile app...
+  "mobileApp.step1Badge": "Passo 1", // Step 1
+  "mobileApp.step1Title": "Baixe o app VelaTerm", // Get the VelaTerm app
+  "mobileApp.step1Desc":
+    "Baixe o VelaTerm para iOS ou Android, ou escaneie o código QR com a câmera do seu celular.", // Download VelaTerm for iOS or Android...
+  "mobileApp.openDownloads": "Abrir página de downloads", // Open download page
+  "mobileApp.scanToDownload": "Escaneie com seu celular", // Scan with your phone
+  "mobileApp.step2Badge": "Passo 2", // Step 2
+  "mobileApp.step2Title": "Conectar a este computador", // Connect to this computer
+  "mobileApp.step2Desc": "Escolha como o celular acessará as sessões desta máquina.", // Choose how your phone reaches your sessions on this machine.
+  "mobileApp.methodLan": "Rede local e QR", // LAN & QR
+  "mobileApp.methodAccount": "Conta remota", // Account Remote
+  "mobileApp.methodSsh": "SSH", // SSH
+  "mobileApp.lanDesktopOnly":
+    "O acesso remoto por rede local é iniciado no aplicativo desktop do VelaTerm. Abra-o no computador para iniciar o serviço e gerar o código QR de pareamento.", // LAN remote access is started from the VelaTerm desktop app...
+  "mobileApp.accountDesktopOnly":
+    "O compartilhamento por conta é gerenciado no aplicativo desktop do VelaTerm. Entre na sua conta no computador para escolher quais projetos ou sessões acessar pelo celular.", // Account Remote sharing is managed from the VelaTerm desktop app...
+  "mobileApp.sshTitle": "Conectar via SSH", // Connect over SSH
+  "mobileApp.sshDesc":
+    "No app móvel do VelaTerm, escolha SSH e informe o endereço e as credenciais deste computador. O app abre um túnel SSH seguro sem expor uma porta HTTP.", // In the VelaTerm mobile app, choose SSH...
+  "mobileApp.sshStep1": "Abra o app móvel do VelaTerm e toque em Nova conexão → SSH.", // Open the VelaTerm mobile app and tap New Connection -> SSH.
+  "mobileApp.sshStep2": "Informe o nome do host ou endereço IP, a porta SSH e o nome de usuário.", // Enter this computer's hostname or IP address, SSH port, and username.
+  "mobileApp.sshStep3": "Faça a autenticação com sua senha ou uma chave privada OpenSSH Ed25519.", // Authenticate with your password or an OpenSSH Ed25519 private key.
+  "mobileApp.sshStep4":
+    "O app encaminha o serviço local do VelaTerm com segurança por SSH e abre seu espaço de trabalho.", // The app forwards the local VelaTerm service securely over SSH...
+  "mobileApp.previewHost": "Este computador", // This Computer
+  "mobileApp.previewSample": "Prévia", // Preview
+  "mobileApp.previewFilterAll": "Todas", // All
+  "mobileApp.previewFilterActive": "Ativas", // Active
+  "mobileApp.previewFilterAttention": "Pendentes", // Attention
+  "mobileApp.previewSectionAttention": "Precisam de atenção", // Needs attention
+  "mobileApp.previewSectionActive": "Ativas", // Active
+  "mobileApp.previewEmptyFilter": "Nenhuma sessão correspondente", // No matching sessions
+  "mobileApp.previewStatusWorking": "trabalhando", // working
+  "mobileApp.previewStatusAsking": "aguardando resposta", // awaiting input
+  "mobileApp.previewStatusWaiting": "respondida", // replied
+  "mobileApp.previewStatusBackground": "em segundo plano", // running in background
+  "mobileApp.previewStatusRunning": "em execução", // running
+  "mobileApp.previewStatusIdle": "pronta", // ready
+  "mobile.sessionActions": "Ações da sessão", // Session actions
+  "mobile.sessionName": "Nome da sessão", // Session name
+  "mobile.markRead": "Marcar como lida", // Mark as read
+  "mobile.clearMark": "Limpar marcador", // Clear mark
+  "mobile.pullToRefresh": "Puxe para atualizar", // Pull to refresh
+  "mobile.releaseToRefresh": "Solte para atualizar", // Release to refresh
+  "mobile.wordWrap": "Quebra de linha", // Wrap lines
+  "mobile.copyPath": "Copiar caminho", // Copy path
+  "mobile.quickSwitch": "Alternar sessão", // Switch session
+  "mobile.otherSessions": "Outras sessões", // Other sessions
+  "mobile.currentSession": "Atual", // Current
+
+  "explorer.view": "Exibição",
+  "explorer.new": "Novo",
+  "explorer.more": "Mais ações",
+  "explorer.editPath": "Editar caminho",
+  "explorer.running": "Em andamento",
+  "explorer.dropMove": "Mover para",
+  "explorer.dropCopy": "Copiar para",
+  "explorer.dropUpload": "Enviar para",
+  "explorer.unavailable": "Esta pasta não está disponível.",
+  "explorer.selectItem": (name: string) => `Selecionar ${name}`,
+  "explorer.title": "Gerenciador de arquivos",
+  "explorer.trash": "Lixeira do VelaTerm",
+  "explorer.newTab": "Nova aba",
+  "explorer.operations": "Tarefas de arquivos",
+  "explorer.up": "Pasta superior",
+  "explorer.address": "Local",
+  "explorer.search": "Pesquisar nesta pasta e nas subpastas…",
+  "explorer.favorites": "Favoritos",
+  "explorer.favorite": "Adicionar pasta atual",
+  "explorer.unfavorite": "Remover dos favoritos",
+  "explorer.locations": "Locais",
+  "explorer.home": "Pasta pessoal",
+  "explorer.desktop": "Área de trabalho",
+  "explorer.documents": "Documentos",
+  "explorer.downloads": "Downloads",
+  "explorer.pictures": "Imagens",
+  "explorer.music": "Música",
+  "explorer.videos": "Vídeos",
+  "explorer.list": "Exibição em lista",
+  "explorer.icons": "Exibição em ícones",
+  "explorer.sort": "Ordenar por",
+  "explorer.name": "Nome",
+  "explorer.modified": "Modificado",
+  "explorer.size": "Tamanho",
+  "explorer.type": "Tipo",
+  "explorer.ascending": "Ordem crescente",
+  "explorer.descending": "Ordem decrescente",
+  "explorer.link": "Link simbólico",
+  "explorer.folder": "Pasta",
+  "explorer.file": "Arquivo",
+  "explorer.items": (n: number) => `${n.toLocaleString()} ${n === 1 ? "item" : "itens"}`,
+  "explorer.selected": (n: number) => `${n.toLocaleString()} ${n === 1 ? "selecionado" : "selecionados"}`,
+  "explorer.empty": "Esta pasta está vazia.",
+  "explorer.noResults": "Nenhum arquivo correspondente.",
+  "explorer.skipped": "Ignorados",
+  "explorer.restore": "Restaurar",
+  "explorer.purge": "Excluir permanentemente",
+  "explorer.moveToTrash": "Mover para a lixeira",
+  "explorer.move": "Mover",
+  "explorer.compress": "Compactar em ZIP",
+  "explorer.extract": "Extrair arquivo",
+  "explorer.properties": "Propriedades",
+  "explorer.created": "Criado",
+  "explorer.permissions": "Permissões",
+  "explorer.openSystem": "Abrir com o aplicativo padrão",
+  "explorer.uploadFolder": "Enviar pasta",
+  "explorer.queued": "Na fila",
+  "explorer.completed": "Concluído",
+  "explorer.noOperations": "Ainda não há tarefas de arquivos.",
+  "explorer.conflict": "Se o item já existir",
+  "explorer.conflict.error": "Informar conflito",
+  "explorer.conflict.skip": "Ignorar",
+  "explorer.conflict.keepBoth": "Manter ambos",
+  "explorer.conflict.replace": "Substituir",
+  "explorer.trashHint": "Os itens excluídos aqui ficam na lixeira do VelaTerm e podem ser restaurados para o local original.",
+  "explorer.purgeHint": "Estes itens serão excluídos permanentemente. Esta ação não pode ser desfeita.",
+  "explorer.replaceHint": "Ao substituir, o item existente é movido para a lixeira do VelaTerm. As pastas são substituídas por inteiro, sem mesclagem.",
+  "explorer.incomplete": "Não foi possível ler alguns itens ou o limite de pesquisa foi atingido. Refine a pesquisa ou abra uma subpasta.",
+  "explorer.previewLimit": "A prévia de mídia aceita arquivos de até 32 MB. Abra ou baixe o arquivo para visualizá-lo.",
+  "explorer.clipboardEmpty": "Primeiro copie ou recorte arquivos no gerenciador de arquivos.",
+  "explorer.folderConflict": "Já existe um arquivo com o nome da pasta de destino.",
+  "explorer.sessions": "Sessões",
+  "explorer.free": (size: string) => `${size} livres`,
+  "explorer.gitColumn": "Git",
+  "explorer.git.changed": "Contém alterações",
+  "explorer.git.M": "Modificado",
+  "explorer.git.A": "Adicionado",
+  "explorer.git.D": "Excluído",
+  "explorer.git.R": "Renomeado",
+  "explorer.git.U": "Não rastreado",
+  "explorer.git.C": "Em conflito",
+  "explorer.ahead": (n: number) => (n === 1 ? "1 commit à frente" : `${n} commits à frente`),
+  "explorer.behind": (n: number) => (n === 1 ? "1 commit atrás" : `${n} commits atrás`),
+  "explorer.inspector": "Inspetor",
+  "explorer.changes": "Alterações",
+  "explorer.info": "Informações",
+  "explorer.noSelection": "Nenhum item selecionado",
+  "explorer.notRepository": "Este arquivo não está em um repositório Git.",
+  "explorer.binaryChanges": "Este arquivo binário tem alterações não confirmadas.",
+  "explorer.noChanges": "Nenhuma alteração não confirmada",
+  "explorer.uncommitted": "Alterações não confirmadas",
+  "explorer.diffTruncated": "Somente o início das alterações é exibido.",
+  "explorer.viewOptions": "Opções de exibição",
+  "explorer.clearSelection": "Limpar seleção",
+  "explorer.columnsView": "Exibição em colunas",
+  "explorer.dualPane": "Exibição em dois painéis",
+  "explorer.paneLayout": "Layout dos painéis",
+  "explorer.closePane": "Fechar painel",
+  "explorer.expandPane": "Ampliar painel",
+  "explorer.restorePanes": "Restaurar exibição dividida",
+  "explorer.fkey.view": "Visualizar",
+  "explorer.fkey.edit": "Editar",
+  "explorer.fkey.switch": "Alternar painel",
+  "explorer.openInTerminal": "Abrir a pasta atual no terminal",
+  "explorer.link.button": "Vincular a um terminal",
+  "explorer.link.none": "Nenhum terminal em execução",
+  "explorer.link.unlink": "Desvincular terminal",
+  "explorer.link.linked": (name: string) => `Vinculado a ${name}`,
+  "explorer.link.follows": "Acompanha a pasta do terminal",
+  "explorer.link.cdHere": "Mudar o terminal para esta pasta",
+  "explorer.link.busy": "O terminal está executando um comando.",
+  "explorer.link.unavailable": "Não é possível ler a pasta deste terminal neste sistema.",
+  "explorer.activity": "Atividade",
+  "explorer.changes.others": "Outras alterações",
+  "explorer.changes.count": (n: number) => (n === 1 ? "1 arquivo alterado" : `${n.toLocaleString()} arquivos alterados`),
+  "explorer.changes.openSession": "Abrir sessão",
+  "explorer.changes.discardTitle": "Descartar alterações",
+  "explorer.changes.discardHint": "Os arquivos selecionados voltam ao último estado confirmado e os arquivos novos são excluídos. Esta ação não pode ser desfeita.",
+  "explorer.changes.notRepository": "Esta pasta não está em um repositório Git.",
+  "explorer.search.names": "Nomes",
+  "explorer.search.contents": "Conteúdo",
+  "explorer.search.case": "Diferenciar maiúsculas e minúsculas",
+  "explorer.search.word": "Palavra inteira",
+  "explorer.search.regex": "Usar expressão regular",
+  "explorer.search.kind": "Tipo",
+  "explorer.search.anyKind": "Qualquer tipo",
+  "explorer.search.code": "Código",
+  "explorer.search.documents": "Documentos",
+  "explorer.search.images": "Imagens",
+  "explorer.search.media": "Áudio e vídeo",
+  "explorer.search.archives": "Arquivos compactados",
+  "explorer.search.anyTime": "Qualquer data",
+  "explorer.search.today": "Hoje",
+  "explorer.search.week": "Últimos 7 dias",
+  "explorer.search.month": "Últimos 30 dias",
+  "explorer.search.year": "Último ano",
+  "explorer.search.skipDeps": "Ignorar pastas de dependências",
+  "explorer.search.searching": "Pesquisando…",
+  "explorer.search.summary": (m: number, f: number, s: string) => `${m.toLocaleString()} ${m === 1 ? "ocorrência" : "ocorrências"} em ${f.toLocaleString()} ${f === 1 ? "arquivo" : "arquivos"} · ${s} s`,
+  "explorer.search.save": "Salvar pesquisa",
+  "explorer.search.saved": "Pesquisas salvas",
+  "explorer.search.remove": "Remover pesquisa salva",
+  "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} ${n === 1 ? "ocorrência" : "ocorrências"}`,
+  "explorer.search.moreFiles": (n: number) => (n === 1 ? "Mais 1 arquivo não é exibido." : `Mais ${n.toLocaleString()} arquivos não são exibidos.`),
 };
 
 export default ptBR;

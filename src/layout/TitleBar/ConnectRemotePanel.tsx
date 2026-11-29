@@ -6,6 +6,8 @@ import { RemoteDevices } from "../../sharing/RemoteDevices";
 import { sharingNavigate, useSharingLocation } from "../../sharing/navigation";
 import { Backdrop } from "../../components/Backdrop";
 import { PasswordField } from "../../components/PasswordField";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { invoke, listen } from "../../ipc/transport";
 import { WslConnectForm, type WslOptions } from "./WslConnectForm";
 import "./wsl-connect.css";
@@ -562,7 +564,7 @@ export function ConnectRemotePanel({
           {mode === "remote" ? <RemoteDevices onClose={onClose}/> : <>
           {mode === "wsl" ? <WslConnectForm options={wslOptions} loading={wslLoading} error={wslError}
             distribution={wslDistribution} busy={busy} onChange={changeDistribution} onRefresh={() => void loadWsl()} /> : mode === "url" ? (
-            <input
+            <Input
               type="text"
               value={pairingUrl}
               placeholder={t("connect.pairingPlaceholder")}
@@ -572,10 +574,9 @@ export function ConnectRemotePanel({
                 setUrlProbe(null);
               }}
               onKeyDown={onEnter}
-              style={inputStyle}
             />
           ) : (
-            <input
+            <Input
               type="text"
               value={sshHost}
               placeholder="user@host[:port]"
@@ -588,7 +589,6 @@ export function ConnectRemotePanel({
                 setSshPassword("");
               }}
               onKeyDown={onEnter}
-              style={inputStyle}
             />
           )}
 
@@ -603,11 +603,9 @@ export function ConnectRemotePanel({
                 wrapStyle={{ marginTop: 8 }}
               />
               <label style={rememberRowStyle}>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={urlRemember}
-                  onChange={(e) => setUrlRemember(e.target.checked)}
-                  style={{ cursor: "pointer" }}
+                  onCheckedChange={(next) => setUrlRemember(next === true)}
                 />
                 {t("connect.rememberPassword")}
               </label>
@@ -622,11 +620,9 @@ export function ConnectRemotePanel({
           {mode === "ssh" && !probe && (
             <>
               <label style={rememberRowStyle}>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={mirror}
-                  onChange={(e) => setMirror(e.target.checked)}
-                  style={{ cursor: "pointer" }}
+                  onCheckedChange={(next) => setMirror(next === true)}
                 />
                 {t("connect.mirror")}
               </label>
@@ -634,11 +630,9 @@ export function ConnectRemotePanel({
               {showSharedDb && !mirror && (
                 <>
                   <label style={rememberRowStyle}>
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={sharedDb}
-                      onChange={(e) => setSharedDb(e.target.checked)}
-                      style={{ cursor: "pointer" }}
+                      onCheckedChange={(next) => setSharedDb(next === true)}
                     />
                     {t("connect.shareDesktopDb")}
                   </label>
@@ -859,11 +853,9 @@ export function ConnectRemotePanel({
               }}
             />
             <label style={rememberRowStyle}>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={rememberPw}
-                onChange={(e) => setRememberPw(e.target.checked)}
-                style={{ cursor: "pointer" }}
+                onCheckedChange={(next) => setRememberPw(next === true)}
               />
               {t("connect.rememberPassword")}
             </label>
@@ -952,18 +944,6 @@ const fpBoxStyle = (danger: boolean): React.CSSProperties => ({
   lineHeight: 1.5,
   wordBreak: "break-all",
 });
-
-const inputStyle: React.CSSProperties = {
-  width: "100%",
-  boxSizing: "border-box",
-  padding: "8px 10px",
-  border: "1px solid var(--border)",
-  borderRadius: "var(--r-sm, 6px)",
-  background: "var(--bg-0)",
-  color: "var(--text)",
-  fontSize: 13,
-  outline: "none",
-};
 
 const savedRowStyle: React.CSSProperties = {
   display: "flex",

@@ -253,7 +253,6 @@ export function MemoryCollections({ sessionId }: { sessionId: string }) {
   const liveProjects = useTermStore((s) => s.projects);
   const groups = useTermStore((s) => s.groups);
   const liveSessions = useTermStore((s) => s.sessions);
-  const rightCollapsed = useTermStore((s) => s.rightCollapsed);
   useEffect(() => { void loadArchived(); }, [loadArchived]);
   useEffect(() => {
     window.addEventListener(COLLECTIONS_CHANGED, reload);
@@ -333,8 +332,9 @@ export function MemoryCollections({ sessionId }: { sessionId: string }) {
       <KnowledgeBackLink className="kbx-ibtn" />
       <nav className="kbx-crumbs" aria-label={t("memory.hierarchy")}>
         <MemoryLink route="collections" values={{ memoryCollectionProject: null, memoryCollectionQuery: null, memoryCollectionTab: null }}>{t("memory.collections")}</MemoryLink>
-        {project && <><Icons.chevR size={12} aria-hidden="true" /><MemoryLink className="cur" route="collections" values={{ memoryCollectionProject: project.id, memoryCollectionQuery: null, memoryCollectionTab: null }}>{projectLabel}</MemoryLink></>}
+        {project && <><Icons.chevR size={12} aria-hidden="true" /><MemoryLink className={session ? "" : "cur"} route="collections" values={{ memoryCollectionProject: project.id, memoryCollectionQuery: null, memoryCollectionTab: null }}>{projectLabel}</MemoryLink></>}
         {lineage.filter((node) => node.sessionId).map((node) => <Fragment key={node.key}><Icons.chevR size={12} aria-hidden="true" /><MemoryLink route={`collection/${node.sessionId}`} values={{ memoryCollectionProject: project?.id ?? null, memoryCollectionQuery: null, memoryCollectionTab: null }}>{node.name}</MemoryLink></Fragment>)}
+        {session && row && <><Icons.chevR size={12} aria-hidden="true" /><span className="kbx-crumb-session" title={[session.name, kindLabel(row.kind as SessionKind), fmtArchivedAt(row.archivedAt)].filter(Boolean).join(" · ")}>{kindIconEl(row.kind as SessionKind, 14)}<h1 className="kbx-bar-title kbx-p">{session.name}</h1></span></>}
       </nav>
       {session && row && <div className="kbx-acts">
         {!row.parentId && <button type="button" className="kbx-btn" title={t("archive.restore")} onClick={() => void restore(session.id)}><Icons.restart size={14} aria-hidden="true" />{t("archive.restoreShort")}</button>}
@@ -347,10 +347,6 @@ export function MemoryCollections({ sessionId }: { sessionId: string }) {
       { label: t("archive.deleteForever"), danger: true, onClick: () => void remove(session.id) },
     ]} />}
     {!data ? <LoadState error={error} reload={refresh} /> : (!session || !row) ? <p className="kbx-empty">{t("memory.notFound")}</p> : <>
-      <div className={"kbx-head" + (row.count ? "" : " closed")}><div className="t">
-        <div className="t1">{kindIconEl(row.kind as SessionKind, 16)}<h1 className="kbx-p">{session.name}</h1></div>
-        {rightCollapsed && <div className="kbx-meta"><span>{kindLabel(row.kind as SessionKind)}</span><span>{fmtArchivedAt(row.archivedAt)}</span></div>}
-      </div></div>
       {row.count > 0 && <div className="kbx-tabs" role="tablist">
         <MemoryLink role="tab" aria-selected={tab === "conversation"} className={tab === "conversation" ? "on" : ""}
           route={`collection/${session.id}`} values={{ memoryCollectionProject: project?.id ?? null, memoryCollectionTab: "conversation", memoryCollectionQuery: null }}>{t("memory.collectionConversation")}</MemoryLink>

@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useT } from "../../../i18n";
 import { loadChatTool, type ChatRow } from "../../../ipc/chat";
 import type { DisplayRow } from "./toolRuns";
@@ -141,14 +143,14 @@ export function ChatSearch({ entries, onLocate, onClose, scrollRef, loadingHisto
   }}>
     <style>{`::highlight(${highlightName}) { background: #f5ce58; color: #171717; }`}</style>
     {(loadingHistory || loadingDetails) && <div role="status">{t("common.loading")}</div>}
-    {historyError && <div role="alert">{historyError} <button className="vlx-btn" onClick={onRetryHistory}>{t("common.retry")}</button></div>}
+    {historyError && <div role="alert">{historyError} <Button variant="outline" size="xs" onClick={onRetryHistory}>{t("common.retry")}</Button></div>}
     {detailsError && <div role="alert">{detailsError}</div>}
     <div className="sv-search-controls">
-      <input ref={input} className="vlx-input" aria-label={t("archive.searchTranscript")} placeholder={t("doc.searchPlaceholder")} value={query} onChange={event => { setQuery(event.target.value); onQueryChange?.(event.target.value); setSelected(null); }} />
+      <Input ref={input} className="h-[var(--sh-ctrl-h-sm,26px)]" aria-label={t("archive.searchTranscript")} placeholder={t("doc.searchPlaceholder")} value={query} onChange={event => { setQuery(event.target.value); onQueryChange?.(event.target.value); setSelected(null); }} />
       <span role="status" aria-label={current ? t("search.matchPosition", at + 1, matches.length) : undefined} title={current ? current.text.slice(Math.max(0, current.start - 70), current.start + current.length + 100) : undefined}>{query ? current ? `${at + 1}/${matches.length}` : loadingHistory || loadingDetails || historyError || detailsError ? "" : t("doc.searchNoMatch") : ""}</span>
-      <button className="vlx-btn" disabled={!current} title={t("common.prev")} onClick={() => move(-1)}>↑</button>
-      <button className="vlx-btn" disabled={!current} title={t("common.next")} onClick={() => move(1)}>↓</button>
-      <button className="vlx-btn" title={t("common.close")} onClick={onClose}>✕</button>
+      <Button variant="outline" size="icon-xs" disabled={!current} title={t("common.prev")} onClick={() => move(-1)}>↑</Button>
+      <Button variant="outline" size="icon-xs" disabled={!current} title={t("common.next")} onClick={() => move(1)}>↓</Button>
+      <Button variant="outline" size="icon-xs" title={t("common.close")} onClick={onClose}>✕</Button>
     </div>
 
   </div>;

@@ -6,6 +6,7 @@ const ipc = vi.hoisted(() => ({
   listTree: vi.fn(),
   setCollapsed: vi.fn(),
   setProjectCollection: vi.fn(),
+  setCollectionWorkingDir: vi.fn(),
   importProject: vi.fn(),
   createVirtualProject: vi.fn(),
 }));
@@ -27,7 +28,7 @@ vi.mock("../notify", () => ({
 
 import { useTermStore } from "./termStore";
 import { setProjectCollection } from "./projectCollections";
-import type { Project } from "../types";
+import { inheritedCollectionPath, resolveCollectionPath, resolveProjectPath, type Project } from "../types";
 
 const collection = (id: string, collapsed = false): Project => ({ id, name: id, rootPath: "", sortOrder: 1, collapsed, createdAt: 0 });
 
@@ -75,4 +76,50 @@ it("passes child collection membership through creation without a separate move"
   await useTermStore.getState().addVirtualProject("Research", "c1");
   expect(ipc.createVirtualProject).toHaveBeenCalledWith("Research", "c1");
   expect(ipc.setProjectCollection).not.toHaveBeenCalled();
+});
+
+it("passes optional workingDir when creating or updating a collection", async () => {
+  ipc.createVirtualProject.mockResolvedValue({ ...collection("child"), collectionId: "c1", workingDir: "/tmp/work" });
+  await useTermStore.getState().addVirtualProject("Research", "c1", "/tmp/work");
+  expect(ipc.createVirtualProject).toHaveBeenCalledWith("Research", "c1", "/tmp/work");
+
+  ipc.setCollectionWorkingDir.mockResolvedValue("/tmp/new");
+  await useTermStore.getState().setCollectionWorkingDir("c1", "/tmp/new");
+  expect(ipc.setCollectionWorkingDir).toHaveBeenCalledWith("c1", "/tmp/new");
+  expect(ipc.listTree).toHaveBeenCalled();
+});
+
+it("resolves bound and inherited collection paths up the parent chain and uses them for new scratch terminals", async () => {
+  const parent: Project = { ...collection("c1"), name: "Course", workingDir: "/tmp/course" };
+  const child: Project = { ...collection("c2"), name: "App", collectionId: "c1" };
+  const grand: Project = { ...collection("c3"), name: "Mobile", collectionId: "c2" };
+  const override: Project = { ...collection("c4"), name: "Backend", collectionId: "c1", workingDir: "/tmp/backend" };
+  const unbound: Project = { ...collection("c5"), name: "Notes" };
+  const folder: Project = { ...collection("p1"), name: "Repo", rootPath: "/tmp/repo", collectionId: "c1" };
+  const projects = [parent, child, grand, override, unbound, folder];
+
+  expect(resolveCollectionPath(projects, parent)).toEqual({ path: "/tmp/course", source: parent, inherited: false });
+  expect(resolveCollectionPath(projects, grand)).toEqual({ path: "/tmp/course", source: parent, inherited: true });
+  expect(resolveCollectionPath(projects, override)).toEqual({ path: "/tmp/backend", source: override, inherited: false });
+  expect(resolveCollectionPath(projects, unbound)).toBeNull();
+  expect(resolveCollectionPath(projects, folder)).toBeNull();
+  expect(resolveProjectPath(projects, folder)).toBe("/tmp/repo");
+  expect(resolveProjectPath(projects, grand)).toBe("/tmp/course");
+  expect(resolveProjectPath(projects, unbound)).toBeNull();
+  expect(inheritedCollectionPath(projects, "c2")).toEqual({ path: "/tmp/course", source: parent });
+
+  // Guard against cyclic collectionId references.
+  const cycA: Project = { ...collection("ca"), collectionId: "cb" };
+  const cycB: Project = { ...collection("cb"), collectionId: "ca" };
+  expect(resolveCollectionPath([cycA, cycB], cycA)).toBeNull();
+
+  // New scratch terminal in a child collection inherits its ancestor's bound path; unbound stays null.
+  useTermStore.setState({ projects, groups: [], sessions: [], ephemeralSessions: {} });
+  await useTermStore.getState().newScratchTab({ target: { projectId: "c3" } });
+  const inheritedSession = Object.values(useTermStore.getState().ephemeralSessions).find((s) => s.projectId === "c3");
+  expect(inheritedSession?.cwd).toBe("/tmp/course");
+
+  await useTermStore.getState().newScratchTab({ target: { projectId: "c5" } });
+  const unboundSession = Object.values(useTermStore.getState().ephemeralSessions).find((s) => s.projectId === "c5");
+  expect(unboundSession?.cwd).toBeNull();
 });

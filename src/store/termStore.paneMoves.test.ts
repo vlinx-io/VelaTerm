@@ -84,6 +84,7 @@ function seed(ids: string[]) {
     liveEvictAsk: false,
     maxLiveTabs: 32,
     singleTabMode: true,
+    defaultShell: "",
   });
 }
 
@@ -229,6 +230,73 @@ describe("splitting a tiled tab", () => {
     expect(grid.kind === "split" && collectSessionIds(grid.b)).toEqual(["C1", "N3", eph]);
     const n3Split = grid.kind === "split" && grid.b.kind === "split" ? grid.b.b : null;
     expect(n3Split?.kind === "split" && n3Split.dir).toBe("vertical");
+  });
+});
+
+describe("splitNew shell resolution", () => {
+  const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
+
+  it("uses defaultShell when splitting from an agent session", async () => {
+    seed(["A"]);
+    useTermStore.setState({
+      defaultShell: gitBash,
+      sessions: [{ ...mkSession("A"), kind: "zcode", shell: null }],
+    });
+    useTermStore.getState().openSession("A");
+
+    await useTermStore.getState().splitNew("horizontal", "pane-button");
+
+    const s = useTermStore.getState();
+    const eph = Object.values(s.ephemeralSessions)[0];
+    expect(eph?.kind).toBe("terminal");
+    expect(eph?.shell).toBe(gitBash);
+  });
+
+  it("uses defaultShell rather than an agent session's own shell", async () => {
+    seed(["A"]);
+    useTermStore.setState({
+      defaultShell: gitBash,
+      sessions: [{ ...mkSession("A"), kind: "claude", shell: "powershell.exe" }],
+    });
+    useTermStore.getState().openSession("A");
+
+    await useTermStore.getState().splitNew("horizontal", "pane-button");
+
+    const eph = Object.values(useTermStore.getState().ephemeralSessions)[0];
+    expect(eph?.shell).toBe(gitBash);
+  });
+
+  it("inherits an explicit terminal shell and falls back to defaultShell when unset", async () => {
+    seed(["T1", "T2"]);
+    useTermStore.setState({
+      defaultShell: gitBash,
+      sessions: [
+        { ...mkSession("T1"), kind: "terminal", shell: "pwsh.exe" },
+        { ...mkSession("T2"), kind: "terminal", shell: null },
+      ],
+    });
+
+    useTermStore.getState().openSession("T1");
+    await useTermStore.getState().splitNew("horizontal", "pane-button");
+    const fromExplicit = Object.values(useTermStore.getState().ephemeralSessions)[0];
+    expect(fromExplicit?.shell).toBe("pwsh.exe");
+
+    useTermStore.getState().openSession("T2", { newTab: true });
+    await useTermStore.getState().splitNew("horizontal", "pane-button");
+    const fromSystemDefault = Object.values(useTermStore.getState().ephemeralSessions).find(
+      (s) => s.parentSessionId === "T2",
+    );
+    expect(fromSystemDefault?.shell).toBe(gitBash);
+  });
+
+  it("leaves shell null when defaultShell is empty", async () => {
+    seed(["A"]);
+    useTermStore.getState().openSession("A");
+
+    await useTermStore.getState().splitNew("horizontal", "pane-button");
+
+    const eph = Object.values(useTermStore.getState().ephemeralSessions)[0];
+    expect(eph?.shell).toBeNull();
   });
 });
 

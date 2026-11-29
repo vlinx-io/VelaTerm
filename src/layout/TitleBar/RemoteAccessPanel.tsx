@@ -1,12 +1,14 @@
 //! Desktop remote-access panel for controlling the web service, setting a password, and displaying
 //! LAN addresses. Devices on the same network can open an address and authenticate to use the desktop UI.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useT } from "../../i18n";
 import { Backdrop } from "../../components/Backdrop";
 import Select from "../../components/Select";
 import { PasswordField } from "../../components/PasswordField";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import {
   networkInterfacesList,
   webDeviceRevoke,
@@ -78,6 +80,9 @@ function errorText(e: unknown): string {
   return mapBackendError(raw.startsWith("Error: ") ? raw.slice("Error: ".length) : raw);
 }
 
+/** Custom event emitted when the LAN web server starts, stops, or changes port so TitleBar stays in sync. */
+export const WEB_SERVER_STATUS_EVENT = "vlx:web-server-status";
+
 export function RemoteAccessPanel({
   onClose,
   onStatusChange,
@@ -85,6 +90,30 @@ export function RemoteAccessPanel({
   onClose: () => void;
   /** Notify the title bar so its globe button reflects whether the service is running. */
   onStatusChange?: (status: WebServerStatus | null) => void;
+}) {
+  return (
+    <RemoteAccessContent
+      onClose={onClose}
+      onStatusChange={onStatusChange}
+      inline={false}
+    />
+  );
+}
+
+/** Shared LAN remote-access controls used in both the TitleBar popover and the Mobile App setup space. */
+export function RemoteAccessContent({
+  onClose,
+  onStatusChange,
+  inline = true,
+  hideHeader = false,
+}: {
+  onClose?: () => void;
+  /** Notify the title bar so its globe button reflects whether the service is running. */
+  onStatusChange?: (status: WebServerStatus | null) => void;
+  /** Render inline inside a parent card instead of a fixed Backdrop popover. */
+  inline?: boolean;
+  /** Omit the panel heading when the enclosing section already provides one. */
+  hideHeader?: boolean;
 }) {
   const t = useT();
   const mirrorEnabled = useTermStore((st) => st.mirrorEnabled);
@@ -165,6 +194,9 @@ export function RemoteAccessPanel({
   // Report status after initial discovery or service changes, only when running/port actually changes.
   useEffect(() => {
     onStatusChange?.(status);
+    if (status) {
+      window.dispatchEvent(new CustomEvent<WebServerStatus>(WEB_SERVER_STATUS_EVENT, { detail: status }));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status?.running, status?.port]);
 
@@ -349,11 +381,13 @@ export function RemoteAccessPanel({
     status?.scheme ?? null,
   );
 
+  const mirrorId = useId();
   // Mirror mode, shown in both states so it can be set before starting and changed while running.
   // The store value is the shared one: the backend broadcasts every switch, so a second window of this
   // panel and every connected device follow along without polling.
   const mirrorToggle = (
     <label
+      htmlFor={mirrorId}
       style={{
         display: "flex",
         alignItems: "flex-start",
@@ -362,17 +396,17 @@ export function RemoteAccessPanel({
         cursor: "pointer",
       }}
     >
-      <input
-        type="checkbox"
+      <Checkbox
+        id={mirrorId}
         checked={mirrorEnabled}
-        onChange={(e) => {
-          const next = e.target.checked;
+        onCheckedChange={(checked) => {
+          const next = checked === true;
           // Apply locally first so the checkbox never lags the click; the broadcast confirms it and
           // corrects this window if the write fails.
           setMirrorEnabled(next);
           mirrorSetEnabled(next).catch((err) => setError(String(err)));
         }}
-        style={{ marginTop: 2, flex: "none", cursor: "pointer" }}
+        className="mt-0.5 flex-none"
       />
       <span style={{ minWidth: 0 }}>
         <span style={{ display: "block", fontSize: 12.5, color: "var(--text)" }}>
@@ -466,7 +500,7 @@ export function RemoteAccessPanel({
         <>
           <div style={fieldBoxStyle}>
             <span style={fieldCaptionStyle}>{t("remote.pairingHostLabel")}</span>
-            <input
+            <Input
               type="text"
               value={pairingHost}
               placeholder={t("remote.pairingHostPlaceholder")}
@@ -477,7 +511,7 @@ export function RemoteAccessPanel({
               onKeyDown={(e) => {
                 if (e.key === "Enter") commitPairingHost();
               }}
-              style={fieldInputStyle}
+              className="h-auto flex-1 border-0 bg-transparent px-2.5 py-0 shadow-none focus-visible:ring-0"
             />
           </div>
           {!pairingHost.trim() && (
@@ -505,49 +539,57 @@ export function RemoteAccessPanel({
         ? [pairUrl]
         : [];
 
-  return (
-    <>
-    <Backdrop onClose={onClose} zIndex={200} dim={false} center={false}>
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          position: "fixed",
-          top: 44,
-          right: 12,
-          width: 280,
-          // Cap to the viewport (44px top offset + 12px bottom margin) and scroll, so long content
-          // such as the pairing QR code stays reachable instead of overflowing off-screen.
-          maxHeight: "calc(100vh - 56px)",
-          overflowY: "auto",
-          background: "var(--bg-2)",
-          border: "1px solid var(--border-strong)",
-          borderRadius: "var(--r-md)",
-          boxShadow: "var(--shadow)",
-          padding: 14,
-        }}
-      >
-        <div
-          style={{
-            fontSize: 10.5,
-            letterSpacing: "1px",
-            textTransform: "uppercase",
-            color: "var(--text-dim)",
-            fontWeight: 600,
-            marginBottom: 4,
-          }}
-        >
-          {t("remote.title")}
-        </div>
-        <div
-          style={{
-            fontSize: 11,
-            color: "var(--text-dim)",
-            lineHeight: 1.5,
-            marginBottom: 12,
-          }}
-        >
-          {t("remote.desc")}
-        </div>
+  const body = (
+    <div
+      onClick={(e) => {
+        if (!inline) e.stopPropagation();
+      }}
+      style={
+        inline
+          ? { width: "100%" }
+          : {
+              position: "fixed",
+              top: 44,
+              right: 12,
+              width: 280,
+              // Cap to the viewport (44px top offset + 12px bottom margin) and scroll, so long content
+              // such as the pairing QR code stays reachable instead of overflowing off-screen.
+              maxHeight: "calc(100vh - 56px)",
+              overflowY: "auto",
+              background: "var(--bg-2)",
+              border: "1px solid var(--border-strong)",
+              borderRadius: "var(--r-md)",
+              boxShadow: "var(--shadow)",
+              padding: 14,
+            }
+      }
+    >
+        {!hideHeader && (
+          <>
+            <div
+              style={{
+                fontSize: 10.5,
+                letterSpacing: "1px",
+                textTransform: "uppercase",
+                color: "var(--text-dim)",
+                fontWeight: 600,
+                marginBottom: 4,
+              }}
+            >
+              {t("remote.title")}
+            </div>
+            <div
+              style={{
+                fontSize: 11,
+                color: "var(--text-dim)",
+                lineHeight: 1.5,
+                marginBottom: 12,
+              }}
+            >
+              {t("remote.desc")}
+            </div>
+          </>
+        )}
 
         {running ? (
           <>
@@ -825,7 +867,7 @@ export function RemoteAccessPanel({
                 }}
               >
                 <span style={fieldCaptionStyle}>{t("remote.portLabel")}</span>
-                <input
+                <Input
                   type="text"
                   inputMode="numeric"
                   value={port}
@@ -837,7 +879,7 @@ export function RemoteAccessPanel({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void start();
                   }}
-                  style={fieldInputStyle}
+                  className="h-auto flex-1 border-0 bg-transparent px-2.5 py-0 shadow-none focus-visible:ring-0"
                 />
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>{listenSelect}</div>
@@ -847,7 +889,7 @@ export function RemoteAccessPanel({
             <PasswordField
               value={password}
               placeholder={t("remote.passwordPlaceholder")}
-              autoFocus
+              autoFocus={!inline}
               onChange={setPassword}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void start();
@@ -890,8 +932,16 @@ export function RemoteAccessPanel({
             {error}
           </div>
         )}
-      </div>
-    </Backdrop>
+    </div>
+  );
+
+  return (
+    <>
+    {inline ? body : (
+      <Backdrop onClose={onClose ?? (() => {})} zIndex={200} dim={false} center={false}>
+        {body}
+      </Backdrop>
+    )}
 
       {showDevices && (
         <Backdrop
@@ -1092,17 +1142,6 @@ const fieldCaptionStyle: React.CSSProperties = {
   color: "var(--text-dim)",
   whiteSpace: "nowrap",
   borderRight: "1px solid var(--border)",
-};
-
-const fieldInputStyle: React.CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  padding: "8px 10px",
-  border: "none",
-  background: "transparent",
-  color: "var(--text)",
-  fontSize: 13,
-  outline: "none",
 };
 
 function btnStyle(

@@ -8,6 +8,7 @@ import { useTermStore } from "../store/termStore";
 import type { SessionKind } from "../types";
 import AgentSelect from "./AgentSelect";
 import { ModelEffortFields, LaunchField, LaunchLoadState, launchErrorText } from "./LaunchFields";
+import { Checkbox } from "./ui/checkbox";
 
 type Config = NonNullable<SpawnRequest["planExecute"]>;
 type Role = "plan" | "exec" | "review";
@@ -87,14 +88,14 @@ export function PlanExecuteFields({ parentSessionId, config, options, onChange, 
   if (!draft) return <LaunchLoadState state={error ? "error" : "loading"} error={error} retry={() => setRevision(r => r + 1)} />;
   return <div className="launch-role-panels">
     <label className="launch-panel launch-split-option">
-      <span className="launch-inline"><input type="checkbox" disabled={disabled || confirmed} checked={draft.splitTasks ?? false}
-        onChange={event => publish({ ...draft, splitTasks: event.target.checked })} />
+      <span className="launch-inline"><Checkbox disabled={disabled || confirmed} checked={draft.splitTasks ?? false}
+        onCheckedChange={next => publish({ ...draft, splitTasks: next === true })} />
         <strong>{t("launch.splitTasks")}</strong></span>
       <span className="launch-hint">{t("launch.splitTasksHint")}</span>
     </label>
     {draft.reviewEnabled != null && <label className="launch-panel launch-split-option">
-      <span className="launch-inline"><input type="checkbox" disabled={disabled || confirmed} checked={draft.reviewEnabled} aria-label={t("launch.reviewEnabled")}
-        onChange={event => publish({ ...draft, reviewEnabled: event.target.checked })} />
+      <span className="launch-inline"><Checkbox disabled={disabled || confirmed} checked={draft.reviewEnabled} aria-label={t("launch.reviewEnabled")}
+        onCheckedChange={next => publish({ ...draft, reviewEnabled: next === true })} />
         <strong>{t("launch.reviewEnabled")}</strong></span>
       <span className="launch-hint">{t(draft.reviewEnabled ? "launch.reviewEnabledHint" : "launch.reviewDisabledHint")}</span>
     </label>}

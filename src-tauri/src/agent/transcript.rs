@@ -421,7 +421,7 @@ fn widen_to_usage(limit: u64, tokens: Option<u64>) -> u64 {
 }
 
 mod turn_stats;
-pub use turn_stats::{current_turn_stats, ChangedFile, TurnStats};
+pub use turn_stats::{current_turn_stats, session_edited_files, session_touched_files, ChangedFile, TurnStats};
 #[cfg(test)]
 use turn_stats::turn_stats_from_text;
 

@@ -9,6 +9,7 @@ import { KeyBar } from "./KeyBar";
 import { MobileTerminal } from "./MobileTerminal";
 import { TerminalComposer } from "./TerminalComposer";
 import { focusTerminal, isBracketedPasteMode } from "../terminal/registry";
+import { useMobileBackClaim } from "./backStack";
 import type { MobileSessionView } from "./sessionNavigation";
 
 /** Terminal-view agents whose record the phone can read. The terminal shows by default, as on the desktop;
@@ -43,18 +44,23 @@ export function MobileSessionBody({session,cwd,onBack,onImages,imgError,view="te
   return <TerminalSession key={session.id} session={session} cwd={cwd} onImages={onImages} imgError={imgError} />;
 }
 
-/** Terminal view with the message box. Agent TUIs take whole messages, so a tap on the terminal opens the
- * box; a plain shell keeps typing keystrokes into the terminal, and ✎ opens the box there too. */
+/** Terminal view with the message box. Agent TUIs default to whole-message compose on tap, while `⌨` switches
+ * them to direct keystroke mode for single-key TUI prompts and interactive menus; plain shells default to keystrokes. */
 function TerminalSession({session,cwd,onImages,imgError}:{
   session:Session;cwd?:string;onImages:(files:File[])=>void;imgError:string|null;
 }) {
   const [composing, setComposing] = useState(false);
+  const [directInput, setDirectInput] = useState(false);
   const composingRef = useRef(false);
+  const directInputRef = useRef(false);
   composingRef.current = composing;
+  directInputRef.current = directInput;
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const isShell = session.kind === "terminal";
   // Mount and focus within the same tap: iOS opens the keyboard only for focus during a user gesture.
   const openComposer = useCallback(() => {
+    setDirectInput(false);
+    directInputRef.current = false;
     flushSync(() => setComposing(true));
     inputRef.current?.focus();
   }, []);
@@ -63,13 +69,20 @@ function TerminalSession({session,cwd,onImages,imgError}:{
     setComposing(false);
   }, []);
   const typeDirectly = useCallback(() => {
+    setDirectInput(true);
+    directInputRef.current = true;
     flushSync(() => setComposing(false));
     focusTerminal(session.id);
   }, [session.id]);
   const tap = useCallback(() => {
-    if (composingRef.current || !isShell) openComposer();
+    if (composingRef.current || (!isShell && !directInputRef.current)) openComposer();
     else focusTerminal(session.id);
   }, [isShell, openComposer, session.id]);
+  // Close an open message box on system Back before leaving the session.
+  useMobileBackClaim(() => {
+    closeComposer();
+    return true;
+  }, composing);
   // Agents are known to read bracketed paste even when the replayed screen has lost the mode switch.
   const bracketed = useCallback(() => !isShell || isBracketedPasteMode(session.id), [isShell, session.id]);
   return <>
@@ -77,6 +90,6 @@ function TerminalSession({session,cwd,onImages,imgError}:{
     {composing && <TerminalComposer sessionId={session.id} inputRef={inputRef} bracketed={bracketed}
       onClose={closeComposer} onImages={onImages} />}
     <KeyBar sessionId={session.id} onImages={onImages} agent={!isShell} composing={composing}
-      onCompose={composing ? closeComposer : openComposer} onKeyboard={typeDirectly} />
+      directInput={directInput} onCompose={composing ? closeComposer : openComposer} onKeyboard={typeDirectly} />
   </>;
 }

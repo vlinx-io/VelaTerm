@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useT } from "../../../i18n";
 import { chatReadCancel, chatSearch, type ChatSearchHit } from "../../../ipc/chat";
 
@@ -74,7 +76,7 @@ export function HistorySearch({ sessionId, onLocate, onClose }: {
     }
   }}>
     <div className="sv-search-controls">
-      <input ref={input} className="vlx-input" aria-label={t("archive.searchTranscript")} placeholder={t("doc.searchPlaceholder")} value={query} onChange={event => {
+      <Input ref={input} className="h-[var(--sh-ctrl-h-sm,26px)]" aria-label={t("archive.searchTranscript")} placeholder={t("doc.searchPlaceholder")} value={query} onChange={event => {
         const value = event.target.value;
         const url = new URL(window.location.href);
         if (value) url.searchParams.set("chatSearch", value); else url.searchParams.delete("chatSearch");
@@ -82,13 +84,13 @@ export function HistorySearch({ sessionId, onLocate, onClose }: {
         setQuery(value); setContinuation(undefined);
       }} />
       <span role="status">{loading ? t("common.loading") : hits.length ? `${selected + 1}/${hits.length}` : query && coverage === "complete" && !error ? t("doc.searchNoMatch") : ""}</span>
-      <button className="vlx-btn" title={t("common.prev")} disabled={!hits.length} onClick={() => void move((selected - 1 + hits.length) % hits.length)}>↑</button>
-      <button className="vlx-btn" title={t("common.next")} disabled={!hits.length} onClick={() => void move((selected + 1) % hits.length)}>↓</button>
-      {cursor && <button className="vlx-btn" disabled={loading} onClick={() => setContinuation(cursor)}>{t("chat.history.searchMore")}</button>}
-      <button className="vlx-btn" title={t("common.close")} onClick={onClose}>✕</button>
+      <Button variant="outline" size="icon-xs" title={t("common.prev")} disabled={!hits.length} onClick={() => void move((selected - 1 + hits.length) % hits.length)}>↑</Button>
+      <Button variant="outline" size="icon-xs" title={t("common.next")} disabled={!hits.length} onClick={() => void move((selected + 1) % hits.length)}>↓</Button>
+      {cursor && <Button variant="outline" size="xs" disabled={loading} onClick={() => setContinuation(cursor)}>{t("chat.history.searchMore")}</Button>}
+      <Button variant="outline" size="icon-xs" title={t("common.close")} onClick={onClose}>✕</Button>
     </div>
-    {error && <div role="alert">{error} <button className="vlx-btn" onClick={() => setRetry(value => value + 1)}>{t("common.retry")}</button></div>}
-    {!loading && coverage === "partial" && !cursor && <div role="status">{t("chat.history.indexing")} <button className="vlx-btn" onClick={() => { setContinuation(undefined); setRetry(value => value + 1); }}>{t("common.retry")}</button></div>}
-    {hits[selected] && <div className="sv-search-snippet"><button className="vlx-btn" onClick={() => void move(selected)}>{hits[selected].snippet}</button></div>}
+    {error && <div role="alert">{error} <Button variant="outline" size="xs" onClick={() => setRetry(value => value + 1)}>{t("common.retry")}</Button></div>}
+    {!loading && coverage === "partial" && !cursor && <div role="status">{t("chat.history.indexing")} <Button variant="outline" size="xs" onClick={() => { setContinuation(undefined); setRetry(value => value + 1); }}>{t("common.retry")}</Button></div>}
+    {hits[selected] && <div className="sv-search-snippet"><Button variant="outline" size="xs" onClick={() => void move(selected)}>{hits[selected].snippet}</Button></div>}
   </div>;
 }

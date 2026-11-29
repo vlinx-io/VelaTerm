@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import Select from "../../components/Select";
+import { Input } from "@/components/ui/input";
 import { notebookCreate, notebookDroppedFiles, notebookMove, notebookTrash, notebookUnregister, type NotebookOverview, type NotebookTree, type ImportResult } from "../../ipc/notebook";
 import { memoryGet } from "../../ipc/memory";
 import { showVaultAction } from "./VaultActions";
@@ -36,7 +37,7 @@ export function NotebookDialog({action,tree,overview,onChanged}:{action:string;t
   };
   return <form className="nb-dialog" onSubmit={e=>{e.preventDefault();void submit();}}>
     <header><h2>{t(title)}</h2>{busy?<button type="button" className="btn" onClick={()=>cancelNotebookImport(id)}>{t("common.cancel")}</button>:<MemoryLink route={notebookRoute(id)} values={{memoryPath:null}}>{t("common.cancel")}</MemoryLink>}</header>
-    {(action==="new"||action==="folder"||action==="move")&&<label>{t(action==="move"?"nb.destination":"nb.name")}<input className="input" autoFocus required value={name} onChange={e=>setName(e.target.value)}/></label>}
+    {(action==="new"||action==="folder"||action==="move")&&<label>{t(action==="move"?"nb.destination":"nb.name")}<Input className="input" autoFocus required value={name} onChange={e=>setName(e.target.value)}/></label>}
     {(action==="new"||action==="folder"||action==="import")&&<label>{t("nb.folder")}<Select width="100%" value={parent} ariaLabel={t("nb.folder")} onChange={setParent} options={[{ value: "", label: tree.vault.name }, ...tree.nodes.filter(n=>n.kind==="folder").map(n=>({ value: n.path, label: n.path }))]} /></label>}
     {action==="move"&&<p>{t("nb.moveHint")}</p>}
     {action==="delete"&&<p>{t("nb.trashHint")}<strong className="nb-block">{current}</strong></p>}
@@ -51,5 +52,5 @@ export function CopyKnowledgeDialog({overview,onChanged}:{overview:NotebookOverv
   const t=useT();const entryId=new URLSearchParams(location.search).get("memoryEntry")??"";
   const [vaultId,setVaultId]=useState(overview.vaults[0]?.id??"");const [name,setName]=useState("");const [content,setContent]=useState("");const [error,setError]=useState("");const [busy,setBusy]=useState(false);
   useEffect(()=>{let alive=true;memoryGet(entryId).then(({entry})=>{if(alive){setName(entry.title);setContent(`# ${entry.title}\n\n${entry.summary}\n\n${entry.content}\n`);}}).catch(e=>{if(alive)setError(notebookError(e));});return()=>{alive=false;};},[entryId]);
-  return <form className="nb-dialog" onSubmit={e=>{e.preventDefault();setBusy(true);void notebookCreate(vaultId,"",name,"note",content).then(note=>{onChanged();openVaultFile(note.absolutePath);}).catch(e=>setError(notebookError(e))).finally(()=>setBusy(false));}}><header><h2>{t("nb.copyTo")}</h2><MemoryLink route={`entry/${entryId}`}>{t("common.cancel")}</MemoryLink></header>{!overview.vaults.length?<><p>{t("nb.empty")}</p><button type="button" className="btn" onClick={()=>showVaultAction("open")}>{t("nb.openVault")}</button></>:<><label>{t("nb.vaults")}<Select width="100%" value={vaultId} ariaLabel={t("nb.vaults")} onChange={setVaultId} options={overview.vaults.map(v=>({ value: v.id, label: v.name }))} /></label><label>{t("nb.name")}<input className="input" required value={name} onChange={e=>setName(e.target.value)}/></label><footer><button className="btn btn-primary" disabled={busy||!content}>{t("common.save")}</button></footer></>}{error&&<NotebookError error={error}/>}</form>;
+  return <form className="nb-dialog" onSubmit={e=>{e.preventDefault();setBusy(true);void notebookCreate(vaultId,"",name,"note",content).then(note=>{onChanged();openVaultFile(note.absolutePath);}).catch(e=>setError(notebookError(e))).finally(()=>setBusy(false));}}><header><h2>{t("nb.copyTo")}</h2><MemoryLink route={`entry/${entryId}`}>{t("common.cancel")}</MemoryLink></header>{!overview.vaults.length?<><p>{t("nb.empty")}</p><button type="button" className="btn" onClick={()=>showVaultAction("open")}>{t("nb.openVault")}</button></>:<><label>{t("nb.vaults")}<Select width="100%" value={vaultId} ariaLabel={t("nb.vaults")} onChange={setVaultId} options={overview.vaults.map(v=>({ value: v.id, label: v.name }))} /></label><label>{t("nb.name")}<Input className="input" required value={name} onChange={e=>setName(e.target.value)}/></label><footer><button className="btn btn-primary" disabled={busy||!content}>{t("common.save")}</button></footer></>}{error&&<NotebookError error={error}/>}</form>;
 }

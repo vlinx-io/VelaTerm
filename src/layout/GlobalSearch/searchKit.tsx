@@ -1,9 +1,10 @@
 //! Shared knowledge-base search console used by GlobalSearch and the knowledge base Collections view. Each
 //! host supplies its own header and field, while this module owns the two-column body and search logic.
 //!
-//! - `useContentSearch(scope, query?)` manages a controlled query, 250ms debounce, and request sequencing
-//!   before calling searchSessionContent. Scope changes immediately repeat the search in the new range. An
-//!   external `query` drives the search for hosts that keep it in the URL; internally it stays in state.
+//! - `useContentSearch(scope, query?, projectId?, enabled?)` manages a controlled query, 250ms debounce, and
+//!   request sequencing before calling startContentSearch. Scope or project changes immediately repeat the
+//!   search in the new range. An external `query` drives the search for hosts that keep it in the URL;
+//!   internally it stays in state.
 //! - `useSearchNav(results)` flattens hits into ordered FlatMatch entries and navigates continuously across
 //!   sessions with arrow keys, Enter, or Shift+Enter.
 //! - `summarizeResults(results)` computes actual total, session, and navigable hit counts.
@@ -15,10 +16,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import Icons from "../../components/Icons";
+import { Button } from "@/components/ui/button";
 import { useT } from "../../i18n";
 import {
   readAgentTranscript,
-  startContentSearch, contentSearchPage, cancelContentSearch,
+  startContentSearch,
+  contentSearchPage,
+  cancelContentSearch,
   type ContentSearchPage,
   type SearchMatch,
   type SearchScope,
@@ -32,6 +36,7 @@ import { SessionContentViewer } from "../sessionViewers/SessionContentViewer";
 import { hasPagedHistoryKind } from "../sessionViewers/pagedHistory";
 import { fmtTsShort, KindIcon, locationOf } from "../sessionViewers/sessionMeta";
 import { assistantLabel } from "../sessionViewers/TranscriptViewer";
+import "./global-search.css";
 
 /** Search debounce interval in milliseconds. */
 const DEBOUNCE_MS = 250;
@@ -56,7 +61,12 @@ export interface ContentSearch {
  * immediately without a request. When `externalQuery` is supplied the hook reads it instead of its
  * internal state, letting a host keep the query in the URL; the returned `setQuery` then has no effect.
  */
-export function useContentSearch(scope: SearchScope, externalQuery?: string, projectId?: string): ContentSearch {
+export function useContentSearch(
+  scope: SearchScope,
+  externalQuery?: string,
+  projectId?: string,
+  enabled = true,
+): ContentSearch {
   const [internalQuery, setQuery] = useState("");
   const query = externalQuery ?? internalQuery;
   const [results, setResults] = useState<SessionSearchHit[]>([]);
@@ -68,80 +78,169 @@ export function useContentSearch(scope: SearchScope, externalQuery?: string, pro
   const reqId = useRef(0);
 
   useEffect(() => {
-    const q = query.trim();const id = ++reqId.current;
-    setResults([]);setPage(null);setError(null);
-    if (!q) {
+    const q = query.trim();
+    const id = ++reqId.current;
+    setResults([]);
+    setPage(null);
+    setError(null);
+    if (!q || !enabled) {
       setResults([]);
       setLoading(false);
       return;
     }
     setLoading(true);
-    let owned: string | undefined;let disposed=false;let timer: ReturnType<typeof setTimeout>;
+    let owned: string | undefined;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       if (disposed || !owned) return;
       try {
-        const result=await contentSearchPage(owned);
-        if (disposed || id!==reqId.current) return;
+        const result = await contentSearchPage(owned);
+        if (disposed || id !== reqId.current) return;
         setPage(result);
-        if (result.status === "pending") timer=setTimeout(() => void poll(),250);
-        else {setResults(result.hits ?? []);setLoading(false);}
-      } catch (reason) {if (!disposed && id===reqId.current) {setError(String(reason));setLoading(false);}}
+        if (result.status === "pending") timer = setTimeout(() => void poll(), 250);
+        else {
+          setResults(result.hits ?? []);
+          setLoading(false);
+        }
+      } catch (reason) {
+        if (!disposed && id === reqId.current) {
+          setError(String(reason));
+          setLoading(false);
+        }
+      }
     };
-    timer=setTimeout(() => {
-      void startContentSearch(q,scope,projectId || undefined).then(result => {
-        owned=result.jobId;
-        if (disposed || id!==reqId.current) {void cancelContentSearch(owned).catch(()=>{});return;}
-        job.current=owned;setPage(result);void poll();
-      }).catch(reason => {if (!disposed && id===reqId.current) {setError(String(reason));setLoading(false);}});
-    },DEBOUNCE_MS);
-    return () => {disposed=true;clearTimeout(timer);if (job.current===owned) job.current=null;
-      if (owned) void cancelContentSearch(owned).catch(()=>{});};
-  }, [query, scope, projectId, retryCount]);
-  const move=async (cursor?: number,before?: number) => {
-    const owner=job.current;if (!owner || loading) return;const id=++reqId.current;setLoading(true);setError(null);
-    try {const result=await contentSearchPage(owner,cursor,before);
-      if (id!==reqId.current || job.current!==owner) return;
-      setPage(result);setResults(result.hits ?? []);setLoading(false);
-    } catch (reason) {if (id===reqId.current) {setError(String(reason));setLoading(false);}}
+    timer = setTimeout(() => {
+      void startContentSearch(q, scope, projectId || undefined)
+        .then((result) => {
+          owned = result.jobId;
+          if (disposed || id !== reqId.current) {
+            void cancelContentSearch(owned).catch(() => {});
+            return;
+          }
+          job.current = owned;
+          setPage(result);
+          void poll();
+        })
+        .catch((reason) => {
+          if (!disposed && id === reqId.current) {
+            setError(String(reason));
+            setLoading(false);
+          }
+        });
+    }, DEBOUNCE_MS);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      if (job.current === owned) job.current = null;
+      if (owned) void cancelContentSearch(owned).catch(() => {});
+    };
+  }, [query, scope, projectId, retryCount, enabled]);
+
+  const move = async (cursor?: number, before?: number) => {
+    const owner = job.current;
+    if (!owner || loading) return;
+    const id = ++reqId.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await contentSearchPage(owner, cursor, before);
+      if (id !== reqId.current || job.current !== owner) return;
+      setPage(result);
+      setResults(result.hits ?? []);
+      setLoading(false);
+    } catch (reason) {
+      if (id === reqId.current) {
+        setError(String(reason));
+        setLoading(false);
+      }
+    }
   };
-  const cancel=() => {++reqId.current;const owner=job.current;job.current=null;setLoading(false);
-    if (owner) void cancelContentSearch(owner).catch(()=>{});};
-  return { query, setQuery, results, loading,error,page,
-    next:()=>{if (page?.nextCursor!=null) void move(page.nextCursor);},
-    previous:()=>{if (page?.previousCursor!=null) void move(undefined,page.previousCursor);},
-    retry:()=>setRetry(value=>value+1),cancel };
+  const cancel = () => {
+    ++reqId.current;
+    const owner = job.current;
+    job.current = null;
+    setLoading(false);
+    if (owner) void cancelContentSearch(owner).catch(() => {});
+  };
+  return {
+    query,
+    setQuery,
+    results,
+    loading,
+    error,
+    page,
+    next: () => {
+      if (page?.nextCursor != null) void move(page.nextCursor);
+    },
+    previous: () => {
+      if (page?.previousCursor != null) void move(undefined, page.previousCursor);
+    },
+    retry: () => setRetry((value) => value + 1),
+    cancel,
+  };
 }
 
-/** Each host uses the same bounded page controls and exposes failures and cancellation. */
-export function ContentSearchControls({search}:{search:ContentSearch}) {
-  const t=useT();if (!search.query.trim()) return null;
-  return <div style={{display:"flex",gap:8,alignItems:"center",padding:"6px 10px",borderBottom:"1px solid var(--border)",flexShrink:0}}>
-    {search.error ? <><span role="alert" style={{flex:1,overflowWrap:"anywhere"}}>{search.error}</span>
-      <button type="button" className="vlx-btn" onClick={search.retry}>{t("common.retry")}</button></> :
-      <span role="status" style={{flex:1,color:"var(--text-muted)"}}>{search.loading
-        ? t("search.progress",search.page?.scannedSessions ?? 0,fmtBytes(search.page?.scannedBytes ?? 0))
-        : search.page?.totalSessions!==undefined ? t("search.summary",search.page.totalMatches ?? 0,search.page.totalSessions)
-          +(search.page.pendingSessions ? ` · ${t("search.pending",search.page.pendingSessions)}` : "") : ""}</span>}
-    {search.loading && <button type="button" className="vlx-btn" onClick={search.cancel}>{t("common.cancel")}</button>}
-    <button type="button" className="vlx-btn" disabled={search.loading || search.page?.previousCursor==null} onClick={search.previous}>{t("common.prev")}</button>
-    <button type="button" className="vlx-btn" disabled={search.loading || search.page?.nextCursor==null} onClick={search.next}>{t("common.next")}</button>
-  </div>;
+/** Shared bounded page controls for hosts like Memory Collections; exposes failures and cancellation. */
+export function ContentSearchControls({ search }: { search: ContentSearch }) {
+  const t = useT();
+  if (!search.query.trim()) return null;
+  return (
+    <div className="gs-controls-bar">
+      {search.error ? (
+        <>
+          <span role="alert" className="gs-controls-error">
+            {search.error}
+          </span>
+          <Button type="button" variant="outline" size="xs" onClick={search.retry}>
+            {t("common.retry")}
+          </Button>
+        </>
+      ) : (
+        <span role="status" className="gs-controls-status">
+          {search.loading
+            ? t("search.progress", search.page?.scannedSessions ?? 0, fmtBytes(search.page?.scannedBytes ?? 0))
+            : search.page?.totalSessions !== undefined
+              ? t("search.summary", search.page.totalMatches ?? 0, search.page.totalSessions) +
+                (search.page.pendingSessions ? ` · ${t("search.pending", search.page.pendingSessions)}` : "")
+              : ""}
+        </span>
+      )}
+      {search.loading && (
+        <Button type="button" variant="outline" size="xs" onClick={search.cancel}>
+          {t("common.cancel")}
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        disabled={search.loading || search.page?.previousCursor == null}
+        onClick={search.previous}
+      >
+        {t("common.prev")}
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        disabled={search.loading || search.page?.nextCursor == null}
+        onClick={search.next}
+      >
+        {t("common.next")}
+      </Button>
+    </div>
+  );
 }
 
-/** Centered message used for empty states. */
+/** Centered message used for empty states inside positioned preview containers. */
 export function CenterMessage({ text }: { text: string }) {
   return (
     <div
+      className="gs-empty"
       style={{
         position: "absolute",
         inset: 0,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        color: "var(--text-muted)",
-        fontSize: 13,
-        padding: 20,
-        textAlign: "center",
       }}
     >
       {text}
@@ -236,7 +335,7 @@ export function useSearchNav(results: SessionSearchHit[]): SearchNav {
  * Transcript cache. Backend search hits provide only messageIndex, so lazily load each complete transcript
  * through readAgentTranscript and resolve role/time for left-tree rows. The preview reuses the same cache.
  */
-function useTranscriptCache() {
+export function useTranscriptCache() {
   const [cache, setCache] = useState<Map<string, TranscriptMessage[]>>(() => new Map());
   const loaded = useRef<Set<string>>(new Set());
   const pending = useRef<Set<string>>(new Set());
@@ -261,7 +360,7 @@ function useTranscriptCache() {
 }
 
 /** Resolve hit role/time: recordings use Terminal without time; transcripts look up messageIndex. */
-function roleAndTime(
+export function roleAndTime(
   fm: FlatMatch,
   cache: Map<string, TranscriptMessage[]>,
   t: ReturnType<typeof useT>,
@@ -269,7 +368,12 @@ function roleAndTime(
   if (fm.hit.source === "recording") {
     return { role: t("search.roleTerminal"), ts: "" };
   }
-  if (fm.match.role) return {role:fm.match.role === "user" ? t("archive.you") : assistantLabel(fm.hit.kind),ts:fmtTsShort(fm.match.timestamp)};
+  if (fm.match.role) {
+    return {
+      role: fm.match.role === "user" ? t("archive.you") : assistantLabel(fm.hit.kind),
+      ts: fmtTsShort(fm.match.timestamp),
+    };
+  }
   const msgs = cache.get(fm.sessionId);
   const mi = fm.match.messageIndex;
   if (msgs && mi != null && mi >= 0 && mi < msgs.length) {
@@ -286,7 +390,8 @@ function roleAndTime(
 // ─────────────────────────── Two-column search console ───────────────────────────
 
 /**
- * Knowledge-base search console shared by global and archive search. It fills the panel body with flex:1.
+ * Knowledge-base search console shared by archive search and standalone content-search hosts.
+ * It fills the panel body with flex:1.
  */
 export function SearchConsole({
   nav,
@@ -347,7 +452,7 @@ export function SearchConsole({
 
   // Scroll the active row into view after index or collapse-state changes.
   useEffect(() => {
-    activeRowRef.current?.scrollIntoView({ block: "nearest" });
+    activeRowRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [activeIndex, collapsed]);
 
   // At document level, navigate hits with arrows/Enter outside inputs and textareas. The host search field
@@ -397,40 +502,20 @@ export function SearchConsole({
     });
 
   if (flat.length === 0) {
-    return (
-      <div
-        style={{
-          flex: 1,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          minHeight: 0,
-          padding: 20,
-          textAlign: "center",
-          color: "var(--text-muted)",
-          fontSize: 13,
-          lineHeight: 1.6,
-        }}
-      >
-        {emptyHint}
-      </div>
-    );
+    return <div className="gs-empty">{emptyHint}</div>;
   }
 
   return (
-    <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
+    <div className="gs-body">
       {/* Left: the results tree. */}
-      <div
-        style={{
-          width: 380,
-          flex: "0 0 380px",
-          borderRight: "1px solid var(--border)",
-          overflowY: "auto",
-        }}
-      >
+      <div className="gs-list-col">
         {grouped.map(({ hit, items }) => {
           const sess = sessionById.get(hit.sessionId) ?? null;
-          const loc = sess ? (sessionLocation ? sessionLocation(sess) : locationOf(sess, projects, groups, liveSessions)) : "";
+          const loc = sess
+            ? sessionLocation
+              ? sessionLocation(sess)
+              : locationOf(sess, projects, groups, liveSessions)
+            : "";
           const isCollapsed = collapsed.has(hit.sessionId);
           const firstMatchIndex = items[0]?.globalIndex;
           const selectSession = () => {
@@ -439,120 +524,43 @@ export function SearchConsole({
             setActiveIndex(firstMatchIndex);
           };
           return (
-            <div key={hit.sessionId}>
-              {/* Group header: collapse arrow, icon, name and location, hit count, archive badge and extra buttons. */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  padding: "7px 10px",
-                  borderBottom: "1px solid var(--border)",
-                  background: "var(--bg-panel)",
-                  position: "sticky",
-                  top: 0,
-                  zIndex: 1,
-                }}
-              >
+            <div key={hit.sessionId} className="gs-group">
+              <div className="gs-group-head">
                 <button
                   type="button"
-                  className="icon-btn sm"
+                  className="icon-btn sm gs-group-toggle"
                   title={isCollapsed ? t("search.expandGroup") : t("search.collapseGroup")}
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleCollapse(hit.sessionId);
                   }}
-                  style={{
-                    width: 16,
-                    height: 16,
-                    minWidth: 16,
-                    padding: 0,
-                    color: "var(--text-muted)",
-                    flex: "0 0 auto",
-                  }}
                 >
                   {isCollapsed ? <Icons.chevR size={13} /> : <Icons.chevD size={13} />}
                 </button>
-                <button
-                  type="button"
-                  onClick={selectSession}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    flex: 1,
-                    minWidth: 0,
-                    padding: 0,
-                    border: 0,
-                    background: "transparent",
-                    color: "inherit",
-                    font: "inherit",
-                    textAlign: "left",
-                    cursor: "pointer",
-                  }}
-                >
-                  <span style={{ color: "var(--text-muted)", flex: "0 0 auto", display: "inline-flex" }}>
+                <button type="button" className="gs-group-btn" onClick={selectSession}>
+                  <span className="gs-row-icon">
                     {sess ? <KindIcon session={sess} /> : <Icons.bot size={14} />}
                   </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: 13,
-                        color: "var(--text-primary)",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {hit.name}
-                    </div>
+                  <div className="gs-row-main">
+                    <div className="gs-row-title">{hit.name}</div>
                     {loc && (
-                      <div
-                        style={{
-                          fontSize: 11,
-                          color: "var(--text-muted)",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                        title={loc}
-                      >
+                      <div className="gs-row-sub" title={loc}>
                         {loc}
                       </div>
                     )}
                   </div>
-                  {hit.archived && (
-                    <span
-                      style={{
-                        fontSize: 10,
-                        color: "var(--text-muted)",
-                        border: "1px solid var(--border)",
-                        borderRadius: 4,
-                        padding: "1px 4px",
-                        flex: "0 0 auto",
-                      }}
-                    >
-                      {t("search.archivedBadge")}
-                    </span>
-                  )}
-                  <span
-                    style={{ fontSize: 11, color: "var(--accent)", fontWeight: 600, flex: "0 0 auto" }}
-                    title={t("search.matchCount", hit.matchCount)}
-                  >
+                  {hit.archived && <span className="gs-badge">{t("search.archivedBadge")}</span>}
+                  <span className="gs-badge count" title={t("search.matchCount", hit.matchCount)}>
                     {hit.matchCount}
                   </span>
                 </button>
                 {renderGroupActions && (
-                  <span
-                    style={{ display: "inline-flex", gap: 2, flex: "0 0 auto" }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
+                  <span className="gs-group-actions" onClick={(e) => e.stopPropagation()}>
                     {renderGroupActions(hit, sess)}
                   </span>
                 )}
               </div>
 
-              {/* A single hit row. */}
               {!isCollapsed &&
                 items.map((fm) => {
                   const isActive = fm.globalIndex === activeIndex;
@@ -561,39 +569,14 @@ export function SearchConsole({
                     <div
                       key={fm.globalIndex}
                       ref={isActive ? activeRowRef : undefined}
+                      className={`gs-hit-row${isActive ? " active" : ""}`}
                       onClick={() => setActiveIndex(fm.globalIndex)}
-                      style={{
-                        padding: "6px 10px 6px 28px",
-                        cursor: "pointer",
-                        borderBottom: "1px solid var(--border)",
-                        background: isActive ? "var(--bg-hover)" : "transparent",
-                        borderLeft: isActive ? "2px solid var(--accent)" : "2px solid transparent",
-                      }}
                     >
-                      <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginBottom: 2 }}>
-                        <span
-                          style={{
-                            fontSize: 11,
-                            fontWeight: 600,
-                            color: isActive ? "var(--accent)" : "var(--text-muted)",
-                          }}
-                        >
-                          {role || "·"}
-                        </span>
-                        {ts && <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{ts}</span>}
+                      <div className="gs-hit-meta">
+                        <span className="gs-hit-role">{role || "·"}</span>
+                        {ts && <span className="gs-hit-ts">{ts}</span>}
                       </div>
-                      <div
-                        style={{
-                          fontSize: 12,
-                          lineHeight: 1.5,
-                          color: "var(--text-primary)",
-                          wordBreak: "break-word",
-                          display: "-webkit-box",
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: "vertical",
-                          overflow: "hidden",
-                        }}
-                      >
+                      <div className="gs-hit-snippet">
                         {highlightMatches(fm.match.snippet, fm.match.matched)}
                       </div>
                     </div>
@@ -605,43 +588,35 @@ export function SearchConsole({
       </div>
 
       {/* Right: the linked preview. */}
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-        {/* Preview navigation bar: N of M, previous and next, plus Open session for a live session. */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 10px",
-            borderBottom: "1px solid var(--border)",
-          }}
-        >
-          <span style={{ fontSize: 12, color: "var(--text-muted)", flex: "0 0 auto" }}>
-            {t("search.matchPosition", activeIndex + 1, flat.length)}
-          </span>
-          <button className="icon-btn sm" title={t("common.prev")} onClick={prev}>
-            <Icons.chevD size={14} style={{ transform: "rotate(180deg)" }} />
-          </button>
-          <button className="icon-btn sm" title={t("common.next")} onClick={next}>
-            <Icons.chevD size={14} />
-          </button>
+      <div className="gs-preview-col">
+        <div className="gs-preview-bar">
+          <div className="gs-preview-nav">
+            <span className="gs-preview-pos">{t("search.matchPosition", activeIndex + 1, flat.length)}</span>
+            <button type="button" className="icon-btn sm" title={t("common.prev")} onClick={prev}>
+              <Icons.chevD size={14} style={{ transform: "rotate(180deg)" }} />
+            </button>
+            <button type="button" className="icon-btn sm" title={t("common.next")} onClick={next}>
+              <Icons.chevD size={14} />
+            </button>
+          </div>
           <div style={{ flex: 1 }} />
           {onOpenSession && active && !active.hit.archived && (
-            <button
-              className="icon-btn sm"
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              className="gs-open-btn"
               title={t("search.openSession")}
               onClick={() => onOpenSession(active.hit)}
-              style={{ width: "auto", padding: "2px 8px", gap: 4, display: "flex", alignItems: "center" }}
             >
               <Icons.terminal size={13} />
-              <span style={{ fontSize: 12 }}>{t("search.openSession")}</span>
-            </button>
+              <span>{t("search.openSession")}</span>
+            </Button>
           )}
         </div>
 
-        {/* Preview body. */}
-        <div style={{ flex: 1, position: "relative", minHeight: 0 }}>
-          <Preview active={active} sessionById={sessionById} cache={cache} />
+        <div className="gs-preview-body">
+          <ContentMatchPreview active={active} sessionById={sessionById} cache={cache} />
         </div>
       </div>
     </div>
@@ -652,7 +627,7 @@ export function SearchConsole({
  * protects the console's heaviest transcript highlighting/recording-seek work; while the user types, results
  * and therefore `active` stay unchanged until the debounced request lands, so rerenders are skipped. The
  * highlighted literals come from the active hit itself (SearchMatch.matched), not from the raw query. */
-const Preview = memo(function Preview({
+export const ContentMatchPreview = memo(function ContentMatchPreview({
   active,
   sessionById,
   cache,
@@ -680,9 +655,18 @@ const Preview = memo(function Preview({
   }
 
   // Transcript hits render cached records, showing loading until available.
-  if (hasPagedHistoryKind(sess.kind)) return <SessionContentViewer session={sess} source="transcript"
-    highlightTerms={active.match.matched} scrollToMessageIndex={active.match.messageIndex ?? undefined} scrollToRecordOffset={active.match.recordOffset}
-    scrollToRowId={active.match.rowId} />;
+  if (hasPagedHistoryKind(sess.kind)) {
+    return (
+      <SessionContentViewer
+        session={sess}
+        source="transcript"
+        highlightTerms={active.match.matched}
+        scrollToMessageIndex={active.match.messageIndex ?? undefined}
+        scrollToRecordOffset={active.match.recordOffset}
+        scrollToRowId={active.match.rowId}
+      />
+    );
+  }
   const msgs = cache.get(active.sessionId);
   if (msgs === undefined) {
     return <CenterMessage text={t("archive.loadingTranscript")} />;

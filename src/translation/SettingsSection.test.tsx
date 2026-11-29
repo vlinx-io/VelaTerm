@@ -28,29 +28,29 @@ it("saves the default switch immediately without enabling the feature, including
     if (command === "translation_set_default_enabled") mocks.settings = { ...mocks.settings!, config: { ...mocks.settings!.config, defaultEnabled: args.enabled } };
   });
   const view = render(<TranslationSettingsSection />);
-  const toggle = screen.getByRole<HTMLInputElement>("checkbox", { name: "Enable translation by default" });
-  expect(toggle.checked).toBe(true);
+  const toggle = screen.getByRole<HTMLButtonElement>("checkbox", { name: "Enable translation by default" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(toggle);
-  await waitFor(() => expect(toggle.checked).toBe(false));
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
   expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("translation_set_default_enabled", { enabled: false });
-  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Enable translation" }).checked).toBe(false);
+  expect(screen.getByRole("checkbox", { name: "Enable translation" }).getAttribute("aria-checked")).toBe("false");
   view.unmount(); render(<TranslationSettingsSection />);
-  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Enable translation by default" }).checked).toBe(false);
+  expect(screen.getByRole("checkbox", { name: "Enable translation by default" }).getAttribute("aria-checked")).toBe("false");
 });
 
 it("preserves the confirmed default and allows retrying a failed save", async () => {
   mocks.invoke.mockRejectedValueOnce(new Error("translation:storage"));
   render(<TranslationSettingsSection />);
-  const toggle = screen.getByRole<HTMLInputElement>("checkbox", { name: "Enable translation by default" });
+  const toggle = screen.getByRole<HTMLButtonElement>("checkbox", { name: "Enable translation by default" });
   fireEvent.click(toggle);
   expect(await screen.findByText("Translation is unavailable. Check the selected agent or service.")).toBeTruthy();
-  expect(toggle.checked).toBe(true);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(toggle.disabled).toBe(false);
   mocks.invoke.mockImplementation(async (_command, args) => {
     mocks.settings = { ...mocks.settings!, config: { ...mocks.settings!.config, defaultEnabled: args.enabled } };
   });
   fireEvent.click(toggle);
-  await waitFor(() => expect(toggle.checked).toBe(false));
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
 });
 
 it("keeps the dropdown usable during saves and persists the latest rapid selection after reopening", async () => {

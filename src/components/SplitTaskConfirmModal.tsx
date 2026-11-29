@@ -9,6 +9,9 @@ import { useSuspendNativeViews } from "../hooks/nativeViewSuspend";
 import type { SessionKind } from "../types";
 import AgentSelect from "./AgentSelect";
 import { Backdrop } from "./Backdrop";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
 import { LaunchCloseButton, LaunchField, LaunchLoadState, ModelEffortFields, launchErrorText, useLaunchOptions } from "./LaunchFields";
 import { navigatePlanExecute, usePlanExecuteMenuRoute } from "./planExecuteNavigation";
 
@@ -127,7 +130,7 @@ export function SplitTaskConfirmModal() {
       <LaunchCloseButton onClose={close} /></header>
     <div className="launch-body">
       {loading && <p role="status">{t("common.loading")}</p>}
-      {error && <div className="launch-notice launch-error" role="alert">{error}<button className="vlx-btn" disabled={busy} onClick={() => setRevision(r => r + 1)}>{t("common.retry")}</button></div>}
+      {error && <div className="launch-notice launch-error" role="alert">{error}<Button variant="outline" size="sm" disabled={busy} onClick={() => setRevision(r => r + 1)}>{t("common.retry")}</Button></div>}
       {proposal && !loading && <>
         <section className="launch-panel"><div className="launch-context"><span>{t("launch.planTitle")}</span><strong>{proposal.plannerName}</strong><code>{proposal.cwd}</code></div><p className="split-original-task">{proposal.task}</p></section>
         {editable ? <>
@@ -138,8 +141,8 @@ export function SplitTaskConfirmModal() {
                 onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); navigatePlanExecute(event.currentTarget.href); } }}>{index + 1}. {draft.name}</a>)}
             </nav>
             {current && <section className="launch-panel">
-              <LaunchField label={t("orch.nameLabel")}><input className="vlx-input" value={current.name} disabled={busy} maxLength={80} onChange={event => patch({ name: event.target.value })} /></LaunchField>
-              <LaunchField label={t("orch.promptLabel")}><textarea className="vlx-input launch-task" value={current.prompt} disabled={busy} onChange={event => patch({ prompt: event.target.value })} /></LaunchField>
+              <LaunchField label={t("orch.nameLabel")}><Input value={current.name} disabled={busy} maxLength={80} onChange={event => patch({ name: event.target.value })} /></LaunchField>
+              <LaunchField label={t("orch.promptLabel")}><Textarea className="launch-task" value={current.prompt} disabled={busy} onChange={event => patch({ prompt: event.target.value })} /></LaunchField>
               <LaunchField label={t("spawn.agentLabel")}>
                 <AgentSelect
                   value={(current.config.agent ?? "") as SessionKind | ""}
@@ -153,13 +156,13 @@ export function SplitTaskConfirmModal() {
               {spec && <div className="launch-model-grid"><ModelEffortFields spec={spec} model={current.config.model ?? ""} effort={current.config.effort ?? ""}
                 context={{ parentSessionId: proposal.plannerId, cwd: proposal.cwd, inheritArgs: false }}
                 onChange={(model, effort) => { if (!busy) patch({ config: { ...current.config, model, effort } }); }} /></div>}
-              <div className="launch-inline"><button className="vlx-btn" disabled={busy || drafts.length <= 1} onClick={() => { setRemoved({ task: current, index: drafts.indexOf(current) }); setDrafts(list => list.filter(draft => draft !== current)); }}>{t("orch.remove")}</button>
-                {removed && <button className="vlx-btn" disabled={busy} onClick={() => { setDrafts(list => { const next = [...list]; next.splice(removed.index, 0, removed.task); return next; }); setRemoved(null); }}>{t("launch.undoRemove")}</button>}</div>
+              <div className="launch-inline"><Button variant="outline" size="sm" disabled={busy || drafts.length <= 1} onClick={() => { setRemoved({ task: current, index: drafts.indexOf(current) }); setDrafts(list => list.filter(draft => draft !== current)); }}>{t("orch.remove")}</Button>
+                {removed && <Button variant="outline" size="sm" disabled={busy} onClick={() => { setDrafts(list => { const next = [...list]; next.splice(removed.index, 0, removed.task); return next; }); setRemoved(null); }}>{t("launch.undoRemove")}</Button>}</div>
             </section>}
           </div>
         </> : <section className="launch-panel"><p>{t(proposal.state === "confirmed" ? "launch.splitConfirmed" : "launch.splitClosed")}</p>
           {proposal.executionTasks.map(task => <div key={task.run.id}><strong>{task.name}</strong><code> {task.run.id}</code></div>)}
-          {proposal.state === "confirmed" && !["completed", "stopped"].includes(proposal.run.state) && <button className="vlx-btn" disabled={busy} onClick={() => void run(false)}>{t("launch.splitRetry")}</button>}
+          {proposal.state === "confirmed" && !["completed", "stopped"].includes(proposal.run.state) && <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(false)}>{t("launch.splitRetry")}</Button>}
         </section>}
       </>}
     </div>

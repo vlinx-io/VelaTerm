@@ -4,6 +4,7 @@
 //! lives in parts, and the quota rows with their own layout live in UsageSection.
 
 import { useEffect, useState } from "react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { fmtBytes } from "../../format";
 import { dateLocale } from "../../i18n";
 import { useGitBranch } from "../../hooks/useGitBranch";
@@ -215,10 +216,9 @@ function ResourcesSection({ pid }: { pid: number | undefined }) {
       title="Resources"
       actions={
         <label className="res-toggle" title="Show whole-machine CPU, memory, and saturation">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={showSystem}
-            onChange={(e) => setShowSystem(e.target.checked)}
+            onCheckedChange={(next) => setShowSystem(next === true)}
           />
           system
         </label>

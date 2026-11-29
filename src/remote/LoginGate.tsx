@@ -18,6 +18,11 @@ import { apiUrl, isShareSurface } from "../ipc/shareBase";
 import { remoteText } from "../sharing/remoteApi";
 import { isTauri } from "../ipc/transport";
 import { wsClient } from "../ipc/wsClient";
+import { Alert } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
+import { Checkbox } from "../components/ui/checkbox";
+import { Input } from "../components/ui/input";
 import "./login-gate.css";
 
 type NativeLogin = { savePassword(password: string): Promise<void>; back(): void };
@@ -312,27 +317,70 @@ export function LoginGate({ children }: { children: ReactNode }) {
   };
   // Preserve the established desktop password screen. Only phone layouts use the new card.
   if (!narrow && !native && !nativeMenu) {
-    const actionStyle = {marginTop: 16, width: "100%", padding: "10px 0", border: "none", borderRadius: 8, background: "var(--accent)", color: "var(--bg-0)", fontSize: 13.5, fontWeight: 600, cursor: "pointer"};
-    return <div style={{position: "fixed", inset: 0, display: "grid", placeItems: "center", background: "var(--bg-app, var(--bg-0))"}}>
-      {phase === "checking" ? <div style={{color: "var(--text-dim)", fontSize: 13}}>{t("login.connecting")}</div> :
-      <form onSubmit={submit} style={{width: "min(320px, calc(100vw - 32px))", padding: 24, background: "var(--bg-2)", border: "1px solid var(--border-strong)", borderRadius: 14, boxShadow: "var(--shadow)"}}>
-        {phase === "need-login" ? <>
-          <div style={{display: "flex", alignItems: "center", gap: 10, marginBottom: 6}}>
-            <span style={{width: 30, height: 30, borderRadius: 8, display: "grid", placeItems: "center", background: "var(--accent)", color: "var(--bg-0)", fontWeight: 800}}>V</span>
-            <div><div style={{fontWeight: 700, fontSize: 15, color: "var(--text)"}}>VelaTerm</div><div style={{fontSize: 11, color: "var(--text-dim)"}}>{t("login.remoteAccess")}</div></div>
-          </div>
-          <div style={{fontSize: 12, color: "var(--text-dim)", marginBottom: 14}}>{t("login.desc")}</div>
-          <input type="password" value={password} placeholder={t("login.passwordPlaceholder")} autoFocus autoComplete="current-password" onChange={e => setPassword(e.target.value)}
-            style={{width: "100%", boxSizing: "border-box", padding: "10px 12px", marginBottom: 12, border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-0)", color: "var(--text)", fontSize: 14, outline: "none"}} />
-          <button type="submit" disabled={submitting || !password} style={{...actionStyle, marginTop: 0, opacity: submitting || !password ? .6 : 1}}>{submitting ? t("login.connecting") : t("login.connect")}</button>
-          {error && <div style={{marginTop: 12, fontSize: 12, color: "var(--danger, #ff6b6b)", textAlign: "center"}}>{error}</div>}
-        </> : <>
-          <div style={{fontWeight: 700, fontSize: 15, color: "var(--text)", marginBottom: 8}}>VelaTerm</div>
-          <div style={{fontSize: 13, color: "var(--text-dim)", lineHeight: 1.6}}>{t(phase === "need-pairing" ? "login.pairingRequired" : "login.authFailed")}</div>
-          {phase === "auth-failed" && <button type="button" style={actionStyle} onClick={() => {setError(""); setPhase("need-login");}}>{t("common.retry")}</button>}
-        </>}
-      </form>}
-    </div>;
+    return (
+      <div className="fixed inset-0 grid place-items-center bg-background">
+        {phase === "checking" ? (
+          <div className="text-[13px] text-muted-foreground">{t("login.connecting")}</div>
+        ) : (
+          <Card className="w-[min(340px,calc(100vw-32px))] p-6 shadow-[var(--sh-shadow-md)]">
+            <form onSubmit={submit} className="flex flex-col gap-3.5">
+              {phase === "need-login" ? (
+                <>
+                  <div className="flex items-center gap-2.5">
+                    <span className="grid size-[30px] place-items-center rounded-md bg-primary font-extrabold text-primary-foreground">
+                      V
+                    </span>
+                    <div>
+                      <div className="text-[15px] font-bold leading-tight text-foreground">VelaTerm</div>
+                      <div className="text-[11px] text-muted-foreground">{t("login.remoteAccess")}</div>
+                    </div>
+                  </div>
+                  <div className="text-[12px] text-muted-foreground">{t("login.desc")}</div>
+                  <Input
+                    type="password"
+                    value={password}
+                    placeholder={t("login.passwordPlaceholder")}
+                    autoFocus
+                    autoComplete="current-password"
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="h-9 text-[13.5px]"
+                  />
+                  <Button type="submit" variant="default" size="lg" disabled={submitting || !password} className="w-full">
+                    {submitting ? t("login.connecting") : t("login.connect")}
+                  </Button>
+                  {error && (
+                    <Alert variant="destructive" className="justify-center py-2 text-center text-[12px]">
+                      {error}
+                    </Alert>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="text-[15px] font-bold text-foreground">VelaTerm</div>
+                  <div className="text-[13px] leading-relaxed text-muted-foreground">
+                    {t(phase === "need-pairing" ? "login.pairingRequired" : "login.authFailed")}
+                  </div>
+                  {phase === "auth-failed" && (
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="lg"
+                      className="w-full"
+                      onClick={() => {
+                        setError("");
+                        setPhase("need-login");
+                      }}
+                    >
+                      {t("common.retry")}
+                    </Button>
+                  )}
+                </>
+              )}
+            </form>
+          </Card>
+        )}
+      </div>
+    );
   }
   return (
     <div className="login-screen">
@@ -353,20 +401,20 @@ export function LoginGate({ children }: { children: ReactNode }) {
             <p className="login-description">{t("login.desc")}</p>
             <label className="login-label" htmlFor="remote-password">{t("login.passwordPlaceholder")}</label>
             <div className="login-password">
-              <input id="remote-password" name="password" type={visible ? "text" : "password"}
+              <Input id="remote-password" name="password" type={visible ? "text" : "password"}
                 value={password} placeholder={t("login.passwordPlaceholder")} autoComplete="current-password"
                 autoCapitalize="none" spellCheck={false} enterKeyHint="go" required
                 aria-invalid={!!error} aria-describedby={error ? "login-error" : undefined}
                 onChange={e => {setPassword(e.target.value); setError("");}} />
-              <button type="button" className="login-visibility" aria-pressed={visible}
-                onClick={() => setVisible(!visible)}>{t(visible ? "login.hidePassword" : "login.showPassword")}</button>
+              <Button type="button" variant="outline" size="sm" className="login-visibility" aria-pressed={visible}
+                onClick={() => setVisible(!visible)}>{t(visible ? "login.hidePassword" : "login.showPassword")}</Button>
             </div>
-            {native && <label className="login-remember"><input type="checkbox" checked={remember}
-              onChange={e => setRemember(e.target.checked)} />{t("connect.rememberPassword")}</label>}
+            {native && <label className="login-remember"><Checkbox checked={remember}
+              onCheckedChange={next => setRemember(next === true)} />{t("connect.rememberPassword")}</label>}
             {error && <p id="login-error" className="login-error" role="alert">{error}</p>}
-            <button className="login-submit" type="submit" disabled={submitting || !password}>
+            <Button className="login-submit" variant="default" type="submit" disabled={submitting || !password}>
               {submitting ? t("login.connecting") : t("login.connect")}
-            </button>
+            </Button>
           </form>}
         </section>
       </main>

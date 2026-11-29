@@ -12,17 +12,17 @@
   min-width: 0;
 }
 .vlx-field-label {
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 550;
-  line-height: 1.5;
+  color: var(--sh-foreground);
+  font-size: calc(var(--ui-fs, 12.5px) - 0.5px);
+  font-weight: 500;
+  line-height: 1.4;
 }
 .vlx-field-required {
-  color: var(--status-error);
+  color: var(--sh-destructive);
 }
 .vlx-field-hint {
-  color: var(--text-muted);
+  color: var(--sh-muted-foreground);
   font-size: 11px;
-  line-height: 1.6;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }

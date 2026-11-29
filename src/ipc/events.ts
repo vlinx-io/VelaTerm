@@ -422,3 +422,8 @@ export function onGitbashDownloadError(
 export function onAntigravityModelsChanged(cb: () => void): Promise<UnlistenFn> {
   return listen("antigravity://models-changed", () => cb());
 }
+
+/** Listen for progress and completion updates from VelaTerm's agent runtime installer. */
+export function onAgentInstallChanged(cb: () => void): Promise<UnlistenFn> {
+  return listen("agent-install://changed", () => cb());
+}

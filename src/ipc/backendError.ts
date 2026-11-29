@@ -64,9 +64,24 @@ export function mapBackendError(raw: string): string {
     image_requires_download: "chat.history.imageDownloadRequired",
     history_protocol_unsupported: "chat.history.updateServer",
   } as const;
-  if (Object.hasOwn(historyKey,code)) return `${code}: ${t(historyKey[code as keyof typeof historyKey])}`;
+  if (Object.prototype.hasOwnProperty.call(historyKey, code)) return `${code}: ${t(historyKey[code as keyof typeof historyKey])}`;
   // DeepSeek's API panel validates the endpoint and key, with no detail worth echoing.
   if (clean === "deepseek_invalid_url" || clean === "deepseek_invalid_key") return t("settings.deepseekInvalid");
+  const installErrorKey = {
+    agent_install_network: "agentInstall.errNetwork",
+    agent_install_checksum: "agentInstall.errChecksum",
+    agent_install_corrupt: "agentInstall.errCorrupt",
+    agent_install_broken: "agentInstall.errBroken",
+    agent_install_node_missing: "agentInstall.errNodeMissing",
+    agent_install_io: "agentInstall.errIo",
+    agent_install_failed: "agentInstall.errFailed",
+    agent_install_unsupported: "agentInstall.errUnsupported",
+    agent_runtime_busy: "agentInstall.errBusy",
+    agent_remove_failed: "agentInstall.errRemoveFailed",
+  } as const;
+  if (Object.prototype.hasOwnProperty.call(installErrorKey, clean)) {
+    return t(installErrorKey[clean as keyof typeof installErrorKey]);
+  }
   // Codex refuses to resume a thread whose writer lock is still held by another process. Match both
   // the stable backend code and raw CLI/stderr output so older remote servers render cleanly too.
   if (clean === "codex_thread_active_writer" || code === "codex_thread_active_writer" || isCodexActiveWriterError(clean)) {
@@ -118,6 +133,10 @@ export function mapBackendError(raw: string): string {
       return t("ports.limit", detail);
     case "ports_not_forwarded":
       return t("ports.notForwarded", detail);
+    case "agent_runtime_in_use":
+      return t("agentInstall.errInUse", detail);
+    case "agent_install_disk_full":
+      return t("agentInstall.errDiskFull", detail);
     default:
       return clean;
   }

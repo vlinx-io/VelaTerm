@@ -3,26 +3,30 @@
 import { useT } from "../i18n";
 
 interface SplitterProps {
-  onDrag: (deltaX: number) => void;
+  onDrag: (delta: number) => void;
+  axis?: "x" | "y";
   onDragStart?: () => void;
-  onDragEnd?: (totalDeltaX: number) => void;
+  onDragEnd?: (totalDelta: number) => void;
 }
 
-export function Splitter({ onDrag, onDragStart, onDragEnd }: SplitterProps) {
+export function Splitter({ onDrag, axis = "x", onDragStart, onDragEnd }: SplitterProps) {
   const t = useT();
+  const vertical = axis === "y";
+  const cursor = vertical ? "row-resize" : "col-resize";
   const handleMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
-    let last = e.clientX;
-    const start = e.clientX;
+    let last = vertical ? e.clientY : e.clientX;
+    const start = last;
     // A preview iframe takes the pointer as soon as the cursor crosses it, and window mousemove then
     // stops arriving: the drag would freeze mid-way. `splitting` makes those elements transparent
     // to the pointer for the duration of the drag.
     document.body.classList.add("splitting");
-    document.body.style.cursor = "col-resize";
+    document.body.style.cursor = cursor;
     onDragStart?.();
     const onMove = (ev: MouseEvent) => {
-      onDrag(ev.clientX - last);
-      last = ev.clientX;
+      const next = vertical ? ev.clientY : ev.clientX;
+      onDrag(next - last);
+      last = next;
     };
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
@@ -43,26 +47,41 @@ export function Splitter({ onDrag, onDragStart, onDragEnd }: SplitterProps) {
     <div
       className="vlx-splitter"
       onMouseDown={handleMouseDown}
-      style={{
-        width: 5,
-        flex: "0 0 auto",
-        cursor: "col-resize",
-        background: "transparent",
-        position: "relative",
-        zIndex: 5,
-      }}
+      style={
+        vertical
+          ? {
+              height: "var(--splitter-size, 5px)",
+              flex: "0 0 auto",
+              cursor,
+              background: "transparent",
+              position: "relative",
+              zIndex: 5,
+            }
+          : {
+              width: 1,
+              flex: "0 0 auto",
+              cursor,
+              background: "var(--border)",
+              position: "relative",
+              zIndex: 5,
+            }
+      }
       title={t("splitter.dragToResize")}
     >
-      <div
-        style={{
-          position: "absolute",
-          left: 2,
-          top: 0,
-          bottom: 0,
-          width: 1,
-          background: "var(--border)",
-        }}
-      />
+      {vertical && (
+        <div
+          style={{
+            position: "absolute",
+            top: "50%",
+            transform: "translateY(-50%)",
+            left: 0,
+            right: 0,
+            height: 1,
+            background: "var(--splitter-line, var(--border))",
+            transition: "background .12s",
+          }}
+        />
+      )}
     </div>
   );
 }

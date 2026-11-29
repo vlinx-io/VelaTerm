@@ -1,9 +1,30 @@
-import { useEffect, useState, type ClipboardEvent, type MouseEvent } from "react";
+import { createContext, useContext, useEffect, useState, type ClipboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { ContextMenu } from "../../../components/ContextMenu";
 import { useT } from "../../../i18n";
 import { platform } from "../../../platform";
 import { copyAttributes, createMessageSelectionClipboardContent, type MessageClipboardContent } from "./selectionCopy";
+
+/** Optional callback provided by an interactive conversation pane to quote selected Markdown into the composer. */
+export const MessageQuoteContext = createContext<((markdown: string) => void) | null>(null);
+
+/** Format a Markdown selection as a standard blockquote, keeping empty lines inside the quote block. */
+export function formatQuotedMarkdown(markdown: string): string {
+  const normalized = markdown.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
+  if (!normalized.trim()) return "";
+  return normalized
+    .split("\n")
+    .map((line) => (line.trim().length === 0 ? ">" : `> ${line}`))
+    .join("\n");
+}
+
+/** Append a quoted Markdown snippet onto the current composer draft, separated by blank lines. */
+export function appendQuotedDraft(draft: string, markdown: string): string {
+  const quoted = formatQuotedMarkdown(markdown);
+  if (!quoted) return draft;
+  const trimmed = draft.replace(/\s+$/, "");
+  return trimmed.length === 0 ? `${quoted}\n\n` : `${trimmed}\n\n${quoted}\n\n`;
+}
 
 /** Copy message content from its Markdown semantics instead of the layout DOM's block separators. */
 export function handleMessageCopy(event: ClipboardEvent<HTMLElement>) {
@@ -15,11 +36,13 @@ export function handleMessageCopy(event: ClipboardEvent<HTMLElement>) {
 }
 
 /**
- * Right-click menu for one message body: a selection copies as displayed or as Markdown source, and
- * `wholeText`, when given, offers the entire message whether or not anything is selected.
+ * Right-click menu for one message body: a selection copies as displayed, copies as Markdown source, or
+ * quotes into the reply composer, and `wholeText`, when given, offers the entire message whether or not
+ * anything is selected.
  */
 export function useMessageCopyMenu(wholeText?: string) {
   const t = useT();
+  const onQuote = useContext(MessageQuoteContext);
   const [menu, setMenu] = useState<{ x: number; y: number; host: Element; content: MessageClipboardContent | null; whole?: string } | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -56,6 +79,10 @@ export function useMessageCopyMenu(wholeText?: string) {
             if (!document.execCommand("copy")) write(menu.content!.plainText);
           } },
           { label: t("chat.copyAsMarkdown"), onClick: () => write(menu.content!.markdown) },
+          ...(onQuote && menu.content.markdown.trim() ? [{
+            label: t("chat.quoteSelection"),
+            onClick: () => onQuote(menu.content!.markdown),
+          }] : []),
           ...(menu.whole ? [{ label: "", separator: true }] : []),
         ] : []),
         ...(menu.whole ? [{ label: t("chat.copyEntireMessage"), onClick: () => write(menu.whole!) }] : []),

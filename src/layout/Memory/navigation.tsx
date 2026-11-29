@@ -61,7 +61,7 @@ export function useMemoryLocation() { return useSyncExternalStore(subscribe, () 
 export function memoryUrl(route = "library", values: Record<string, string | number | null> = {}) {
   const url = new URL(window.location.href);
   if (route) {
-    [...url.searchParams.keys()].filter((key) => key.startsWith("knowledge")).forEach((key) => url.searchParams.delete(key));
+    [...url.searchParams.keys()].filter((key) => key.startsWith("knowledge") || key.startsWith("explorer") || key.startsWith("git")).forEach((key) => url.searchParams.delete(key));
     url.searchParams.delete("plugin");
     url.searchParams.delete("pluginRoute");
   }
@@ -75,8 +75,9 @@ export function memoryUrl(route = "library", values: Record<string, string | num
   // target keeps the current query in pushState, so closing must use a full URL.
   return url.href;
 }
-export function memoryNavigate(url: string, replace = false, force = false) {
-  if (!force && !window.dispatchEvent(new CustomEvent("memory:beforeNavigate", { cancelable: true, detail: { url, replace } }))) return;
+export function memoryNavigate(url: string, replace = false, force = false, onDeferredNavigate?: () => void) {
+  const resume = () => { memoryNavigate(url, replace, true); onDeferredNavigate?.(); };
+  if (!force && !window.dispatchEvent(new CustomEvent("memory:beforeNavigate", { cancelable: true, detail: { url, replace, resume } }))) return;
   const index = historyIndex(window.history.state) ?? 0;
   window.history[replace ? "replaceState" : "pushState"]({ ...window.history.state, memoryHistoryIndex: index + (replace ? 0 : 1) }, "", url);
   window.dispatchEvent(new PopStateEvent("popstate"));

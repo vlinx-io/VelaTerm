@@ -2,7 +2,7 @@
 
 Created: 2026-07-09 20:41
 
-Updated: 2026-11-05 13:19
+Updated: 2026-11-26 22:16
 
 > This chapter covers VelaTerm's organizational model: the window layout, managing the tree, how tabs and split panes behave, status dots and filtering, archiving, global search, and saving the workspace on quit. The other chapters build on these.
 
@@ -56,6 +56,7 @@ A project menu then offers "New Group", "Mark", "Experimental" (Code Graph and C
 Other tree operations:
 
 - **Move**: drag nodes, or use "Move to…". A session can be moved under another session to become its child. Dragging a project onto a collection moves it in, and onto a loose project takes it out of one; the upper or lower half of a project row places it before or after that project instead (the order is saved and survives restarts). Collections always stay above projects, so collections are reordered among collections and projects among projects.
+- **Sort by activity**: an optional mode in the sidebar filter menu (its own "Order" section, also under Settings ▸ Behavior). While it is on, the most recently active projects and sessions float to the top: a session counts as active when its agent starts working, asks a question or waits for you, or when you send it input. Reading does not count: opening a session, switching to its tab or clicking into it leaves the order alone, and so do visitors of a shared session. Groups and collections take the activity of their contents; items without recorded activity keep their manual order below the active ones. Activity is remembered across restarts, also while the mode is off, so switching it on later shows the real history. In this mode you cannot drag rows to reorder them (moving a session into a group, a project or under another session, or moving a project into or out of a collection still works); switch the mode off and the manual order returns unchanged. Collections stay above projects in both orders.
 - **Rename**: "Rename" edits the name in place. A session you do not name takes its name from your first message.
 - **Marks**: "Mark" adds an emoji marker to a project, group or session: 🔥 Urgent, ⭐ Important, 🐛 Bug, ✅ Done, 🚧 In progress, 📌 Pinned, 💡 Idea, ⚠️ Caution. Choosing the current marker again removes it.
 - **Multi-select**: ⌘/Ctrl-click toggles sessions, Shift-click selects a range. The context menu then offers "Open Selected Sessions", "Tile Selected Sessions" (two to four sessions), "Move Selected to…", "Archive Selected Sessions" and "Delete N Selected Items". Dragging a selection moves all of it.

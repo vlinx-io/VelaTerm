@@ -5,10 +5,11 @@
 //! notification, and the bar for a conversation waiting to continue after a usage limit. They read `ChatExtras` and call the chat commands; the pane only passes state through.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
 
 import { taskUrl } from "./taskNavigation";
 import Icons from "../../../components/Icons";
-import { SELECT_PANEL } from "../../../components/Select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { dateLocale, useT } from "../../../i18n";
 import {
   chatMcpReconnect,
@@ -122,7 +123,7 @@ export function FastModeChip({
       onClick={() => onToggle(!enabled)}
     >
       <span className="sv-chip-glyph">
-        <svg width={14} height={14} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <svg width={15} height={15} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <path d="M9.5 1 3 9h4.2L6 15l7-8.5H8.8L9.5 1z" />
         </svg>
       </span>
@@ -144,10 +145,10 @@ export function ChipPopover({
   title,
   badge,
   className,
-  width = 300,
+  width = 360,
   fitViewport = true,
   disabled = false,
-  maxHeight = 320,
+  maxHeight = 440,
   children,
   onOpen,
 }: {
@@ -166,64 +167,77 @@ export function ChipPopover({
   onOpen?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
-  const boxRef = useRef<HTMLDivElement | null>(null);
-  const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
-  useEffect(() => {
-    if (!open || !fitViewport) return;
-    const resize = () => setViewportWidth(window.innerWidth);
-    resize();
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, [open, fitViewport]);
-  const panelWidth = fitViewport ? Math.min(width, Math.max(0, viewportWidth - 16)) : width;
-  const anchorLeft = boxRef.current?.getBoundingClientRect().left ?? 0;
-  const panelLeft = fitViewport ? Math.max(8 - anchorLeft, Math.min(0, viewportWidth - anchorLeft - panelWidth - 8)) : 0;
   useEffect(() => {
     if (!open) return;
     onOpen?.();
     const onDown = (e: MouseEvent) => {
-      if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node | null;
+      if (!triggerRef.current?.contains(target) && !contentRef.current?.contains(target)) {
+        setOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
     };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
     return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
     };
     // The opener runs once per opening; it is a refresh, not a subscription.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   return (
-    <div className="sv-chip-box" ref={boxRef}>
-      <button
-        className={className ? `sv-chip ${className}` : "sv-chip"}
-        title={title}
-        aria-expanded={open}
-        aria-disabled={disabled || undefined}
-        disabled={disabled}
-        style={open ? { background: "var(--bg-hover)" } : undefined}
-        onClick={() => setOpen((v) => !v)}
+    <Popover open={open} onOpenChange={(next) => !disabled && setOpen(next)}>
+      <div className="sv-chip-box" ref={triggerRef}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={className ? `sv-chip ${className}` : "sv-chip"}
+            title={title}
+            aria-expanded={open}
+            aria-disabled={disabled || undefined}
+            disabled={disabled}
+            style={open ? { background: "var(--bg-hover)" } : undefined}
+          >
+            <span className="sv-chip-glyph">{glyph}</span>
+            <span className="sv-chip-label">{label}</span>
+            {badge}
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
+        </PopoverTrigger>
+      </div>
+      <PopoverContent
+        ref={contentRef}
+        side="top"
+        align="start"
+        sideOffset={6}
+        collisionPadding={8}
+        className="sv-popover overflow-y-auto p-2"
+        style={{
+          width,
+          maxWidth: fitViewport ? "calc(100vw - 16px)" : undefined,
+          maxHeight: `min(${maxHeight}px, calc(100vh - 160px))`,
+        }}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => {
+          e.stopPropagation();
+          setOpen(false);
+        }}
       >
-        <span className="sv-chip-glyph">{glyph}</span>
-        <span className="sv-chip-label">{label}</span>
-        {badge}
-        <Icons.chevD size={12} />
-      </button>
-      {open && (
-        <div
-          className="sv-popover"
-          style={{ ...SELECT_PANEL, top: "auto", bottom: "calc(100% + 4px)", left: panelLeft, width: panelWidth, maxHeight }}
-        >
-          {children}
-        </div>
-      )}
-    </div>
+        {children}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -249,12 +263,12 @@ export function McpChip({ sessionId, codex = false, disabled = false }: { sessio
   const connected = servers?.filter((s) => s.status === "connected").length;
   return (
     <ChipPopover
-      glyph={<Icons.connect size={14} />}
+      glyph={<Icons.connect size={15} />}
       label="MCP"
       title={disabled ? t("chat.chipAgentNotRunning") : t("chat.mcp.tooltip")}
       // A disabled chip carries no badge: the count belongs to a process that is gone.
       badge={!disabled && connected !== undefined ? <span className="sv-chip-badge">{connected}</span> : undefined}
-      width={340}
+      width={400}
       disabled={disabled}
       onOpen={() => apply(chatMcpStatus(sessionId))}
     >
@@ -365,12 +379,12 @@ export function TasksChip({
   const running = disabled ? 0 : tasks.filter((task) => !isTaskFinished(task)).length;
   return (
     <ChipPopover
-      glyph={<Icons.layers size={14} />}
+      glyph={<Icons.layers size={15} />}
       label={t("chat.tasks.label")}
       title={disabled ? t("chat.chipAgentNotRunning") : t("chat.tasks.tooltip")}
       badge={running > 0 ? <span className="sv-chip-badge">{running}</span> : undefined}
       className={running > 0 ? "sv-tasks-running" : undefined}
-      width={340}
+      width={400}
       disabled={disabled}
     >
       {busy && onBackgroundAll ? (

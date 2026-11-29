@@ -1058,6 +1058,24 @@ fn serve_with_app(
                 continue;
             }
         }
+        if let Some(rest) = url.strip_prefix("/plugin-host/") {
+            let path_only = rest.split('?').next().unwrap_or(rest);
+            if let Some((plugin_id, method)) = path_only.split_once('/') {
+                if !plugin_id.is_empty() && !method.is_empty() {
+                    if let Some(app) = &app {
+                        let app = app.clone();
+                        let plugin_id = plugin_id.to_string();
+                        let method = method.to_string();
+                        std::thread::spawn(move || {
+                            crate::plugins::host_api::handle_http(app, request, plugin_id, method)
+                        });
+                    } else {
+                        let _ = request.respond(tiny_http::Response::empty(404));
+                    }
+                    continue;
+                }
+            }
+        }
         if is_read_path(&url) {
             let handler = on_read.clone();
             let token = token.to_string();

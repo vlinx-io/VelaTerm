@@ -19,7 +19,7 @@ Actions:
 - {\"kind\":\"setFontSize\",\"target\":\"terminal|interface|conversation\",\"size\":13}
 - {\"kind\":\"setFontFamily\",\"target\":\"terminal|interface|conversation\",\"family\":\"font family name, or empty for the default\"}";
 
-const PAGES: &[&str] = &["general", "appearance", "terminal", "conversation", "translation", "behavior", "advanced", "agents", "shortcuts"];
+const PAGES: &[&str] = &["general", "appearance", "terminal", "conversation", "translation", "behavior", "advanced", "agents", "shortcuts", "plugins"];
 const TARGETS: &[&str] = &["terminal", "interface", "conversation"];
 const FAMILY_TARGETS: &[&str] = &["terminal", "interface", "conversation"];
 const CHOICES: &[(&str, &[&str])] = &[

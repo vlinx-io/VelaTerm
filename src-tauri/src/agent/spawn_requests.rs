@@ -329,7 +329,7 @@ fn prepare_launch(app: &AppCtx, request: &SpawnRequest) -> Result<Launch, String
         }
         let args = launch_options::apply(kind, args.as_deref(), request.model.as_deref(), request.effort.as_deref())?;
         let cwd = request.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
-            .or_else(|| app.pty().cwd(&parent.id)).or(parent.cwd.clone()).or(repo::get_project_root(&conn, &parent.project_id)?);
+            .or_else(|| app.pty().cwd(&parent.id)).or(parent.cwd.clone()).or(repo::resolve_project_working_dir(&conn, &parent.project_id)?);
         let launch = Launch { project_id: parent.project_id.clone(), group_id: parent.group_id.clone(), parent_id: Some(parent.id.clone()),
             name: request.title.as_deref().map_or_else(|| request.prompt.trim().chars().take(24).collect(), |title| title.trim().to_owned()), kind, cwd, selection: default_selection(&conn, kind, args.as_deref())?,
             args, permission, engine, preset_id: None, agent_path: None, worktree: None, base: None };
@@ -595,7 +595,7 @@ fn agent_location(conn: &Connection, context: &AgentSessionContext) -> Result<Lo
     let bound = tree.worktree_group(group_id.as_deref());
     let worktree = active.as_ref().and_then(|s| s.worktree_path.clone()).or_else(|| bound.and_then(|g| g.worktree_path.clone()));
     let base = active.as_ref().and_then(|s| s.worktree_base_ref.clone()).or_else(|| bound.and_then(|g| g.worktree_base_ref.clone()));
-    let cwd = active.as_ref().and_then(|s| s.cwd.clone()).or(worktree.clone()).or_else(|| (!project.root_path.trim().is_empty()).then(|| project.root_path.clone()));
+    let cwd = active.as_ref().and_then(|s| s.cwd.clone()).or(worktree.clone()).or_else(|| tree.effective_project_dir(project_id));
     let mut names = vec![project.name.clone()];
     if let Some(group) = group { names.push(group.name.clone()); }
     if let Some(parent) = parent { names.push(parent.name); }
@@ -603,10 +603,15 @@ fn agent_location(conn: &Connection, context: &AgentSessionContext) -> Result<Lo
 }
 
 pub fn prepare_agent_session(app: &AppCtx, context: &AgentSessionContext) -> Result<Value, String> {
-    let conn = app.db().conn.lock().unwrap();
-    let location = agent_location(&conn, context)?;
-    Ok(json!({"context":context,"options":launch_options::catalog().into_iter().filter(|o| o.accepts_task).collect::<Vec<_>>(),
-        "presets":repo::list_agent_presets(&conn)?,"locationNames":location.names}))
+    let (location, presets) = {
+        let conn = app.db().conn.lock().unwrap();
+        (agent_location(&conn, context)?, repo::list_agent_presets(&conn)?)
+    };
+    let options: Vec<_> = launch_options::catalog_for_app(app)
+        .into_iter()
+        .filter(|o| o.accepts_task)
+        .collect();
+    Ok(json!({"context":context,"options":options,"presets":presets,"locationNames":location.names}))
 }
 
 pub fn create_agent_session(app: &AppCtx, request: &AgentSessionRequest) -> Result<Session, String> {

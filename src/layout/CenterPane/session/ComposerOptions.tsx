@@ -1,15 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import Icons from "../../../components/Icons";
 import { useT } from "../../../i18n";
+import { useMobileBackClaim } from "../../../mobile/backStack";
 
 /** Keep controls open while picking options, including options that do not take focus. */
 export function useComposerOptions(enabled: boolean) {
   const container = useRef<HTMLElement | null>(null);
   const [expanded, setExpanded] = useState(false);
+  useMobileBackClaim(
+    () => {
+      setExpanded(false);
+      return true;
+    },
+    enabled && expanded,
+  );
   useEffect(() => {
     if (!enabled || !expanded) return;
     const outside = (event: PointerEvent) => {
-      if (!container.current?.contains(event.target as Node)) setExpanded(false);
+      const target = event.target as HTMLElement | null;
+      // Portaled shadcn Popover content belongs to a chip inside this container.
+      if (target?.closest?.("[data-radix-popper-content-wrapper]")) return;
+      if (!container.current?.contains(target)) setExpanded(false);
     };
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);

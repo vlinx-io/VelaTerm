@@ -70,6 +70,75 @@ pub fn forget(bin: &str) {
     installed_cache().lock().unwrap().remove(bin);
 }
 
+/// Clear all cached installed versions and failed remote release checks on manual environment refresh.
+pub fn forget_all() {
+    installed_cache().lock().unwrap().clear();
+    if let Some(cache) = RELEASES.get() {
+        let entries: Vec<Arc<Mutex<Latest>>> = cache.lock().unwrap().values().cloned().collect();
+        for entry in entries {
+            let mut guard = entry.lock().unwrap();
+            if guard.version.is_none() {
+                guard.checked_at = None;
+            }
+        }
+    }
+}
+
+/// Minimum CLI version required for VelaTerm's conversation protocol to operate cleanly.
+/// Older external installations are flagged so users receive an actionable upgrade prompt instead
+/// of opaque JSON-RPC or CLI flag failures at startup.
+pub fn minimum_chat_version(kind: SessionKind) -> Option<&'static str> {
+    match kind {
+        SessionKind::Claude => Some("1.0.0"),
+        SessionKind::Codex => Some("0.98.0"),
+        SessionKind::Antigravity => Some("1.0.0"),
+        SessionKind::Opencode | SessionKind::Deepseek => Some("0.1.0"),
+        SessionKind::Copilot => Some("0.0.350"),
+        SessionKind::Cursor => Some("2026.01.01"),
+        SessionKind::Grok => Some("1.0.0"),
+        SessionKind::Kimi => Some("1.0.0"),
+        SessionKind::Pi => Some("0.50.0"),
+        SessionKind::Omp => Some("10.0.0"),
+        SessionKind::Cline => Some("1.0.0"),
+        _ => None,
+    }
+}
+
+/// Whether `installed` is definitely older than `kind`'s minimum compatible conversation protocol version.
+pub fn is_below_minimum(kind: SessionKind, installed: Option<&str>) -> bool {
+    let Some(min_raw) = minimum_chat_version(kind) else { return false };
+    let Some(cur_raw) = installed else { return false };
+    // OpenCode v2 preview builds use `0.0.0-beta-<build>`, which is newer than the v1 line.
+    if kind.uses_opencode() && super::opencode::is_v2_version(Some(cur_raw)) {
+        return false;
+    }
+    match (parse_loose_semver(cur_raw), parse_loose_semver(min_raw)) {
+        (Some(cur), Some(min)) => cur.cmp_precedence(&min).is_lt(),
+        _ => false,
+    }
+}
+
+/// Return the last cached upstream latest version for `kind` without performing any network request.
+pub fn cached_latest(kind: SessionKind) -> Option<String> {
+    let cache = RELEASES.get()?;
+    let entry = cache.lock().unwrap().get(kind.as_str())?.clone();
+    let version = entry.lock().unwrap().version.clone();
+    version
+}
+
+/// Compare two version strings using the same loose semver logic as `for_session`.
+pub fn is_newer_than(current: Option<&str>, latest: Option<&str>) -> bool {
+    newer(current, latest)
+}
+
+/// Read a previously cached version for `bin` without spawning `--version`.
+pub fn cached_installed(bin: &str) -> Option<String> {
+    let stamp = binary_stamp(bin)?;
+    let guard = installed_cache().lock().unwrap();
+    let (seen, cached) = guard.get(bin)?;
+    (*seen == stamp).then(|| cached.clone()).flatten()
+}
+
 /// Capture the selected executable before launch, retaining that version throughout the process lifetime.
 /// Cached by executable path and target file metadata so cold session starts do not re-spawn `<bin> --version`.
 pub fn installed(bin: &str) -> Option<String> {
@@ -113,8 +182,41 @@ fn parse(text: &str) -> Option<String> {
         .next()
 }
 
+fn parse_loose_semver(raw: &str) -> Option<semver::Version> {
+    let token = raw.trim().trim_start_matches('v').trim_end_matches('.');
+    // Cursor numbers releases by calendar date with a git commit hash ("2026.07.01-41b2de7" or
+    // "2026.11.17-f532c45"). Unpad numeric parts and strip pure hex commit suffixes on 4-digit calendar
+    // versions so stable releases in Oct–Dec are not mistaken for semver prereleases.
+    let (core, rest) = token.split_at(token.find(['-', '+']).unwrap_or(token.len()));
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+        let is_calendar = parts[0].len() == 4;
+        let commit_suffix = rest
+            .strip_prefix('-')
+            .map(|s| s.split('+').next().unwrap_or(s))
+            .is_some_and(|s| s.len() >= 6 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+        if is_calendar || parts.iter().any(|p| p.len() > 1 && p.starts_with('0')) {
+            let unpadded = parts
+                .iter()
+                .map(|p| {
+                    let trimmed = p.trim_start_matches('0');
+                    if trimmed.is_empty() { "0" } else { trimmed }
+                })
+                .collect::<Vec<_>>()
+                .join(".");
+            let normalized = if is_calendar && commit_suffix {
+                unpadded
+            } else {
+                format!("{unpadded}{rest}")
+            };
+            return semver::Version::parse(&normalized).ok();
+        }
+    }
+    semver::Version::parse(token).ok()
+}
+
 fn newer(current: Option<&str>, latest: Option<&str>) -> bool {
-    match (current.and_then(|s|semver::Version::parse(s).ok()), latest.and_then(|s|semver::Version::parse(s).ok())) {
+    match (current.and_then(parse_loose_semver), latest.and_then(parse_loose_semver)) {
         (Some(current), Some(latest)) => latest.pre.is_empty() && latest.cmp_precedence(&current).is_gt(),
         _ => false,
     }
@@ -125,6 +227,9 @@ fn source(kind: SessionKind) -> Option<(String, &'static str)> {
         SessionKind::Claude => Some("@anthropic-ai/claude-code"),
         SessionKind::Codex => Some("@openai/codex"),
         SessionKind::Opencode => Some("opencode-ai"),
+        SessionKind::Copilot => Some("@github/copilot"),
+        SessionKind::Cline => Some("cline"),
+        SessionKind::Grok => Some("@xai-official/grok"),
         SessionKind::Pi => Some("@earendil-works/pi-coding-agent"),
         SessionKind::Deepseek => Some("opencode-ai"),
         _ => None,
@@ -133,10 +238,16 @@ fn source(kind: SessionKind) -> Option<(String, &'static str)> {
     if kind == SessionKind::Omp {
         return Some(("https://api.github.com/repos/can1357/oh-my-pi/releases/latest".into(), "tag_name"));
     }
+    if kind == SessionKind::Kimi {
+        return Some(("https://code.kimi.com/kimi-code/latest".into(), "_plain_text"));
+    }
+    if kind == SessionKind::Cursor {
+        return Some(("https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json".into(), "_acp_cursor"));
+    }
     if kind == SessionKind::Antigravity {
         let os = match std::env::consts::OS { "macos" => "darwin", "windows" => "windows", "linux" => "linux", _ => return None };
         let arch = match std::env::consts::ARCH { "aarch64" => "arm64", "x86_64" => "amd64", _ => return None };
-        let suffix = if cfg!(target_env = "musl") { "_musl" } else { "" };
+        let suffix = if super::managed::is_musl_host() { "_musl" } else { "" };
         return Some((format!("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}{suffix}.json"), "version"));
     }
     None
@@ -156,13 +267,29 @@ fn latest(kind: SessionKind, check: bool) -> Latest {
 
 fn fetch(kind: SessionKind) -> Option<String> {
     let (url, field) = source(kind)?;
-    let response = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build()
-        .get(&url).set("User-Agent", "VelaTerm agent version check")
-        .set("Accept", "application/json").call().ok()?;
+    let mut req = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build()
+        .get(&url).set("User-Agent", "VelaTerm agent version check");
+    if field != "_plain_text" {
+        req = req.set("Accept", "application/json");
+    }
+    let response = req.call().ok()?;
     let mut bytes = Vec::new();
-    response.into_reader().take(262_145).read_to_end(&mut bytes).ok()?;
-    if bytes.len() > 262_144 { return None; }
+    response.into_reader().take(1_048_577).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 1_048_576 { return None; }
+    if field == "_plain_text" {
+        let raw = std::str::from_utf8(&bytes).ok()?.trim().trim_start_matches('v');
+        let version = semver::Version::parse(raw).ok()?;
+        return version.pre.is_empty().then(|| version.to_string());
+    }
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if field == "_acp_cursor" {
+        let ver = value.get("agents")?.as_array()?
+            .iter()
+            .find(|item| item.get("id").and_then(serde_json::Value::as_str) == Some("cursor"))?
+            .get("version")?.as_str()?;
+        parse_loose_semver(ver)?;
+        return Some(ver.to_string());
+    }
     let version = semver::Version::parse(value.get(field)?.as_str()?.trim_start_matches('v')).ok()?;
     if !version.pre.is_empty() { return None; }
     Some(version.to_string())
@@ -238,9 +365,24 @@ mod tests {
 
     #[test]
     fn every_chat_agent_has_an_official_source() {
-        for kind in [SessionKind::Claude, SessionKind::Codex, SessionKind::Opencode, SessionKind::Pi, SessionKind::Omp, SessionKind::Antigravity] {
-            assert!(source(kind).is_some());
+        for kind in [
+            SessionKind::Claude,
+            SessionKind::Codex,
+            SessionKind::Opencode,
+            SessionKind::Deepseek,
+            SessionKind::Pi,
+            SessionKind::Omp,
+            SessionKind::Antigravity,
+            SessionKind::Copilot,
+            SessionKind::Cline,
+            SessionKind::Grok,
+            SessionKind::Kimi,
+            SessionKind::Cursor,
+        ] {
+            assert!(source(kind).is_some(), "{kind:?} should have an official release source");
         }
+        assert!(newer(Some("2026.07.01-41b2de7"), Some("2026.11.17-f532c45")));
+        assert!(!newer(Some("2026.11.17-f532c45"), Some("2026.07.01-41b2de7")));
         assert!(source(SessionKind::Terminal).is_none());
     }
 
@@ -269,5 +411,21 @@ mod tests {
         assert!(for_session(&app, &session.id, false).unwrap().version.is_none());
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn minimum_chat_version_gate_flags_outdated_clients_and_allows_opencode_v2_previews() {
+        assert!(is_below_minimum(SessionKind::Antigravity, Some("0.9.5")));
+        assert!(!is_below_minimum(SessionKind::Antigravity, Some("1.5.18")));
+        assert!(is_below_minimum(SessionKind::Claude, Some("0.9.0")));
+        assert!(!is_below_minimum(SessionKind::Claude, Some("2.1.40")));
+        assert!(is_below_minimum(SessionKind::Codex, Some("0.90.0")));
+        assert!(!is_below_minimum(SessionKind::Codex, Some("0.100.0")));
+        assert!(is_below_minimum(SessionKind::Cursor, Some("2025.12.15-abcdef1")));
+        assert!(!is_below_minimum(SessionKind::Cursor, Some("2026.07.01-41b2de7")));
+        // OpenCode v2 preview builds must never be flagged as outdated.
+        assert!(!is_below_minimum(SessionKind::Opencode, Some("0.0.0-beta-19271")));
+        assert!(!is_below_minimum(SessionKind::Deepseek, Some("0.0.0-beta-19271")));
+        assert!(!is_below_minimum(SessionKind::Terminal, Some("0.0.1")));
     }
 }

@@ -14,6 +14,7 @@ vi.mock("../../ipc/commands", async (original) => ({
 vi.mock("../../ipc/settingsSync", () => ({ pushSetting: vi.fn() }));
 
 import { setLang } from "../../i18n";
+import { listShells } from "../../ipc/commands";
 import { pushSetting } from "../../ipc/settingsSync";
 import { loadSettings, SETTINGS_KEY, visualOf } from "../../store/settings";
 import { useTermStore } from "../../store/termStore";
@@ -150,18 +151,51 @@ it("applies the conversation code font and letter spacing, and resets every conv
 it("steps letter spacing from the automatic value and offers group resets in the dialog", async () => {
   await act(async () => render(<SettingsModal onClose={() => {}} />));
   fireEvent.click(screen.getByRole("link", { name: "Appearance" }));
-  expect(screen.getByRole("combobox", { name: "Interface font" })).toBeTruthy();
-  expect(screen.getByRole("combobox", { name: "Monospace font" })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Interface font" }).textContent).toBe("Inter (default)");
+  expect(screen.getByRole("combobox", { name: "Monospace font" }).textContent).toBe("JetBrains Mono (default)");
+  const interfaceSize = within(screen.getByRole("group", { name: "Interface size" }));
+  expect(interfaceSize.getByTitle("Reset").textContent).toBe("12.5px (auto)");
+  act(() => useTermStore.getState().setDensity("compact"));
+  expect(interfaceSize.getByTitle("Reset").textContent).toBe("12px (auto)");
+  act(() => useTermStore.getState().setDensity("comfy"));
+  expect(interfaceSize.getByTitle("Reset").textContent).toBe("13px (auto)");
+  act(() => useTermStore.getState().setDensity("regular"));
+  fireEvent.click(screen.getByRole("link", { name: "Terminal" }));
+  expect(screen.getByRole("combobox", { name: "Terminal font" }).textContent).toBe("JetBrains Mono (default)");
   fireEvent.click(screen.getByRole("link", { name: "Conversation view" }));
+  expect(screen.getByRole("combobox", { name: "Conversation font" }).textContent).toBe("Inter (default)");
+  expect(screen.getByRole("combobox", { name: "Conversation code font" }).textContent).toBe("JetBrains Mono (default)");
   document.documentElement.style.setProperty("--chat-tracking", "0.2px");
   const spacing = within(screen.getByRole("group", { name: "Conversation letter spacing" }));
-  expect(spacing.getByTitle("Reset").textContent).toBe("Auto");
+  expect(spacing.getByTitle("Reset").textContent).toBe("0.2px (auto)");
+  act(() => {
+    useTermStore.getState().setUiFontFamily("Avenir Next");
+    useTermStore.getState().setUiMonoFontFamily("Menlo");
+  });
+  expect(screen.getByRole("combobox", { name: "Conversation font" }).textContent).toBe("Avenir Next (default)");
+  expect(screen.getByRole("combobox", { name: "Conversation code font" }).textContent).toBe("Menlo (default)");
+  expect(spacing.getByTitle("Reset").textContent).toBe("0px (auto)");
+  act(() => useTermStore.getState().resetUiTypography());
+  document.documentElement.style.setProperty("--chat-tracking", "0.2px");
   fireEvent.click(spacing.getByTitle("Larger"));
   expect(useTermStore.getState().chatLetterSpacing).toBe(0.3);
   useTermStore.getState().setChatFontSize(18);
   fireEvent.click(screen.getByRole("button", { name: "Restore default fonts" }));
   expect(useTermStore.getState()).toMatchObject({ chatLetterSpacing: null, chatFontSize: 13.5 });
   expect(screen.getAllByRole("group", { name: "Preview" })).toHaveLength(1);
+});
+
+it("shows the resolved default shell and auto language instead of bare default labels", async () => {
+  vi.mocked(listShells).mockResolvedValueOnce([
+    { id: "zsh", label: "zsh", path: "/bin/zsh", isDefault: true },
+    { id: "bash", label: "bash", path: "/bin/bash", isDefault: false },
+  ]);
+  setLang("auto");
+  await act(async () => render(<SettingsModal onClose={() => {}} />));
+  fireEvent.click(screen.getByRole("link", { name: "General" }));
+  expect(screen.getByRole("combobox", { name: "Language" }).textContent).toBe("English (auto)");
+  fireEvent.click(screen.getByRole("link", { name: "Terminal" }));
+  expect(await screen.findByRole("combobox", { name: "Default shell" })).toHaveProperty("textContent", "zsh (default)");
 });
 
 it("drops malformed saved interface and code fonts", () => {

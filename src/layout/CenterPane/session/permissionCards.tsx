@@ -18,6 +18,9 @@ import { useMemo, useRef, useState } from "react";
 import Icons from "../../../components/Icons";
 import Select from "../../../components/Select";
 import Combo from "../../../components/Combo";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useT } from "../../../i18n";
 import type { ChatPermission, QuestionAnswerSelection } from "../../../ipc/chat";
 import { QuestionText, useQuestionTranslation } from "../../../translation/Question";
@@ -180,11 +183,11 @@ function ElicitationInput({
     return <div className="sv-elicit-field">
       {label}{hint}
       {(field.options ?? []).map((option) => <label key={option.value} className="sv-elicit-check">
-        <input type="checkbox" checked={selected.includes(option.value)} onChange={(e) => onChange(field.name,
-          e.target.checked ? [...selected, option.value] : selected.filter((v) => v !== option.value))} />
+        <Checkbox checked={selected.includes(option.value)} onCheckedChange={(next) => onChange(field.name,
+          next === true ? [...selected, option.value] : selected.filter((v) => v !== option.value))} />
         {option.label}
       </label>)}
-      {field.custom ? <textarea className="sv-question-other" aria-label={field.label} rows={2}
+      {field.custom ? <Textarea className="sv-question-other" aria-label={field.label} rows={2}
         value={selected.filter((v) => !field.options?.some((o) => o.value === v)).join("\n")}
         onChange={(e) => onChange(field.name, [...selected.filter((v) => field.options?.some((o) => o.value === v)),
           ...e.target.value.split("\n").filter((v) => v.trim() !== "")])} /> : null}
@@ -193,7 +196,7 @@ function ElicitationInput({
   if (field.kind === "boolean") {
     return (
       <label className="sv-elicit-field sv-elicit-check">
-        <input type="checkbox" checked={value === true} onChange={(e) => onChange(field.name, e.target.checked)} />
+        <Checkbox checked={value === true} onCheckedChange={(next) => onChange(field.name, next === true)} />
         {field.url ? <a href={field.url} target="_blank" rel="noreferrer">{field.label}</a> : label}
         {hint}
       </label>
@@ -216,7 +219,7 @@ function ElicitationInput({
       <label className="sv-elicit-field">
         {label}
         {hint}
-        <textarea
+        <Textarea
           className="sv-question-other"
           rows={3}
           value={text}
@@ -229,7 +232,7 @@ function ElicitationInput({
     <label className="sv-elicit-field">
       {label}
       {hint}
-      <input
+      <Input
         className="sv-question-other"
         type={field.kind === "text" ? "text" : "number"}
         step={field.kind === "integer" ? 1 : "any"}
@@ -470,7 +473,7 @@ function QuestionCard({
       )}
 
       {questionShowsTextInput(question) && (
-        <input
+        <Input
           className="sv-question-other"
           value={otherText}
           disabled={busy}

@@ -13,6 +13,8 @@ const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 // releases are not. src/platform/env.ts uses this value to derive isDev so the title bar can show its DEV
 // badge in Electron development runs as well.
 const isElectronDev = process.argv.includes("--vlx-dev=1");
+const titlebarChromeArg = process.argv.find((arg) => arg.startsWith("--vlx-titlebar-chrome="));
+const titlebarChrome = titlebarChromeArg ? titlebarChromeArg.slice("--vlx-titlebar-chrome=".length) : "none";
 
 // Seed the sidecar session token into this window's sessionStorage, where the frontend's WS client reads it,
 // before any page script runs. The main process answers only for the main window on the sidecar origin.
@@ -25,6 +27,7 @@ try {
 
 contextBridge.exposeInMainWorld("__VLX_ELECTRON__", true);
 contextBridge.exposeInMainWorld("__VLX_ELECTRON_DEV__", isElectronDev);
+contextBridge.exposeInMainWorld("__VLX_TITLEBAR__", { chrome: titlebarChrome });
 
 contextBridge.exposeInMainWorld("vlxNative", {
   /** Enumerate fonts on this computer, independently of the connected server. */
@@ -56,6 +59,25 @@ contextBridge.exposeInMainWorld("vlxNative", {
     const handler = (_e, focused) => cb(!!focused);
     ipcRenderer.on("vlx:window:focus", handler);
     return () => ipcRenderer.removeListener("vlx:window:focus", handler);
+  },
+  /** Integrated title-bar controls and fullscreen/maximize subscriptions for the current window. */
+  windowControls: {
+    minimize: () => ipcRenderer.invoke("vlx:window:minimize"),
+    toggleMaximize: () => ipcRenderer.invoke("vlx:window:toggleMaximize"),
+    close: () => ipcRenderer.invoke("vlx:window:close"),
+    isMaximized: () => ipcRenderer.invoke("vlx:window:isMaximized"),
+    isFullscreen: () => ipcRenderer.invoke("vlx:window:isFullscreen"),
+    setTitlebarOverlayTheme: (opts) => ipcRenderer.invoke("vlx:window:setTitlebarOverlayTheme", opts),
+    onFullscreenChanged: (cb) => {
+      const handler = (_e, fullscreen) => cb(!!fullscreen);
+      ipcRenderer.on("vlx:window:fullscreen", handler);
+      return () => ipcRenderer.removeListener("vlx:window:fullscreen", handler);
+    },
+    onMaximizedChanged: (cb) => {
+      const handler = (_e, maximized) => cb(!!maximized);
+      ipcRenderer.on("vlx:window:maximized", handler);
+      return () => ipcRenderer.removeListener("vlx:window:maximized", handler);
+    },
   },
   /** Read/subscribe to external `vela <path>` launch requests. Events only wake the listener; take atomically consumes the path. */
   takeOpenProjectRequest: () => ipcRenderer.invoke("vlx:project:takeOpenRequest"),

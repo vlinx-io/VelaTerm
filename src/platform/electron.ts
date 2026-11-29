@@ -37,7 +37,9 @@ import type {
   Platform,
   QuitCapability,
   QuitRequest,
+  ResizeDirection,
   SaveFileOptions,
+  TitlebarChrome,
   TransportCapability,
   UnlistenFn,
   UpdateDownloadEvent,
@@ -65,6 +67,16 @@ interface VlxNativeBridge {
   takeOpenProjectRequest(): Promise<string | null>;
   takeServiceRestartNotice?(): Promise<boolean>;
   onOpenProjectRequest(cb: () => void): () => void;
+  windowControls?: {
+    minimize(): Promise<void>;
+    toggleMaximize(): Promise<void>;
+    close(): Promise<void>;
+    isMaximized(): Promise<boolean>;
+    isFullscreen(): Promise<boolean>;
+    setTitlebarOverlayTheme?(opts: { dark: boolean; color?: string }): Promise<void>;
+    onFullscreenChanged(cb: (fullscreen: boolean) => void): () => void;
+    onMaximizedChanged(cb: (maximized: boolean) => void): () => void;
+  };
   quit?: {
     onRequested(cb: (request?: Partial<QuitRequest>) => void): () => void;
     ack(): Promise<void>;
@@ -230,6 +242,42 @@ const windowCap: WindowCapability = {
   },
   async onOpenProjectRequest(cb) {
     return bridge()?.onOpenProjectRequest(cb) ?? (() => {});
+  },
+  async resolveTitlebarChrome(): Promise<TitlebarChrome> {
+    return env.titlebarChrome;
+  },
+  async minimize() {
+    await bridge()?.windowControls?.minimize();
+  },
+  async toggleMaximize() {
+    await bridge()?.windowControls?.toggleMaximize();
+  },
+  async close() {
+    await bridge()?.windowControls?.close();
+  },
+  async isMaximized() {
+    return (await bridge()?.windowControls?.isMaximized()) ?? false;
+  },
+  async isFullscreen() {
+    return (await bridge()?.windowControls?.isFullscreen()) ?? false;
+  },
+  async startDragging() {
+    // Electron handles dragging natively through CSS `-webkit-app-region: drag`.
+  },
+  async startResizeDragging(_direction: ResizeDirection) {
+    // Electron handles border resizing natively on frameless/hidden-titlebar windows.
+  },
+  async onFullscreenChanged(cb) {
+    const wc = bridge()?.windowControls;
+    if (!wc) return () => {};
+    void wc.isFullscreen().then(cb).catch(() => {});
+    return wc.onFullscreenChanged(cb);
+  },
+  async onMaximizedChanged(cb) {
+    const wc = bridge()?.windowControls;
+    if (!wc) return () => {};
+    void wc.isMaximized().then(cb).catch(() => {});
+    return wc.onMaximizedChanged(cb);
   },
 };
 

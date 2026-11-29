@@ -75,17 +75,18 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-it("applies shared vlx-btn classes to top action bar and manual path controls", async () => {
+it("uses shadcn Button and Input primitives for top action bar and manual path controls", async () => {
   render(<PluginsPanel />);
 
   const installBtn = await screen.findByRole("button", { name: "Install from Archive…" });
   const linkBtn = screen.getByRole("button", { name: "Link Local Plugin…" });
   const refreshBtn = screen.getByRole("button", { name: "Refresh" });
 
-  expect(installBtn.classList.contains("vlx-btn")).toBe(true);
-  expect(installBtn.classList.contains("vlx-btn-primary")).toBe(true);
-  expect(linkBtn.classList.contains("vlx-btn")).toBe(true);
-  expect(refreshBtn.classList.contains("vlx-btn")).toBe(true);
+  expect(installBtn.getAttribute("data-slot")).toBe("button");
+  expect(installBtn.getAttribute("data-variant")).toBe("default");
+  expect(linkBtn.getAttribute("data-slot")).toBe("button");
+  expect(linkBtn.getAttribute("data-variant")).toBe("outline");
+  expect(refreshBtn.getAttribute("data-slot")).toBe("button");
 
   fireEvent.click(installBtn);
 
@@ -93,13 +94,14 @@ it("applies shared vlx-btn classes to top action bar and manual path controls", 
   const confirmBtn = screen.getByRole("button", { name: en["common.confirm"] });
   const cancelBtn = screen.getByRole("button", { name: en["common.cancel"] });
 
-  expect(input.classList.contains("vlx-input")).toBe(true);
-  expect(confirmBtn.classList.contains("vlx-btn")).toBe(true);
-  expect(confirmBtn.classList.contains("vlx-btn-primary")).toBe(true);
-  expect(cancelBtn.classList.contains("vlx-btn")).toBe(true);
+  expect(input.getAttribute("data-slot")).toBe("input");
+  expect(confirmBtn.getAttribute("data-slot")).toBe("button");
+  expect(confirmBtn.getAttribute("data-variant")).toBe("default");
+  expect(cancelBtn.getAttribute("data-slot")).toBe("button");
+  expect(cancelBtn.getAttribute("data-variant")).toBe("outline");
 });
 
-it("applies shared vlx-btn classes to plugin card and uninstall confirmation buttons", async () => {
+it("uses shadcn Button variants for plugin card and uninstall confirmation buttons", async () => {
   state.plugins = [samplePlugin];
   render(<PluginsPanel />);
 
@@ -107,10 +109,10 @@ it("applies shared vlx-btn classes to plugin card and uninstall confirmation but
   const reloadBtn = screen.getByRole("button", { name: "Reload" });
   const uninstallBtn = screen.getByRole("button", { name: "Uninstall" });
 
-  expect(disableBtn.classList.contains("vlx-btn")).toBe(true);
-  expect(reloadBtn.classList.contains("vlx-btn")).toBe(true);
-  expect(uninstallBtn.classList.contains("vlx-btn")).toBe(true);
-  expect(uninstallBtn.classList.contains("plugins-panel-btn-danger")).toBe(true);
+  expect(disableBtn.getAttribute("data-slot")).toBe("button");
+  expect(reloadBtn.getAttribute("data-slot")).toBe("button");
+  expect(uninstallBtn.getAttribute("data-slot")).toBe("button");
+  expect(uninstallBtn.getAttribute("data-variant")).toBe("destructive-outline");
 
   fireEvent.click(uninstallBtn);
 
@@ -118,7 +120,8 @@ it("applies shared vlx-btn classes to plugin card and uninstall confirmation but
   const confirmUninstallBtn = uninstallButtons[uninstallButtons.length - 1];
   const cancelBtn = screen.getByRole("button", { name: "Cancel" });
 
-  expect(confirmUninstallBtn.classList.contains("vlx-btn")).toBe(true);
-  expect(confirmUninstallBtn.classList.contains("plugins-panel-btn-danger-solid")).toBe(true);
-  expect(cancelBtn.classList.contains("vlx-btn")).toBe(true);
+  expect(confirmUninstallBtn.getAttribute("data-slot")).toBe("button");
+  expect(confirmUninstallBtn.getAttribute("data-variant")).toBe("destructive");
+  expect(cancelBtn.getAttribute("data-slot")).toBe("button");
+  expect(cancelBtn.getAttribute("data-variant")).toBe("outline");
 });

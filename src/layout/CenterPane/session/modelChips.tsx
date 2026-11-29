@@ -54,17 +54,17 @@ export function modelChipOptions(t: T, kind: SessionKind, models: readonly Model
       hint: t("chat.followModelDefaultHint"),
       glyph: (
         <span style={{ color: "var(--accent)", display: "inline-flex" }}>
-          <Icons.sliders size={14} />
+          <Icons.sliders size={15} />
         </span>
       ),
     },
     // The catalogue's description opens with the model's own name, because it is also used where the name
     // is not already on screen. Here it is, one line above, so the menu drops the repeat.
-    ...models.toSorted((a, b) => Number(!!a.largeContext) - Number(!!b.largeContext)).map((m) => ({
+    ...[...models].sort((a, b) => Number(!!a.largeContext) - Number(!!b.largeContext)).map((m) => ({
       value: m.id,
       label: m.label,
       hint: m.description ? withoutNamePrefix(m.description, m.label) || undefined : undefined,
-      glyph: kindIconEl(kind, 14),
+      glyph: kindIconEl(kind, 15),
     })),
   ];
 }
@@ -102,7 +102,7 @@ export function effortChipOptions(
             hint: t("chat.effort.offHint"),
             glyph: (
               <span style={{ color: "var(--text-faint)", display: "inline-flex" }}>
-                <Icons.minus size={14} />
+                <Icons.minus size={15} />
               </span>
             ),
           },

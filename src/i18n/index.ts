@@ -144,7 +144,7 @@ function mapTag(tag: string): Locale | null {
 }
 
 /** Detect the first supported navigator language, falling back to English. */
-function detectSystemLocale(): Locale {
+export function detectSystemLocale(): Locale {
   try {
     const langs =
       typeof navigator !== "undefined" && navigator.languages?.length
@@ -282,6 +282,11 @@ export function t<K extends I18nKey>(key: K, ...args: Params<K>): string {
   const dict = loaded.get(currentLocale) ?? en;
   const entry = (dict[key] ?? en[key]) as string | ((...a: unknown[]) => string);
   return typeof entry === "function" ? entry(...args) : entry;
+}
+
+/** React hook returning the monotonic i18n dictionary revision for memoizing derived translators. */
+export function useI18nRevision(): number {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** React hook that subscribes to locale changes and returns t. */

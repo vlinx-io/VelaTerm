@@ -15,19 +15,54 @@ export interface ActivePluginRoute {
   route: string;
 }
 
-export function pluginUrl(pluginId: string | null, subRoute?: string | null): string {
+export function pluginUrl(
+  pluginId: string | null,
+  subRoute?: string | null,
+  extraParams?: Record<string, string | number | null | undefined>,
+): string {
   const url = new URL(window.location.href);
   if (pluginId) {
+    const prevPlugin = url.searchParams.get("plugin");
+    const nextGit =
+      extraParams && "git" in extraParams
+        ? extraParams.git === null || extraParams.git === undefined
+          ? ""
+          : String(extraParams.git)
+        : null;
+    const gitChanged = nextGit !== null && nextGit !== (url.searchParams.get("git") ?? "");
+    if (prevPlugin !== pluginId) {
+      for (const key of [...url.searchParams.keys()]) {
+        if (key.startsWith("git") || key.startsWith("explorer")) url.searchParams.delete(key);
+      }
+    } else if (gitChanged) {
+      // Clear repository-scoped `git*` state (such as `gitRepo`, `gitWorktree`, `gitFile`, `gitAction`)
+      // from the previous repository while preserving the active `gitView` sub-surface.
+      for (const key of [...url.searchParams.keys()]) {
+        if (key.startsWith("git") && key !== "gitView") url.searchParams.delete(key);
+      }
+    }
     url.searchParams.set("plugin", pluginId);
     if (subRoute) url.searchParams.set("pluginRoute", subRoute);
-    else url.searchParams.delete("pluginRoute");
+    else if (subRoute !== undefined) url.searchParams.delete("pluginRoute");
     // Avoid overlapping with built-in CenterPane overlays.
     url.searchParams.delete("memory");
     url.searchParams.delete("knowledge");
     url.searchParams.delete("security");
+    if (extraParams) {
+      for (const [key, value] of Object.entries(extraParams)) {
+        if (value === null || value === undefined || value === "") {
+          url.searchParams.delete(key);
+        } else {
+          url.searchParams.set(key, String(value));
+        }
+      }
+    }
   } else {
     url.searchParams.delete("plugin");
     url.searchParams.delete("pluginRoute");
+    for (const key of [...url.searchParams.keys()]) {
+      if (key.startsWith("git") || key.startsWith("explorer")) url.searchParams.delete(key);
+    }
   }
   // Tauri can open at tauri://localhost with an empty pathname. Passing "" to
   // pushState/replaceState is a no-op that leaves ?plugin=... stuck in the URL,
@@ -42,6 +77,9 @@ export function clearPluginSearchParams(onlyPluginId?: string): void {
   if (onlyPluginId && current !== onlyPluginId) return;
   url.searchParams.delete("plugin");
   url.searchParams.delete("pluginRoute");
+  for (const key of [...url.searchParams.keys()]) {
+    if (key.startsWith("git") || key.startsWith("explorer")) url.searchParams.delete(key);
+  }
   window.history.replaceState(null, "", url.href);
   window.dispatchEvent(new Event(PLUGIN_NAV_EVENT));
   window.dispatchEvent(new PopStateEvent("popstate"));
@@ -55,8 +93,8 @@ export function readPluginRoute(search: string): ActivePluginRoute | null {
   return { pluginId, route };
 }
 
-export function pluginNavigate(href: string): void {
-  window.history.pushState(null, "", href);
+export function pluginNavigate(href: string, replace = false): void {
+  window.history[replace ? "replaceState" : "pushState"](null, "", href);
   window.dispatchEvent(new Event(PLUGIN_NAV_EVENT));
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
@@ -100,7 +138,7 @@ export function usePluginTab(): void {
       } else if (!open && selected) {
         selected = false;
         const params = new URLSearchParams(window.location.search);
-        const otherOverlay = !!params.get("memory") || !!params.get("newSession");
+        const otherOverlay = !!params.get("memory") || !!params.get("newSession") || !!params.get("explorer") || !!params.get("git");
         if (!otherOverlay) {
           const state = useTermStore.getState();
           if (!state.activeTabId) {

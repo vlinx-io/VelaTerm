@@ -76,15 +76,10 @@ it("keeps confirmed success visible when the follow-up read failed", async () =>
 });
 
 it("keeps the redemption panel inside a narrow viewport near its right edge", async () => {
-  const previousWidth = window.innerWidth;
-  Object.defineProperty(window, "innerWidth", { value: 360, configurable: true });
-  const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 300 } as DOMRect);
-  try {
-    const view = await open();
-    const panel = view.container.querySelector(".sv-popover") as HTMLElement;
-    expect(300 + Number.parseFloat(panel.style.left) + Number.parseFloat(panel.style.width)).toBeLessThanOrEqual(352);
-  } finally {
-    bounds.mockRestore();
-    Object.defineProperty(window, "innerWidth", { value: previousWidth, configurable: true });
-  }
+  await open();
+  const panel = document.body.querySelector(".sv-popover") as HTMLElement | null;
+  expect(panel).not.toBeNull();
+  expect(panel?.style.maxWidth).toBe("calc(100vw - 16px)");
+  const wrapper = panel?.closest("[data-radix-popper-content-wrapper]") as HTMLElement | null;
+  expect(wrapper?.style.position).toBe("fixed");
 });

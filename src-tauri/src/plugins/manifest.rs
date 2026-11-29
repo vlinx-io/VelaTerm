@@ -28,6 +28,9 @@ const BUILTIN_CLI_NAMES: &[&str] = &[
 /// Reserved URI schemes that plugins must not claim as virtual PTY providers.
 const RESERVED_PTY_SCHEMES: &[&str] = &["file", "http", "https", "ws", "wss", "ssh", "tauri"];
 
+/// Host permission domains that external plugins may request in `manifest.json`.
+const ALLOWED_PERMISSIONS: &[&str] = &["sessions", "worktrees", "projects", "webhooks", "notifications"];
+
 /// Platform-specific or single backend executable path specification.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -79,6 +82,8 @@ pub struct UiRailManifest {
     pub icon_svg: Option<String>,
     #[serde(default)]
     pub separator_before: bool,
+    #[serde(default)]
+    pub sidebar_mode: Option<String>,
 }
 
 fn default_route() -> String {
@@ -126,6 +131,25 @@ pub struct SkillContribution {
     pub path: String,
 }
 
+/// MCP tool declaration contributed by a plugin to the host's built-in MCP endpoint.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpToolManifest {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub input_schema: serde_json::Value,
+}
+
+/// Optional MCP tool block declared inside `manifest.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpManifest {
+    #[serde(default)]
+    pub tools: Vec<McpToolManifest>,
+}
+
 /// Top-level `manifest.json` structure for external VelaTerm plugins.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,6 +163,8 @@ pub struct PluginManifest {
     #[serde(default = "default_api_version")]
     pub api_version: String,
     #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
     pub backend: Option<BackendManifest>,
     #[serde(default)]
     pub ui: Option<UiManifest>,
@@ -146,6 +172,8 @@ pub struct PluginManifest {
     pub cli: Vec<CliContribution>,
     #[serde(default)]
     pub skills: Vec<SkillContribution>,
+    #[serde(default)]
+    pub mcp: Option<McpManifest>,
 }
 
 fn default_api_version() -> String {
@@ -299,6 +327,13 @@ impl PluginManifest {
             if let Some(locales_dir) = &ui.locales_dir {
                 validate_rel_path(locales_dir)?;
             }
+            if let Some(rail) = &ui.rail {
+                if let Some(mode) = &rail.sidebar_mode {
+                    if !matches!(mode.as_str(), "custom" | "projects" | "project-files") {
+                        return Err(format!("Unsupported ui.rail.sidebarMode: '{mode}'"));
+                    }
+                }
+            }
         }
         for cli in &self.cli {
             if !is_valid_cli_name(&cli.name) {
@@ -311,7 +346,24 @@ impl PluginManifest {
             }
             validate_rel_path(&skill.path)?;
         }
+        for perm in &self.permissions {
+            if !ALLOWED_PERMISSIONS.contains(&perm.as_str()) {
+                return Err(format!("Unknown plugin permission: '{perm}'"));
+            }
+        }
+        if let Some(mcp) = &self.mcp {
+            for tool in &mcp.tools {
+                if !is_valid_cli_name(&tool.name) {
+                    return Err(format!("Invalid plugin MCP tool name: '{}'", tool.name));
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// Check whether this plugin declared a specific host permission domain.
+    pub fn has_permission(&self, perm: &str) -> bool {
+        self.permissions.iter().any(|p| p == perm)
     }
 
     /// Check whether a command name matches any declared backend command pattern (exact or `prefix*`).

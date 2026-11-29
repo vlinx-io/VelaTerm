@@ -13,6 +13,7 @@ pub mod panel;
 pub mod compare;
 pub mod remote;
 pub mod pr;
+pub mod assist;
 
 /// Git clone progress event, delivered directly through Tauri or forwarded globally over WebSocket.
 pub const CLONE_PROGRESS_EVENT: &str = "git://clone-progress";
@@ -1298,8 +1299,76 @@ pub fn worktree_has_changes(path: &str) -> bool {
     worktree_changes(path).unwrap_or(false)
 }
 
+/// Enforce repository commit-message rules when `<common_git_dir>/velaterm-drafts.sqlite` exists
+/// and configures `messageRules` with `enabled: true, enforce: true`.
+fn validate_commit_message(cwd: &str, message: &str) -> Result<(), String> {
+    if message.trim().is_empty() || message.len() > 65536 || message.contains('\0') {
+        return Err("Enter a valid commit message".into());
+    }
+    let Some(common_raw) = run_git(cwd, &["rev-parse", "--git-common-dir"]) else {
+        return Ok(());
+    };
+    let common = {
+        let p = std::path::Path::new(common_raw.trim());
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::path::Path::new(cwd).join(p)
+        }
+    };
+    let db_path = common.join("velaterm-drafts.sqlite");
+    if !db_path.exists() {
+        return Ok(());
+    }
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let candidate = common.join(format!("velaterm-drafts.sqlite{suffix}"));
+        if std::fs::symlink_metadata(candidate).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("Draft storage must not be a symbolic link".into());
+        }
+    }
+    let Ok(conn) = rusqlite::Connection::open_with_flags(
+        &db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return Ok(());
+    };
+    let payload: Option<String> = conn
+        .query_row(
+            "SELECT payload FROM settings WHERE name='messageRules'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    let Some(raw) = payload else {
+        return Ok(());
+    };
+    let Ok(rules) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Ok(());
+    };
+    if rules["enabled"] == true && rules["enforce"] == true {
+        let lines = message.lines().collect::<Vec<_>>();
+        let subject_limit = rules["subjectLimit"].as_u64().unwrap_or(72) as usize;
+        if lines.first().unwrap_or(&"").chars().count() > subject_limit {
+            return Err(format!(
+                "The commit subject exceeds the configured limit of {subject_limit} characters"
+            ));
+        }
+        if rules["separateBody"] == true && lines.get(1).is_some_and(|line| !line.is_empty()) {
+            return Err("Separate the commit subject and body with a blank line".into());
+        }
+        let body = rules["bodyLimit"].as_u64().unwrap_or(0) as usize;
+        if body > 0 && lines.iter().skip(1).any(|line| line.chars().count() > body) {
+            return Err(format!(
+                "A commit body line exceeds the configured limit of {body} characters"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Commit all changes in a directory so a merge can include a child worktree's uncommitted work.
 pub fn commit_all(path: &str, message: &str) -> Result<(), String> {
+    validate_commit_message(path, message)?;
     let add = crate::host::command("git")
         .arg("-C")
         .arg(path)
@@ -2035,9 +2104,16 @@ const LINE_COUNT_BUDGET_BYTES: u64 = 32 * 1024 * 1024;
 /// Git is stopped as soon as more than `limit` entries have arrived, so a flooded repository costs
 /// a bounded amount of time and memory. Returns the entries and whether the listing was cut off.
 pub(crate) fn path_status_limited(cwd: &str, limit: usize) -> Result<(Vec<PathStatus>, bool), String> {
+    path_status_limited_with(cwd, limit, false)
+}
+
+/// [`path_status_limited`], optionally reporting renames as a deletion plus an addition.
+fn path_status_limited_with(cwd: &str, limit: usize, no_renames: bool) -> Result<(Vec<PathStatus>, bool), String> {
     use std::io::BufRead;
     let [c, ignore] = SHALLOW_SUBMODULES;
-    let args = [c, ignore, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."];
+    let mut args = vec![c, ignore, "status", "--porcelain=v1", "-z", "--untracked-files=all"];
+    if no_renames { args.push("--no-renames"); }
+    args.extend(["--", "."]);
     // Past the limit the rest of the output is not wanted; Git is stopped instead of walking the tree.
     read_git(cwd, &args, READ_TIMEOUT, move |stdout| {
         let fields = std::io::BufReader::new(stdout).split(0).map_while(Result::ok);
@@ -2120,7 +2196,17 @@ pub fn changed_file_list(cwd: &str) -> Result<ChangedFileList, String> {
     changed_file_list_limited(cwd, GIT_STATUS_LIMIT)
 }
 
+/// The full, uncapped list for the file manager. With `no_renames`, renames are reported as a deletion
+/// plus an addition.
+pub fn changed_files_with_untracked(cwd: &str, no_renames: bool) -> Result<Vec<ChangedFile>, String> {
+    Ok(changed_file_list_limited_with(cwd, usize::MAX, no_renames)?.files)
+}
+
 fn changed_file_list_limited(cwd: &str, limit: usize) -> Result<ChangedFileList, String> {
+    changed_file_list_limited_with(cwd, limit, false)
+}
+
+fn changed_file_list_limited_with(cwd: &str, limit: usize, no_renames: bool) -> Result<ChangedFileList, String> {
     if cwd.trim().is_empty() {
         return Err("No working directory".into());
     }
@@ -2135,7 +2221,7 @@ fn changed_file_list_limited(cwd: &str, limit: usize) -> Result<ChangedFileList,
     // Staged and Changes groups with their own line counts.
     let root = repo_top(cwd);
     // Query from the root because the panel operates on the entire repository, even for a nested cwd.
-    let (entries, truncated) = path_status_limited(&root, limit)?;
+    let (entries, truncated) = path_status_limited_with(&root, limit, no_renames)?;
     let unborn = !has_head(&root);
     // A cut-off list shows no line counts at all, so none of the numstat runs or file reads happen.
     let numstat = |args: &[&str]| if truncated { std::collections::HashMap::new() } else { numstat_map(&root, args) };
@@ -2575,6 +2661,7 @@ pub fn commit(cwd: &str, message: &str, amend: bool) -> Result<CommitInfo, Strin
 /// the one silently rewritten.
 pub fn commit_at(cwd: &str, message: &str, amend: bool, expect_head: Option<&str>) -> Result<CommitInfo, String> {
     require_repo(cwd)?;
+    validate_commit_message(cwd, message)?;
     let msg = message.trim();
     if msg.is_empty() {
         return Err("Commit message is empty".into());

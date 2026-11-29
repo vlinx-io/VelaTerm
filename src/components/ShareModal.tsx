@@ -21,13 +21,21 @@ import {
   siXiaohongshu,
   siYcombinator,
 } from "simple-icons";
-import { Backdrop } from "./Backdrop";
 import Icons from "./Icons";
 import { type I18nKey, useT } from "../i18n";
 import { copyText } from "../ipc/info";
 import { platform } from "../platform";
 import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
+import { cn } from "@/lib/utils";
+import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
 
 /** Public share URL and marketing text; always English rather than localized so shared posts are language-neutral. */
 const SHARE_URL = "https://velaterm.com";
@@ -189,112 +197,30 @@ export function ShareModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Backdrop onClose={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") onClose();
-        }}
-        style={{
-          width: 400,
-          maxWidth: "92vw",
-          background: "var(--bg-2)",
-          border: "1px solid var(--border-strong)",
-          borderRadius: "var(--r-md)",
-          boxShadow: "var(--shadow)",
-          overflow: "hidden",
-        }}
-      >
-        {/* Title bar. */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "13px 16px",
-            borderBottom: "1px solid var(--border)",
-          }}
-        >
-          <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text)" }}>
-            {t("share.title")}
-          </span>
-          <button
-            onClick={onClose}
-            title={t("common.close")}
-            style={{
-              width: 26,
-              height: 26,
-              display: "grid",
-              placeItems: "center",
-              background: "transparent",
-              color: "var(--text-dim)",
-              border: "none",
-              borderRadius: 6,
-              fontSize: 15,
-              lineHeight: 1,
-              cursor: "pointer",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = "var(--bg-active)";
-              e.currentTarget.style.color = "var(--text)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = "transparent";
-              e.currentTarget.style.color = "var(--text-dim)";
-            }}
-          >
-            ✕
-          </button>
-        </div>
+    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent className="max-w-[min(410px,92vw)] gap-0 overflow-hidden p-0" closeLabel={t("common.close")}>
+        <DialogHeader className="border-b border-border px-4 py-3.5 pr-10">
+          <DialogTitle>{t("share.title")}</DialogTitle>
+          <DialogDescription>{t("share.subtitle")}</DialogDescription>
+        </DialogHeader>
 
-        <div style={{ padding: "16px 18px 18px" }}>
-          <p style={{ margin: "0 0 14px", fontSize: 12.5, color: "var(--text-dim)", lineHeight: 1.5 }}>
-            {t("share.subtitle")}
-          </p>
-
+        <div className="flex flex-col gap-3.5 p-4">
           {view === "targets" ? (
             /* Platform grid: one rounded tile per platform, icon plus name. */
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(4, 1fr)",
-                gap: 8,
-              }}
-            >
+            <div className="grid grid-cols-4 gap-2">
               {targets().map((s) => {
                 const label = s.labelKey ? t(s.labelKey) : s.name;
                 const title = s.action === "xiaohongshu" ? t("share.xiaohongshuAction") : label;
                 return (
                   <button
                     key={s.id}
+                    type="button"
                     onClick={() => activateTarget(s)}
                     title={title}
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      gap: 6,
-                      padding: "12px 4px 9px",
-                      background: "var(--bg-active)",
-                      border: "1px solid var(--border)",
-                      borderRadius: 10,
-                      color: "var(--text)",
-                      cursor: "pointer",
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.borderColor = "var(--accent)";
-                      e.currentTarget.style.background = "var(--accent-soft)";
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.borderColor = "var(--border)";
-                      e.currentTarget.style.background = "var(--bg-active)";
-                    }}
+                    className="flex flex-col items-center gap-1.5 rounded-lg border border-border bg-muted/60 px-1 pb-2 pt-3 text-foreground transition-colors hover:border-primary/60 hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/45"
                   >
                     <BrandGlyph hex={s.hex} path={s.path} />
-                    <span style={{ fontSize: 10.5, color: "var(--text-dim)", whiteSpace: "nowrap" }}>
+                    <span className="whitespace-nowrap text-[10.5px] text-muted-foreground">
                       {label}
                     </span>
                   </button>
@@ -302,83 +228,37 @@ export function ShareModal({ onClose }: { onClose: () => void }) {
               })}
             </div>
           ) : (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                gap: 10,
-                padding: "4px 0 2px",
-              }}
-            >
-              <strong style={{ fontSize: 13, color: "var(--text)" }}>
+            <div className="flex flex-col items-center gap-2.5 py-1">
+              <strong className="text-[13px] font-semibold text-foreground">
                 {t("share.wechatQrTitle")}
               </strong>
-              <div
-                style={{
-                  display: "grid",
-                  placeItems: "center",
-                  padding: 8,
-                  background: "#fff",
-                  borderRadius: 10,
-                }}
-              >
+              <div className="grid place-items-center rounded-lg border border-border bg-white p-2">
                 <QRCodeSVG value={SHARE_URL} size={176} level="M" marginSize={1} />
               </div>
-              <p
-                style={{
-                  maxWidth: 300,
-                  margin: 0,
-                  color: "var(--text-dim)",
-                  fontSize: 11.5,
-                  lineHeight: 1.55,
-                  textAlign: "center",
-                }}
-              >
+              <p className="m-0 max-w-[300px] text-center text-[11.5px] leading-relaxed text-muted-foreground">
                 {t("share.wechatQrHint")}
               </p>
-              <button
-                onClick={() => setView("targets")}
-                style={{
-                  padding: "6px 10px",
-                  background: "var(--bg-active)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 7,
-                  color: "var(--text-dim)",
-                  fontSize: 11.5,
-                  cursor: "pointer",
-                }}
-              >
+              <Button type="button" variant="outline" size="sm" onClick={() => setView("targets")}>
                 {t("share.backToPlatforms")}
-              </button>
+              </Button>
             </div>
           )}
 
           {/* Copy link. */}
-          <button
+          <Button
+            type="button"
+            variant="outline"
             onClick={doCopy}
-            style={{
-              marginTop: 14,
-              width: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 7,
-              padding: "9px 12px",
-              background: copied ? "var(--accent-soft)" : "var(--bg-active)",
-              border: `1px solid ${copied ? "var(--accent)" : "var(--border)"}`,
-              borderRadius: 8,
-              color: copied ? "var(--accent)" : "var(--text)",
-              fontSize: 12.5,
-              fontWeight: 500,
-              cursor: "pointer",
-            }}
+            className={cn(
+              "w-full gap-2",
+              copied && "border-primary/60 bg-[var(--accent-soft)] text-primary hover:bg-[var(--accent-soft)]",
+            )}
           >
             <Icons.share size={14} />
             {copied ? t("share.copied") : t("share.copyLink")}
-          </button>
+          </Button>
         </div>
-      </div>
-    </Backdrop>
+      </DialogContent>
+    </Dialog>
   );
 }

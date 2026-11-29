@@ -83,6 +83,14 @@ it("recognizes quoted families and CSS fallbacks without inventing missing-font 
   expect(isKnownFontSelection("Unknown Font", catalog)).toBe(false);
 });
 
+it("shows the resolved default font name when provided", () => {
+  render(<FontSelect value={null} onChange={vi.fn()} label="Font" defaultFont="Inter" fonts={{ catalog, loading: false }} />);
+  const trigger = screen.getByRole("combobox", { name: "Font" });
+  expect(trigger.textContent).toBe("Inter (default)");
+  fireEvent.click(trigger);
+  expect(screen.getAllByRole("option")[0].textContent).toBe("Inter (default)");
+});
+
 it("refreshes after focus, ignores stale responses and clears stale data on failure", async () => {
   let first!: (value: FontCatalog) => void;
   catalogCall.mockReturnValueOnce(new Promise<FontCatalog>((resolve) => { first = resolve; }));

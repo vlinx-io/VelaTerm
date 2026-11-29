@@ -1,6 +1,9 @@
 //! In-terminal search bar, opened with Cmd/Ctrl+F, that searches the active terminal.
 
 import { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
 import { useT } from "../../i18n";
 import { useTermStore } from "../../store/termStore";
 import { clearSearch, findNext, findPrevious } from "../../terminal/registry";
@@ -28,29 +31,11 @@ export function SearchBar() {
     closeSearch();
   };
 
-  const btn: React.CSSProperties = { padding: "4px 8px" };
-
   return (
-    <div
-      style={{
-        position: "absolute",
-        top: 8,
-        right: 14,
-        zIndex: 20,
-        display: "flex",
-        gap: 6,
-        alignItems: "center",
-        background: "var(--bg-elevated)",
-        border: "1px solid var(--border)",
-        borderRadius: 8,
-        padding: "6px 8px",
-        boxShadow: "0 4px 16px rgba(0,0,0,0.3)",
-      }}
-    >
-      <input
+    <div className="absolute right-3.5 top-2 z-20 flex items-center gap-1.5 rounded-lg border border-border bg-popover p-1.5 shadow-[var(--sh-shadow-md)]">
+      <Input
         ref={inputRef}
-        className="vlx-input"
-        style={{ width: 180, padding: "4px 8px" }}
+        className="h-[var(--sh-ctrl-h-sm,26px)] w-[186px] px-2 text-[12px]"
         placeholder={t("search.placeholder")}
         value={query}
         onChange={(e) => {
@@ -68,15 +53,15 @@ export function SearchBar() {
           }
         }}
       />
-      <button className="vlx-btn" style={btn} onClick={doPrev} title={t("common.prev")}>
-        ↑
-      </button>
-      <button className="vlx-btn" style={btn} onClick={doNext} title={t("common.next")}>
-        ↓
-      </button>
-      <button className="vlx-btn" style={btn} onClick={close} title={t("common.close")}>
-        ✕
-      </button>
+      <Button type="button" variant="outline" size="icon-sm" onClick={doPrev} title={t("common.prev")} aria-label={t("common.prev")}>
+        <ArrowUp className="size-3.5" />
+      </Button>
+      <Button type="button" variant="outline" size="icon-sm" onClick={doNext} title={t("common.next")} aria-label={t("common.next")}>
+        <ArrowDown className="size-3.5" />
+      </Button>
+      <Button type="button" variant="ghost" size="icon-sm" onClick={close} title={t("common.close")} aria-label={t("common.close")}>
+        <X className="size-3.5" />
+      </Button>
     </div>
   );
 }

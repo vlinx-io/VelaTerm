@@ -171,6 +171,71 @@ pub(crate) fn native_theme(app: &tauri::AppHandle) -> Option<tauri::Theme> {
         .and_then(|s| *s.0.lock().unwrap())
 }
 
+/// Detect whether the current Linux session runs under a tiling window manager that manages frames without
+/// title-bar buttons (Hyprland, Sway, i3, bspwm, Awesome). Pure environment lookup with no I/O.
+#[cfg(all(feature = "gui", target_os = "linux"))]
+fn is_linux_tiling_wm() -> bool {
+    const TILING_ENV_VARS: [&str; 5] = [
+        "HYPRLAND_INSTANCE_SIGNATURE",
+        "SWAYSOCK",
+        "I3SOCK",
+        "BSPWM_SOCKET",
+        "AWESOME_SOCKET",
+    ];
+    TILING_ENV_VARS
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+}
+
+/// Integrated title-bar chrome mode for desktop windows created by Tauri.
+/// macOS overlays web content beneath native traffic lights; Windows and Linux use borderless frames with
+/// platform-appropriate in-page window controls (omitted under Linux tiling WMs).
+#[cfg(feature = "gui")]
+pub(crate) fn titlebar_chrome_mode() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "macos"
+    }
+    #[cfg(windows)]
+    {
+        "windows-custom"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if is_linux_tiling_wm() { "linux-tiling" } else { "linux-csd" }
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    {
+        "none"
+    }
+}
+
+/// Initialization script snippet exposing the host window's integrated title-bar chrome before first paint.
+#[cfg(feature = "gui")]
+pub(crate) fn titlebar_init_script() -> String {
+    format!(
+        "window.__VLX_TITLEBAR__={{chrome:{}}};",
+        serde_json::to_string(titlebar_chrome_mode()).unwrap_or_else(|_| "\"none\"".into())
+    )
+}
+
+/// Apply integrated title-bar styling to a newly built desktop window across macOS, Windows, and Linux.
+#[cfg(feature = "gui")]
+pub(crate) fn configure_integrated_window_builder<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: tauri::WebviewWindowBuilder<'a, R, M>,
+) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    #[cfg(target_os = "macos")]
+    {
+        builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder.decorations(false)
+    }
+}
+
 /// app_settings key holding the persisted theme mode, mirroring the frontend's `vlx-theme`.
 #[cfg(all(feature = "gui", target_os = "macos"))]
 const THEME_SETTING_KEY: &str = "vlx-theme";
@@ -1008,6 +1073,8 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
             if let Some(win) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 apply_window_frame(&win, startup_theme, frame_is_dark);
+                #[cfg(not(target_os = "macos"))]
+                let _ = win.set_decorations(false);
                 let _ = win.show();
             }
 
@@ -1123,6 +1190,7 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
             // and browser client. It only touches providers whose account material exists on this
             // machine, and honours the usage settings live.
             agent::usage_store::start(app_ctx.clone());
+            agent::managed::reclaim_on_startup(app_ctx.clone());
             app_ctx.plugins().start(app_ctx.clone());
             // Sends the continuation prompt to conversations waiting for a usage limit to reset.
             agent::chat::auto_continue::start(app_ctx.clone());
@@ -1331,6 +1399,7 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
             commands::url_trust_fingerprint,
             commands::open_devtools,
             commands::set_native_theme,
+            commands::get_titlebar_chrome,
             // Desktop-only SSH connection, provisioning, serve, forwarding, and auto-login.
             commands::ssh_probe_host,
             commands::ssh_trust_host,
@@ -1738,7 +1807,11 @@ pub(crate) fn open_main_window(app: &tauri::AppHandle) {
             return;
         };
         let built = tauri::WebviewWindowBuilder::from_config(&app, &config)
-            .map(|builder| builder.theme(native_theme(&app)))
+            .map(|builder| {
+                configure_integrated_window_builder(builder)
+                    .theme(native_theme(&app))
+                    .initialization_script(&titlebar_init_script())
+            })
             .and_then(|builder| builder.build());
         let win = match built {
             Ok(win) => win,
@@ -2390,6 +2463,7 @@ fn serve_main(args: &ServeArgs) -> Result<(), String> {
     // Same account-usage poller as the desktop entry point: headless serves browser and mobile clients,
     // which read the stored snapshot instead of querying providers themselves.
     agent::usage_store::start(ctx.clone());
+    agent::managed::reclaim_on_startup(ctx.clone());
     agent::chat::auto_continue::start(ctx.clone());
     agent::remote_model_catalog::start(ctx.clone());
 

@@ -140,21 +140,23 @@
   --c-dim: var(--text-dim); --c-faint: var(--text-faint);
 }
 
-* { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { height: 100%; }
-body {
-  font-family: var(--font-ui);
-  background: var(--bg-0);
-  color: var(--text);
-  font-size: var(--ui-fs);
-  -webkit-font-smoothing: antialiased;
-  overflow: hidden;
-  /* Source must display every character. JetBrains Mono renders `<!--`/`-->` arrows through `calt`,
-     so disabling only `liga` would still make Markdown comments appear rewritten. */
-  font-variant-ligatures: none;
-  font-feature-settings: "liga" 0, "calt" 0;
+@layer base {
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: var(--font-ui);
+    background: var(--bg-0);
+    color: var(--text);
+    font-size: var(--ui-fs);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    /* Source must display every character. JetBrains Mono renders `<!--`/`-->` arrows through `calt`,
+       so disabling only `liga` would still make Markdown comments appear rewritten. */
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+  }
+  button { font-family: inherit; color: inherit; background: none; border: none; cursor: pointer; font-size: inherit; }
 }
-button { font-family: inherit; color: inherit; background: none; border: none; cursor: pointer; font-size: inherit; }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); background-clip: padding-box; }
@@ -171,27 +173,184 @@ button { font-family: inherit; color: inherit; background: none; border: none; c
 .app { display: flex; flex-direction: column; height: 100vh; background: var(--bg-0); }
 .titlebar {
   --tb-icon: var(--text-mid); --tb-icon-hover: var(--text);
-  height: 38px; flex: none; display: flex; align-items: center; gap: 4px;
-  padding: 0 12px; border-bottom: 1px solid var(--border);
-  background: var(--bg-2); user-select: none;
+  container-type: inline-size; container-name: titlebar;
+  height: 38px; flex: none;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding: 0; border-bottom: 1px solid var(--border);
+  background: var(--bg-2); user-select: none; position: relative; z-index: 40;
+  -webkit-app-region: drag;
 }
+/* Place platform safe insets inside the symmetric outer grid slots so the centered search pill
+   stays aligned to the full window center on macOS, Windows, and Linux alike. */
+.tb-start {
+  display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%;
+  padding-left: 12px;
+}
+.tb-center {
+  display: flex; align-items: center; justify-content: center; min-width: 0; height: 100%;
+  padding: 0 6px;
+}
+.tb-center:empty { padding: 0; }
+.tb-end {
+  display: flex; align-items: center; justify-content: flex-end; gap: 6px; height: 100%;
+  padding-right: 10px;
+}
+.titlebar[data-chrome="macos"][data-fullscreen="0"] .tb-start { padding-left: 76px; }
+.titlebar[data-chrome="macos"][data-fullscreen="1"] .tb-start { padding-left: 12px; }
+.titlebar[data-chrome="windows-overlay"][data-fullscreen="0"] .tb-end {
+  padding-right: max(142px, calc(100vw - env(titlebar-area-width, 100vw) + 4px));
+}
+.titlebar[data-chrome="windows-overlay"][data-fullscreen="1"] .tb-end { padding-right: 10px; }
+.titlebar[data-chrome="windows-custom"][data-fullscreen="0"] .tb-end,
+.titlebar[data-chrome="linux-csd"][data-fullscreen="0"] .tb-end { padding-right: 0; }
+.titlebar[data-chrome="windows-custom"][data-fullscreen="1"] .tb-end,
+.titlebar[data-chrome="linux-csd"][data-fullscreen="1"] .tb-end { padding-right: 10px; }
+.titlebar[data-menu-open="1"] .tb-hide-on-menu { display: none; }
+
 [data-theme="dark"] .titlebar {
   --tb-icon: color-mix(in oklch, var(--text-dim) 95%, var(--bg-2));
   --tb-icon-hover: var(--text-dim);
 }
 [data-theme="dark"] .titlebar .tb-seg button:not(.on) { color: var(--tb-icon); }
+
+.tb-left {
+  display: flex; align-items: center; gap: 7px; min-width: 0; flex: 0 1 auto;
+}
+.tb-left > *, .tb-cmd, .tb-right, .tb-right *, .tb-win-controls, .tb-win-controls *, .menubar, .menubar * {
+  -webkit-app-region: no-drag;
+}
 .tb-dots { display: flex; gap: 7px; }
 .tb-dots i { width: 11px; height: 11px; border-radius: 50%; display: block; background: var(--border-strong); }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.5px; }
-.brand .logo { width: 18px; height: 18px; border-radius: 4px; display: block; object-fit: contain; user-select: none; }
-/* Select the logo through CSS content based on documentElement data-theme. System theme changes update
-   data-theme without rerendering TitleBar, so a JS-derived image src could retain the old light logo. */
-.brand .logo { content: var(--brand-logo-light, url(/velaterm-light.svg)); }
-:root[data-theme="dark"] .brand .logo { content: var(--brand-logo-dark, url(/velaterm-dark.svg)); }
-.brand .v { color: var(--text); }
+.brand { display: flex; align-items: center; gap: 7px; font-weight: 700; letter-spacing: 0.3px; flex: none; -webkit-app-region: drag; }
+.brand .logo { width: 17px; height: 17px; border-radius: 4px; display: block; user-select: none; flex: none; }
+/* Toggle the inline TitleBar logo theme via CSS so system-mode changes do not require a TitleBar rerender. */
+.brand .logo .logo-dark { display: none; }
+:root[data-theme="dark"] .brand .logo .logo-light { display: none; }
+:root[data-theme="dark"] .brand .logo .logo-dark { display: inline; }
+.brand .v { color: var(--text); white-space: nowrap; }
 .brand .sub { color: var(--text-dim); font-weight: 400; font-size: 11px; }
+
+.tb-ver {
+  flex: none; font-family: var(--font-mono); font-size: 10px; font-weight: 600;
+  padding: 1px 6px; border-radius: 4px; color: var(--text-dim); background: var(--bg-active);
+  white-space: nowrap;
+}
+.tb-ver-dev {
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.3px; text-transform: uppercase;
+  color: var(--accent); background: var(--accent-soft);
+}
+
+/* Unified remote/mirror status pill & detail popover. */
+.tb-popover-anchor { position: relative; display: inline-flex; align-items: center; min-width: 0; flex: 0 1 auto; }
+.tb-host {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px;
+  border-radius: 6px; font-size: 11.5px; font-weight: 550; white-space: nowrap;
+  border: 1px solid var(--border-card, var(--border-strong)); background: var(--bg-hover); color: var(--text);
+  max-width: 248px; min-width: 0;
+}
+button.tb-host { cursor: pointer; }
+button.tb-host:hover { border-color: var(--border-strong); background: var(--bg-active); }
+.tb-host.remote {
+  background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent);
+}
+.tb-host.host-mirror {
+  background: color-mix(in oklch, var(--yellow) 16%, transparent);
+  border-color: color-mix(in oklch, var(--yellow) 45%, transparent);
+  color: var(--yellow);
+}
+.tb-host.mismatch {
+  background: color-mix(in oklch, var(--danger, var(--red)) 16%, transparent);
+  border-color: color-mix(in oklch, var(--danger, var(--red)) 45%, transparent);
+  color: var(--danger, var(--red));
+}
+.tb-host-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.tb-host-addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 56px; }
+.tb-host-sub {
+  flex: none; font-size: 9.5px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase;
+  padding-left: 6px; border-left: 1px solid color-mix(in oklch, currentColor 45%, transparent); opacity: 0.9;
+}
+
+.tb-popover {
+  min-width: 236px; max-width: 320px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 7px;
+  text-align: left;
+}
+.tb-popover-title {
+  font-size: 10px; letter-spacing: 1px; text-transform: uppercase; font-weight: 600; color: var(--text-dim);
+}
+.tb-popover-kv { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11.5px; color: var(--text-dim); }
+.tb-popover-kv b { color: var(--text); font-weight: 550; }
+.tb-popover-mono { font-family: var(--font-mono); font-size: 11px; }
+.tb-popover-accent { color: var(--accent) !important; }
+.tb-popover-sep { height: 1px; background: var(--border); }
+.tb-popover-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 26px; padding: 0 10px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong); background: var(--bg-hover); color: var(--text); font-size: 11.5px;
+}
+.tb-popover-action:hover { background: var(--bg-active); }
+.tb-popover-empty { font-size: 11px; line-height: 1.5; color: var(--text-dim); }
+.tb-client-item { padding: 2px 0; }
+.tb-client-name { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-client-meta { font-size: 10.5px; color: var(--text-dim); }
+
+/* Flexible window drag zones flanking the centered command search pill. */
+.tb-drag { flex: 1 1 16px; min-width: 12px; height: 100%; -webkit-app-region: drag; }
 .tb-spacer { flex: 1; }
-.tb-btn { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px; border-radius: var(--r-sm); color: var(--tb-icon, var(--text-mid)); border: 1px solid transparent; }
+
+/* Centered Global Search command pill (Option 1a). */
+.tb-cmd {
+  width: clamp(210px, 32cqi, 420px); height: 28px;
+  display: inline-flex; align-items: center; gap: 8px; padding: 0 7px 0 11px;
+  border-radius: 7px; border: 1px solid var(--border-strong);
+  background: color-mix(in oklch, var(--bg-0) 76%, var(--bg-2));
+  color: var(--text-dim); font-size: max(12.5px, var(--ui-fs)); font-weight: 450; letter-spacing: 0.01em;
+  box-shadow: inset 0 1px 1.5px oklch(0 0 0 / 0.05);
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+[data-theme="light"] .tb-cmd {
+  background: oklch(0 0 0 / 0.032);
+  border-color: oklch(0 0 0 / 0.14);
+  box-shadow: inset 0 1px 1.5px oklch(0 0 0 / 0.025);
+}
+.tb-cmd:hover {
+  background: var(--bg-active);
+  border-color: color-mix(in oklch, var(--border-strong), var(--text) 16%);
+  color: var(--text);
+  box-shadow: 0 1px 3px oklch(0 0 0 / 0.12);
+}
+[data-theme="light"] .tb-cmd:hover {
+  background: var(--bg-0);
+  border-color: oklch(0 0 0 / 0.22);
+  box-shadow: 0 1px 3px oklch(0 0 0 / 0.06);
+}
+.tb-cmd:focus-visible {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.tb-cmd-icon { flex: none; display: inline-flex; align-items: center; color: var(--text-dim); transition: color 0.14s ease; }
+.tb-cmd:hover .tb-cmd-icon { color: var(--accent); }
+.tb-cmd-text { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-cmd-kbd {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  height: 20px; padding: 0 6px; border-radius: 4.5px;
+  font-family: var(--font-ui); font-size: 11px; font-weight: 500; letter-spacing: 0.05em; line-height: 1;
+  background: color-mix(in oklch, var(--bg-2), var(--text) 6%);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 0 oklch(0 0 0 / 0.16);
+  color: var(--text-dim); white-space: nowrap;
+}
+[data-theme="light"] .tb-cmd-kbd {
+  background: var(--bg-0);
+  border-color: oklch(0 0 0 / 0.14);
+  box-shadow: 0 1px 0 oklch(0 0 0 / 0.05);
+  color: var(--text-mid);
+}
+
+.tb-right { display: flex; align-items: center; gap: 4px; flex: none; }
+.tb-div { width: 1px; height: 14px; background: var(--border); margin: 0 2px; flex: none; }
+.tb-btn { display: flex; align-items: center; justify-content: center; gap: 6px; height: 26px; min-width: 26px; padding: 0 4px; border-radius: var(--r-sm); color: var(--tb-icon, var(--text-mid)); border: 1px solid transparent; }
 .tb-pair { display: flex; gap: 0; }
 .tb-btn:hover { background: var(--bg-hover); color: var(--tb-icon-hover, var(--text)); }
 .tb-btn.on { color: var(--accent); }
@@ -200,9 +359,59 @@ button { font-family: inherit; color: inherit; background: none; border: none; c
 .tb-btn.remote-on, .tb-btn.account-on { color: var(--accent); }
 .tb-btn.remote-on:hover, .tb-btn.account-on:hover { color: var(--accent); background: var(--bg-hover); }
 .tb-btn.remote-on svg, .tb-btn.account-on svg { filter: drop-shadow(0 0 4px color-mix(in oklch, var(--accent) 60%, transparent)); }
-.tb-seg { display: flex; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
-.tb-seg button { padding: 0 9px; min-height: 24px; color: var(--text-dim); }
+.tb-seg { display: flex; border: 1px solid var(--border-card, var(--border)); border-radius: var(--r-sm); overflow: hidden; }
+.tb-seg button { padding: 0 8px; min-height: 24px; color: var(--text-dim); }
 .tb-seg button.on { background: var(--accent-soft); color: var(--accent); }
+
+/* Platform window controls: Windows 11 46x38px Fluent caption buttons & Linux GNOME circular CSD buttons. */
+.tb-win-div { margin: 0 0 0 2px; }
+.tb-win-controls {
+  display: flex; align-items: stretch; height: 100%; flex: none;
+}
+.tb-win-windows .tb-win-btn {
+  width: 46px; height: 100%; display: grid; place-items: center;
+  color: var(--text-mid); transition: background 0.1s, color 0.1s;
+}
+.tb-win-windows .tb-win-btn:hover { background: var(--bg-hover); color: var(--text); }
+.tb-win-windows .tb-win-btn.close:hover { background: #c42b1c; color: #ffffff; }
+
+.tb-win-linux { align-items: center; gap: 6px; padding: 0 10px 0 4px; }
+.tb-win-linux .tb-win-btn {
+  width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--text-dim); background: color-mix(in oklch, var(--text) 6%, transparent);
+  transition: background 0.12s, color 0.12s;
+}
+.tb-win-linux .tb-win-btn:hover { background: var(--bg-active); color: var(--text); }
+.tb-win-linux .tb-win-btn.close:hover { background: color-mix(in oklch, var(--red) 24%, transparent); color: var(--red); }
+
+/* Progressive narrow-window compaction: never squish host address to a bare dot or search text to one letter. */
+@container titlebar (max-width: 1120px) {
+  .tb-cmd { width: clamp(180px, 28cqi, 320px); }
+}
+@container titlebar (max-width: 1040px) {
+  .tb-host-sub { display: none; }
+  .tb-host { max-width: 176px; }
+  .tb-cmd { width: clamp(164px, 24cqi, 248px); }
+}
+@container titlebar (max-width: 920px) {
+  .tb-ver, .brand .v { display: none; }
+  .tb-host { max-width: 150px; }
+}
+@container titlebar (max-width: 780px) {
+  .tb-cmd { width: auto; min-width: 0; padding: 0 9px; }
+  .tb-cmd-text, .tb-cmd-kbd { display: none; }
+}
+
+/* Invisible 5px resize hit zones for borderless Tauri windows on Windows and Linux. */
+.win-resize-edges > div { position: fixed; z-index: 9999; -webkit-app-region: no-drag; }
+.win-resize-n { top: 0; left: 6px; right: 6px; height: 4px; cursor: ns-resize; }
+.win-resize-s { bottom: 0; left: 6px; right: 6px; height: 5px; cursor: ns-resize; }
+.win-resize-e { top: 6px; right: 0; bottom: 6px; width: 5px; cursor: ew-resize; }
+.win-resize-w { top: 6px; left: 0; bottom: 6px; width: 5px; cursor: ew-resize; }
+.win-resize-nw { top: 0; left: 0; width: 7px; height: 7px; cursor: nwse-resize; }
+.win-resize-ne { top: 0; right: 0; width: 7px; height: 7px; cursor: nesw-resize; }
+.win-resize-sw { bottom: 0; left: 0; width: 7px; height: 7px; cursor: nesw-resize; }
+.win-resize-se { bottom: 0; right: 0; width: 7px; height: 7px; cursor: nwse-resize; }
 
 /* Alt-triggered menu bar (Windows/Linux only; macOS uses the system menu bar). Titles sit inline in the
    title bar and each dropdown is positioned against its own title. */
@@ -235,6 +444,7 @@ button { font-family: inherit; color: inherit; background: none; border: none; c
 .connect-recent-x:enabled:hover { background: var(--bg-hover); color: var(--text); }
 
 .body { flex: 1; display: flex; min-height: 0; }
+.workspace-columns { flex: 1; display: flex; min-width: 0; min-height: 0; }
 
 /* ============================ COLUMNS =============================== */
 .col { display: flex; flex-direction: column; min-height: 0; background: var(--bg-1); }
@@ -275,9 +485,9 @@ svg { display: block; }
 .sidebar-tree-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .sidebar-tree-position { display: flex; min-width: 0; min-height: 0; overflow: visible; }
 .sidebar-tree-pane { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-1); }
-/* The active split pane gets a straight accent line along its top edge. A full inset frame was partly covered by the
-   opaque footer and doubled the sidebar's own left border. */
-.sidebar-tree-pane.split.active::before { content: ""; position: absolute; top: 0; left: 6px; right: 6px; height: 2px; border-radius: 1px; background: var(--accent); z-index: 2; pointer-events: none; }
+/* The active split pane gets a flush straight accent line along its top edge. A full inset frame was partly covered by
+   the opaque footer and doubled the sidebar's own left border. */
+.sidebar-tree-pane.split.active::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; border-radius: 0; background: var(--accent); z-index: 2; pointer-events: none; }
 .sidebar-tree-search { display: flex; align-items: center; gap: 4px; padding: 4px 6px; }
 .sidebar-tree-search .box { flex: 1; min-width: 0; height: 24px; padding: 0 7px; gap: 6px; }
 .sidebar-tree-search input { font-size: 12px; }
@@ -309,7 +519,7 @@ svg { display: block; }
 /* Single selection uses a colored status dot without a number, separate from button fill/border. */
 .filter-badge.dot { top: -2px; right: -2px; min-width: 8px; width: 8px; height: 8px; padding: 0; border-radius: 50%; border: 1.5px solid var(--bg-1); }
 .dropdown-mask { position: fixed; inset: 0; z-index: 999; }
-.filter-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 1000; min-width: 186px; padding: 4px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,0.38); }
+.filter-menu { min-width: 186px; padding: 4px; overscroll-behavior: contain; }
 .filter-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border: none; border-radius: 6px; background: none; color: var(--text-mid); font-size: var(--ui-fs); font-family: inherit; cursor: pointer; text-align: left; }
 .filter-menu-item:hover { background: var(--bg-hover); color: var(--text); }
 .filter-menu-item.on { color: var(--text); }
@@ -361,6 +571,16 @@ svg { display: block; }
 .row.group .nm { color: var(--text-mid); }
 /* Display-only worktree level gathering sibling sessions that share a worktree. */
 .row.worktree .nm { color: var(--text-mid); }
+/* Lazily loaded project files/directories shown inside ProjectTree when childMode === "files". */
+.row.file-entry .nm { color: var(--text); font-weight: 400; }
+.row.file-entry.dimmed .nm { color: var(--text-dim); opacity: 0.78; }
+.row.file-status .nm { color: var(--text-faint); font-size: 11px; }
+.row.file-entry .file-git-badge { flex: none; font-size: 10.5px; font-weight: 700; margin-left: 4px; color: var(--text-dim); }
+.row.file-entry .file-git-badge.st-m { color: var(--blue); }
+.row.file-entry .file-git-badge.st-a, .row.file-entry .file-git-badge.st-u { color: var(--green); }
+.row.file-entry .file-git-badge.st-d { color: var(--red); }
+.row.file-entry .file-git-badge.st-r { color: var(--cyan); }
+.row.file-entry .meta .add.on { color: var(--accent); opacity: 1; }
 .row.collection .nm { font-weight: 700; color: var(--text-mid); letter-spacing: 0.2px; }
 /* Fixed sidebar collections: each type has its own icon color, and the runtime lists show how many are running. */
 .row.system .nm { color: var(--text); }
@@ -371,10 +591,15 @@ svg { display: block; }
 .sys-collection-ic.is-tasks { color: var(--yellow); }
 .sys-collection-ic.is-chat { color: var(--cyan); }
 .sys-collection-ic.is-knowledge { color: var(--mag); }
+.sys-collection-ic.is-files { color: oklch(0.74 0.12 80); }
+[data-theme="dark"] .sys-collection-ic.is-files { color: oklch(0.8 0.11 80); }
 .sys-collection-ic.is-archive { color: oklch(0.5 0.06 62); }
 [data-theme="dark"] .sys-collection-ic.is-archive { color: oklch(0.76 0.05 65); }
 .sys-collection-ic.is-plugin { color: oklch(0.66 0.16 58); }
 [data-theme="dark"] .sys-collection-ic.is-plugin { color: oklch(0.78 0.14 64); }
+.sys-collection-ic.is-git { color: oklch(0.62 0.17 34); }
+[data-theme="dark"] .sys-collection-ic.is-git { color: oklch(0.76 0.15 36); }
+.sys-collection-ic.is-mobile { color: var(--accent); }
 .plugin-center-surface {
   position: absolute;
   inset: 0;
@@ -422,6 +647,10 @@ svg { display: block; }
 .sidebar-rail-btn:hover { background: var(--bg-hover); }
 .sidebar-rail-btn.active, .sidebar-rail-btn.active:hover { background: var(--accent-soft); }
 .sidebar-rail-btn.active::before { content: ""; position: absolute; left: -4px; top: 6px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--accent); }
+.sidebar-rail-btn.dragging { opacity: 0.45; }
+.sidebar-rail-btn.drop-before::after, .sidebar-rail-btn.drop-after::after { content: ""; position: absolute; left: 2px; right: 2px; height: 2px; background: var(--accent); z-index: 2; pointer-events: none; }
+.sidebar-rail-btn.drop-before::after { top: -3px; }
+.sidebar-rail-btn.drop-after::after { bottom: -3px; }
 .sidebar-rail-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sidebar-rail-sp { flex: 1; }
 .sidebar-rail-tool { color: var(--tb-icon, var(--text-mid)); }
@@ -467,12 +696,31 @@ svg { display: block; }
 [data-nav="compact"] .row { height: calc(var(--row-h) - 3px); }
 
 /* ============================ TABS ================================= */
-.tabbar { height: 36px; flex: none; display: flex; align-items: stretch; background: var(--bg-2); border-bottom: 1px solid var(--border); overflow-x: auto; overflow-y: hidden; }
-.tab { display: flex; align-items: center; gap: 8px; padding: 0 12px; min-width: 130px; max-width: 220px; border-right: 1px solid var(--border); color: var(--text-dim); position: relative; cursor: pointer; flex: none; }
+.tabbar { height: 36px; flex: none; display: flex; align-items: stretch; background: var(--bg-2); border-bottom: 1px solid var(--border); overflow: hidden; }
+.tabbar-strip-wrap { flex: 1; min-width: 0; position: relative; display: flex; align-items: stretch; overflow: hidden; }
+/* Soft edge fades hint at hidden tabs without masking descendants (e.g. inline ContextMenu layers). */
+.tabbar-strip-wrap::before,
+.tabbar-strip-wrap::after { content: ""; position: absolute; top: 0; bottom: 0; width: 24px; pointer-events: none; z-index: 2; opacity: 0; transition: opacity .15s ease; }
+.tabbar-strip-wrap::before { left: 0; background: linear-gradient(to right, var(--bg-2), transparent); }
+.tabbar-strip-wrap::after { right: 0; background: linear-gradient(to left, var(--bg-2), transparent); }
+.tabbar-strip-wrap.fade-left::before { opacity: 1; }
+.tabbar-strip-wrap.fade-right::after { opacity: 1; }
+/* Hide the native horizontal scrollbar so it never consumes vertical height inside the 36px strip. */
+.tabbar-strip { flex: 1; min-width: 0; display: flex; align-items: stretch; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.tabbar-strip::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* Floating 3px horizontal scrollbar: zero layout height, fades in on hover or scroll. */
+.tabbar-scrollbar { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; z-index: 3; opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+.tabbar-strip-wrap:hover .tabbar-scrollbar,
+.tabbar-strip-wrap.scrolling .tabbar-scrollbar,
+.tabbar-strip-wrap.thumb-dragging .tabbar-scrollbar { opacity: 1; pointer-events: auto; }
+.tabbar-scrollbar-thumb { position: absolute; left: 0; bottom: 0; height: 3px; border-radius: 1.5px; background: color-mix(in oklch, var(--text-faint) 70%, transparent); cursor: pointer; transition: background .12s ease, height .12s ease; }
+.tabbar-scrollbar:hover .tabbar-scrollbar-thumb,
+.tabbar-strip-wrap.thumb-dragging .tabbar-scrollbar-thumb { height: 4px; background: var(--text-dim); }
+.tab { display: flex; align-items: center; gap: 7px; padding: 0 11px; flex: 0 1 auto; min-width: 112px; max-width: 200px; border-right: 1px solid var(--border); color: var(--text-dim); position: relative; cursor: pointer; }
 .tab:hover { background: var(--bg-hover); color: var(--text-mid); }
 .tab.on { background: var(--bg-0); color: var(--text); }
 .tab.on::after { content:""; position:absolute; left:0; right:0; top:0; height:2px; background: var(--accent); }
-.tab .tnm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .tnm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab .x { width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; color: var(--text-faint); flex: none; }
 .tab .x:hover { background: var(--bg-active); color: var(--text); }
 /* Tab reordering: fade the dragged tab and draw a left/right insertion line on the target. ::after is
@@ -485,6 +733,12 @@ svg { display: block; }
 .tab-add.on { color: oklch(0.5 0.06 62); }
 [data-theme="dark"] .tab-add.on { color: oklch(0.76 0.05 65); }
 .tab-add:hover { background: var(--bg-hover); color: var(--text); }
+.tabbar-actions { display: flex; align-items: stretch; flex: none; border-left: 1px solid var(--border); background: var(--bg-2); }
+/* Drop the trailing divider so it does not double up against the right splitter or window edge. */
+.tabbar-actions > .tab-add:last-child { border-right: none; }
+/* Git tab: the label is a real link to the tab's URL, plus a badge while a merge, rebase, cherry-pick or revert is in progress. */
+.tab-git-link { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.tab-git-state { flex: none; font-size: 9.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: 0 4px; border-radius: 3px; line-height: 14px; color: var(--yellow); background: color-mix(in oklab, var(--yellow) 16%, transparent); }
 
 /* ============================ SPLIT PANES ========================== */
 .stage { flex: 1; min-height: 0; padding: var(--pane-gap); display: flex; }
@@ -501,8 +755,8 @@ svg { display: block; }
 .divider:hover::before, .divider.dragging::before { background: var(--accent-line); box-shadow: 0 0 0 1px var(--accent-line); }
 [data-divider="visible"] .divider::before { background: var(--border-strong); }
 
-/* The splitter is only 5px wide; the overlay widens the grab area without moving anything. */
-.vlx-splitter::after { content:""; position:absolute; top:0; bottom:0; left:-3px; right:-3px; }
+/* The splitter is a 1px hairline; the overlay widens the grab area without leaving gaps beside it. */
+.vlx-splitter::after { content:""; position:absolute; top:0; bottom:0; left:-4px; right:-4px; }
 /* While a divider is dragged, previews must not take the pointer: an iframe swallows mousemove and
    the drag freezes as soon as the cursor crosses it. */
 body.splitting { user-select: none; }
@@ -744,7 +998,8 @@ body.splitting iframe { pointer-events: none; }
 .git-op-title { color: var(--text); font-weight: 600; }
 .git-op-acts .vlx-btn:disabled { opacity: 0.45; cursor: default; }
 .git-amend-target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: max(9px, calc(var(--ui-fs) - 2px)); }
-.git-amend:has(input:disabled) { cursor: default; opacity: 0.6; }
+.git-amend:has(input:disabled),
+.git-amend:has([data-slot="checkbox"]:disabled) { cursor: default; opacity: 0.6; }
 .git-compare-head { display: flex; align-items: center; gap: 8px; padding: 2px 10px 6px; }
 .git-compare-head > :first-child { flex: 1; min-width: 0; }
 .git-pr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 10px 6px; font-size: max(9px, calc(var(--ui-fs) - 1.5px)); }

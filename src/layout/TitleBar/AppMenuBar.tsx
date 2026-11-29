@@ -36,7 +36,12 @@ interface MenuDef {
   entries: MenuEntry[];
 }
 
-export function AppMenuBar() {
+interface AppMenuBarProps {
+  /** Called whenever bare-Alt visibility changes so the integrated title bar can hide competing left items. */
+  onVisibleChange?: (visible: boolean) => void;
+}
+
+export function AppMenuBar({ onVisibleChange }: AppMenuBarProps = {}) {
   const t = useT();
   const shortcutOverrides = useTermStore((s) => s.shortcutOverrides);
   const [visible, setVisible] = useState(false);
@@ -120,7 +125,8 @@ export function AppMenuBar() {
 
   useEffect(() => {
     visibleRef.current = visible;
-  }, [visible]);
+    onVisibleChange?.(visible);
+  }, [visible, onVisibleChange]);
 
   // Hide the bar and hand the keyboard back to the terminal, which is where it came from.
   const hide = useCallback(() => {

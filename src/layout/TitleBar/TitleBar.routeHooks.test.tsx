@@ -47,27 +47,32 @@ describe("TitleBar route hook stability", () => {
 
   it("keeps hook order stable and toggles the right-panel button across knowledge routes", () => {
     render(<TitleBar />);
-    const rightToggle = () => screen.getByTitle("Hide info panel") as HTMLButtonElement;
+    const rightToggle = () => screen.getByTitle(/^(Hide|Show) info panel$/) as HTMLButtonElement;
+    expect(rightToggle().title).toBe("Hide info panel");
     expect(rightToggle().disabled).toBe(false);
 
     act(() => {
       memoryNavigate(memoryUrl("notebooks"));
     });
+    expect(rightToggle().title).toBe("Show info panel");
     expect(rightToggle().disabled).toBe(true);
 
     act(() => {
       memoryNavigate(memoryUrl("entry/e1"));
     });
+    expect(rightToggle().title).toBe("Hide info panel");
     expect(rightToggle().disabled).toBe(false);
 
     act(() => {
       memoryNavigate(memoryUrl("collections"));
     });
+    expect(rightToggle().title).toBe("Show info panel");
     expect(rightToggle().disabled).toBe(true);
 
     act(() => {
       memoryNavigate(memoryUrl(""));
     });
+    expect(rightToggle().title).toBe("Hide info panel");
     expect(rightToggle().disabled).toBe(false);
   });
 });

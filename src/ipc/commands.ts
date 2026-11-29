@@ -200,6 +200,81 @@ export function agentInstallRun(agent: string): Promise<void> {
   return invoke<void>("agent_install_run", { agent });
 }
 
+export interface AgentRuntimeOperation {
+  id: string;
+  kind: "install" | "remove";
+  phase:
+    | "downloading"
+    | "extracting"
+    | "verifying"
+    | "removing"
+    | "succeeded"
+    | "failed"
+    | "cancelled";
+  downloadedBytes: number;
+  totalBytes: number | null;
+  error?: string;
+  logTail?: string;
+}
+
+export interface AgentRuntimeStatus {
+  agent: string;
+  label: string;
+  method: "managed" | "recipe" | "manual";
+  available: boolean;
+  needsNode: boolean;
+  source: "custom" | "external" | "managed" | null;
+  executablePath: string | null;
+  installedVersion: string | null;
+  managedVersion: string | null;
+  latestVersion?: string | null;
+  updateAvailable?: boolean;
+  outdated?: boolean;
+  minimumVersion?: string | null;
+  canRemove: boolean;
+  broken: boolean;
+  docsUrl: string;
+  command: string;
+  authHint: string;
+  operation: AgentRuntimeOperation | null;
+}
+
+export function agentRuntimeStatus(
+  agent: string,
+  probeVersion = false,
+): Promise<AgentRuntimeStatus | null> {
+  return invoke<AgentRuntimeStatus | null>("agent_runtime_status", {
+    agent,
+    probeVersion,
+  });
+}
+
+export function agentRuntimeCatalog(): Promise<AgentRuntimeStatus[]> {
+  return invoke<AgentRuntimeStatus[]>("agent_runtime_catalog");
+}
+
+export function agentRuntimeRefresh(): Promise<AgentRuntimeStatus[]> {
+  return invoke<AgentRuntimeStatus[]>("agent_runtime_refresh");
+}
+
+export function agentRuntimeInstall(agent: string): Promise<AgentRuntimeStatus> {
+  return invoke<AgentRuntimeStatus>("agent_runtime_install", { agent });
+}
+
+export function agentRuntimeCancel(
+  agent: string,
+  operationId: string,
+): Promise<AgentRuntimeStatus> {
+  return invoke<AgentRuntimeStatus>("agent_runtime_cancel", {
+    agent,
+    operationId,
+  });
+}
+
+export function agentRuntimeRemove(agent: string): Promise<AgentRuntimeStatus> {
+  return invoke<AgentRuntimeStatus>("agent_runtime_remove", { agent });
+}
+
 /**
  * Asks an agent CLI to print the models it can run, normalized to bare identifiers.
  *

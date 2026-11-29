@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { diffFiles, diffLines, relPath, toolSummary } from "./toolCards";
+import { artifactPaths, diffFiles, diffLines, relPath, toolSummary } from "./toolCards";
 
 describe("toolSummary", () => {
   it("shows the command for a shell call and the path for a file call", () => {
@@ -22,6 +22,16 @@ describe("toolSummary", () => {
   it("returns nothing when the tool has no worthwhile one-liner", () => {
     expect(toolSummary("TodoWrite", { todos: [] })).toBeUndefined();
     expect(toolSummary(undefined, {})).toBeUndefined();
+  });
+
+  it("summarizes and extracts artifacts for lowercase Pi and OMP tools", () => {
+    expect(toolSummary("bash", { command: "pnpm test" })).toBe("pnpm test");
+    expect(toolSummary("read", { path: "/repo/src/lib.rs" }, "/repo")).toBe("src/lib.rs");
+    expect(toolSummary("edit", { path: "/repo/src/ui.tsx", oldText: "a", newText: "b" }, "/repo")).toBe("src/ui.tsx");
+    expect(toolSummary("find", { pattern: "*.rs" })).toBe("*.rs");
+    expect(toolSummary("ls", {}, "/repo")).toBe(".");
+    expect(artifactPaths("write", { path: "preview/demo.html" }, "/repo")).toEqual(["/repo/preview/demo.html"]);
+    expect(artifactPaths("edit", { path: "/repo/out/index.htm" }, "/repo")).toEqual(["/repo/out/index.htm"]);
   });
 });
 

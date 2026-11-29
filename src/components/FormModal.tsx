@@ -6,6 +6,10 @@ import { useT } from "../i18n";
 import { Backdrop } from "./Backdrop";
 import { Field, FieldStack } from "./Field";
 import Select from "./Select";
+import { Alert } from "./ui/alert";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Input } from "./ui/input";
 
 export interface FormRenderContext {
   values: Record<string, string>;
@@ -18,6 +22,8 @@ export interface FieldDef {
   label: string;
   placeholder?: string;
   render?: (value: string, onChange: (value: string) => void, context: FormRenderContext) => ReactNode;
+  /** Use a group wrapper when a custom renderer contains separately labeled controls. */
+  renderContainer?: "group";
   required?: boolean;
   autoFocus?: boolean;
   /** When provided, render a select whose option value is submitted; an empty string is a valid Default option. */
@@ -80,10 +86,9 @@ function SelectField({
         ariaLabel={field.label}
       />
       {custom && (
-        <input
-          className="vlx-input"
+        <Input
           disabled={disabled}
-          style={{ marginTop: 6 }}
+          className="mt-1.5"
           autoCapitalize="none"
           placeholder={field.placeholder}
           value={value}
@@ -110,6 +115,8 @@ export function FormModal({
   width = 380,
   secondaryAction,
   submitDisabled = false,
+  busy: externalBusy = false,
+  error: externalError,
 }: {
   title: string;
   description?: string;
@@ -128,11 +135,15 @@ export function FormModal({
   /** Persist presentation drafts, for example in a recoverable dialog URL. */
   onValuesChange?: (values: Record<string, string>) => void;
   /** Optional wider form layout, still constrained to the viewport. */
-  width?: number;
+  width?: number | string;
   /** Leading footer action, disabled together with the form during submission. */
   secondaryAction?: { label: string; onClick: () => void; danger?: boolean };
   /** Disable submission while prerequisite data is loading without blocking dismissal. */
   submitDisabled?: boolean;
+  /** Caller-owned operation in progress: the form is disabled and cannot be dismissed. */
+  busy?: boolean;
+  /** Caller-owned error shown below the fields when there is no validation or submission error. */
+  error?: string;
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -154,16 +165,22 @@ export function FormModal({
   const cancellingRef = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  useEffect(() => {
+    // Disabled submit controls can leave focus on the body while an asynchronous action runs.
+    if (!externalBusy && document.activeElement === document.body) dialogRef.current?.focus();
+  }, [externalBusy]);
+
   const changeValues = (changes: Record<string, string>) => {
-    if (submittingRef.current || cancellingRef.current) return;
+    if (submittingRef.current || cancellingRef.current || externalBusy) return;
     setSubmitError(null);
     const next = { ...values, ...changes };
     setValues(next);
-    onValuesChange?.(next);
+    // A copy, so a caller that keeps or edits the object cannot change the form state.
+    onValuesChange?.({ ...next });
   };
   const changeValue = (key: string, value: string) => changeValues({ [key]: value });
   const cancel = () => {
-    if (cancellingRef.current) return;
+    if (cancellingRef.current || externalBusy) return;
     if (!submittingRef.current) { onCancel(); return; }
     if (!onCancelSubmit) return;
     cancellingRef.current = true;
@@ -178,10 +195,10 @@ export function FormModal({
   };
 
   const validationError = validate?.(values) ?? null;
-  const error = validationError ?? submitError;
-  const busy = submitting || cancelling;
+  const error = validationError ?? submitError ?? (externalError || null);
+  const busy = submitting || cancelling || externalBusy;
   const canSubmit = !submitDisabled && !busy && !validationError && fields.every(
-    (f) => !f.required || values[f.key].trim().length > 0,
+    (f) => !f.required || (values[f.key] ?? "").trim().length > 0,
   );
 
   const submit = async () => {
@@ -214,18 +231,8 @@ export function FormModal({
         aria-label={title}
         aria-describedby={description ? descriptionId : undefined}
         aria-busy={busy}
-        style={{
-          width,
-          maxWidth: "calc(100vw - 32px)",
-          maxHeight: "calc(100dvh - 32px)",
-          overflowY: "auto",
-          outline: "none",
-          background: "var(--bg-panel)",
-          border: "1px solid var(--border)",
-          borderRadius: 10,
-          padding: 18,
-          boxShadow: "0 10px 40px rgba(0,0,0,0.5)",
-        }}
+        className="flex flex-col gap-3.5 max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] overflow-y-auto rounded-lg border border-border bg-card p-5 text-card-foreground shadow-[var(--sh-shadow-md)] outline-none"
+        style={{ width }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.defaultPrevented) return;
@@ -245,20 +252,16 @@ export function FormModal({
           if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); }
         }}
       >
-        <div
-          style={{
-            fontSize: 14,
-            fontWeight: 600,
-            color: "var(--text-primary)",
-            marginBottom: 14,
-          }}
-        >
-          {title}
+        <div className="flex flex-col gap-1">
+          <div className="text-[14px] font-semibold leading-snug tracking-tight text-foreground">
+            {title}
+          </div>
+          {description && (
+            <p id={descriptionId} className="m-0 text-[12px] leading-relaxed text-muted-foreground">
+              {description}
+            </p>
+          )}
         </div>
-
-        {description && <p id={descriptionId} style={{ color: "var(--text-secondary)", fontSize: 12, lineHeight: 1.6, margin: "0 0 14px" }}>
-          {description}
-        </p>}
 
         <FieldStack>
           {fields.map((f) => {
@@ -267,43 +270,30 @@ export function FormModal({
               const on = f.checkedValue ?? "1";
               const checked = values[f.key] === on;
               return (
-                <div key={f.key}>
-                  <label
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      fontSize: 13,
-                      color: "var(--text-primary)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
+                <div key={f.key} className="flex flex-col gap-1">
+                  <label className="flex items-center gap-2 text-[length:var(--ui-fs,12.5px)] text-foreground cursor-pointer select-none">
+                    <Checkbox
                       disabled={busy}
                       checked={checked}
-                      onChange={(e) =>
-                        changeValue(f.key, e.target.checked ? on : f.uncheckedValue ?? "")
+                      onCheckedChange={(next) =>
+                        changeValue(f.key, next === true ? on : f.uncheckedValue ?? "")
                       }
                     />
-                    {f.label}
+                    <span>{f.label}</span>
                   </label>
                   {f.hint && (
-                    <div
-                      style={{
-                        fontSize: 11,
-                        color: "var(--text-muted)",
-                        lineHeight: 1.5,
-                        marginTop: 4,
-                        marginLeft: 24,
-                      }}
-                    >
+                    <div className="ml-6 text-[11px] leading-relaxed text-muted-foreground">
                       {f.hint}
                     </div>
                   )}
                 </div>
               );
             }
+            if (f.render && f.renderContainer === "group") return <div key={f.key} role="group" aria-label={f.label || undefined}>
+              <Field as="div" label={f.label} required={f.required}>
+                {f.render(values[f.key], v => changeValue(f.key, v), { values, changeValues, disabled: busy })}
+              </Field>
+            </div>;
             if (f.render) return <Field key={f.key} as="div" label={f.label} required={f.required}>
               {f.render(values[f.key], v => changeValue(f.key, v), { values, changeValues, disabled: busy })}
             </Field>;
@@ -317,8 +307,7 @@ export function FormModal({
                     onChange={(v) => changeValue(f.key, v)}
                   />
                 ) : (
-                <input
-                  className="vlx-input"
+                <Input
                   disabled={busy}
                   autoCapitalize="none"
                   placeholder={f.placeholder}
@@ -335,32 +324,39 @@ export function FormModal({
         </FieldStack>
 
         {error && (
-          <div role="alert" style={{ fontSize: 12, color: "var(--status-error)", marginTop: 10 }}>
+          <Alert variant="destructive" className="whitespace-pre-wrap break-words py-2 text-[12px]">
             {error}
-          </div>
+          </Alert>
         )}
 
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "flex-end",
-            gap: 8,
-            marginTop: 18,
-          }}
-        >
-          {secondaryAction && <button type="button" className="vlx-btn" disabled={busy}
-            style={{ marginRight: "auto", color: secondaryAction.danger ? "var(--status-error)" : undefined }}
-            onClick={secondaryAction.onClick}>{secondaryAction.label}</button>}
-          <button className="vlx-btn" onClick={cancel} disabled={cancelling || (submitting && !onCancelSubmit)}>
+        <div className="flex items-center justify-end gap-2 pt-1">
+          {secondaryAction && (
+            <Button
+              type="button"
+              variant={secondaryAction.danger ? "destructive-outline" : "outline"}
+              disabled={busy}
+              className="mr-auto"
+              onClick={secondaryAction.onClick}
+            >
+              {secondaryAction.label}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={cancel}
+            disabled={externalBusy || cancelling || (submitting && !onCancelSubmit)}
+          >
             {t("common.cancel")}
-          </button>
-          <button
-            className="vlx-btn vlx-btn-primary"
+          </Button>
+          <Button
+            type="button"
+            variant="default"
             onClick={() => void submit()}
             disabled={!canSubmit}
           >
-            {submitting && submittingLabel ? <span role="status">{submittingLabel}</span> : submitLabel ?? t("common.confirm")}
-          </button>
+            {submitting && submittingLabel ? <span role="status">{submittingLabel}</span> : externalBusy ? t("common.loading") : submitLabel ?? t("common.confirm")}
+          </Button>
         </div>
       </div>
     </Backdrop>

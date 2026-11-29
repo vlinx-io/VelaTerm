@@ -21,6 +21,86 @@ pub struct BindRequest {
     pub reparent_executors: bool,
     #[serde(default)]
     pub config: Config,
+    /// When true, records the binding message in the workflow ledger without queuing a wake-up
+    /// message onto the planner session (used when the planner itself invoked `vapp` synchronously).
+    #[serde(default)]
+    pub skip_planner_notification: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssistBindMode {
+    Create,
+    Extend,
+}
+
+impl AssistBindMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            AssistBindMode::Create => "create",
+            AssistBindMode::Extend => "extend",
+        }
+    }
+}
+
+/// Pre-validates a `vapp` orchestration binding request against saved sessions and active
+/// workflows so invalid plans are rejected whole before any confirmation card or mutation runs.
+pub(crate) fn preview_for_assist(
+    app: &AppCtx,
+    planner_id: &str,
+    executor_ids: &[String],
+    worktree_mode: Option<WorktreeMode>,
+) -> Result<AssistBindMode, (&'static str, &'static str)> {
+    let conn = app.db().conn.lock().map_err(|_| ("plannerId", "unavailable"))?;
+    let planner = repo::get_session(&conn, planner_id)
+        .map_err(|_| ("plannerId", "unavailable"))?
+        .filter(|s| s.archived_at.is_none())
+        .ok_or(("plannerId", "unknownItem"))?;
+    if check_session_chat_eligibility(&planner).is_err() {
+        return Err(("plannerId", "wrongKind"));
+    }
+    if executor_ids.len() > split::MAX_TASKS {
+        return Err(("executorIds", "invalid"));
+    }
+    let mut executors = Vec::with_capacity(executor_ids.len());
+    for eid in executor_ids {
+        if eid == planner_id {
+            return Err(("executorIds", "invalid"));
+        }
+        let exec = repo::get_session(&conn, eid)
+            .map_err(|_| ("executorIds", "unavailable"))?
+            .filter(|s| s.archived_at.is_none())
+            .ok_or(("executorIds", "unknownItem"))?;
+        if check_session_chat_eligibility(&exec).is_err() {
+            return Err(("executorIds", "wrongKind"));
+        }
+        executors.push(exec);
+    }
+
+    let planner_status = inspect_session_status(&conn, &planner)
+        .map_err(|_| ("plannerId", "unavailable"))?;
+    for exec in &executors {
+        let st = inspect_session_status(&conn, exec)
+            .map_err(|_| ("executorIds", "unavailable"))?;
+        if st.active_role.is_some() {
+            return Err(("executorIds", "conflict"));
+        }
+    }
+    if matches!(planner_status.active_role, Some("executor") | Some("reviewer")) {
+        return Err(("plannerId", "conflict"));
+    }
+    if planner_status.active_role == Some("planner") {
+        let Some(existing) = planner_status.existing_run.filter(|r| r.extendable()) else {
+            return Err(("plannerId", "conflict"));
+        };
+        if executors.is_empty() || executors.len() > existing.remaining_slots() {
+            return Err(("executorIds", "invalid"));
+        }
+        return Ok(AssistBindMode::Extend);
+    }
+    if executors.is_empty() && worktree_mode == Some(WorktreeMode::Shared) {
+        return Err(("worktreeMode", "invalid"));
+    }
+    Ok(AssistBindMode::Create)
 }
 
 #[derive(Clone)]
@@ -184,14 +264,28 @@ fn inspect_session_status(
 
     let is_executor: bool = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM plan_execute_runs WHERE executor_id = ?1 AND state NOT IN ('completed', 'stopped'))",
+            "SELECT EXISTS( \
+                 SELECT 1 FROM plan_execute_runs r \
+                 LEFT JOIN plan_execute_tasks t ON t.run_id = r.id \
+                 LEFT JOIN plan_execute_runs pr ON pr.id = t.parent_id \
+                 WHERE r.executor_id = ?1 \
+                   AND r.state != 'stopped' \
+                   AND COALESCE(pr.state, r.state) NOT IN ('completed', 'stopped') \
+             )",
             [&session.id],
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
     let is_reviewer: bool = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM plan_execute_runs WHERE reviewer_id = ?1 AND state NOT IN ('completed', 'stopped'))",
+            "SELECT EXISTS( \
+                 SELECT 1 FROM plan_execute_runs r \
+                 LEFT JOIN plan_execute_tasks t ON t.run_id = r.id \
+                 LEFT JOIN plan_execute_runs pr ON pr.id = t.parent_id \
+                 WHERE r.reviewer_id = ?1 \
+                   AND r.state != 'stopped' \
+                   AND COALESCE(pr.state, r.state) NOT IN ('completed', 'stopped') \
+             )",
             [&session.id],
             |r| r.get(0),
         )
@@ -769,7 +863,7 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
         ));
     }
 
-    let request_snapshot = json!({
+    let mut request_snapshot = json!({
         "plannerId": req.planner_id,
         "executorIds": executor_ids,
         "prompt": req.prompt,
@@ -777,6 +871,9 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
         "reparentExecutors": req.reparent_executors,
         "config": req.config,
     });
+    if req.skip_planner_notification {
+        request_snapshot["skipPlannerNotification"] = json!(true);
+    }
 
     // Idempotency replay by request_id.
     let saved_binding: Option<(String, String)> = app
@@ -803,7 +900,15 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
         } else {
             "planning"
         };
-        let delivery = deliver_binding_message(app, &existing.id, &msg_id, restore_state)?;
+        let delivery = if req.skip_planner_notification {
+            json!({
+                "delivery": "recorded",
+                "messageId": msg_id,
+                "targetSessionId": existing.planner_id,
+            })
+        } else {
+            deliver_binding_message(app, &existing.id, &msg_id, restore_state)?
+        };
         let updated = get(app, &existing.id)?;
         return Ok(json!({
             "planner": session(app, &updated.planner_id)?,
@@ -1257,7 +1362,15 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
         app.emit(crate::host::TREE_CHANGED, ());
     }
     sync_session_states(app);
-    let delivery = deliver_binding_message(app, &run_id, &message_id, restore_state)?;
+    let delivery = if req.skip_planner_notification {
+        json!({
+            "delivery": "recorded",
+            "messageId": message_id,
+            "targetSessionId": planner.id,
+        })
+    } else {
+        deliver_binding_message(app, &run_id, &message_id, restore_state)?
+    };
     let updated = get(app, &run_id)?;
     Ok(json!({
         "planner": session(app, &updated.planner_id)?,
@@ -1375,6 +1488,7 @@ mod tests {
             prompt: String::new(),
             images: vec![],
             reparent_executors: false,
+            skip_planner_notification: false,
             config: Config {
                 review_enabled: Some(false),
                 worktree_mode: Some(WorktreeMode::Each),
@@ -1430,6 +1544,7 @@ mod tests {
             prompt: "Coordinate implementation".into(),
             images: vec![],
             reparent_executors: false,
+            skip_planner_notification: false,
             config: Config {
                 review_enabled: Some(false),
                 ..Default::default()
@@ -1524,6 +1639,7 @@ mod tests {
                 prompt: "Split delivery".into(),
                 images: vec![],
                 reparent_executors: false,
+            skip_planner_notification: false,
                 config: Config {
                     review_enabled: Some(true),
                     review: RoleConfig {
@@ -1638,6 +1754,7 @@ mod tests {
                 prompt: "Initial plan".into(),
                 images: vec![],
                 reparent_executors: false,
+            skip_planner_notification: false,
                 config: Config {
                     review_enabled: Some(false),
                     ..Default::default()
@@ -1669,6 +1786,7 @@ mod tests {
                 prompt: "Add two workers".into(),
                 images: vec![],
                 reparent_executors: false,
+            skip_planner_notification: false,
                 config: Config {
                     // Attempting to flip reviewEnabled in Mode B must keep original locked value (false).
                     review_enabled: Some(true),
@@ -1695,6 +1813,7 @@ mod tests {
                 prompt: String::new(),
                 images: vec![],
                 reparent_executors: false,
+            skip_planner_notification: false,
                 config: Config::default(),
             },
         )
@@ -1735,6 +1854,7 @@ mod tests {
             prompt: String::new(),
             images: vec![],
             reparent_executors: false,
+            skip_planner_notification: false,
             config: Config::default(),
         };
 
@@ -1758,6 +1878,7 @@ mod tests {
                 prompt: String::new(),
                 images: vec![],
                 reparent_executors: false,
+            skip_planner_notification: false,
                 config: Config::default(),
             }
         )
@@ -1797,6 +1918,7 @@ mod tests {
                 prompt: String::new(),
                 images: vec![],
                 reparent_executors: true,
+                skip_planner_notification: false,
                 config: Config::default(),
             },
         )
@@ -1842,6 +1964,7 @@ mod tests {
                 prompt: "Implement with Antigravity".into(),
                 images: vec![],
                 reparent_executors: false,
+            skip_planner_notification: false,
                 config: Config {
                     review_enabled: Some(false),
                     ..Default::default()
@@ -1897,6 +2020,7 @@ mod tests {
                 prompt: "Active command".into(),
                 images: vec![],
                 reparent_executors: false,
+            skip_planner_notification: false,
                 config: Config::default(),
             },
         )

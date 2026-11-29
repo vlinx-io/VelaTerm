@@ -5,7 +5,7 @@
 //! scratch terminals add inline renaming, and browser and task tabs expose close actions only. StatusBar
 //! lists background liveTabs.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import Icons from "../../components/Icons";
 import { StatusIndicator } from "../../components/StatusIndicator";
@@ -22,7 +22,16 @@ import { effectiveStatus, type Session } from "../../types";
 import { type TreeNodeRef } from "../LeftSidebar/ProjectTree";
 import { useSessionMenu } from "../sessionMenu";
 import { MemoryTab } from "../Memory/MemoryTab";
-import { PluginTab } from "../../plugins/PluginViews";
+import {
+  openTabKey,
+  parseTabKey,
+  pluginTabKey,
+  reorderUnifiedTab,
+  useUnifiedTabOrder,
+} from "./tabOrder";
+import { useLoadedPlugin, usePlugins, usePluginTabs } from "../../plugins/host";
+import { readPluginRoute, usePluginLocation } from "../../plugins/navigation";
+import { PluginIcon, PluginTab } from "../../plugins/PluginViews";
 import { SessionKindIcon } from "../sessionViewers/sessionMeta";
 import { taskUrl } from "./session/taskNavigation";
 import { newSessionUrl, openNewSessionHere } from "../NewSession/navigation";
@@ -57,8 +66,25 @@ const TAB_DRAG_MIME = "application/x-vlx-tab";
 
 export function TabBar() {
   const t = useT();
+  const plugins = usePlugins();
+  const pluginTabs = usePluginTabs();
+  const pluginSearch = usePluginLocation();
+  const activePluginRoute = readPluginRoute(pluginSearch);
+  const activePluginRuntime = useLoadedPlugin(activePluginRoute?.pluginId ?? null);
+  const unifiedOrder = useUnifiedTabOrder();
   const shortcutOverrides = useTermStore((s) => s.shortcutOverrides);
   const tabRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const scrollIdleTimer = useRef<number | null>(null);
+  const stopThumbDragRef = useRef<(() => void) | null>(null);
+  const [scrollUi, setScrollUi] = useState<{
+    canLeft: boolean;
+    canRight: boolean;
+    thumb: { left: number; width: number } | null;
+  }>({ canLeft: false, canRight: false, thumb: null });
+  const [scrolling, setScrolling] = useState(false);
+  const [thumbDragging, setThumbDragging] = useState(false);
   const ctrlCharGuard = useCtrlCharGuard();
   const projects = useTermStore((s) => s.projects);
   const groups = useTermStore((s) => s.groups);
@@ -78,14 +104,26 @@ export function TabBar() {
   const newScratchTab = useTermStore((s) => s.newScratchTab);
   const newDocTab = useTermStore((s) => s.newDocTab);
   const moveTabToBackground = useTermStore((s) => s.moveTabToBackground);
-  const reorderTab = useTermStore((s) => s.reorderTab);
   const renameScratch = useTermStore((s) => s.renameScratch);
+
+  const pluginTabsByKey = new Map(
+    pluginTabs.map((entry) => [pluginTabKey(entry.pluginId, entry.tab.id), entry]),
+  );
+  const orderedKeys = isShareSurface
+    ? unifiedOrder.filter((key) => parseTabKey(key)?.kind === "open")
+    : unifiedOrder;
+  const closeTabByKey = (key: string) => {
+    const parsed = parseTabKey(key);
+    if (!parsed) return;
+    if (parsed.kind === "plugin") pluginTabsByKey.get(key)?.tab.onClose();
+    else closeAnyTab(parsed.id);
+  };
 
   // Shared session operations, temporary-session actions, shell switching, and supporting dialogs.
   const { buildSessionItems, buildScratchItems, shellSwitchItems, dialogs } = useSessionMenu();
 
   // Tab context menu assembled by tab type during rendering.
-  const [menu, setMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; tabKey: string } | null>(null);
 
   // Temporary terminals have no Edit Session dialog, so their context-menu Rename action edits the tab title
   // in place and persists it through the existing frontend-layout path.
@@ -103,9 +141,9 @@ export function TabBar() {
 
   // HTML5 tab reordering, matching ProjectTree. A custom dataTransfer type is visible during dragover even
   // when data is not, preventing text/plain ProjectTree session drags from crossing into the tab bar.
-  const [dragTabId, setDragTabId] = useState<string | null>(null);
+  const [dragTabKey, setDragTabKey] = useState<string | null>(null);
   // Draw a vertical insertion marker before or after the target tab.
-  const [dropMark, setDropMark] = useState<{ id: string; side: "before" | "after" } | null>(null);
+  const [dropMark, setDropMark] = useState<{ key: string; side: "before" | "after" } | null>(null);
 
   const isTabDrag = (e: React.DragEvent) => e.dataTransfer.types.includes(TAB_DRAG_MIME);
   const calcSide = (e: React.DragEvent): "before" | "after" => {
@@ -113,17 +151,17 @@ export function TabBar() {
     return e.clientX < r.left + r.width / 2 ? "before" : "after";
   };
   const clearDrag = () => {
-    setDragTabId(null);
+    setDragTabKey(null);
     setDropMark(null);
   };
 
-  /** Drag properties shared by all tab types and attached to their root div. */
-  const dragProps = (tabId: string) => ({
-    draggable: renamingTabId !== tabId,
+  /** Drag properties shared by all tab types (regular and Explorer) and attached to their root div. */
+  const dragProps = (tabKey: string) => ({
+    draggable: renamingTabId !== parseTabKey(tabKey)?.id,
     onDragStart: (e: React.DragEvent) => {
-      e.dataTransfer.setData(TAB_DRAG_MIME, tabId);
+      e.dataTransfer.setData(TAB_DRAG_MIME, tabKey);
       e.dataTransfer.effectAllowed = "move";
-      setDragTabId(tabId);
+      setDragTabKey(tabKey);
       // Dragging suppresses mousemove, so dismiss the tooltip and pending timer as drag begins.
       onTabLeave();
     },
@@ -132,54 +170,55 @@ export function TabBar() {
       e.preventDefault();
       e.stopPropagation(); // Container drops on empty space move to the end.
       e.dataTransfer.dropEffect = "move";
-      if (tabId === dragTabId) return setDropMark(null); // No marker over the dragged tab itself.
+      if (tabKey === dragTabKey) return setDropMark(null); // No marker over the dragged tab itself.
       const side = calcSide(e);
-      setDropMark((m) => (m?.id === tabId && m.side === side ? m : { id: tabId, side }));
+      setDropMark((m) => (m?.key === tabKey && m.side === side ? m : { key: tabKey, side }));
     },
-    onDragLeave: () => setDropMark((m) => (m?.id === tabId ? null : m)),
+    onDragLeave: () => setDropMark((m) => (m?.key === tabKey ? null : m)),
     onDrop: (e: React.DragEvent) => {
       if (!isTabDrag(e)) return;
       e.preventDefault();
       e.stopPropagation();
       const from = e.dataTransfer.getData(TAB_DRAG_MIME);
-      if (from) reorderTab(from, tabId, calcSide(e));
+      if (from) reorderUnifiedTab(from, tabKey, calcSide(e));
       clearDrag();
     },
     onDragEnd: clearDrag, // Release and Escape cancellation share cleanup.
   });
 
   /** Tab classes for active state, dragging opacity, and insertion marker. */
-  const tabClass = (tabId: string, isActive: boolean) =>
+  const tabClass = (tabKey: string, isActive: boolean, extra = "") =>
     "tab" +
+    (extra ? ` ${extra}` : "") +
     (isActive ? " on" : "") +
-    (dragTabId === tabId ? " dragging" : "") +
-    (dropMark?.id === tabId ? ` drop-${dropMark.side}` : "");
+    (dragTabKey === tabKey ? " dragging" : "") +
+    (dropMark?.key === tabKey ? ` drop-${dropMark.side}` : "");
 
   // Dropping on tab-bar whitespace, including the action area, moves the tab to the end.
-  const lastTabId = openTabs[openTabs.length - 1];
+  const lastTabKey = orderedKeys[orderedKeys.length - 1];
   const onBarDragOver = (e: React.DragEvent) => {
     if (!isTabDrag(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
-    if (!lastTabId || lastTabId === dragTabId) return setDropMark(null);
-    setDropMark((m) => (m?.id === lastTabId && m.side === "after" ? m : { id: lastTabId, side: "after" }));
+    if (!lastTabKey || lastTabKey === dragTabKey) return setDropMark(null);
+    setDropMark((m) => (m?.key === lastTabKey && m.side === "after" ? m : { key: lastTabKey, side: "after" }));
   };
   const onBarDrop = (e: React.DragEvent) => {
     if (!isTabDrag(e)) return;
     e.preventDefault();
     const from = e.dataTransfer.getData(TAB_DRAG_MIME);
-    if (from && lastTabId) reorderTab(from, lastTabId, "after");
+    if (from && lastTabKey) reorderUnifiedTab(from, lastTabKey, "after");
     clearDrag();
   };
 
-  const openTabMenu = (e: React.MouseEvent, tabId: string) => {
+  const openTabMenu = (e: React.MouseEvent, tabKey: string) => {
     e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY, tabId });
+    setMenu({ x: e.clientX, y: e.clientY, tabKey });
   };
 
   // Tab armed by a middle-button press, cleared once the pointer leaves the bar so a press that started
   // outside, or one the user dragged away from, cannot close anything.
-  const midPressTabId = useRef<string | null>(null);
+  const midPressTabKey = useRef<string | null>(null);
 
   /** Middle-click closes a tab, matching browser tab strips, and is attached to every tab root.
    * Pressing does not close: the button must go down and come back up on the same tab, so dragging off
@@ -187,19 +226,20 @@ export function TabBar() {
    * we never want here — autoscroll on Chromium, primary-selection paste on WebKitGTK, which would otherwise
    * drop text into the scratch-terminal rename field. Down/up rather than auxclick: WKWebView gained that
    * event only in a later Safari than the macOS floor Tauri builds against. */
-  const middleCloseProps = (tabId: string) => ({
+  const middleCloseProps = (tabKey: string) => ({
     onMouseDown: (e: React.MouseEvent) => {
       if (e.button !== 1) return;
       e.preventDefault();
-      midPressTabId.current = tabId;
+      midPressTabKey.current = tabKey;
     },
     onMouseUp: (e: React.MouseEvent) => {
       if (e.button !== 1) return;
-      const armed = midPressTabId.current === tabId;
-      midPressTabId.current = null;
+      const armed = midPressTabKey.current === tabKey;
+      midPressTabKey.current = null;
+      const parsed = parseTabKey(tabKey);
       // An in-place rename keeps the tab open; the press existed only to swallow the paste.
-      if (!armed || renamingTabId === tabId) return;
-      closeAnyTab(tabId);
+      if (!armed || (parsed?.kind === "open" && renamingTabId === parsed.id)) return;
+      closeTabByKey(tabKey);
     },
   });
 
@@ -294,11 +334,17 @@ export function TabBar() {
     return parts.join(" › ");
   };
 
+  const activePluginTab = pluginTabs.find((entry) => entry.tab.active);
+  const activeVisualKey = activeTabId
+    ? openTabKey(activeTabId)
+    : activePluginTab
+      ? pluginTabKey(activePluginTab.pluginId, activePluginTab.tab.id)
+      : null;
   useEffect(() => {
-    if (activeTabId) {
-      tabRefs.current[activeTabId]?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    if (activeVisualKey) {
+      tabRefs.current[activeVisualKey]?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
     }
-  }, [activeTabId]);
+  }, [activeVisualKey]);
 
   // Tab creation, closure, or activation can reflow tabs without pointer movement or scrolling. Clear any
   // tooltip and pending timer when the tab set or active tab changes.
@@ -308,38 +354,237 @@ export function TabBar() {
       showTimer.current = null;
     }
     setTip(null);
-  }, [openTabs, activeTabId]);
+  }, [openTabs, pluginTabs, activeTabId, activeVisualKey]);
+
+  const syncScrollMetrics = useCallback(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const { scrollLeft, scrollWidth, clientWidth } = el;
+    const overflow = scrollWidth - clientWidth;
+    if (overflow <= 1 || clientWidth <= 0) {
+      setScrollUi((prev) =>
+        !prev.canLeft && !prev.canRight && !prev.thumb
+          ? prev
+          : { canLeft: false, canRight: false, thumb: null },
+      );
+      return;
+    }
+    const canLeft = scrollLeft > 1;
+    const canRight = scrollLeft < overflow - 1;
+    const width = Math.min(clientWidth, Math.max(28, (clientWidth / scrollWidth) * clientWidth));
+    const maxLeft = Math.max(0, clientWidth - width);
+    const left = Math.max(0, Math.min(maxLeft, (scrollLeft / overflow) * maxLeft));
+    setScrollUi((prev) => {
+      if (
+        prev.canLeft === canLeft &&
+        prev.canRight === canRight &&
+        prev.thumb &&
+        Math.abs(prev.thumb.left - left) < 0.5 &&
+        Math.abs(prev.thumb.width - width) < 0.5
+      ) {
+        return prev;
+      }
+      return { canLeft, canRight, thumb: { left, width } };
+    });
+  }, []);
+
+  const onStripScroll = () => {
+    syncScrollMetrics();
+    setScrolling(true);
+    if (scrollIdleTimer.current != null) window.clearTimeout(scrollIdleTimer.current);
+    scrollIdleTimer.current = window.setTimeout(() => {
+      scrollIdleTimer.current = null;
+      setScrolling(false);
+    }, 900);
+  };
+
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || el.scrollWidth <= el.clientWidth + 1) return;
+      // Map vertical mouse-wheel movement to horizontal scrolling while leaving native trackpad
+      // horizontal gestures untouched.
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      const step =
+        e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * el.clientWidth : e.deltaY;
+      el.scrollLeft += step;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    let raf = 0;
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(syncScrollMetrics);
+    };
+    syncScrollMetrics();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    ro?.observe(el);
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(schedule) : null;
+    mo?.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      ro?.disconnect();
+      mo?.disconnect();
+      cancelAnimationFrame(raf);
+      if (scrollIdleTimer.current != null) {
+        window.clearTimeout(scrollIdleTimer.current);
+        scrollIdleTimer.current = null;
+      }
+      stopThumbDragRef.current?.();
+    };
+  }, [syncScrollMetrics]);
+
+  const onTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    const el = stripRef.current;
+    const track = trackRef.current;
+    const thumb = scrollUi.thumb;
+    if (!el || !track || !thumb) return;
+    const overflow = el.scrollWidth - el.clientWidth;
+    if (overflow <= 0) return;
+    const rect = track.getBoundingClientRect();
+    const maxLeft = Math.max(1, rect.width - thumb.width);
+    const targetLeft = Math.max(0, Math.min(maxLeft, e.clientX - rect.left - thumb.width / 2));
+    el.scrollLeft = (targetLeft / maxLeft) * overflow;
+  };
+
+  const onThumbMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = stripRef.current;
+    const track = trackRef.current;
+    const thumb = scrollUi.thumb;
+    if (!el || !track || !thumb) return;
+    stopThumbDragRef.current?.();
+    setThumbDragging(true);
+    const rect = track.getBoundingClientRect();
+    const grabOffset = e.clientX - rect.left - thumb.left;
+    const maxLeft = Math.max(1, rect.width - thumb.width);
+    const onMove = (me: MouseEvent) => {
+      const overflow = el.scrollWidth - el.clientWidth;
+      if (overflow <= 0) return;
+      const nextLeft = Math.max(0, Math.min(maxLeft, me.clientX - rect.left - grabOffset));
+      el.scrollLeft = (nextLeft / maxLeft) * overflow;
+    };
+    const onUp = () => {
+      setThumbDragging(false);
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      stopThumbDragRef.current = null;
+    };
+    stopThumbDragRef.current = onUp;
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  };
+
+  const stripWrapClass =
+    "tabbar-strip-wrap" +
+    (scrollUi.canLeft ? " fade-left" : "") +
+    (scrollUi.canRight ? " fade-right" : "") +
+    (scrolling ? " scrolling" : "") +
+    (thumbDragging ? " thumb-dragging" : "");
 
   return (
     <div
       className="tabbar"
       onDragOver={onBarDragOver}
       onDrop={onBarDrop}
-      onMouseLeave={() => { midPressTabId.current = null; }}
+      onMouseLeave={() => { midPressTabKey.current = null; }}
     >
-      {openTabs.map((tabId) => {
+      <div className={stripWrapClass}>
+        <div
+          ref={stripRef}
+          className="tabbar-strip"
+          onScroll={onStripScroll}
+        >
+      {orderedKeys.map((tabKey) => {
+        const parsed = parseTabKey(tabKey);
+        if (!parsed) return null;
+        if (parsed.kind === "plugin") {
+          const entry = pluginTabsByKey.get(tabKey);
+          if (!entry) return null;
+          const { pluginId, tab } = entry;
+          const pluginMeta = plugins.find((p) => p.id === pluginId) ?? null;
+          const tipText = tab.tooltip || tab.label;
+          return (
+            <div
+              key={tabKey}
+              ref={(el) => { tabRefs.current[tabKey] = el; }}
+              className={tabClass(tabKey, tab.active, "memory-open-tab")}
+              title={tipText}
+              onContextMenu={(e) => openTabMenu(e, tabKey)}
+              onMouseEnter={(e) => onTabEnter(e, tipText)}
+              onMouseLeave={onTabLeave}
+              {...dragProps(tabKey)}
+              {...middleCloseProps(tabKey)}
+            >
+              <a
+                className="memory-tab-link"
+                draggable={false}
+                href={tab.href}
+                aria-current={tab.active ? "page" : undefined}
+                onClick={(event) => {
+                  if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  tab.onActivate();
+                }}
+              >
+                {tab.icon === "folder" ? (
+                  <Icons.folder size={16} />
+                ) : tab.icon === "trash" ? (
+                  <Icons.trash size={15} />
+                ) : (
+                  <PluginIcon plugin={pluginMeta} size={13} />
+                )}
+                <span className="tnm">{tab.label}</span>
+              </a>
+              <button
+                type="button"
+                className="x"
+                title={t("common.close")}
+                aria-label={t("common.close")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  tab.onClose();
+                }}
+              >
+                <Icons.x size={12} />
+              </button>
+            </div>
+          );
+        }
+        const tabId = parsed.id;
         // Document tab: file icon, filename, dirty marker, and close action.
         const doc = docTabs[tabId];
         if (doc) {
           const isActive = tabId === activeTabId;
           return (
             <div
-              key={tabId}
-              ref={(el) => { tabRefs.current[tabId] = el; }}
-              className={tabClass(tabId, isActive)}
+              key={tabKey}
+              ref={(el) => { tabRefs.current[tabKey] = el; }}
+              className={tabClass(tabKey, isActive)}
               title={doc.path}
               onClick={() => setActiveTab(tabId)}
-              onContextMenu={(e) => openTabMenu(e, tabId)}
+              onContextMenu={(e) => openTabMenu(e, tabKey)}
               onMouseEnter={(e) => onTabEnter(e, doc.path)}
               onMouseLeave={onTabLeave}
-              {...dragProps(tabId)}
-              {...middleCloseProps(tabId)}
+              {...dragProps(tabKey)}
+              {...middleCloseProps(tabKey)}
             >
               <span style={{ color: "var(--text-dim)", display: "grid", flex: "none" }}>
                 {doc.kind === "image" ? <Icons.image size={13} /> : doc.kind === "artifact" ? <Icons.appWindow size={13} />
                   : doc.kind === "diff" || doc.kind === "changes" ? <Icons.git size={13} /> : <Icons.file size={13} />}
               </span>
-              <span className="tnm">{doc.changes ? `${changesTitle(t, doc.changes)} · ${doc.title}` : doc.title}</span>
+              <span className="tnm">
+                {doc.changes ? `${changesTitle(t, doc.changes)} · ${doc.title}` : doc.title}
+              </span>
               {doc.dirty && (
                 <span
                   title={t("tab.unsavedDot")}
@@ -372,16 +617,16 @@ export function TabBar() {
           const label = browser.title || (browser.url === "about:blank" ? t("tab.newBrowserTab") : browser.url);
           return (
             <div
-              key={tabId}
-              ref={(el) => { tabRefs.current[tabId] = el; }}
-              className={tabClass(tabId, isActive)}
+              key={tabKey}
+              ref={(el) => { tabRefs.current[tabKey] = el; }}
+              className={tabClass(tabKey, isActive)}
               title={browser.url}
               onClick={() => setActiveTab(tabId)}
-              onContextMenu={(e) => openTabMenu(e, tabId)}
+              onContextMenu={(e) => openTabMenu(e, tabKey)}
               onMouseEnter={(e) => onTabEnter(e, browser.url)}
               onMouseLeave={onTabLeave}
-              {...dragProps(tabId)}
-              {...middleCloseProps(tabId)}
+              {...dragProps(tabKey)}
+              {...middleCloseProps(tabKey)}
             >
               <span style={{ color: "var(--text-dim)", display: "grid", flex: "none" }}>
                 <Icons.globe size={13} />
@@ -419,16 +664,16 @@ export function TabBar() {
           const TaskIcon = taskIcon(task.taskType);
           return (
             <div
-              key={tabId}
-              ref={(el) => { tabRefs.current[tabId] = el; }}
-              className={tabClass(tabId, isActive)}
+              key={tabKey}
+              ref={(el) => { tabRefs.current[tabKey] = el; }}
+              className={tabClass(tabKey, isActive)}
               title={t("chat.tasks.tabTooltip")}
               onClick={() => setActiveTab(tabId)}
-              onContextMenu={(e) => openTabMenu(e, tabId)}
+              onContextMenu={(e) => openTabMenu(e, tabKey)}
               onMouseEnter={(e) => onTabEnter(e, task.title)}
               onMouseLeave={onTabLeave}
-              {...dragProps(tabId)}
-              {...middleCloseProps(tabId)}
+              {...dragProps(tabKey)}
+              {...middleCloseProps(tabKey)}
             >
               <a href={taskUrl(task.sessionId, task.taskId)} className="sv-task-tab-link" onClick={(event) => {
                 event.stopPropagation();
@@ -463,15 +708,15 @@ export function TabBar() {
           const title = t("tree.newSession");
           return (
             <div
-              key={tabId}
-              ref={(el) => { tabRefs.current[tabId] = el; }}
-              className={tabClass(tabId, isActive)}
+              key={tabKey}
+              ref={(el) => { tabRefs.current[tabKey] = el; }}
+              className={tabClass(tabKey, isActive)}
               onClick={() => setActiveTab(tabId)}
-              onContextMenu={(e) => openTabMenu(e, tabId)}
+              onContextMenu={(e) => openTabMenu(e, tabKey)}
               onMouseEnter={(e) => onTabEnter(e, title)}
               onMouseLeave={onTabLeave}
-              {...dragProps(tabId)}
-              {...middleCloseProps(tabId)}
+              {...dragProps(tabKey)}
+              {...middleCloseProps(tabKey)}
             >
               <a href={newSessionUrl(draft)} className="sv-task-tab-link" onClick={(event) => {
                 event.stopPropagation();
@@ -504,16 +749,16 @@ export function TabBar() {
         const pathTitle = sessionPathTitle(session);
         return (
           <div
-            key={tabId}
-            ref={(el) => { tabRefs.current[tabId] = el; }}
-            className={tabClass(tabId, isActive)}
+            key={tabKey}
+            ref={(el) => { tabRefs.current[tabKey] = el; }}
+            className={tabClass(tabKey, isActive)}
             title={pathTitle}
             onClick={() => setActiveTab(tabId)}
-            onContextMenu={(e) => openTabMenu(e, tabId)}
+            onContextMenu={(e) => openTabMenu(e, tabKey)}
             onMouseEnter={(e) => onTabEnter(e, pathTitle)}
             onMouseLeave={onTabLeave}
-            {...dragProps(tabId)}
-            {...middleCloseProps(tabId)}
+            {...dragProps(tabKey)}
+            {...middleCloseProps(tabKey)}
           >
             <span
               style={{
@@ -560,18 +805,49 @@ export function TabBar() {
         );
       })}
       <MemoryTab
-        otherTabCount={openTabs.length}
-        onCloseOthers={() => { for (const id of openTabs) closeAnyTab(id); }}
+        otherTabCount={orderedKeys.length}
+        onCloseOthers={() => { for (const key of orderedKeys) closeTabByKey(key); }}
       />
       <PluginTab
-        otherTabCount={openTabs.length}
-        onCloseOthers={() => { for (const id of openTabs) closeAnyTab(id); }}
+        otherTabCount={orderedKeys.length}
+        onCloseOthers={() => { for (const key of orderedKeys) closeTabByKey(key); }}
       />
-      {!isShareSurface && <button className="tab-add" title={t("tab.newTerminal")} onClick={() => newScratchTab()}>
-        <Icons.plus size={14} />
-      </button>}
-      {/* Permanent entries on the right, separated from the tabs: new terminal, new document, built-in browser tab. */}
-      {!isShareSurface && <div style={{ marginLeft: "auto", display: "flex", flex: "none" }}>
+      {!isShareSurface && (activePluginRuntime?.registration?.onNewTab ? (
+        <button
+          type="button"
+          className="tab-add"
+          title={t("explorer.newTab")}
+          aria-label={t("explorer.newTab")}
+          onClick={() => activePluginRuntime.registration?.onNewTab?.()}
+        >
+          <Icons.plus size={14} />
+        </button>
+      ) : (
+        <button className="tab-add" title={t("tab.newTerminal")} onClick={() => newScratchTab()}>
+          <Icons.plus size={14} />
+        </button>
+      ))}
+        </div>
+        {scrollUi.thumb && (
+          <div
+            ref={trackRef}
+            className="tabbar-scrollbar"
+            data-tabbar-scrollbar
+            onClick={onTrackClick}
+          >
+            <div
+              className="tabbar-scrollbar-thumb"
+              style={{
+                width: scrollUi.thumb.width,
+                transform: `translateX(${scrollUi.thumb.left}px)`,
+              }}
+              onMouseDown={onThumbMouseDown}
+            />
+          </div>
+        )}
+      </div>
+      {/* Permanent entries on the right, separated from the scrollable strip: new session, new terminal, new document, built-in browser tab. */}
+      {!isShareSurface && <div className="tabbar-actions">
         {/* New Session tab for the current location: beside the active session, else the selected project or group. */}
         <button className="tab-add" title={t("tree.newSession")} aria-label={t("tree.newSession")} onClick={openNewSessionHere}>
           <Icons.sparkle size={14} />
@@ -621,33 +897,48 @@ export function TabBar() {
       )}
       {menu &&
         (() => {
-          const tabId = menu.tabId;
-          const idx = openTabs.indexOf(tabId);
-          // Close actions shared by all four tab types.
+          const tabKey = menu.tabKey;
+          const parsed = parseTabKey(tabKey);
+          if (!parsed) return null;
+          const idx = orderedKeys.indexOf(tabKey);
+          // Close actions shared by every tab in the unified strip.
           const closeItems: MenuItem[] = [
-            { label: t("doc.closeTab"), onClick: () => closeAnyTab(tabId) },
+            { label: t("doc.closeTab"), onClick: () => closeTabByKey(tabKey) },
             {
               label: t("tab.closeOthers"),
-              disabled: openTabs.length <= 1,
+              disabled: orderedKeys.length <= 1,
               onClick: () => {
-                for (const id of openTabs) if (id !== tabId) closeAnyTab(id);
+                for (const key of orderedKeys) if (key !== tabKey) closeTabByKey(key);
               },
             },
             {
               label: t("tab.closeRight"),
-              disabled: idx < 0 || idx === openTabs.length - 1,
+              disabled: idx < 0 || idx === orderedKeys.length - 1,
               onClick: () => {
-                for (const id of openTabs.slice(idx + 1)) closeAnyTab(id);
+                for (const key of orderedKeys.slice(idx + 1)) closeTabByKey(key);
               },
             },
             {
               label: t("tab.closeAll"),
               onClick: () => {
-                for (const id of openTabs) closeAnyTab(id);
+                for (const key of orderedKeys) closeTabByKey(key);
               },
             },
           ];
 
+          if (parsed.kind === "plugin") {
+            const hosted = pluginTabsByKey.get(tabKey);
+            if (!hosted) return null;
+            const customItems = hosted.tab.contextMenu ?? [];
+            const items: MenuItem[] = [
+              ...customItems,
+              ...(customItems.length > 0 ? [{ label: "", separator: true }] : []),
+              ...closeItems,
+            ];
+            return <ContextMenu x={menu.x} y={menu.y} items={items} onClose={() => setMenu(null)} />;
+          }
+
+          const tabId = parsed.id;
           let items: MenuItem[];
           if (docTabs[tabId]) {
             // Draft documents add Save to Disk; persisted documents add Refresh. Both offer Markdown PDF

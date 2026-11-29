@@ -8,7 +8,36 @@
 //! derives kind, isElectron, and hasNativeHost on top to form the unified public view.
 
 import { isElectronShell, isMac, isRemoteWindow, isTauri } from "../ipc/transport";
-import type { PlatformEnv, PlatformKind } from "./types";
+import type { PlatformEnv, PlatformKind, TitlebarChrome } from "./types";
+
+const VALID_TITLEBAR_CHROMES = new Set<TitlebarChrome>([
+  "none",
+  "macos",
+  "windows-overlay",
+  "windows-custom",
+  "linux-csd",
+  "linux-tiling",
+]);
+
+const userAgent =
+  typeof navigator !== "undefined" ? navigator.userAgent || (navigator as { platform?: string }).platform || "" : "";
+const isWindows = !isMac && /Win/i.test(userAgent);
+const isLinux = !isMac && !isWindows && /Linux|X11/i.test(userAgent);
+
+/** Derive the initial integrated title-bar chrome synchronously from host injection or shell defaults. */
+export function deriveTitlebarChrome(): TitlebarChrome {
+  if (typeof window !== "undefined") {
+    const injected = (window as unknown as { __VLX_TITLEBAR__?: { chrome?: string } }).__VLX_TITLEBAR__?.chrome;
+    if (injected && VALID_TITLEBAR_CHROMES.has(injected as TitlebarChrome)) {
+      return injected as TitlebarChrome;
+    }
+  }
+  if (!isTauri && !isElectron && !isRemoteWindow) return "none";
+  if (isMac) return "macos";
+  if (isWindows) return isElectron ? "windows-overlay" : "windows-custom";
+  if (isLinux) return "linux-csd";
+  return "none";
+}
 
 /**
  * Whether the app runs inside the Electron shell.
@@ -52,4 +81,7 @@ export const env: PlatformEnv = {
   hasNativeHost: isTauri || isElectron || isRemoteWindow,
   isDev,
   isMac,
+  isWindows,
+  isLinux,
+  titlebarChrome: deriveTitlebarChrome(),
 };

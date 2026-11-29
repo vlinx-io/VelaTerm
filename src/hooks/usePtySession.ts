@@ -897,6 +897,8 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
     const dataSub = term.onData((data) => {
       // onData is the authoritative input moment, covering context-menu paste and other no-keydown paths.
       noteUserInput();
+      // User input is sidebar activity; the store counts a typing burst once per second, not per key.
+      useTermStore.getState().noteSessionActivity?.(session.id);
       // xterm returns the viewport to the bottom on user input, so a previous scroll away no longer
       // holds; read the settled position once xterm has applied it.
       setTimeout(syncViewportIntent, 0);

@@ -9,6 +9,9 @@ import { Backdrop } from "../components/Backdrop";
 import Icons from "../components/Icons";
 import AgentSelect from "../components/AgentSelect";
 import Select from "../components/Select";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { useGitBranchInfo } from "../hooks/useGitBranch";
 import { useSuspendNativeViews } from "../hooks/nativeViewSuspend";
 import { dateLocale, useT } from "../i18n";
@@ -26,6 +29,8 @@ import {
   effectiveStatus,
   isVirtualProject,
   projectRoot,
+  resolveCollectionPath,
+  resolveProjectPath,
   worktreeGroup,
   type NodeKind,
   type SessionEngine,
@@ -47,6 +52,8 @@ import { kindIconEl } from "./sessionViewers/sessionMeta";
 import { fileToIconDataUrl, PresetIcon } from "./agentPresetIcon";
 import type { AgentPreset } from "../types";
 import { lockGroupNavigation, readGroupDraft, writeGroupDraft } from "./LeftSidebar/groupNavigation";
+import { navigateCollectionDialog } from "./LeftSidebar/collectionNavigation";
+import { isSystemCollection } from "./LeftSidebar/systemCollections";
 
 export function ConfirmDelete({
   name,
@@ -259,7 +266,7 @@ export function DeleteWorktree({
               cursor: "pointer",
             }}
           >
-            <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
+            <Checkbox checked={force} onCheckedChange={(next) => setForce(next === true)} />
             {t("tree.deleteWorktreeForce")}
           </label>
         )}
@@ -628,10 +635,15 @@ export function ProjectInfo({ id, onClose }: { id: string; onClose: () => void }
   const t = useT();
   // Suspend native browser views while the dialog is visible so they cannot cover it.
   useSuspendNativeViews();
-  const project = useTermStore((s) => s.projects.find((p) => p.id === id));
+  const projects = useTermStore((s) => s.projects);
+  const project = projects.find((p) => p.id === id);
 
   if (!project) return null;
+  const virtual = isVirtualProject(project);
   const root = projectRoot(project);
+  const colPath = virtual ? resolveCollectionPath(projects, project) : null;
+  const displayPath = root ?? colPath?.path ?? null;
+  const canEditWorkingDir = virtual && !isSystemCollection(project.id);
   const dim = "—";
 
   return (
@@ -688,10 +700,16 @@ export function ProjectInfo({ id, onClose }: { id: string; onClose: () => void }
         />
         <InfoRow
           label={t("info.path")}
-          value={root ?? t("collection.tag")}
-          mono={!!root}
-          copy={root}
+          value={displayPath ?? t("collection.tag")}
+          mono={!!displayPath}
+          copy={displayPath}
         />
+        {colPath?.inherited && (
+          <InfoRow
+            label={t("collection.workingDir")}
+            value={t("collection.inheritedFrom", colPath.source.name)}
+          />
+        )}
         <InfoRow label={t("info.projectId")} value={project.id} mono copy={project.id} />
         <InfoRow
           label={t("info.createdAt")}
@@ -703,7 +721,18 @@ export function ProjectInfo({ id, onClose }: { id: string; onClose: () => void }
           }
         />
 
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+          {canEditWorkingDir && (
+            <button
+              className="vlx-btn"
+              onClick={() => {
+                onClose();
+                navigateCollectionDialog("path", project.id);
+              }}
+            >
+              {t("collection.setWorkingDir")}
+            </button>
+          )}
           <button className="vlx-btn vlx-btn-primary" onClick={onClose}>
             {t("common.close")}
           </button>
@@ -864,8 +893,7 @@ export function WorktreeChoiceField({
           <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
             {t("worktree.worktreeNameLabel")}
           </div>
-          <input
-            className="vlx-input"
+          <Input
             autoCapitalize="none"
             placeholder={namePlaceholder}
             value={wt.name}
@@ -953,7 +981,7 @@ export function NewGroup({
   const [repoRoot] = useState<string | null>(() => {
     const st = useTermStore.getState();
     const project = st.projects.find((p) => p.id === projectId);
-    return worktreeGroup(st.groups, parentGroupId)?.worktreePath || projectRoot(project) || null;
+    return worktreeGroup(st.groups, parentGroupId)?.worktreePath || resolveProjectPath(st.projects, project) || null;
   });
   const wt = useWorktreeChoice(repoRoot);
 
@@ -1018,8 +1046,7 @@ export function NewGroup({
             {t("tree.groupName")}
             <span style={{ color: "var(--status-error)", marginLeft: 3 }}>*</span>
           </div>
-          <input
-            className="vlx-input"
+          <Input
             autoFocus
             autoCapitalize="none"
             value={name}
@@ -1111,7 +1138,7 @@ export function MoveGroupToWorktree({
     const st = useTermStore.getState();
     const g = st.groups.find((x) => x.id === groupId);
     const project = st.projects.find((p) => p.id === g?.projectId);
-    return worktreeGroup(st.groups, g?.parentGroupId)?.worktreePath || projectRoot(project) || null;
+    return worktreeGroup(st.groups, g?.parentGroupId)?.worktreePath || resolveProjectPath(st.projects, project) || null;
   });
   const wt = useWorktreeChoice(repoRoot, "new");
 
@@ -1287,7 +1314,7 @@ export function NewAgentSession({
       ? st.sessions.find((s) => s.id === parentSessionId)
       : null;
     const project = st.projects.find((p) => p.id === projectId);
-    return parent?.cwd || projectRoot(project) || null;
+    return parent?.cwd || resolveProjectPath(st.projects, project) || null;
   });
   const wt = useWorktreeChoice(repoRoot, initialWtMode);
 
@@ -1515,8 +1542,7 @@ export function NewAgentSession({
           <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
             {t("tree.sessionNameAuto")}
           </div>
-          <input
-            className="vlx-input"
+          <Input
             autoCapitalize="none"
             placeholder={`${kindLabel(kind)} N`}
             value={name}
@@ -1536,18 +1562,18 @@ export function NewAgentSession({
               {t("tree.workingDirLabel")}
             </div>
             <div style={{ display: "flex", gap: 6 }}>
-              <input
-                className="vlx-input"
+              <Input
                 autoCapitalize="none"
                 spellCheck={false}
                 placeholder={t("tree.workingDirPlaceholder")}
                 value={cwd}
                 onChange={(e) => setCwd(e.target.value)}
-                style={{ flex: 1, minWidth: 0 }}
+                className="min-w-0 flex-1"
               />
               {(env.isTauri || env.isElectron) && (
-                <button
-                  className="vlx-btn"
+                <Button
+                  variant="outline"
+                  size="sm"
                   onClick={() => {
                     void platform.dialog.pickDirectory().then((picked) => {
                       if (picked) setCwd(picked);
@@ -1555,7 +1581,7 @@ export function NewAgentSession({
                   }}
                 >
                   {t("createProject.choose")}
-                </button>
+                </Button>
               )}
             </div>
           </label>
@@ -1568,8 +1594,7 @@ export function NewAgentSession({
           <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
             {t("tree.agentArgsLabel")}
           </div>
-          <input
-            className="vlx-input"
+          <Input
             autoFocus
             autoCapitalize="none"
             placeholder="--model opus"
@@ -1582,8 +1607,7 @@ export function NewAgentSession({
           <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
             {t("preset.execPathLabel")}
           </div>
-          <input
-            className="vlx-input"
+          <Input
             autoCapitalize="none"
             spellCheck={false}
             placeholder={t("preset.execPathPlaceholder")}
@@ -1614,17 +1638,15 @@ export function NewAgentSession({
               cursor: "pointer",
             }}
           >
-            <input
-              type="checkbox"
+            <Checkbox
               checked={savePreset}
-              onChange={(e) => setSavePreset(e.target.checked)}
+              onCheckedChange={(next) => setSavePreset(next === true)}
             />
             {t("preset.saveLabel")}
           </label>
           {savePreset && (
             <div style={{ marginTop: 8, marginLeft: 24 }}>
-              <input
-                className="vlx-input"
+              <Input
                 autoCapitalize="none"
                 placeholder={name.trim() || t("preset.namePlaceholder")}
                 value={presetName}
@@ -1718,11 +1740,10 @@ export function NewAgentSession({
               </>
             ) : (
               <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <input
-                  type="checkbox"
+                <Checkbox
                   disabled={!permSupported}
                   checked={permSupported && permissionMode === "skip"}
-                  onChange={(e) => setPermissionMode(e.target.checked ? "skip" : "default")}
+                  onCheckedChange={(next) => setPermissionMode(next === true ? "skip" : "default")}
                 />
                 {t("tree.permissionSkipLabel")}
               </label>
@@ -1899,8 +1920,7 @@ export function ResumeSession({
           <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
             Session ID<span style={{ color: "var(--status-error)" }}> *</span>
           </div>
-          <input
-            className="vlx-input"
+          <Input
             autoFocus
             autoCapitalize="none"
             placeholder={kind === "opencode" ? "ses_..." : t("resume.sessionIdPlaceholder")}
@@ -1913,8 +1933,7 @@ export function ResumeSession({
           <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
             {t("tree.sessionNameAuto")}
           </div>
-          <input
-            className="vlx-input"
+          <Input
             autoCapitalize="none"
             placeholder={`${kindLabel(kind)} N`}
             value={name}
@@ -1926,8 +1945,7 @@ export function ResumeSession({
           <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
             {t("tree.agentArgsLabel")}
           </div>
-          <input
-            className="vlx-input"
+          <Input
             autoCapitalize="none"
             placeholder="--model opus"
             value={agentArgs}
@@ -1954,11 +1972,10 @@ export function ResumeSession({
               </>
             ) : (
               <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <input
-                  type="checkbox"
+                <Checkbox
                   disabled={!permSupported}
                   checked={permSupported && permissionMode === "skip"}
-                  onChange={(e) => setPermissionMode(e.target.checked ? "skip" : "default")}
+                  onCheckedChange={(next) => setPermissionMode(next === true ? "skip" : "default")}
                 />
                 {t("tree.permissionSkipLabel")}
               </label>

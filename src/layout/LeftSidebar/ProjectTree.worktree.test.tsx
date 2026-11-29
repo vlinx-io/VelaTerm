@@ -41,7 +41,7 @@ vi.mock("../../hooks/shortcutRegistry", () => ({
   DEFAULT_BINDINGS: { openProject: "Mod+O" },
   formatCombo: (combo: string) => combo,
 }));
-vi.mock("../../ipc/shareBase", () => ({ isShareSurface: false }));
+vi.mock("../../ipc/shareBase", () => ({ isShareSurface: false, shareBasePath: "" }));
 // Keyboard navigation hands focus back to the terminal; the real registry pulls in the transport.
 vi.mock("../../terminal/registry", () => ({ focusTerminal: vi.fn() }));
 vi.mock("../../sharing/sessionNavigation", () => ({

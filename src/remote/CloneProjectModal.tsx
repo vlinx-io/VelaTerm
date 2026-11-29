@@ -11,6 +11,10 @@ import { cancelCloneProject } from "../ipc/tree";
 import { useTermStore } from "../store/termStore";
 import { Backdrop } from "../components/Backdrop";
 import Icons from "../components/Icons";
+import { Alert } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import { Progress } from "../components/ui/progress";
 import { DestinationBox, LocationField, rememberProjectLocation, useDestination, useProjectLocation } from "./LocationField";
 import { pushRecentFolder } from "./ServerFileBrowser";
 import { ExecutionContext } from "./ExecutionContext";
@@ -185,9 +189,9 @@ export function CloneProjectModal() {
         <div className="fp-head">
           <span className="fp-title">{t("clone.title")}</span>
           {!cloning && (
-            <button type="button" className="icon-btn" aria-label={t("common.cancel")} title={t("common.cancel")} onClick={() => setOpen(false)}>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={t("common.cancel")} title={t("common.cancel")} onClick={() => setOpen(false)}>
               <Icons.x size={14} />
-            </button>
+            </Button>
           )}
         </div>
         <ExecutionContext />
@@ -195,8 +199,7 @@ export function CloneProjectModal() {
         <div className="fp-fields">
           <label className="fp-field">
             <span className="fp-label">{t("clone.url")}</span>
-            <input
-              className="vlx-input"
+            <Input
               autoFocus
               disabled={cloning}
               placeholder={t("clone.urlPlaceholder")}
@@ -220,8 +223,9 @@ export function CloneProjectModal() {
           <div className="fp-field">
             <label className="fp-field">
               <span className="fp-label">{t("clone.folder")}</span>
-              <input
-                className={"vlx-input" + (dest.kind === "bad" && dest.field === "name" ? " bad" : "")}
+              <Input
+                aria-invalid={dest.kind === "bad" && dest.field === "name"}
+                className={dest.kind === "bad" && dest.field === "name" ? "bad" : undefined}
                 disabled={cloning}
                 placeholder={t("clone.folderPlaceholder")}
                 spellCheck={false}
@@ -242,8 +246,7 @@ export function CloneProjectModal() {
             </button>
             {branchOpen && <label className="fp-field" id="clone-branch">
               <span className="fp-label">{t("clone.branch")}</span>
-              <input
-                className="vlx-input"
+              <Input
                 disabled={cloning}
                 placeholder={t("clone.branchPlaceholder")}
                 spellCheck={false}
@@ -261,27 +264,25 @@ export function CloneProjectModal() {
                 <span>{cancelling ? t("clone.cancelling") : stageText()}</span>
                 <span className="fp-elapsed">{t("clone.elapsed", elapsedSeconds)}</span>
               </div>
-              <div className="fp-bar-track">
-                <div
-                  className={"fp-bar-fill" + (progress?.percent == null ? " indeterminate" : "")}
-                  style={progress?.percent != null ? { width: `${progress.percent}%` } : undefined}
-                />
-              </div>
+              <Progress
+                value={progress?.percent ?? 100}
+                indicatorClassName={progress?.percent == null ? "animate-pulse opacity-60" : undefined}
+              />
               {progressStalled && <div className="fp-progress-hint">{t("clone.slowHint")}</div>}
             </div>
           )}
 
-          {error && <div className="fp-error">{error}</div>}
+          {error && <Alert variant="destructive" className="fp-error py-2 text-[12px]">{error}</Alert>}
         </div>
 
         <div className="fp-foot">
           <span className="fp-spacer" />
-          <button type="button" className="vlx-btn" onClick={() => void cancel()} disabled={cancelling}>
+          <Button type="button" variant="outline" onClick={() => void cancel()} disabled={cancelling}>
             {cloning ? (cancelling ? t("clone.cancelling") : t("clone.cancelClone")) : t("common.cancel")}
-          </button>
-          <button type="submit" className="vlx-btn vlx-btn-primary" disabled={!canClone}>
+          </Button>
+          <Button type="submit" variant="default" disabled={!canClone}>
             {cloning ? t("clone.cloning") : t("clone.submit")}
-          </button>
+          </Button>
         </div>
       </form>
     </Backdrop>

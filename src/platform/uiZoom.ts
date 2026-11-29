@@ -18,8 +18,10 @@ import { env } from "./env";
 
 const STORAGE_KEY = "vlx-ui-zoom";
 
-/** Zoom steps offered by the status-bar control, ascending. 1 is the default. */
-export const UI_ZOOM_STEPS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
+/** Zoom steps offered by the status-bar control, ascending in 5% increments. 1 is the default. */
+export const UI_ZOOM_STEPS = [
+  0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.45, 1.5, 1.55, 1.6, 1.65, 1.7, 1.75, 1.8, 1.85, 1.9, 1.95, 2,
+] as const;
 export const UI_ZOOM_MIN = UI_ZOOM_STEPS[0];
 export const UI_ZOOM_MAX = UI_ZOOM_STEPS[UI_ZOOM_STEPS.length - 1];
 

@@ -1,11 +1,27 @@
 # Changelog
 
-> Created: 2026-07-09 16:10 · Updated: 2026-11-26
+> Created: 2026-07-09 16:10 · Updated: 2026-11-29
 
 All notable changes to VelaTerm are documented here, newest first.
 v0.1.91 is the first public release; earlier version numbers were internal iterations and are not covered.
 
 ---
+
+## v0.3.8 — 2026-11-29
+
+- 🎨 Refreshed the desktop interface with a cleaner component system, an integrated title bar with a centered search bar, independent light and dark accent colors in Settings ▸ Appearance, and improved contrast across light and dark themes.
+- 🔎 Upgraded global search (`Cmd/Ctrl+Shift+F`) into a unified Spotlight command overlay that works even when the sidebar is collapsed, adding instant session switching, project/collection and agent filters, pending and recent highlights, recent knowledge browsing, and live side-by-side preview.
+- 📦 Added built-in managed installation for 10 AI agents with checksum verification, automatic private Node runtime setup, disk and version checks, in-place install progress from empty conversations, and a unified Settings ▸ Agents catalog overview.
+- 💬 Expanded conversation view with Cline integration, structured tool cards, context usage rings, and interactive prompts for Pi and OMP, cross-agent local `SKILL.md` discovery, one-click message quoting, Grok background task and subagent tracking, Cursor fast-mode and parameterized model support, and native Kimi permission syncing.
+- 📱 Added a Mobile App workspace in the activity bar with live preview, download QR code, and pairing guides, alongside a major mobile update bringing direct notification deep-linking, native back navigation, a session action sheet, quick switcher, fullscreen file viewer, archived session management, pull-to-refresh, and native haptics.
+- 🧩 Expanded the external plugin system (with File Manager and Rebased Git Workbench now running as modular plugins), made Settings ▸ Plugins always visible, added a lazy-loaded project file tree sidebar mode for plugins, and enabled drag-and-drop activity bar reordering with custom dividers.
+- 🗂️ Collections can now bind an optional working directory that nested collections, new sessions, spawned sessions, orchestrations, and worktrees inherit automatically.
+- 📑 Added optional Sort by activity ordering in the sidebar, smooth horizontal tab bar scrolling with mouse-wheel support and a floating thumb indicator, and Pending count badges on the Terminals activity bar icon.
+- 🔌 SSH remote port detection now supports macOS and Windows hosts in addition to Linux, and the Ports panel lets you pick detected ports from a searchable dropdown for one-click forwarding.
+- 📂 Added Open with default app to file links and the Files panel on desktop, showed concrete default and auto-resolved values for fonts, sizes, language, and shell in Settings, and refined interface zoom stepping to 5% increments.
+- 🧭 Added `vapp session orchestrate` so agents can bind existing conversations into orchestration workflows, and refined workflow notifications so direct user messages in child sessions trigger Pending while routine handoffs stay quiet.
+- ⚡ Improved conversation history paging so long collapsed turns stay intact and short viewports auto-fill smoothly, preserved arrow-key navigation in wrapped drafts, scaled New Session and right-panel typography with interface size, and kept Artifact dock controls accessible on narrow panels.
+- 🛡️ Fixed Antigravity startup prompt races and auth-failure stalls, added macOS 12 compatibility safeguards, and made split panes fall back to your configured default shell when no explicit shell is set.
 
 ## v0.3.7 — 2026-11-26
 

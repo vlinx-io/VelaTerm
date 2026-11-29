@@ -5,6 +5,7 @@ import { Backdrop } from "../components/Backdrop";
 import Select from "../components/Select";
 import Icons from "../components/Icons";
 import { Field } from "../components/Field";
+import { Switch } from "@/components/ui/switch";
 import { useT } from "../i18n";
 import type { TranslationPreferences } from "../ipc/translation";
 import { useConversationTranslation } from "./state";
@@ -53,7 +54,7 @@ export function TranslationComposerControl() {
   </div>;
   return <div className="translation-composer-controls">
     <label className="translation-toggle translation-composer-toggle" title={t("translation.title")}>
-      <input type="checkbox" role="switch" aria-label={t("translation.title")} checked={prefs.outgoing || prefs.replies} disabled={busy} onChange={e => toggleTranslation(e.target.checked)} />
+      <Switch aria-label={t("translation.title")} checked={prefs.outgoing || prefs.replies} disabled={busy} onCheckedChange={toggleTranslation} />
       <span>{t("translation.title")}</span>
     </label>
     <a className="icon-btn translation-settings-button" ref={anchor} href={href} onClick={followTranslationLink} aria-expanded={open} aria-haspopup="dialog" aria-label={t("translation.languages")} title={t("translation.languages")}><Icons.gear size={14} /></a>
@@ -65,7 +66,7 @@ export function TranslationComposerControl() {
       <div className="translation-popover-heading"><strong>{t("translation.title")}</strong><button className="sv-chip" aria-label={t("common.close")} onClick={close}><Icons.x size={14} /></button></div>
       {!configured && <a href={settingsTranslationUrl()} onClick={followTranslationLink}>{t("translation.configure")}</a>}
       <div className="translation-popover-group">{group(false)}</div>
-      <div className="translation-popover-group"><label className="translation-toggle"><span>{t("translation.replies")}</span><input type="checkbox" role="switch" checked={prefs.replies} disabled={busy} onChange={e => void save({ replies: e.target.checked })} /></label>{group(true)}</div>
+      <div className="translation-popover-group"><label className="translation-toggle"><span>{t("translation.replies")}</span><Switch aria-label={t("translation.replies")} checked={prefs.replies} disabled={busy} onCheckedChange={checked => void save({ replies: checked })} /></label>{group(true)}</div>
       <div className="translation-popover-group translation-display-field"><span>{t("translation.replyDisplay")}</span><Select value={prefs.display} options={state.settings.displays.map(display => ({ value: display, label: t(`translation.${display}`) }))} onChange={display => void save({ display })} disabled={busy} menuPortal width="140px" ariaLabel={t("translation.replyDisplay")} /></div>
       {missingLanguage && <p className="translation-hint" role="status">{t("translation.chooseTarget")}</p>}
       {error && <p className="translation-hint" role="alert">{error}</p>}

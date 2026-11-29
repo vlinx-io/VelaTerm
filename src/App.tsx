@@ -31,6 +31,7 @@ import {
   refreshSettingsFromBackend,
   startSettingsWatch,
 } from "./store/settingsWatch";
+import { startActivityWatch } from "./store/activityWatch";
 import { isClaudeArtifactUrl } from "./ipc/browserUrl";
 import { safeError } from "./ipc/diagnosticSafety";
 import { diagnosticEvent, isTauri } from "./ipc/transport";
@@ -52,6 +53,7 @@ import { isArtifactPath, noteArtifactWriter, openBesideSession } from "./layout/
 import { startUsageSync } from "./store/usageSync";
 import { watchSystemTheme } from "./theme";
 import { memoryRouteHidesRightPanel, useMemoryLocation } from "./layout/Memory/navigation";
+import { readMobileAppRoute, useMobileAppLocation } from "./layout/MobileApp/navigation";
 import { initPluginHost, pluginRouteHidesRightPanel } from "./plugins/host";
 import { usePluginLocation } from "./plugins/navigation";
 
@@ -96,6 +98,12 @@ const KiroHistoryRoute = lazy(() =>
 const SharedProjectsRoute = lazy(() =>
   import("./sharing/SharedProjects").then((m) => ({ default: m.SharedProjectsRoute })),
 );
+const MobileAppSpace = lazy(() =>
+  import("./layout/MobileApp/MobileAppSpace").then((m) => ({ default: m.MobileAppSpace })),
+);
+const GlobalSearch = lazy(() =>
+  import("./layout/GlobalSearch/GlobalSearch").then((m) => ({ default: m.GlobalSearch })),
+);
 
 /** Isolated notification side-effect host. Changes to activeSessionId, notifications, and
  * windowFocused rerender only this null component instead of the entire App tree, avoiding stalls
@@ -110,6 +118,8 @@ function App() {
   const rightCollapsed = useTermStore((s) => s.rightCollapsed);
   const memoryLocation = useMemoryLocation();
   const pluginLocation = usePluginLocation();
+  const mobileAppLocation = useMobileAppLocation();
+  const mobileAppOpen = !isShareSurface && !!readMobileAppRoute(mobileAppLocation);
   const noRightPanel =
     memoryRouteHidesRightPanel(memoryLocation) ||
     pluginRouteHidesRightPanel(pluginLocation);
@@ -237,6 +247,8 @@ function App() {
     // Preferences are backend-authoritative but were reconciled only at startup, so a change made in
     // another shell stayed invisible here until the next launch. Follow the broadcast instead.
     const stopSettingsWatch = startSettingsWatch();
+    // Sidebar activity order: one store observer records agent-state activity for every session.
+    const stopActivityWatch = startActivityWatch();
     // Account usage: read the machine-wide snapshot once, then follow the backend's broadcast. Sessions
     // render from this one copy instead of each querying its provider.
     const stopUsageSync = startUsageSync();
@@ -261,6 +273,7 @@ function App() {
       stopUpdateSchedule();
       stopMirrorSync();
       stopSettingsWatch();
+      stopActivityWatch();
       stopUsageSync();
     };
     // Run once on mount.
@@ -286,20 +299,30 @@ function App() {
       <TitleBar />
       <div className="body">
         <SidebarRail />
-        {!leftCollapsed && (
-          <>
-            <LeftSidebar />
-            <Splitter onDrag={resizeLeft} />
-          </>
-        )}
+        <div
+          className="workspace-columns"
+          style={mobileAppOpen ? { display: "none" } : undefined}
+        >
+          {!leftCollapsed && (
+            <>
+              <LeftSidebar />
+              <Splitter onDrag={resizeLeft} />
+            </>
+          )}
 
-        <CenterPane />
+          <CenterPane />
 
-        {!rightCollapsed && !noRightPanel && !isShareSurface && (
-          <>
-            <Splitter onDrag={resizeRight} />
-            <RightPanel />
-          </>
+          {!rightCollapsed && !noRightPanel && !isShareSurface && (
+            <>
+              <Splitter onDrag={resizeRight} />
+              <RightPanel />
+            </>
+          )}
+        </div>
+        {mobileAppOpen && (
+          <Suspense fallback={null}>
+            <MobileAppSpace />
+          </Suspense>
         )}
       </div>
       <StatusBar />
@@ -346,11 +369,23 @@ function App() {
       <ConnectionBanner />
       <ErrorLogModal />
       <NotificationsManager />
+      {!isShareSurface && <GlobalSearchGate />}
       {!isShareSurface && <ExportProgressDialog />}
       <GitbashDownloadBanner />
       <ServiceRestartNotice />
       <ClipboardNotice />
     </div>
+  );
+}
+
+/** Mount the global search overlay at app root so it opens even while the left sidebar is collapsed. */
+function GlobalSearchGate() {
+  const open = useTermStore((s) => s.globalSearchOpen);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <GlobalSearch />
+    </Suspense>
   );
 }
 

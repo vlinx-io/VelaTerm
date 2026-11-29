@@ -3,6 +3,7 @@
 //! failure. App mounts exactly one global instance.
 
 import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 import { useT } from "../i18n";
 import {
   onGitbashDownload,
@@ -10,6 +11,9 @@ import {
   onGitbashDownloadError,
 } from "../ipc/events";
 import { notify } from "../notify";
+import { Alert } from "./ui/alert";
+import { Button } from "./ui/button";
+import { Progress } from "./ui/progress";
 
 type State =
   | { kind: "idle" }
@@ -74,67 +78,30 @@ export function GitbashDownloadBanner() {
   }
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        right: 16,
-        bottom: 36,
-        zIndex: 1000,
-        maxWidth: 360,
-        padding: "8px 12px",
-        borderRadius: 8,
-        fontSize: 12,
-        background: "var(--panel-bg, #2a2a2a)",
-        color: "var(--text, #eee)",
-        border: "1px solid var(--border, #444)",
-        boxShadow: "0 4px 16px rgba(0,0,0,0.3)",
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-      }}
+    <Alert
+      variant={state.kind === "error" ? "destructive" : "default"}
+      className="fixed bottom-9 right-4 z-[1000] w-auto max-w-[360px] flex-col gap-2 shadow-[var(--sh-shadow-md)]"
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {text}
-        </span>
+      <div className="flex w-full items-center gap-2">
+        <span className="flex-1 truncate text-[12px]">{text}</span>
         {state.kind === "error" && (
-          <button
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
             onClick={() => setState({ kind: "idle" })}
-            style={{
-              border: "none",
-              background: "transparent",
-              color: "inherit",
-              cursor: "pointer",
-              fontSize: 14,
-              lineHeight: 1,
-            }}
             aria-label="dismiss"
           >
-            ×
-          </button>
+            <X className="size-3.5" />
+          </Button>
         )}
       </div>
       {state.kind !== "error" && (
-        <div
-          style={{
-            height: 4,
-            borderRadius: 2,
-            background: "var(--border, #444)",
-            overflow: "hidden",
-          }}
-        >
-          <div
-            style={{
-              height: "100%",
-              width: pct != null ? `${pct}%` : "100%",
-              background: "var(--accent, #4a9eff)",
-              transition: "width 0.2s",
-              // Extraction has no fine-grained progress; a full pulsing bar indicates ongoing work.
-              animation: state.kind === "extracting" ? "pulse 1.2s ease-in-out infinite" : undefined,
-            }}
-          />
-        </div>
+        <Progress
+          value={pct ?? 100}
+          indicatorClassName={state.kind === "extracting" ? "animate-pulse" : undefined}
+        />
       )}
-    </div>
+    </Alert>
   );
 }

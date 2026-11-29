@@ -175,6 +175,30 @@ impl Model {
         (groups, sessions)
     }
 
+    /// Mirrors `plan_execute::bind::reparent_in_tx` in the validation model so subsequent actions
+    /// (such as sorting under the planner) see the reparented execution sessions without cycles.
+    pub(super) fn reparent_sessions(&mut self, planner_id: &str, executor_ids: &[String]) {
+        let Some(planner) = self.get(planner_id).cloned() else { return };
+        let mut lifted_parent = planner.parent_session.clone();
+        for eid in executor_ids {
+            if self.is_session_within(planner_id, eid) {
+                if let Some(anc) = self.get(eid) {
+                    lifted_parent = anc.parent_session.clone();
+                }
+            }
+        }
+        if let Some(p) = self.get_mut(planner_id) {
+            p.parent_session = lifted_parent;
+        }
+        for eid in executor_ids {
+            if let Some(node) = self.get_mut(eid) {
+                node.project = planner.project.clone();
+                node.group = planner.group.clone();
+                node.parent_session = Some(planner_id.to_string());
+            }
+        }
+    }
+
     fn remove(&mut self, id: &str) {
         // Descendants go with the item, so later actions cannot name them.
         let mut doomed = vec![id.to_string()];

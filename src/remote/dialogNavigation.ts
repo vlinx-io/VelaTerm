@@ -83,6 +83,11 @@ export function useDialogNavigationLock(kind: ProjectDialog, busy: boolean) {
   return useCallback(() => { if (lockedDialog?.kind === kind) lockedDialog = null; }, [kind]);
 }
 
+export function unlockProjectDialog(kind?: ProjectDialog) {
+  if (!lockedDialog) return;
+  if (!kind || lockedDialog.kind === kind) lockedDialog = null;
+}
+
 export function restoreLockedDialog(): boolean {
   if (!lockedDialog || window.location.href === lockedDialog.href) return false;
   window.history.replaceState(null, "", lockedDialog.href);

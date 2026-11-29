@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { useT } from "../../../i18n";
-import { THINKING_NONE, THINKING_OFF, effortChipLabel, effortChipOptions } from "./modelChips";
+import { THINKING_NONE, THINKING_OFF, effortChipLabel, effortChipOptions, modelChipOptions } from "./modelChips";
 
 // The chips read their labels through i18n; the key itself is enough to see which row was drawn.
 const t = ((key: string) => key) as unknown as ReturnType<typeof useT>;
@@ -26,4 +26,21 @@ it("keeps Claude's `off` switch as its own value", () => {
 it("draws the off row first and auto second, as the menu reads", () => {
   const rows = effortChipOptions(t, [THINKING_NONE, "high"]).map((option) => option.label);
   expect(rows).toEqual(["chat.effort.off", "chat.effort.auto", "chat.effort.high"]);
+});
+
+it("places large-context models last without mutating the input or requiring Array.prototype.toSorted", () => {
+  const models = [
+    { id: "sonnet-1m", label: "Sonnet 1M", largeContext: true },
+    { id: "opus", label: "Opus" },
+    { id: "sonnet", label: "Sonnet", largeContext: false },
+  ];
+  const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, "toSorted");
+  Object.defineProperty(Array.prototype, "toSorted", { value: undefined, configurable: true, writable: true });
+  try {
+    const rows = modelChipOptions(t, "claude", models, "Default");
+    expect(rows.map((option) => option.value)).toEqual(["", "opus", "sonnet", "sonnet-1m"]);
+    expect(models.map((m) => m.id)).toEqual(["sonnet-1m", "opus", "sonnet"]);
+  } finally {
+    if (descriptor) Object.defineProperty(Array.prototype, "toSorted", descriptor);
+  }
 });

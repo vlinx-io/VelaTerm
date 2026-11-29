@@ -17,7 +17,7 @@ use crate::models::{
 /// Converts Windows verbatim paths returned by `std::fs::canonicalize` into the ordinary form used
 /// by the UI and persisted session configuration. Drive paths become `D:\dir`; verbatim UNC paths
 /// become `\\server\share`. Other device namespaces (for example volume GUID paths) stay intact.
-fn normalize_windows_verbatim_path(path: String) -> String {
+pub(crate) fn normalize_windows_verbatim_path(path: String) -> String {
     let Some(rest) = path.strip_prefix(r"\\?\") else {
         return path;
     };
@@ -73,6 +73,7 @@ fn map_project(row: &Row) -> rusqlite::Result<Project> {
         // Append the emoji marker at index 7 without shifting existing fields.
         mark: row.get(7)?,
         collection_id: row.get(8)?,
+        working_dir: normalize_optional_windows_verbatim_path(row.get(9)?),
     })
 }
 
@@ -135,6 +136,8 @@ fn map_session(row: &Row) -> rusqlite::Result<Session> {
         collaboration_mode: row.get(25)?,
         // Append the recording the current engine cannot resume at index 26.
         legacy_agent_session_id: row.get(26)?,
+        // Append the activity timestamp (milliseconds) at index 27.
+        last_active_at: row.get(27)?,
     })
 }
 
@@ -142,7 +145,8 @@ fn map_session(row: &Row) -> rusqlite::Result<Session> {
 const SESSION_COLUMNS: &str = "id, project_id, group_id, name, shell, cwd, env_json, init_cmd, \
      hotkey, sort_order, created_at, kind, agent_session_id, \
      parent_session_id, collapsed, worktree_path, archived_at, browser_url, agent_args, \
-     permission_mode, worktree_base_ref, mark, agent_preset_id, agent_path, engine, collaboration_mode, legacy_agent_session_id";
+     permission_mode, worktree_base_ref, mark, agent_preset_id, agent_path, engine, collaboration_mode, legacy_agent_session_id, \
+     last_active_at";
 
 /// Import an existing directory as a project, using its directory name.
 pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, String> {
@@ -158,7 +162,7 @@ pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, Str
     // root before comparison so the CLI switches to the project instead of importing a duplicate.
     let mut stmt = conn
         .prepare(
-            "SELECT id, name, root_path, color, sort_order, collapsed, created_at, mark, collection_id FROM projects",
+            "SELECT id, name, root_path, color, sort_order, collapsed, created_at, mark, collection_id, working_dir FROM projects",
         )
         .map_err(|e| format!("Failed to inspect existing projects: {e}"))?;
     let existing = stmt
@@ -188,12 +192,13 @@ pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, Str
         sort_order: now_millis(),
         collapsed: false,
         mark: None,
+        working_dir: None,
         created_at: now_secs(),
     };
 
     conn.execute(
-        "INSERT INTO projects (id, name, root_path, color, sort_order, collapsed, created_at, collection_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+        "INSERT INTO projects (id, name, root_path, color, sort_order, collapsed, created_at, collection_id, working_dir)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8)",
         params![
             project.id,
             project.name,
@@ -202,6 +207,7 @@ pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, Str
             project.sort_order,
             project.created_at,
             project.collection_id,
+            project.working_dir,
         ],
     )
     .map_err(|e| format!("Failed to write project: {e}"))?;
@@ -209,12 +215,45 @@ pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, Str
     Ok(project)
 }
 
-/// Create a collection: a sidebar container for projects and direct groups/sessions, with no directory of its own.
-/// `root_path` is stored as an empty string, which every reader already treats as "no directory".
-/// Sessions created inside fall back to their own `cwd`, and the PTY layer turns an unspecified spawn directory
-/// into the home directory.
+/// Normalize and validate an optional collection working directory. Empty or whitespace-only input
+/// clears the binding (`Ok(None)`). Non-empty input expands a leading `~`, requires an existing
+/// directory on disk, and canonicalizes the path for consistent comparisons and display.
+fn normalize_collection_working_dir(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let expanded = if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
+        crate::host::home_dir()
+            .map(|home| if trimmed == "~" { home } else { home.join(&trimmed[2..]) })
+            .unwrap_or_else(|| std::path::PathBuf::from(trimmed))
+    } else {
+        std::path::PathBuf::from(trimmed)
+    };
+    if !expanded.is_dir() {
+        return Err(format!("Directory does not exist: {trimmed}"));
+    }
+    let canonical = expanded
+        .canonicalize()
+        .map_err(|e| format!("Failed to resolve directory {trimmed}: {e}"))?;
+    Ok(Some(normalize_windows_verbatim_path(
+        canonical.to_string_lossy().into_owned(),
+    )))
+}
+
+/// Create a collection: a sidebar container for projects and direct groups/sessions.
+/// `root_path` stays empty so every reader continues to distinguish collections from folder projects;
+/// an optional `working_dir` sets the default working directory for sessions created inside the collection
+/// (and inherited by child collections that leave their own `working_dir` unset).
 /// Creation rejects names already used by a live collection (see `collection_name_taken`).
 pub fn create_virtual_project(conn: &Connection, name: &str) -> Result<Project, String> {
+    create_virtual_project_inner(conn, name, None)
+}
+
+fn create_virtual_project_inner(
+    conn: &Connection,
+    name: &str,
+    working_dir: Option<&str>,
+) -> Result<Project, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err("Collection name must not be empty".to_string());
@@ -222,6 +261,7 @@ pub fn create_virtual_project(conn: &Connection, name: &str) -> Result<Project, 
     if collection_name_taken(conn, trimmed, None)? {
         return Err(DUPLICATE_COLLECTION_NAME.to_string());
     }
+    let working_dir = normalize_collection_working_dir(working_dir)?;
     let id = new_id();
     let project = Project {
         collection_id: system_collections::default_parent(conn, &id, None)?.map(str::to_string),
@@ -232,12 +272,13 @@ pub fn create_virtual_project(conn: &Connection, name: &str) -> Result<Project, 
         sort_order: now_millis(),
         collapsed: false,
         mark: None,
+        working_dir,
         created_at: now_secs(),
     };
 
     conn.execute(
-        "INSERT INTO projects (id, name, root_path, color, sort_order, collapsed, created_at, collection_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+        "INSERT INTO projects (id, name, root_path, color, sort_order, collapsed, created_at, collection_id, working_dir)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8)",
         params![
             project.id,
             project.name,
@@ -246,6 +287,7 @@ pub fn create_virtual_project(conn: &Connection, name: &str) -> Result<Project, 
             project.sort_order,
             project.created_at,
             project.collection_id,
+            project.working_dir,
         ],
     )
     .map_err(|e| format!("Failed to write project: {e}"))?;
@@ -422,6 +464,14 @@ pub fn create_session_identified(
     engine: Option<&str>,
 ) -> Result<Session, String> {
     crate::agent::permission_catalog::validate(kind, permission_mode)?;
+    let explicit_cwd = cwd.map(|s| s.to_string()).filter(|s| !s.is_empty());
+    // Sessions created inside a collection without an explicit directory inherit the bound directory
+    // from that collection or its nearest ancestor collection. Browser nodes have no working directory.
+    let resolved_cwd = match explicit_cwd {
+        Some(dir) => Some(dir),
+        None if kind != SessionKind::Browser => resolve_collection_working_dir(conn, project_id)?,
+        None => None,
+    };
     let session = Session {
         id: id.to_string(),
         project_id: project_id.to_string(),
@@ -429,7 +479,7 @@ pub fn create_session_identified(
         name: name.to_string(),
         kind,
         shell: shell.map(|s| s.to_string()).filter(|s| !s.is_empty()),
-        cwd: cwd.map(|s| s.to_string()).filter(|s| !s.is_empty()),
+        cwd: resolved_cwd,
         env_json: None,
         init_cmd: init_cmd.map(|s| s.to_string()).filter(|s| !s.is_empty()),
         agent_args: agent_args.map(|s| s.to_string()).filter(|s| !s.is_empty()),
@@ -453,6 +503,7 @@ pub fn create_session_identified(
         archived_at: None,
         browser_url: None,
         mark: None,
+        last_active_at: None,
         // A preset's launch values are copied here by the caller; this ID is display data only.
         agent_preset_id: agent_preset_id
             .map(|s| s.to_string())
@@ -543,6 +594,8 @@ pub fn create_fresh_chat_session(
         archived_at: None,
         browser_url: None,
         mark: source.mark.clone(),
+        // A fresh line of work starts without activity, even when the source has a timestamp.
+        last_active_at: None,
         // The archived source disappears from the live tree, so reusing its order puts the fresh session
         // in the same sidebar position instead of making `/clear` move the reader elsewhere.
         sort_order: source.sort_order,
@@ -604,6 +657,12 @@ pub fn persist_session(
     init_cmd: Option<&str>,
     parent_session_id: Option<&str>,
 ) -> Result<Session, String> {
+    let explicit_cwd = cwd.map(|s| s.to_string()).filter(|s| !s.is_empty());
+    let resolved_cwd = match explicit_cwd {
+        Some(dir) => Some(dir),
+        None if kind != SessionKind::Browser => resolve_collection_working_dir(conn, project_id)?,
+        None => None,
+    };
     let session = Session {
         id: id.to_string(),
         project_id: project_id.to_string(),
@@ -611,7 +670,7 @@ pub fn persist_session(
         name: name.to_string(),
         kind,
         shell: shell.map(|s| s.to_string()).filter(|s| !s.is_empty()),
-        cwd: cwd.map(|s| s.to_string()).filter(|s| !s.is_empty()),
+        cwd: resolved_cwd,
         env_json: None,
         init_cmd: init_cmd.map(|s| s.to_string()).filter(|s| !s.is_empty()),
         // An ephemeral session was never created from a preset and uses the per-kind default executable.
@@ -633,6 +692,7 @@ pub fn persist_session(
         archived_at: None,
         browser_url: None,
         mark: None,
+        last_active_at: None,
         sort_order: now_millis(),
         created_at: now_secs(),
     };
@@ -699,6 +759,52 @@ pub fn get_project_root(conn: &Connection, project_id: &str) -> Result<Option<St
     .optional()
     .map(|opt| opt.flatten().filter(|p| !p.trim().is_empty()))
     .map_err(|e| format!("Failed to read project root: {e}"))
+}
+
+/// Bound working directory for a collection, walking up `collection_id` to the nearest ancestor
+/// collection that has one. Returns `Ok(None)` for folder projects (which use `root_path`), unknown
+/// IDs, or collections whose ancestor chain has no bound directory.
+pub fn resolve_collection_working_dir(conn: &Connection, project_id: &str) -> Result<Option<String>, String> {
+    let mut seen = HashSet::new();
+    let mut current = Some(project_id.to_string());
+    let mut first = true;
+    while let Some(id) = current {
+        if !seen.insert(id.clone()) {
+            return Ok(None);
+        }
+        let row: Option<(String, Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT root_path, working_dir, collection_id FROM projects WHERE id = ?1 AND deleted_at IS NULL",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to read collection working directory: {e}"))?;
+        let Some((root_path, working_dir, parent_id)) = row else {
+            return Ok(None);
+        };
+        if first && !root_path.trim().is_empty() {
+            return Ok(None);
+        }
+        first = false;
+        if let Some(dir) = working_dir
+            .map(normalize_windows_verbatim_path)
+            .filter(|s| !s.trim().is_empty())
+        {
+            return Ok(Some(dir));
+        }
+        current = parent_id;
+    }
+    Ok(None)
+}
+
+/// Effective working directory for a project or collection: `root_path` for folder projects, or the
+/// nearest bound `working_dir` walking up `collection_id` for collections.
+pub fn resolve_project_working_dir(conn: &Connection, project_id: &str) -> Result<Option<String>, String> {
+    if let Some(root) = get_project_root(conn, project_id)? {
+        return Ok(Some(root));
+    }
+    resolve_collection_working_dir(conn, project_id)
 }
 
 /// Persist a session's permission mode on its own, without rewriting the rest of the row.
@@ -950,6 +1056,22 @@ pub fn set_browser_url(conn: &Connection, id: &str, url: &str) -> Result<(), Str
     Ok(())
 }
 
+/// Record activity on a session at `at_ms` (milliseconds since the epoch) for the sidebar's activity order.
+///
+/// Bursts are coalesced in SQL: the row is written only when it has no timestamp yet or the stored one is
+/// at least one second older than `at_ms`, so a typing burst costs one write per second and an older stamp
+/// never moves the row backwards. Returns whether the row changed; an unknown id is `Ok(false)`.
+pub fn touch_session_activity(conn: &Connection, id: &str, at_ms: i64) -> Result<bool, String> {
+    let changed = conn
+        .execute(
+            "UPDATE sessions SET last_active_at = ?2
+             WHERE id = ?1 AND (last_active_at IS NULL OR last_active_at + 1000 <= ?2)",
+            params![id, at_ms],
+        )
+        .map_err(|e| format!("Failed to record session activity: {e}"))?;
+    Ok(changed > 0)
+}
+
 // ─────────────────────────── Application preferences shared across shells ───────────────────────────
 
 /// Read all app preferences as key/value pairs using frontend localStorage-compatible keys.
@@ -968,6 +1090,17 @@ pub fn get_app_settings(conn: &Connection) -> Result<HashMap<String, String>, St
         map.insert(k, v);
     }
     Ok(map)
+}
+
+/// Read one app preference, or `None` when it was never written.
+pub fn get_app_setting(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT value FROM app_settings WHERE key = ?1",
+        params![key],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(|e| format!("Failed to read app setting {key}: {e}"))
 }
 
 /// Delete an app preference. Used to remove the plaintext Gitea fallback after keyring storage succeeds.
@@ -1320,6 +1453,7 @@ pub fn fork_session(conn: &Connection, source_id: &str) -> Result<Session, Strin
         browser_url: None,
         // A fork continues the same line of work, so it keeps the source's marker.
         mark: source.mark.clone(),
+        last_active_at: None,
         sort_order: now_millis(),
         created_at: now_secs(),
     };
@@ -2468,15 +2602,54 @@ pub fn import_project_into_collection(conn: &Connection, root_path: &str, collec
     Ok(project)
 }
 
-/// Create a child collection atomically, using the same live-parent and cycle validation as moves.
-pub fn create_virtual_project_in_collection(conn: &Connection, name: &str, collection_id: Option<&str>) -> Result<Project, String> {
-    let Some(collection_id) = collection_id else { return create_virtual_project(conn, name); };
+/// Create a collection with an optional parent collection and optional bound working directory,
+/// using the same live-parent and cycle validation as moves.
+pub fn create_virtual_project_with_dir(
+    conn: &Connection,
+    name: &str,
+    collection_id: Option<&str>,
+    working_dir: Option<&str>,
+) -> Result<Project, String> {
+    let Some(collection_id) = collection_id else {
+        return create_virtual_project_inner(conn, name, working_dir);
+    };
     let tx = conn.unchecked_transaction().map_err(|e| format!("Failed to begin collection creation: {e}"))?;
-    let mut project = create_virtual_project(&tx, name)?;
+    let mut project = create_virtual_project_inner(&tx, name, working_dir)?;
     apply_project_collection(&tx, &project.id, Some(collection_id))?;
     project.collection_id = Some(collection_id.to_string());
     tx.commit().map_err(|e| format!("Failed to commit collection creation: {e}"))?;
     Ok(project)
+}
+
+/// Bind or clear a user collection's working directory. Only live non-system collections can bind a
+/// working directory; existing sessions keep the directory they were created with, while sessions
+/// created afterwards inherit the new directory (including from child collections without their own).
+pub fn set_collection_working_dir(
+    conn: &Connection,
+    project_id: &str,
+    working_dir: Option<&str>,
+) -> Result<Option<String>, String> {
+    system_collections::guard(project_id)?;
+    let is_collection: Option<bool> = conn
+        .query_row(
+            "SELECT root_path = '' FROM projects WHERE id = ?1 AND deleted_at IS NULL",
+            params![project_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to read collection: {e}"))?;
+    match is_collection {
+        None => return Err(format!("Collection not found: {project_id}")),
+        Some(false) => return Err("Only collections can bind a working directory".into()),
+        Some(true) => {}
+    }
+    let normalized = normalize_collection_working_dir(working_dir)?;
+    conn.execute(
+        "UPDATE projects SET working_dir = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+        params![normalized, project_id],
+    )
+    .map_err(|e| format!("Failed to update collection working directory: {e}"))?;
+    Ok(normalized)
 }
 
 /// Return a complete three-table tree snapshot ordered by sort_order.
@@ -2484,7 +2657,7 @@ pub fn list_tree(conn: &Connection) -> Result<Tree, String> {
     // Exclude hidden deleted_at tombstones retained only because they contain archived sessions.
     let projects = query_all(
         conn,
-        "SELECT id, name, root_path, color, sort_order, collapsed, created_at, mark, collection_id
+        "SELECT id, name, root_path, color, sort_order, collapsed, created_at, mark, collection_id, working_dir
          FROM projects WHERE deleted_at IS NULL ORDER BY sort_order",
         map_project,
     )?;
@@ -3269,6 +3442,52 @@ mod tests {
             let _ = std::fs::remove_file(alias);
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The activity timestamp starts empty, is written at most once per second per session, never moves
+    /// backwards, ignores unknown ids, and comes back with the tree snapshot so the sidebar can order by it
+    /// right after startup. Archiving hides the row from the tree but keeps its stamp.
+    #[test]
+    fn touch_session_activity_coalesces_and_roundtrips() {
+        let conn = mem_conn();
+        let project = import_project(&conn, std::env::temp_dir().to_str().unwrap()).unwrap();
+        let session = create_session(
+            &conn,
+            &project.id,
+            None,
+            "api",
+            SessionKind::Terminal,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(list_tree(&conn).unwrap().sessions[0].last_active_at, None);
+
+        // First stamp is written and visible in the snapshot.
+        assert!(touch_session_activity(&conn, &session.id, 1_000).unwrap());
+        assert_eq!(list_tree(&conn).unwrap().sessions[0].last_active_at, Some(1_000));
+        // Within one second the burst is coalesced: nothing written, value unchanged.
+        assert!(!touch_session_activity(&conn, &session.id, 1_500).unwrap());
+        assert_eq!(list_tree(&conn).unwrap().sessions[0].last_active_at, Some(1_000));
+        // Exactly one second later the next write goes through.
+        assert!(touch_session_activity(&conn, &session.id, 2_000).unwrap());
+        assert_eq!(list_tree(&conn).unwrap().sessions[0].last_active_at, Some(2_000));
+        // An older stamp never rewinds the row.
+        assert!(!touch_session_activity(&conn, &session.id, 1_200).unwrap());
+        assert_eq!(list_tree(&conn).unwrap().sessions[0].last_active_at, Some(2_000));
+        // Unknown ids are not an error, just nothing to write.
+        assert!(!touch_session_activity(&conn, "missing", 9_000).unwrap());
+
+        // Archived sessions leave the tree but keep their stamp for a later restore.
+        set_archived(&conn, &session.id, true).unwrap();
+        assert!(list_tree(&conn).unwrap().sessions.is_empty());
+        assert_eq!(
+            get_session(&conn, &session.id).unwrap().unwrap().last_active_at,
+            Some(2_000)
+        );
     }
 
     /// Markers round-trip through list_tree for all three node kinds, and an empty marker clears an existing one.
@@ -4516,5 +4735,93 @@ mod tests {
                 assert!(list_tree(&conn).unwrap().projects.iter().all(|p| p.collection_id.is_none()));
             }
         }
+    }
+
+    #[test]
+    fn collection_working_dir_inheritance_and_validation() {
+        let conn = mem_conn();
+        system_collections::ensure(&conn).unwrap();
+
+        let base = std::env::temp_dir().join(format!("vlx-col-dir-{}", uuid::Uuid::new_v4()));
+        let parent_dir = base.join("parent");
+        let override_dir = base.join("override");
+        let project_dir = base.join("real-project");
+        let explicit_dir = base.join("explicit");
+        for d in [&parent_dir, &override_dir, &project_dir, &explicit_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let canon = |p: &Path| normalize_windows_verbatim_path(p.canonicalize().unwrap().to_string_lossy().into_owned());
+        let parent_canon = canon(&parent_dir);
+        let override_canon = canon(&override_dir);
+        let project_canon = canon(&project_dir);
+        let explicit_canon = canon(&explicit_dir);
+
+        // Create parent collection with a bound directory, child and grandchild without one, and sibling with override.
+        let parent = create_virtual_project_with_dir(&conn, "Course", None, Some(parent_dir.to_str().unwrap())).unwrap();
+        assert_eq!(parent.root_path, "");
+        assert_eq!(parent.working_dir.as_deref(), Some(parent_canon.as_str()));
+
+        let child = create_virtual_project_with_dir(&conn, "App", Some(&parent.id), None).unwrap();
+        assert!(child.working_dir.is_none());
+
+        let grandchild = create_virtual_project_with_dir(&conn, "Mobile", Some(&child.id), None).unwrap();
+        let sibling = create_virtual_project_with_dir(&conn, "Backend", Some(&parent.id), Some(override_dir.to_str().unwrap())).unwrap();
+        let unbound = create_virtual_project(&conn, "Unbound").unwrap();
+        let real_proj = import_project_into_collection(&conn, project_dir.to_str().unwrap(), Some(&parent.id)).unwrap();
+
+        // Sessions created in parent, child, and grandchild inherit parent's bound directory.
+        let s_parent = create_session(&conn, &parent.id, None, "Agy 1", SessionKind::Antigravity, None, None, None, None, None).unwrap();
+        let s_child = create_session(&conn, &child.id, None, "Agy 2", SessionKind::Antigravity, None, None, None, None, None).unwrap();
+        let s_grand = create_session(&conn, &grandchild.id, None, "Claude 1", SessionKind::Claude, None, None, None, None, None).unwrap();
+        assert_eq!(s_parent.cwd.as_deref(), Some(parent_canon.as_str()));
+        assert_eq!(s_child.cwd.as_deref(), Some(parent_canon.as_str()));
+        assert_eq!(s_grand.cwd.as_deref(), Some(parent_canon.as_str()));
+
+        // Child collection with its own bound path overrides the parent's path.
+        let s_sibling = create_session(&conn, &sibling.id, None, "Codex 1", SessionKind::Codex, None, None, None, None, None).unwrap();
+        assert_eq!(s_sibling.cwd.as_deref(), Some(override_canon.as_str()));
+
+        // Unbound collection keeps cwd = None (same as before).
+        let s_unbound = create_session(&conn, &unbound.id, None, "Term 1", SessionKind::Terminal, None, None, None, None, None).unwrap();
+        assert!(s_unbound.cwd.is_none());
+
+        // Browser sessions do not receive a working directory.
+        let s_browser = create_session(&conn, &parent.id, None, "Browser 1", SessionKind::Browser, None, None, None, None, None).unwrap();
+        assert!(s_browser.cwd.is_none());
+
+        // Explicit cwd is never overwritten by the collection's bound directory.
+        let s_explicit = create_session(&conn, &child.id, None, "Custom", SessionKind::Terminal, None, Some(&explicit_canon), None, None, None).unwrap();
+        assert_eq!(s_explicit.cwd.as_deref(), Some(explicit_canon.as_str()));
+
+        // A real folder project inside a bound collection keeps its own root_path and does not copy parent's working_dir.
+        let s_real = create_session(&conn, &real_proj.id, None, "Proj Term", SessionKind::Terminal, None, None, None, None, None).unwrap();
+        assert!(s_real.cwd.is_none());
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(tree.effective_project_dir(&real_proj.id).as_deref(), Some(project_canon.as_str()));
+        assert_eq!(tree.effective_project_dir(&grandchild.id).as_deref(), Some(parent_canon.as_str()));
+        assert_eq!(tree.effective_project_dir(&sibling.id).as_deref(), Some(override_canon.as_str()));
+        assert_eq!(tree.effective_project_dir(&unbound.id), None);
+
+        // Updating and clearing working_dir via set_collection_working_dir.
+        let updated = set_collection_working_dir(&conn, &child.id, Some(override_dir.to_str().unwrap())).unwrap();
+        assert_eq!(updated.as_deref(), Some(override_canon.as_str()));
+        let s_grand_after = create_session(&conn, &grandchild.id, None, "After", SessionKind::Antigravity, None, None, None, None, None).unwrap();
+        assert_eq!(s_grand_after.cwd.as_deref(), Some(override_canon.as_str()));
+
+        // Clearing child's path restores inheritance from parent.
+        let cleared = set_collection_working_dir(&conn, &child.id, None).unwrap();
+        assert!(cleared.is_none());
+        let s_grand_reverted = create_session(&conn, &grandchild.id, None, "Reverted", SessionKind::Antigravity, None, None, None, None, None).unwrap();
+        assert_eq!(s_grand_reverted.cwd.as_deref(), Some(parent_canon.as_str()));
+
+        // Validation: reject missing directory, folder projects, and built-in system collections.
+        let missing = base.join("does-not-exist");
+        assert!(set_collection_working_dir(&conn, &parent.id, Some(missing.to_str().unwrap())).is_err());
+        assert!(set_collection_working_dir(&conn, &real_proj.id, Some(parent_dir.to_str().unwrap())).is_err());
+        assert!(set_collection_working_dir(&conn, system_collections::PROJECTS, Some(parent_dir.to_str().unwrap())).is_err());
+        assert!(set_collection_working_dir(&conn, system_collections::TASKS, Some(parent_dir.to_str().unwrap())).is_err());
+        assert!(set_collection_working_dir(&conn, system_collections::CHAT, Some(parent_dir.to_str().unwrap())).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

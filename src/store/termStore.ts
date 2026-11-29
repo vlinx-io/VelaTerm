@@ -4,7 +4,9 @@ import { diagnosticEvent, } from "../ipc/transport";
 //! The center area uses tabs containing recursively splittable pane trees.
 
 import { create } from "zustand";
-import { navigateProjectDialog, readProjectDialogCollection, writeDialogDraft } from "../remote/dialogNavigation";
+import { navigateProjectDialog, readProjectDialog, readProjectDialogCollection, unlockProjectDialog, writeDialogDraft } from "../remote/dialogNavigation";
+import { isProjectsPluginSection } from "../plugins/host";
+import { pluginNavigate, pluginUrl } from "../plugins/navigation";
 import { DEFAULT_CONVERSATION_FONT_SIZE, normalizeFontFamily, normalizeLetterSpacing, normalizeTextSize, normalizeTextLineHeight } from "../theme";
 import { t } from "../i18n";
 import { setBrowserUrl } from "../ipc/browser";
@@ -82,6 +84,7 @@ import {
   loadTheme,
   resolveTheme,
   type AccentChoice,
+  type AccentName,
   type DarkStyle,
   type LightStyle,
   type Density,
@@ -107,7 +110,7 @@ import type {
   SessionKind,
   SessionRuntime,
 } from "../types";
-import { AGENT_STATES, effectiveStatus, matchesAgentState, worktreeGroup } from "../types";
+import { AGENT_STATES, effectiveStatus, isVirtualProject, matchesAgentState, resolveProjectPath, worktreeGroup } from "../types";
 import {
   CLEAN_IMAGES_KEY,
   NOTIFY_KEY,
@@ -137,7 +140,8 @@ import {
 } from "./settings";
 import { docKindOf, makeChangesTab, makeDiffTab, makeDocTab, sameComparison, type ChangesTarget, type DocTab } from "./docTab";
 import { traceSplit, type SplitSource } from "./splitTrace";
-import { parseRailSection, sectionStartsExpanded, SYSTEM_CHAT, SYSTEM_PROJECTS, SYSTEM_TASKS, type DefaultViewSection, type RailSection } from "../layout/LeftSidebar/systemCollections";
+import { landingRailSection, parseRailSection, sectionStartsExpanded, SYSTEM_CHAT, SYSTEM_PROJECTS, SYSTEM_TASKS, type DefaultViewSection, type RailSection } from "../layout/LeftSidebar/systemCollections";
+import { sanitizeRailLayout, type RailLayoutEntry } from "../layout/LeftSidebar/railLayout";
 
 // Re-export the public API after moving implementations to settings/docTab, preserving existing import paths.
 export { DEFAULT_MAX_LIVE_TABS } from "./settings";
@@ -549,7 +553,7 @@ function loadSidebarViews() {
  */
 function landingSidebarViews(
   loaded: ReturnType<typeof loadSidebarViews>,
-  section: DefaultViewSection,
+  section: RailSection,
 ) {
   const target = loaded.tabs.find((tab) => sidebarTabSection(tab) === section);
   if (target) return { ...loaded, activeId: target.activeViewId };
@@ -762,8 +766,13 @@ function reconcileTabs(state: {
   const paneTrees: Record<string, PaneNode> = {};
   const openTabs: string[] = [];
   for (const tabId of state.openTabs) {
-    if (state.docTabs[tabId] || state.browserTabs[tabId] || state.taskTabs[tabId] || state.newSessionTabs[tabId]) {
-      // Preserve metadata-backed document/browser/task tabs without pane trees. A browser tab bound to a
+    if (
+      state.docTabs[tabId] ||
+      state.browserTabs[tabId] ||
+      state.taskTabs[tabId] ||
+      state.newSessionTabs[tabId]
+    ) {
+      // Preserve metadata-backed document/browser/task/git tabs without pane trees. A browser tab bound to a
       // tree node uses the node ID and closes when that node is deleted or archived.
       if (
         state.browserTabs[tabId] &&
@@ -781,7 +790,7 @@ function reconcileTabs(state: {
       openTabs.push(tabId);
     }
   }
-  // Remove orphan document/browser/task metadata absent from `openTabs`.
+  // Remove orphan document/browser/task/git metadata absent from `openTabs`.
   const inOpen = new Set(openTabs);
   const docTabs: Record<string, DocTab> = {};
   for (const [id, d] of Object.entries(state.docTabs)) {
@@ -803,7 +812,13 @@ function reconcileTabs(state: {
   if (!activeTabId || !openTabs.includes(activeTabId)) {
     activeTabId = openTabs[0] ?? null;
   }
-  if (activeTabId && (docTabs[activeTabId] || browserTabs[activeTabId] || taskTabs[activeTabId] || newSessionTabs[activeTabId])) {
+  if (
+    activeTabId &&
+    (docTabs[activeTabId] ||
+      browserTabs[activeTabId] ||
+      taskTabs[activeTabId] ||
+      newSessionTabs[activeTabId])
+  ) {
     // Document/browser/task tabs have no active session or focused pane.
     activeSessionId = null;
     focusedPaneId = null;
@@ -1000,6 +1015,8 @@ interface TermStore {
   lastActiveSessionTabId: SessionId | null;
   paneTrees: Record<SessionId, PaneNode>; // Pane tree for each tab.
   activeSessionId: SessionId | null; // Session in the focused pane.
+  /** Currently viewed session in the mobile single-session layout, used for read-sync and banner suppression. */
+  mobileActiveSessionId: SessionId | null;
   /** Local navigation intent, including repeated opens of the already focused session. */
   sessionOpenRequest: { sessionId: string; revision: number } | null;
   /**
@@ -1083,6 +1100,10 @@ interface TermStore {
   pickSidebarSection: (section: RailSection) => void;
   /** Choose the section a fresh launch opens on; `null` goes back to Projects. */
   setDefaultSidebarSection: (section: DefaultViewSection | null) => void;
+  /** Save the customized activity-bar order and dividers; `null` restores the default layout. */
+  setSidebarRailLayout: (layout: RailLayoutEntry[] | null) => void;
+  /** Shows or hides the Mobile App entry in the left activity bar. */
+  setShowMobileRail: (show: boolean) => void;
   /**
    * Show the section a session belongs to (Projects, Tasks or Chat) without hiding the sidebar, then scroll the
    * section's active pane to the session, expanding its collapsed ancestors there.
@@ -1170,6 +1191,8 @@ interface TermStore {
   // Vlinx appearance settings, driven by `data-*` attributes and persisted in `vlx-settings`.
   darkStyle: DarkStyle;
   lightStyle: LightStyle;
+  darkAccent: AccentName;
+  lightAccent: AccentName;
   accent: AccentChoice;
   density: Density;
   paneStyle: PaneStyle;
@@ -1230,6 +1253,8 @@ interface TermStore {
   usageRefreshSec: number;
   /** Whether conversations stopped by a usage limit continue on their own once it resets. */
   autoContinueAtUsageLimit: boolean;
+  /** Whether VelaTerm silently updates its managed agent runtimes in the background when used. */
+  autoUpdateManagedAgents: boolean;
   /** Whether the Antigravity quota section in the Info panel shows non-Gemini buckets. */
   usageAntigravityShowOther: boolean;
   /** The backend's one account-usage copy, filled by `usage://changed` and read by the Info panel.
@@ -1272,6 +1297,18 @@ interface TermStore {
   composerInlineChipsRevision: number;
   /** Sidebar section a fresh launch opens on; `null` opens Projects. */
   defaultSidebarSection: DefaultViewSection | null;
+  /** Custom activity-bar item order and divider positions; `null` uses the built-in layout. */
+  sidebarRailLayout: RailLayoutEntry[] | null;
+  /** Whether the Mobile App space icon is shown in the left activity bar. */
+  showMobileRail: boolean;
+  /** Sidebar order: on keeps the most recently active projects and sessions at the top, off is the manual order. */
+  sortByActivity: boolean;
+  /**
+   * Live copy of each persistent session's last activity in milliseconds, keyed by session id. Seeded from the
+   * tree snapshot's `lastActiveAt` and advanced immediately by `noteSessionActivity`, so the sidebar reorders
+   * without waiting for the coalesced backend write. Ids without activity are absent.
+   */
+  sessionActivity: Record<SessionId, number>;
 
   /** Saved agent launch configurations shown in the new-session menu, in menu order. */
   agentPresets: AgentPreset[];
@@ -1285,8 +1322,10 @@ interface TermStore {
   importProjectPath: (rootPath: string) => Promise<void>;
   /** Handles `vela <path>` by importing or reusing, expanding, selecting, and revealing the project. */
   openProjectPath: (rootPath: string, collectionId?: string | null) => Promise<void>;
-  /** Creates a collection with no directory of its own, optionally under a parent, then selects and reveals it. */
-  addVirtualProject: (name: string, collectionId?: string | null) => Promise<void>;
+  /** Creates a collection, optionally under a parent and bound to a working directory, then selects and reveals it. */
+  addVirtualProject: (name: string, collectionId?: string | null, workingDir?: string | null) => Promise<void>;
+  /** Binds or clears a user collection's working directory and reloads the tree. */
+  setCollectionWorkingDir: (projectId: string, workingDir: string | null) => Promise<void>;
   /**
    * Expands, selects, and reveals a just-created or just-imported project, clearing sidebar filters. With
    * `keepFilters` the filters stay on; the tree keeps a node that appears under unchanged conditions visible.
@@ -1419,6 +1458,7 @@ interface TermStore {
   // Tabs and splits.
   /** Opens a session by reusing the current slot and backgrounding the replaced tab, unless `newTab` is true. */
   openSession: (id: SessionId, opts?: { newTab?: boolean }) => void;
+  setMobileActiveSession: (id: SessionId | null) => void;
   setActiveTab: (tabId: SessionId) => void;
   /** Reorders a tab before or after a target; invalid or unchanged moves are no-ops. */
   reorderTab: (
@@ -1658,6 +1698,8 @@ interface TermStore {
   /** Choose the theme each mode uses, without switching modes. */
   setDarkStyle: (style: DarkStyle) => void;
   setLightStyle: (style: LightStyle) => void;
+  setDarkAccent: (v: AccentName) => void;
+  setLightAccent: (v: AccentName) => void;
   setAccent: (v: AccentChoice) => void;
   setDensity: (v: Density) => void;
   setPaneStyle: (v: PaneStyle) => void;
@@ -1701,12 +1743,25 @@ interface TermStore {
   toggleInfoSection: (id: string) => void;
   /** Replaces the ordered list of composer chips shown inline; chips left out are off. */
   setComposerInlineChips: (ids: ComposerChipId[]) => void;
+  /** Switches the sidebar between the activity order and the manual order, persisted like the other preferences. */
+  setSortByActivity: (v: boolean) => void;
+  /**
+   * Records activity on a persistent session: advances the live copy and asks the backend to persist the stamp.
+   * Called by the two input paths (terminal input, chat submission) and by the agent-state observer. Reading is
+   * not activity: opening a session, switching to its tab or focusing its pane records nothing, so a session
+   * the user only looks at keeps its place. Calls for the same session within one second are ignored (one
+   * burst counts once); ids that are not in the tree (drafts, browser tabs) are ignored; on the share surface
+   * it does nothing. `now` exists for tests.
+   */
+  noteSessionActivity: (id: SessionId, now?: number) => void;
   /** Turns the backend's automatic usage polling on or off. */
   setUsageAutoRefresh: (v: boolean) => void;
   /** Sets how often the backend refreshes the usage snapshot, in seconds. */
   setUsageRefreshSec: (v: number) => void;
   /** Turns automatic continuation after a usage limit resets on or off. */
   setAutoContinueAtUsageLimit: (v: boolean) => void;
+  /** Turns background auto-updates for VelaTerm-managed agent runtimes on or off. */
+  setAutoUpdateManagedAgents: (v: boolean) => void;
   /** Shows or hides non-Gemini quota windows (such as `claude/gpt`) in Antigravity's Usage section. */
   setUsageAntigravityShowOther: (v: boolean) => void;
   /** Stores a usage snapshot received from the backend. */
@@ -1798,6 +1853,9 @@ const NOTIFY_STATES: AgentState[] = ["asking", "waiting", "background"];
  * Only the legacy arbitration path below reads this; the backend keeps its own copy for the same purpose.
  */
 const workingPulseAt = new Map<string, number>();
+/** Last time `noteSessionActivity` accepted a call per session; calls within this window are one burst. */
+const activityNotedAt = new Map<string, number>();
+const ACTIVITY_BURST_MS = 1000;
 
 /** Escape hatch: set `vlx-arbitration` to `frontend` to decide agent state in the client again. */
 const ARBITRATION_KEY = "vlx-arbitration";
@@ -1826,11 +1884,12 @@ function agentNotifyText(state: AgentState): string {
   return t("notify.waiting");
 }
 
-/** Returns whether a session is visible in any pane of the active tab. */
+/** Returns whether a session is visible in any pane of the active tab or in the active mobile view. */
 export function isVisibleSession(
-  store: Pick<TermStore, "activeTabId" | "paneTrees">,
+  store: Pick<TermStore, "activeTabId" | "paneTrees"> & Partial<Pick<TermStore, "mobileActiveSessionId">>,
   sessionId: string,
 ): boolean {
+  if (store.mobileActiveSessionId === sessionId) return true;
   const tree = store.activeTabId ? store.paneTrees[store.activeTabId] : null;
   return !!tree && collectSessionIds(tree).includes(sessionId);
 }
@@ -1849,10 +1908,11 @@ function notifyRaw(
   title: string | null | undefined,
   body: string,
 ): void {
-  // Suppress only when the window is focused and the session is visible. Use reliable host-maintained
-  // `windowFocused`; `document.hasFocus()` can remain true for an unfocused macOS WKWebView.
+  // Suppress only when the window is focused, the document is visible, and the session is on screen.
+  // Checking document visibility ensures backgrounded mobile WebViews still emit local fallback notifications.
   const visible = isVisibleSession(store, id);
-  if (store.windowFocused && visible && !mobileNotifications()) return;
+  const pageVisible = typeof document === "undefined" || document.visibilityState === "visible";
+  if (store.windowFocused && pageVisible && visible) return;
   const session =
     store.sessions.find((s) => s.id === id) ?? store.ephemeralSessions[id];
   const name = session?.name ?? t("common.session");
@@ -1887,6 +1947,8 @@ function persistAndApplyVisual(getState: () => TermStore) {
   const ps: PersistedSettings = {
     darkStyle: s.darkStyle,
     lightStyle: s.lightStyle,
+    darkAccent: s.darkAccent,
+    lightAccent: s.lightAccent,
     accent: s.accent,
     density: s.density,
     paneStyle: s.paneStyle,
@@ -1922,6 +1984,7 @@ function persistAndApplyVisual(getState: () => TermStore) {
     usageAutoRefresh: s.usageAutoRefresh,
     usageRefreshSec: s.usageRefreshSec,
     autoContinueAtUsageLimit: s.autoContinueAtUsageLimit,
+    autoUpdateManagedAgents: s.autoUpdateManagedAgents,
     usageAntigravityShowOther: s.usageAntigravityShowOther,
     imagePasteMode: s.imagePasteMode,
     chatModel: s.chatModel,
@@ -1940,6 +2003,9 @@ function persistAndApplyVisual(getState: () => TermStore) {
     composerInlineChips: s.composerInlineChips,
     composerInlineChipsRevision: s.composerInlineChipsRevision,
     defaultSidebarSection: s.defaultSidebarSection,
+    sidebarRailLayout: s.sidebarRailLayout,
+    showMobileRail: s.showMobileRail,
+    sortByActivity: s.sortByActivity,
   };
   saveSettings(ps);
   applyVisual(visualOf(ps));
@@ -2151,7 +2217,7 @@ function nextTerminalName(
 const initialSettings = loadSettings();
 const initialSidebarViews = landingSidebarViews(
   loadSidebarViews(),
-  initialSettings.defaultSidebarSection ?? "projects",
+  landingRailSection(initialSettings.defaultSidebarSection, isShareSurface),
 );
 const initialPrimarySidebarView =
   initialSidebarViews.views.find(
@@ -2188,6 +2254,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
   groups: [],
   treeMutationError: null,
   sessions: [],
+  sessionActivity: {},
   archivedSessions: [],
   treeLoaded: false,
   runtimes: {},
@@ -2206,6 +2273,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
   lastActiveSessionTabId: null,
   paneTrees: {},
   activeSessionId: null,
+  mobileActiveSessionId: null,
   sessionOpenRequest: null,
   revealSuppressId: null,
   revealProjectId: null,
@@ -2289,8 +2357,13 @@ export const useTermStore = create<TermStore>((set, get) => ({
     }
     set((state) => {
       const runtimes = { ...state.runtimes };
+      // Merge the persisted activity with the live copy: a stamp noted here moments ago may be newer than
+      // what the coalesced write has persisted, and sessions that left the tree drop out of the map.
+      const sessionActivity: Record<SessionId, number> = {};
       for (const s of t.sessions) {
         if (!runtimes[s.id]) runtimes[s.id] = { status: "idle" };
+        const at = Math.max(state.sessionActivity[s.id] ?? 0, s.lastActiveAt ?? 0);
+        if (at > 0) sessionActivity[s.id] = at;
       }
       let layoutPatch = {};
       if (!layoutRestored) {
@@ -2335,7 +2408,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
               activeSessionId: saved.activeSessionId,
               focusedPaneId: saved.focusedPaneId,
               liveTabs: saved.liveTabs ?? [],
-              // Document, browser and task tabs are not persisted across restart.
+              // Document, browser, task, and new-session tabs are not persisted across restart.
               docTabs: {},
               browserTabs: {},
               taskTabs: {},
@@ -2390,6 +2463,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
         sessions: applyShareCollapse("session", t.sessions),
         treeLoaded: true,
         runtimes,
+        sessionActivity,
         sidebarTreeViews,
         treeFilter: primaryView.treeFilter,
         statusFilter: primaryView.statusFilter,
@@ -2413,61 +2487,97 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
 
   importProjectPath: async (rootPath) => {
-    await get().openProjectPath(rootPath, readProjectDialogCollection());
+    const collectionId = readProjectDialogCollection();
+    unlockProjectDialog("open");
     get().setDirPickerOpen(false);
+    await get().openProjectPath(rootPath, collectionId);
   },
 
   openProjectPath: async (rootPath, collectionId) => {
     const project = await tree.importProject(rootPath, collectionId);
+    const activeDialog = readProjectDialog();
+    if (activeDialog === "create" || activeDialog === "open") {
+      unlockProjectDialog(activeDialog);
+      if (activeDialog === "create") get().setCreateProjectModalOpen(false);
+      else get().setDirPickerOpen(false);
+    }
     await get().revealFreshProject(project.id);
   },
 
-  addVirtualProject: async (name, collectionId) => {
-    const project = await tree.createVirtualProject(name, collectionId);
+  addVirtualProject: async (name, collectionId, workingDir) => {
+    const trimmedDir = workingDir?.trim();
+    const project = trimmedDir
+      ? await tree.createVirtualProject(name, collectionId, trimmedDir)
+      : collectionId !== undefined
+        ? await tree.createVirtualProject(name, collectionId)
+        : await tree.createVirtualProject(name);
     // A new collection is empty, so it would match no filter; the tree keeps it visible instead of the filter
     // being cleared under the user.
     await get().revealFreshProject(project.id, { keepFilters: true });
   },
 
+  setCollectionWorkingDir: async (projectId, workingDir) => {
+    await tree.setCollectionWorkingDir(projectId, workingDir);
+    await get().loadTree();
+  },
+
   revealFreshProject: async (projectId, opts) => {
     await tree.setCollapsed("project", projectId, false).catch(() => {});
     await get().loadTree();
-    set((state) => ({
-      projects: state.projects.map((p) =>
-        p.id === projectId ? { ...p, collapsed: false } : p,
-      ),
-      selection: [{ id: projectId, kind: "project" }],
-      selectionAnchor: projectId,
-      inspectTarget: { id: projectId, kind: "project" },
-      revealProjectId: projectId,
-      leftCollapsed: false,
-      // Reveal requests bring up the primary projection's group, Projects, where the project row is, and clear its
-      // conditions before the one-shot target is consumed unless the caller keeps them.
-      activeSidebarTreeViewId: state.primarySidebarTreeViewId,
-      sidebarTreeTabs: state.sidebarTreeTabs.map((tab) =>
-        collectSidebarViewIds(tab.root).includes(state.primarySidebarTreeViewId)
-          ? { ...tab, activeViewId: state.primarySidebarTreeViewId }
-          : tab,
-      ),
-      ...(opts?.keepFilters ? {} : {
-        sidebarTreeViews: state.sidebarTreeViews.map((view) =>
-          view.id === state.primarySidebarTreeViewId
-            ? {
-                ...view,
-                treeFilter: "",
-                statusFilter: null,
-                statusFilterIds: null,
-                markFilter: null,
-              }
-            : view,
+    let openPluginId: string | null = null;
+    let openRootPath = "";
+    set((state) => {
+      const shownTab =
+        sidebarTabOfView(state.sidebarTreeTabs, state.activeSidebarTreeViewId) ??
+        sidebarTabOfView(state.sidebarTreeTabs, state.primarySidebarTreeViewId);
+      const shownPluginId = isProjectsPluginSection(sidebarTabSection(shownTab));
+      const targetViewId = shownPluginId ? state.activeSidebarTreeViewId : state.primarySidebarTreeViewId;
+      const proj = state.projects.find((p) => p.id === projectId);
+      if (shownPluginId && proj && !isVirtualProject(proj) && proj.rootPath) {
+        openPluginId = shownPluginId;
+        openRootPath = proj.rootPath;
+      }
+      return {
+        projects: state.projects.map((p) =>
+          p.id === projectId ? { ...p, collapsed: false } : p,
         ),
-        treeFilter: "",
-        statusFilter: null,
-        statusFilterIds: null,
-        markFilter: null,
-      }),
-    }));
+        selection: [{ id: projectId, kind: "project" }],
+        selectionAnchor: projectId,
+        inspectTarget: { id: projectId, kind: "project" },
+        revealProjectId: projectId,
+        leftCollapsed: false,
+        activeSidebarTreeViewId: targetViewId,
+        sidebarTreeTabs: state.sidebarTreeTabs.map((tab) =>
+          collectSidebarViewIds(tab.root).includes(targetViewId)
+            ? { ...tab, activeViewId: targetViewId }
+            : tab,
+        ),
+        ...(opts?.keepFilters ? {} : {
+          sidebarTreeViews: state.sidebarTreeViews.map((view) =>
+            view.id === targetViewId
+              ? {
+                  ...view,
+                  treeFilter: "",
+                  statusFilter: null,
+                  statusFilterIds: null,
+                  markFilter: null,
+                }
+              : view,
+          ),
+          ...(targetViewId === state.primarySidebarTreeViewId ? {
+            treeFilter: "",
+            statusFilter: null,
+            statusFilterIds: null,
+            markFilter: null,
+          } : {}),
+        }),
+      };
+    });
     saveSidebarViewsTick(get);
+    if (openPluginId && openRootPath) {
+      const href = pluginUrl(openPluginId, undefined, { git: openRootPath });
+      if (href !== window.location.href) pluginNavigate(href);
+    }
   },
 
   setDirPickerOpen: (open, collectionId) => { navigateProjectDialog("open", open, false, collectionId); set({ dirPickerOpen: open }); },
@@ -2480,9 +2590,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
 
   cloneProjectInto: async (url, parentDir, folderName, branch, operationId) => {
     // Let the dialog display Git errors; close and reload only after success.
-    await tree.cloneProject(url, parentDir, folderName, branch, operationId);
+    const project = await tree.cloneProject(url, parentDir, folderName, branch, operationId);
+    unlockProjectDialog("clone");
     get().setCloneModalOpen(false);
-    await get().loadTree();
+    await get().revealFreshProject(project.id);
   },
 
   promptSaveAs: (defaultName) =>
@@ -3195,9 +3306,16 @@ export const useTermStore = create<TermStore>((set, get) => ({
     saveLayoutTick();
   },
 
+  setMobileActiveSession: (id) => set({ mobileActiveSessionId: id }),
+
   setActiveTab: (tabId) => {
     set((state) => {
-      if (state.docTabs[tabId] || state.browserTabs[tabId] || state.taskTabs[tabId] || state.newSessionTabs[tabId]) {
+      if (
+        state.docTabs[tabId] ||
+        state.browserTabs[tabId] ||
+        state.taskTabs[tabId] ||
+        state.newSessionTabs[tabId]
+      ) {
         // Document/browser/task/new-session tabs have no session or focused pane, naturally disabling session-only controls.
         return {
           activeTabId: tabId,
@@ -3270,7 +3388,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
           activeSessionId = leaf.sessionId;
           focusedPaneId = leaf.paneId;
         } else {
-          // A document/browser/task next tab, or no tab, means no active session.
+          // A document/browser/task/git next tab, or no tab, means no active session.
           activeSessionId = null;
           focusedPaneId = null;
         }
@@ -3694,6 +3812,9 @@ export const useTermStore = create<TermStore>((set, get) => ({
     }
 
     // Split panes create in-memory plain terminals only, avoiding an unexpected second agent launch.
+    // Inherit an explicit shell from a terminal pane; otherwise fall back to the global default shell.
+    const inheritedShell = focused.kind === "terminal" ? focused.shell : null;
+    const shell = inheritedShell || get().defaultShell || null;
     const id = `eph-${genId()}`;
     const ephemeral: Session = {
       id,
@@ -3701,7 +3822,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       groupId: focused.groupId ?? null,
       name: t("store.splitPane"),
       kind: "terminal",
-      shell: focused.shell ?? null,
+      shell,
       cwd: cwd ?? focused.cwd ?? null,
       envJson: null,
       initCmd: null,
@@ -4571,6 +4692,14 @@ export const useTermStore = create<TermStore>((set, get) => ({
     set({ defaultSidebarSection: section });
     persistAndApplyVisual(get);
   },
+  setSidebarRailLayout: (layout) => {
+    set({ sidebarRailLayout: layout ? sanitizeRailLayout(layout) : null });
+    persistAndApplyVisual(get);
+  },
+  setShowMobileRail: (show) => {
+    set({ showMobileRail: show });
+    persistAndApplyVisual(get);
+  },
   revealSession: (id) => {
     const s = get();
     const session = s.sessions.find((candidate) => candidate.id === id);
@@ -4625,7 +4754,11 @@ export const useTermStore = create<TermStore>((set, get) => ({
     // anchor this client published in its place (or whatever the peer is looking at). Following it would
     // pull the user out of the task tab on every peer interaction; stay until they leave it themselves.
     const local = get();
-    const inTaskTab = !!(local.activeTabId && (local.taskTabs[local.activeTabId] || local.newSessionTabs[local.activeTabId]));
+    const inTaskTab = !!(
+      local.activeTabId &&
+      (local.taskTabs[local.activeTabId] ||
+        local.newSessionTabs[local.activeTabId])
+    );
     const activeSessionId = inTaskTab ? local.activeSessionId : c.activeSessionId;
     set((s) => ({
       // A leaf arriving from a peer is not a request to start anything. If the backend says no process
@@ -4650,9 +4783,14 @@ export const useTermStore = create<TermStore>((set, get) => ({
         },
         { ...s.dormantSessions } as Record<SessionId, true>,
       ),
-      // Task tabs are client-local and absent from the peer's snapshot; keep this client's own at the end
-      // so following the layout never closes them.
-      openTabs: [...c.openTabs, ...s.openTabs.filter((id) => (s.taskTabs[id] || s.newSessionTabs[id]) && !c.openTabs.includes(id))],
+      // Task and New Session tabs are client-local and absent from the peer's snapshot; keep this
+      // client's own at the end so following the layout never closes them.
+      openTabs: [
+        ...c.openTabs,
+        ...s.openTabs.filter(
+          (id) => (s.taskTabs[id] || s.newSessionTabs[id]) && !c.openTabs.includes(id),
+        ),
+      ],
       liveTabs: c.liveTabs,
       pinnedTabs: c.pinnedTabs,
       activeTabId: inTaskTab ? s.activeTabId : c.activeTabId,
@@ -5035,8 +5173,24 @@ export const useTermStore = create<TermStore>((set, get) => ({
     applyTheme(get().theme, get().darkStyle, style);
     persistAndApplyVisual(get);
   },
+  setDarkAccent: (v) => {
+    set({ darkAccent: v });
+    persistAndApplyVisual(get);
+  },
+  setLightAccent: (v) => {
+    set({ lightAccent: v });
+    persistAndApplyVisual(get);
+  },
   setAccent: (v) => {
-    set({ accent: v });
+    if (v === "auto") {
+      set({ accent: "auto", darkAccent: "green", lightAccent: "blue" });
+    } else {
+      const resolved = resolveTheme(get().theme);
+      set({
+        accent: v,
+        ...(resolved === "dark" ? { darkAccent: v } : { lightAccent: v }),
+      });
+    }
     persistAndApplyVisual(get);
   },
   setDensity: (v) => {
@@ -5151,6 +5305,28 @@ export const useTermStore = create<TermStore>((set, get) => ({
     set({ composerInlineChips: sanitizeComposerInlineChips(ids) });
     persistAndApplyVisual(get);
   },
+  setSortByActivity: (v) => {
+    set({ sortByActivity: v });
+    persistAndApplyVisual(get);
+    // Stamps other clients wrote while the mode was off were persisted without a broadcast; re-read the tree
+    // once so this client orders by the real history instead of its stale live copy.
+    if (v && get().treeLoaded) void get().loadTree().catch(() => {});
+  },
+  noteSessionActivity: (id, now = Date.now()) => {
+    // A share visitor's activity is not the host's, and the restricted share dispatch rejects the write,
+    // which would log one failed request per event.
+    if (isShareSurface) return;
+    const state = get();
+    if (!state.sessions.some((s) => s.id === id)) return;
+    const noted = activityNotedAt.get(id);
+    if (noted !== undefined && now - noted < ACTIVITY_BURST_MS) return;
+    activityNotedAt.set(id, now);
+    if ((state.sessionActivity[id] ?? 0) < now) {
+      set({ sessionActivity: { ...state.sessionActivity, [id]: now } });
+    }
+    // The backend coalesces on its own clock and broadcasts the tree only on a real write.
+    tree.touchSessionActivity(id).catch(() => {});
+  },
   setUsageAutoRefresh: (v) => {
     set({ usageAutoRefresh: v });
     persistAndApplyVisual(get);
@@ -5163,6 +5339,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
   setAutoContinueAtUsageLimit: (v) => {
     set({ autoContinueAtUsageLimit: v });
+    persistAndApplyVisual(get);
+  },
+  setAutoUpdateManagedAgents: (v) => {
+    set({ autoUpdateManagedAgents: v });
     persistAndApplyVisual(get);
   },
   setUsageAntigravityShowOther: (v) => {
@@ -5400,7 +5580,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       }
       cwd = cwd ?? active.cwd ?? null;
     }
-    cwd = cwd ?? project?.rootPath ?? null;
+    cwd = cwd ?? resolveProjectPath(st.projects, project) ?? null;
     const id = `eph-${genId()}`;
     // Use the global default shell when scratch creation does not specify one.
     const effShell =

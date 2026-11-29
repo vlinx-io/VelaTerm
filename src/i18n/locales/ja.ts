@@ -1,7 +1,7 @@
 //! Japanese dictionary. Each entry includes its English source in a trailing review comment; en.ts enforces the complete key set.
 
 import type en from "./en";
-import assist from "../assist/ja";
+import assist from "../assist/ja.ts";
 
 const ja: typeof en = {
   "panel.turnStats": "ターンの統計",
@@ -415,10 +415,13 @@ const ja: typeof en = {
   "common.close": "閉じる", // Close
   "chat.copyAsMarkdown": "Markdown 形式でコピー",
   "chat.copyEntireMessage": "メッセージ全体をコピー",
+  "chat.quoteSelection": "返信に引用",
   "chat.imageViewOriginal": "元の画像を表示",
   "chat.imageCopy": "画像をコピー",
   "chat.imageSave": "画像を保存",
   "chat.imageActionFailed": "画像の操作に失敗しました。もう一度お試しください。",
+  "chat.openWithDefaultApp": "既定のアプリで開く",
+  "chat.openWithDefaultAppFailed": "既定のアプリでこのファイルを開けませんでした。",
   "clipboard.unresponsive":
     "クリップボードの提供元アプリが応答しないため、貼り付けできませんでした。しばらくしてからもう一度お試しください。",
   "service.restartedNotice":
@@ -528,6 +531,20 @@ const ja: typeof en = {
   "titlebar.hideLeft": "サイドバーを隠す", // Hide sidebar
   "titlebar.showRight": "情報パネルを表示", // Show info panel
   "titlebar.hideRight": "情報パネルを隠す", // Hide info panel
+  "titlebar.searchPlaceholder": "セッション・履歴・ナレッジを検索…",
+  "titlebar.searchTitle": (shortcut: string) => `セッション・履歴・ナレッジを検索 (${shortcut})`,
+  "titlebar.remoteConnectionTitle": "リモート接続", // Remote connection
+  "titlebar.remoteHostLabel": "ホスト", // Host
+  "titlebar.remoteBuildLabel": "バージョン", // Version
+  "titlebar.remoteMirrorLabel": "ミラーリング", // Mirroring
+  "titlebar.remoteMirrorOn": "有効", // Active
+  "titlebar.remoteMirrorOff": "オフ", // Off
+  "titlebar.copyAddress": "アドレスをコピー", // Copy address
+  "titlebar.addressCopied": "コピーしました", // Copied
+  "titlebar.winMinimize": "最小化", // Minimize
+  "titlebar.winMaximize": "最大化", // Maximize
+  "titlebar.winRestore": "元のサイズに戻す", // Restore
+  "titlebar.winClose": "閉じる", // Close
 
   // ── Settings ──
   "settings.title": "設定", // Settings
@@ -588,6 +605,12 @@ const ja: typeof en = {
   "settings.lightTheme": "ライトテーマ", // Light theme
   "settings.themeClassic": "クラシック", // Classic
   "settings.accent": "アクセント", // Accent
+  "settings.darkAccent": "ダークアクセント", // Dark accent
+  "settings.lightAccent": "ライトアクセント", // Light accent
+  "settings.accentGreen": "グリーン", // Green
+  "settings.accentBlue": "ブルー", // Blue
+  "settings.accentAmber": "アンバー", // Amber
+  "settings.accentViolet": "バイオレット", // Violet
   "settings.accentAuto": "テーマに従う", // Follow theme
   "settings.density": "密度", // Density
   "settings.densityCompact": "コンパクト", // Compact
@@ -988,11 +1011,13 @@ const ja: typeof en = {
   "settings.composerChip.account": "アカウント",
   "settings.composerChip.codexCredits": "Codex リセット券",
   "settings.fontDefault": "デフォルト",
+  "settings.fontDefaultWithName": (name: string) => `${name}（デフォルト）`,
   "settings.fontSearch": "フォントを検索…",
   "settings.fontUseCustom": (query: string) => `「${query}」を使用`,
   "settings.fontListUnavailable": "システムフォントの一覧を取得できません。フォント名を手動で入力できます。",
   "settings.fontUnconfirmed": "このフォントが利用可能か確認できません。",
   "settings.fontAuto": "自動",
+  "settings.fontAutoWithValue": (value: string) => `${value}（自動）`,
   "settings.fontSmaller": "小さく",
   "settings.fontLarger": "大きく",
   "settings.fontReset": "リセット",
@@ -1286,6 +1311,17 @@ const ja: typeof en = {
   "collection.renameTitle": "コレクション名を変更",
   "collection.moveTo": "コレクションへ移動",
   "collection.none": "最上位",
+  "collection.setWorkingDir": "作業ディレクトリを設定…",
+  "collection.setWorkingDirTitle": "コレクションの作業ディレクトリ",
+  "collection.workingDir": "作業ディレクトリ",
+  "collection.workingDirOptional": "作業ディレクトリ（任意）",
+  "collection.workingDirPlaceholder": "空欄の場合は既定ディレクトリなし",
+  "collection.workingDirDesc": "このコレクション内で作成されるセッションは、このディレクトリで開始されます。独自のディレクトリを持たない子コレクションは親から継承します。",
+  "collection.workingDirHint": "空欄にするとディレクトリを紐付けません。セッションはホームディレクトリで開始されます。",
+  "collection.workingDirInheritHint": (parentName, path) =>
+    `空欄にすると「${parentName}」（${path}）から継承します。`,
+  "collection.inheritedFrom": (parentName) => `${parentName} から継承`,
+  "collection.clearWorkingDir": "クリア",
   "tree.cloneProject": "Git からクローン", // Clone from Git
   "createProject.title": "プロジェクトを作成",
   "createProject.name": "プロジェクト名",
@@ -1330,6 +1366,9 @@ const ja: typeof en = {
   "tree.setStatus": "ステータスを設定", // Set Status
   "tree.filterStatusSection": "ステータス", // Status
   "tree.filterMarkSection": "マーク", // Mark
+  "tree.sortSection": "並び順", // Order
+  "tree.sortByActivity": "アクティビティ順に並べ替え", // Sort by activity
+  "tree.sortByActivityHint": "最近アクティブなプロジェクトとセッションを上に表示します。オフにすると手動の並び順に戻ります。", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "メイン",
   "tree.viewUntitled": "名称未設定ビュー",
   "tree.viewDefaultName": (n) => `ビュー ${n}`,
@@ -1380,6 +1419,7 @@ const ja: typeof en = {
   "gitbash.done": "完全版 Git Bash の準備ができました。",
   "gitbash.failed": "Git Bash のダウンロードに失敗しました",
   "tree.shellSystemDefault": "システム既定", // System default
+  "tree.shellSystemDefaultWithName": (name: string) => `${name}（既定）`,
   "form.customOption": "カスタム…", // Custom…
   "tree.cwdLabel": "作業ディレクトリ（空欄でプロジェクトルート）", // Working directory (leave empty for project root)
   "tree.initCmdLabel": "起動コマンド（任意）", // Startup command (optional)
@@ -1520,7 +1560,7 @@ const ja: typeof en = {
   "archive.loadingTranscript": "会話履歴を読み込み中…", // Loading transcript…
 
   // ── Global session-content search ──
-  "search.allPlaceholder": "すべてのセッション内容を検索…", // Search across all session content…
+  "search.allPlaceholder": "セッション・履歴・ナレッジを検索…",
   "search.inLocationPlaceholder": (name) => `${name} 内を検索…`, // Search in {name}…
   "search.allLocations": "すべてのプロジェクトとコレクション", // All projects & collections
   "search.filterLocation": "プロジェクトまたはコレクションで絞り込む", // Filter by project or collection
@@ -1545,6 +1585,44 @@ const ja: typeof en = {
   "search.collapseGroup": "折りたたむ", // Collapse
   "search.expandGroup": "展開", // Expand
   "search.cappedNote": (l, total) => `${total} 件中 ${l} 件に移動可能`, // L of total locatable
+  "search.resultCount": (n) => `${n} 件の結果`,
+  "search.scopeAll": "すべて",
+  "search.scopeSessions": "セッション",
+  "search.scopeContent": "内容",
+  "search.scopeKnowledge": "ナレッジ",
+  "search.sectionAttention": "要確認",
+  "search.sectionRecent": "開いている・最近",
+  "search.sectionSessions": "セッション",
+  "search.sectionContent": "セッション内容",
+  "search.sectionKnowledge": "ナレッジベース",
+  "search.sectionNotes": "ノート",
+  "search.sectionMemories": "セッション知識",
+  "search.recentQueries": "最近の検索",
+  "search.clearRecent": "クリア",
+  "search.clearInput": "検索をクリア",
+  "search.viewAll": (n) => `すべて表示 (${n})`,
+  "search.filterAgent": "種類で絞り込む",
+  "search.allAgents": "すべての種類",
+  "search.badgeOpen": "表示中",
+  "search.badgeAttention": "要確認",
+  "search.openInArchive": "アーカイブで開く",
+  "search.openEntry": "項目を開く",
+  "search.openNote": "ノートを開く",
+  "search.keyNavigate": "移動",
+  "search.keyOpen": "開く",
+  "search.keyScope": "範囲切替",
+  "search.keyClose": "閉じる",
+  "search.emptyLandingTitle": "ワークスペース内へすぐ移動",
+  "search.emptyLandingDesc":
+    "名前やパスでセッションへ移動し、会話・ターミナル履歴の全文検索やナレッジベースの検索を行えます。",
+  "search.sectionAllSessions": "すべてのセッション",
+  "search.emptyContentTitle": "セッション内容を検索",
+  "search.emptyContentDesc": "キーワードを入力して、会話履歴とターミナル出力を全文検索します。",
+  "search.emptyKnowledgeTitle": "ナレッジ項目やノートはまだありません",
+  "search.emptyKnowledgeDesc": "セッション知識やローカルの Markdown ノートを作成すると、ここに表示されます。",
+  "search.emptyKnowledge": "キーワードを入力してセッション知識とノートを検索します。",
+  "search.noKnowledgeResults": "一致するナレッジ項目やノートはありません。",
+  "search.lineLabel": (line) => `${line} 行目`,
 
   // ── Center pane ──
   "center.noSession": "セッションなし", // No session
@@ -1674,6 +1752,62 @@ const ja: typeof en = {
   "agentInstall.pathHint": "PATH 以外にインストール済みの場合は、実行ファイルのフルパスを入力します。", // Already installed outside PATH?
   "agentInstall.pathSave": "このパスを使う", // Use this path
   "agentInstall.pathBrowse": "参照…", // Browse…
+  "agentInstall.openTerminal": "ターミナルでインストール",
+  "agentInstall.cancelling": "キャンセル中…",
+  "agentInstall.phaseDownload": "ダウンロード",
+  "agentInstall.phaseExtract": "展開",
+  "agentInstall.phaseVerify": "検証",
+  "agentInstall.phaseRemove": "削除中…",
+  "agentInstall.progressMb": (done: string, total: string) => `${done} / ${total} MB`,
+  "agentInstall.progressDownloaded": (done: string) => `${done} MB ダウンロード済み`,
+  "agentInstall.notInstalledBadge": "未インストール",
+  "agentInstall.statusInstalled": "インストール済み",
+  "agentInstall.statusManaged": "VelaTerm でインストール済み",
+  "agentInstall.statusCustom": "カスタムパス",
+  "agentInstall.statusBroken": "起動できません",
+  "agentInstall.reinstall": "再インストール",
+  "agentInstall.removeManaged": "削除",
+  "agentInstall.managedReadyDesc": (label: string) =>
+    `VelaTerm による ${label} のダウンロードと検証が完了しました。このセッションを再起動すると使い始められます。`,
+  "agentInstall.errNetwork":
+    "インストールパッケージをダウンロードできませんでした。ネットワーク接続を確認して、もう一度お試しください。",
+  "agentInstall.errChecksum":
+    "ダウンロードしたパッケージの整合性検証に失敗しました。もう一度お試しください。",
+  "agentInstall.errCorrupt":
+    "ダウンロードしたパッケージを展開できませんでした。もう一度お試しください。",
+  "agentInstall.errBroken":
+    "インストールは完了しましたが、実行ファイルを起動できませんでした。再インストールするか、公式ドキュメントを確認してください。",
+  "agentInstall.errNodeMissing":
+    "このエージェントのインストールには Node.js と npm が必要です。先に Node.js をインストールしてから再度お試しください。",
+  "agentInstall.errIo":
+    "インストールファイルをディスクに書き込めませんでした。空き容量と権限を確認してください。",
+  "agentInstall.errFailed":
+    "インストールを完了できませんでした。もう一度試すか、下のコマンドをターミナルで実行してください。",
+  "agentInstall.errUnsupported":
+    "お使いのシステムでは、このエージェントの自動インストールに対応していません。",
+  "agentInstall.errBusy":
+    "このエージェントの別のインストール処理がまだ進行中です。しばらく待ってからお試しください。",
+  "agentInstall.errRemoveFailed":
+    "インストール済みファイルを削除できませんでした。実行中のセッションを閉じてから再度お試しください。",
+  "agentInstall.errInUse": (label: string) =>
+    `削除する前に、実行中の ${label} セッションをすべて閉じてください。`,
+  "agentInstall.errDiskFull": (mb: string) =>
+    `ディスクの空き容量が不足しています（最低 ${mb} MB 必要です）。空き容量を確保して再試行してください。`,
+  "agentInstall.outdatedTitle": (label: string) => `${label} の更新が必要です`,
+  "agentInstall.outdatedDesc": (label: string, current: string, minimum: string) =>
+    `インストールされている ${label}（v${current}）は、会話ビューに必要な最小バージョン（v${minimum}）より古いです。`,
+  "agentInstall.updateNow": "今すぐ更新",
+  "agentInstall.updateAvailable": "更新",
+  "agentInstall.statusOutdated": "要更新",
+  "agentInstall.catalogInstalled": (count: number) => `インストール済み（${count}）`,
+  "agentInstall.catalogAvailable": (count: number) => `インストール可能（${count}）`,
+  "agentInstall.catalogRefresh": "再検出",
+  "agentInstall.catalogRefreshing": "再検出中…",
+  "agentInstall.catalogConfigure": "設定",
+  "agentInstall.catalogHideConfig": "閉じる",
+  "agentInstall.autoUpdateLabel": "VelaTerm がインストールしたエージェントを自動更新",
+  "agentInstall.autoUpdateHint":
+    "VelaTerm 管理のエージェントを使用中にバックグラウンドで新しいバージョンを静かに取得します。実行中のセッションは中断されません。",
   "search.placeholder": "ターミナル内を検索", // Search in terminal
 
   // ── Document tabs ──
@@ -1760,6 +1894,7 @@ const ja: typeof en = {
   "files.newTooltip": "新規ファイル / フォルダ", // New file or folder
   "files.openInTerminal": "Open in Terminal",
   "files.collapseAll": "すべて折りたたむ", // Collapse All
+  "files.openInBrowser": "ファイルブラウザーで開く",
   "files.revealInFinder": "Show in File Manager",
   "files.copyPath": "Copy Path",
   "files.copyRelPath": "Copy Relative Path",
@@ -1994,6 +2129,14 @@ const ja: typeof en = {
   "mobile.composePlaceholder": "ターミナルに送信するメッセージを入力",
   "mobile.showTranscript": "履歴",
   "mobile.showTerminal": "ターミナル",
+  "mobile.newSession": "新規セッション",
+  "mobile.newTerminal": "新規ターミナル",
+  "mobile.directInput": "キーボードで直接入力",
+  "mobile.workspaceTools": "ワークスペース",
+  "mobile.filesTab": "ファイル",
+  "mobile.gitTab": "Git",
+  "mobile.infoTab": "詳細",
+  "mobile.switchServer": "接続一覧",
 
   // ── Mobile connection client (apps/mobile start page) ──
   "mobile.phaseConnecting": "SSH で接続中…",
@@ -2802,6 +2945,12 @@ const ja: typeof en = {
   "sidebarSection.noChats": "チャットセッションはまだありません。",
   "sidebarSection.setDefaultView": "既定のビューに設定",
   "sidebarSection.clearDefaultView": "既定のビューを解除",
+  "sidebarSection.moveUp": "上へ移動",
+  "sidebarSection.moveDown": "下へ移動",
+  "sidebarSection.addDividerAbove": "上に区切り線を追加",
+  "sidebarSection.removeDividerAbove": "上の区切り線を削除",
+  "sidebarSection.addDividerBelow": "下に区切り線を追加",
+  "sidebarSection.removeDividerBelow": "下の区切り線を削除",
   "artifact.comment": "コメント", // Comment
   "artifact.commentTitle": "ページの要素を選んで、エージェントへのコメントを残します", // Click elements in the page to leave comments for the agent
   "artifact.pickHint": "ページ内の要素をクリックしてコメントします。Esc で終了します。", // Click an element in the page to comment on it. Press Esc to stop.
@@ -2868,6 +3017,9 @@ const ja: typeof en = {
   "archive.sessionsCount": (count: string) => `${count} セッション`,
 
 
+  "gw.title": "Git ワークベンチ",
+  "gw.commitTemplate": "コミットテンプレートを読み込む",
+  "gw.conflicts": "競合を解決",
   ...assist,
   "plugins.title": "プラグイン",
   "plugins.subtitle": "外部の VelaTerm プラグインをインストール、リンク、有効化、または再読み込みします。各プラグインは独立したバックエンドプロセスで動作し、UI を動的に読み込みます。",
@@ -2896,6 +3048,9 @@ const ja: typeof en = {
   "ports.activeEmpty": "転送中のポートはありません", // No forwarded ports
   "ports.detected": "検出済み", // Detected
   "ports.detectedEmpty": "待ち受け中のポートが見つかりません", // No listening ports found
+  "ports.selectDetected": "ポートを選択…", // Select a port…
+  "ports.filterDetected": "ポートを絞り込み…", // Filter ports…
+  "ports.forwardDetected": "検出されたポートを転送", // Forward detected port
   "ports.detectionUnavailable": "このホストではポート検出を利用できません", // Port detection is not available on this host
   "ports.manual": "ポートを転送", // Forward a port
   "ports.portPlaceholder": "リモートポート", // Remote port
@@ -2910,6 +3065,214 @@ const ja: typeof en = {
   "ports.limit": (max) => `1 つの接続で転送できるポートは最大 ${max} 個です`, // At most {max} ports can be forwarded per connection
   "ports.notForwarded": (port) => `ポート ${port} は転送されていません`, // Port {port} is not forwarded
   "statusbar.ports": (n) => `${n} 個のポートを転送中`, // {n} forwarded ports
+  "settings.showMobileRail": "サイドバーにモバイルアプリを表示", // Mobile App in sidebar
+  "settings.showMobileRailHint": "左端のアクティビティバーにモバイルアプリのショートカットを表示します。", // Show the Mobile App shortcut in the left activity bar.
+  "mobileApp.railTitle": "モバイルアプリ", // Mobile App
+  "mobileApp.eyebrow": "VELATERM モバイル", // VELATERM MOBILE
+  "mobileApp.headline": "セッションを、ポケットの中に。", // Your sessions, in your pocket.
+  "mobileApp.subtitle":
+    "スマートフォンから VelaTerm を操作できます。席を離れていてもエージェントの状況確認、返信の確認、操作の承認、新しいタスクの開始が可能です。", // Control VelaTerm from your phone...
+  "mobileApp.availableOn": "対応プラットフォーム", // Available on
+  "mobileApp.ios": "iOS", // iOS
+  "mobileApp.android": "Android", // Android
+  "mobileApp.getStarted": "はじめる", // Get started
+  "mobileApp.hideFromSidebar": "サイドバーから非表示", // Hide from sidebar
+  "mobileApp.back": "戻る", // Back
+  "mobileApp.setupTitle": "スマートフォンを接続", // Connect your phone
+  "mobileApp.setupSubtitle":
+    "VelaTerm モバイルアプリをインストールし、LAN・VelaTerm アカウント・SSH のいずれかでこのコンピュータに接続します。", // Install the VelaTerm mobile app...
+  "mobileApp.step1Badge": "ステップ 1", // Step 1
+  "mobileApp.step1Title": "VelaTerm アプリを入手", // Get the VelaTerm app
+  "mobileApp.step1Desc": "iOS または Android 版をダウンロードするか、スマートフォンのカメラで QR コードを読み取ってください。", // Download VelaTerm for iOS or Android...
+  "mobileApp.openDownloads": "ダウンロードページを開く", // Open download page
+  "mobileApp.scanToDownload": "スマートフォンで読み取る", // Scan with your phone
+  "mobileApp.step2Badge": "ステップ 2", // Step 2
+  "mobileApp.step2Title": "このコンピュータに接続", // Connect to this computer
+  "mobileApp.step2Desc": "このマシン上のセッションへスマートフォンから接続する方法を選択します。", // Choose how your phone reaches your sessions on this machine.
+  "mobileApp.methodLan": "LAN と QR", // LAN & QR
+  "mobileApp.methodAccount": "アカウントリモート", // Account Remote
+  "mobileApp.methodSsh": "SSH", // SSH
+  "mobileApp.lanDesktopOnly":
+    "LAN リモートアクセスは VelaTerm デスクトップアプリから開始します。コンピュータ上で VelaTerm を開き、サービスを起動してペアリング用 QR コードを生成してください。", // LAN remote access is started from the VelaTerm desktop app...
+  "mobileApp.accountDesktopOnly":
+    "アカウントリモート共有は VelaTerm デスクトップアプリで管理します。コンピュータでサインインし、スマートフォンからアクセスするプロジェクトやセッションを選択してください。", // Account Remote sharing is managed from the VelaTerm desktop app...
+  "mobileApp.sshTitle": "SSH で接続", // Connect over SSH
+  "mobileApp.sshDesc":
+    "VelaTerm モバイルアプリで SSH を選び、このコンピュータのアドレスとログイン情報を入力します。HTTP ポートを公開せず、安全な SSH トンネル経由で直接接続します。", // In the VelaTerm mobile app, choose SSH...
+  "mobileApp.sshStep1": "VelaTerm モバイルアプリを開き、「新しい接続 → SSH」をタップします。", // Open the VelaTerm mobile app and tap New Connection -> SSH.
+  "mobileApp.sshStep2": "このコンピュータのホスト名または IP アドレス、SSH ポート、ユーザー名を入力します。", // Enter this computer's hostname or IP address, SSH port, and username.
+  "mobileApp.sshStep3": "パスワードまたは OpenSSH Ed25519 秘密鍵で認証します。", // Authenticate with your password or an OpenSSH Ed25519 private key.
+  "mobileApp.sshStep4": "アプリがローカルの VelaTerm サービスを SSH 経由で安全に転送し、ワークスペースを開きます。", // The app forwards the local VelaTerm service securely over SSH...
+  "mobileApp.previewHost": "このコンピュータ", // This Computer
+  "mobileApp.previewSample": "プレビュー", // Preview
+  "mobileApp.previewFilterAll": "すべて", // All
+  "mobileApp.previewFilterActive": "アクティブ", // Active
+  "mobileApp.previewFilterAttention": "要対応", // Attention
+  "mobileApp.previewSectionAttention": "要対応", // Needs attention
+  "mobileApp.previewSectionActive": "アクティブ", // Active
+  "mobileApp.previewEmptyFilter": "該当するセッションがありません", // No matching sessions
+  "mobileApp.previewStatusWorking": "実行中", // working
+  "mobileApp.previewStatusAsking": "入力待ち", // awaiting input
+  "mobileApp.previewStatusWaiting": "返信あり", // replied
+  "mobileApp.previewStatusBackground": "バックグラウンド実行中", // running in background
+  "mobileApp.previewStatusRunning": "稼働中", // running
+  "mobileApp.previewStatusIdle": "待機中", // ready
+  "mobile.sessionActions": "セッション操作", // Session actions
+  "mobile.sessionName": "セッション名", // Session name
+  "mobile.markRead": "既読にする", // Mark as read
+  "mobile.clearMark": "マークを解除", // Clear mark
+  "mobile.pullToRefresh": "下に引いて更新", // Pull to refresh
+  "mobile.releaseToRefresh": "離して更新", // Release to refresh
+  "mobile.wordWrap": "折り返し", // Wrap lines
+  "mobile.copyPath": "パスをコピー", // Copy path
+  "mobile.quickSwitch": "セッションを切り替え", // Switch session
+  "mobile.otherSessions": "その他のセッション", // Other sessions
+  "mobile.currentSession": "現在", // Current
+
+  "explorer.view": "表示",
+  "explorer.new": "新規作成",
+  "explorer.more": "その他の操作",
+  "explorer.editPath": "パスを編集",
+  "explorer.running": "処理中",
+  "explorer.dropMove": "移動先",
+  "explorer.dropCopy": "コピー先",
+  "explorer.dropUpload": "アップロード先",
+  "explorer.unavailable": "このフォルダーにアクセスできません。",
+  "explorer.selectItem": (name: string) => `${name} を選択`,
+  "explorer.title": "ファイルマネージャー",
+  "explorer.trash": "VelaTerm のゴミ箱",
+  "explorer.newTab": "新しいタブ",
+  "explorer.operations": "ファイル処理状況",
+  "explorer.up": "親フォルダー",
+  "explorer.address": "場所",
+  "explorer.search": "このフォルダーとサブフォルダーを検索…",
+  "explorer.favorites": "お気に入り",
+  "explorer.favorite": "現在のフォルダーを追加",
+  "explorer.unfavorite": "お気に入りから削除",
+  "explorer.locations": "場所",
+  "explorer.home": "ホーム",
+  "explorer.desktop": "デスクトップ",
+  "explorer.documents": "書類",
+  "explorer.downloads": "ダウンロード",
+  "explorer.pictures": "ピクチャ",
+  "explorer.music": "ミュージック",
+  "explorer.videos": "ビデオ",
+  "explorer.list": "一覧表示",
+  "explorer.icons": "アイコン表示",
+  "explorer.sort": "並べ替え",
+  "explorer.name": "名前",
+  "explorer.modified": "更新日時",
+  "explorer.size": "サイズ",
+  "explorer.type": "種類",
+  "explorer.ascending": "昇順",
+  "explorer.descending": "降順",
+  "explorer.link": "シンボリックリンク",
+  "explorer.folder": "フォルダー",
+  "explorer.file": "ファイル",
+  "explorer.items": (n: number) => `${n.toLocaleString()} 項目`,
+  "explorer.selected": (n: number) => `${n.toLocaleString()} 項目を選択中`,
+  "explorer.empty": "このフォルダーは空です。",
+  "explorer.noResults": "一致するファイルはありません。",
+  "explorer.skipped": "スキップ",
+  "explorer.restore": "元に戻す",
+  "explorer.purge": "完全に削除",
+  "explorer.moveToTrash": "ゴミ箱に移動",
+  "explorer.move": "移動",
+  "explorer.compress": "ZIP に圧縮",
+  "explorer.extract": "アーカイブを展開",
+  "explorer.properties": "プロパティ",
+  "explorer.created": "作成日時",
+  "explorer.permissions": "アクセス権",
+  "explorer.openSystem": "既定のアプリで開く",
+  "explorer.uploadFolder": "フォルダーをアップロード",
+  "explorer.queued": "待機中",
+  "explorer.completed": "完了",
+  "explorer.noOperations": "ファイル処理はまだありません。",
+  "explorer.conflict": "同名の項目がある場合",
+  "explorer.conflict.error": "競合を報告",
+  "explorer.conflict.skip": "スキップ",
+  "explorer.conflict.keepBoth": "両方を保持",
+  "explorer.conflict.replace": "置き換え",
+  "explorer.trashHint": "ここで削除した項目は VelaTerm のゴミ箱に保存され、元の場所に戻せます。",
+  "explorer.purgeHint": "これらの項目を完全に削除します。この操作は取り消せません。",
+  "explorer.replaceHint": "置き換え前に既存の項目を VelaTerm のゴミ箱に移動します。フォルダーは統合せず、全体を置き換えます。",
+  "explorer.incomplete": "一部の項目を読み取れなかったか、検索の上限に達しました。検索範囲を絞るか、サブフォルダーを開いてください。",
+  "explorer.previewLimit": "メディアのプレビューは 32 MB までです。ファイルを開くかダウンロードして確認してください。",
+  "explorer.clipboardEmpty": "先にファイルマネージャーでファイルをコピーまたは切り取ってください。",
+  "explorer.folderConflict": "移動先のフォルダー名と同じ名前のファイルがあります。",
+  "explorer.sessions": "セッション",
+  "explorer.free": (size: string) => `空き ${size}`,
+  "explorer.gitColumn": "Git",
+  "explorer.git.changed": "変更を含む",
+  "explorer.git.M": "変更済み",
+  "explorer.git.A": "追加済み",
+  "explorer.git.D": "削除済み",
+  "explorer.git.R": "名前変更済み",
+  "explorer.git.U": "未追跡",
+  "explorer.git.C": "競合あり",
+  "explorer.ahead": (n: number) => `${n} コミット先行`,
+  "explorer.behind": (n: number) => `${n} コミット遅れ`,
+  "explorer.inspector": "インスペクター",
+  "explorer.changes": "変更",
+  "explorer.info": "情報",
+  "explorer.noSelection": "項目が選択されていません",
+  "explorer.notRepository": "このファイルは Git リポジトリ内にありません。",
+  "explorer.binaryChanges": "このバイナリファイルには未コミットの変更があります。",
+  "explorer.noChanges": "未コミットの変更はありません",
+  "explorer.uncommitted": "未コミットの変更",
+  "explorer.diffTruncated": "変更の先頭部分のみを表示しています。",
+  "explorer.viewOptions": "表示オプション",
+  "explorer.clearSelection": "選択を解除",
+  "explorer.columnsView": "カラム表示",
+  "explorer.dualPane": "2 ペイン表示",
+  "explorer.paneLayout": "ペインのレイアウト",
+  "explorer.closePane": "このペインを閉じる",
+  "explorer.expandPane": "このペインを拡大",
+  "explorer.restorePanes": "分割表示に戻す",
+  "explorer.fkey.view": "プレビュー",
+  "explorer.fkey.edit": "編集",
+  "explorer.fkey.switch": "ペインを切り替え",
+  "explorer.openInTerminal": "現在のフォルダーをターミナルで開く",
+  "explorer.link.button": "ターミナルとリンク",
+  "explorer.link.none": "実行中のターミナルはありません",
+  "explorer.link.unlink": "ターミナルとのリンクを解除",
+  "explorer.link.linked": (name: string) => `${name} とリンク中`,
+  "explorer.link.follows": "ターミナルのフォルダーに追従",
+  "explorer.link.cdHere": "ターミナルをこのフォルダーに移動",
+  "explorer.link.busy": "ターミナルはコマンドを実行中です。",
+  "explorer.link.unavailable": "このシステムではターミナルのフォルダーを取得できません。",
+  "explorer.activity": "アクティビティ",
+  "explorer.changes.others": "その他の変更",
+  "explorer.changes.count": (n: number) => `${n.toLocaleString()} 件のファイルに変更あり`,
+  "explorer.changes.openSession": "セッションを開く",
+  "explorer.changes.discardTitle": "変更を破棄",
+  "explorer.changes.discardHint": "選択したファイルは最後にコミットした状態に戻り、新しいファイルは削除されます。この操作は元に戻せません。",
+  "explorer.changes.notRepository": "このフォルダーは Git リポジトリ内にありません。",
+  "explorer.search.names": "名前",
+  "explorer.search.contents": "内容",
+  "explorer.search.case": "大文字と小文字を区別",
+  "explorer.search.word": "単語単位で検索",
+  "explorer.search.regex": "正規表現を使用",
+  "explorer.search.kind": "種類",
+  "explorer.search.anyKind": "すべての種類",
+  "explorer.search.code": "コード",
+  "explorer.search.documents": "ドキュメント",
+  "explorer.search.images": "画像",
+  "explorer.search.media": "音声と動画",
+  "explorer.search.archives": "アーカイブ",
+  "explorer.search.anyTime": "すべての期間",
+  "explorer.search.today": "今日",
+  "explorer.search.week": "過去 7 日間",
+  "explorer.search.month": "過去 30 日間",
+  "explorer.search.year": "過去 1 年間",
+  "explorer.search.skipDeps": "依存関係フォルダーを除外",
+  "explorer.search.searching": "検索中…",
+  "explorer.search.summary": (m: number, f: number, s: string) => `${f.toLocaleString()} ファイルで ${m.toLocaleString()} 件一致 · ${s} 秒`,
+  "explorer.search.save": "検索を保存",
+  "explorer.search.saved": "保存した検索",
+  "explorer.search.remove": "保存した検索を削除",
+  "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} 件一致`,
+  "explorer.search.moreFiles": (n: number) => `ほかに ${n.toLocaleString()} ファイルが表示されていません。`,
 };
 
 export default ja;

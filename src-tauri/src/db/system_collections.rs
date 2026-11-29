@@ -14,7 +14,7 @@ pub const CHAT: &str = "vlx-system-chat";
 const ALL: [(&str, &str, i64); 3] = [(PROJECTS, "Projects", -30), (CHAT, "Chats", -20), (TASKS, "Tasks", -10)];
 
 pub fn is_system(id: &str) -> bool {
-    ALL.iter().any(|(system, _, _)| *system == id)
+    ALL.iter().any(|(system, _, _)| *system == id) || id.starts_with("vlx-system-plugin-")
 }
 
 /// Whether the Projects collection exists. Databases opened by tests and by commands that never call
@@ -71,13 +71,13 @@ pub fn ensure(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| format!("Failed to create the {name} collection: {e}"))?;
         tx.execute(
-            "UPDATE projects SET name = ?2, root_path = '', collection_id = NULL, deleted_at = NULL, sort_order = ?3 WHERE id = ?1",
+            "UPDATE projects SET name = ?2, root_path = '', working_dir = NULL, collection_id = NULL, deleted_at = NULL, sort_order = ?3 WHERE id = ?1",
             params![id, name, order],
         )
         .map_err(|e| format!("Failed to restore the {name} collection: {e}"))?;
     }
     tx.execute(
-        "UPDATE projects SET collection_id = ?1 WHERE collection_id IS NULL AND id NOT IN (?1, ?2, ?3)",
+        "UPDATE projects SET collection_id = ?1 WHERE collection_id IS NULL AND id NOT IN (?1, ?2, ?3) AND id NOT LIKE 'vlx-system-plugin-%'",
         params![PROJECTS, TASKS, CHAT],
     )
     .map_err(|e| format!("Failed to move projects under Projects: {e}"))?;

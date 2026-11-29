@@ -102,7 +102,39 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
             return self.presentTrustAlert(request, finish: finish)
         }
         TaskNotifications.shared.activate()
-        TaskNotifications.shared.onOpen = { [weak self] event in self?.notifyListeners("notificationOpen", data: event, retainUntilConsumed: true) }
+        TaskNotifications.shared.shouldSuppressForeground = { [weak self] connectionID, sessionID in
+            guard let self, let existing = self.browser else { return false }
+            return existing.isViewingSession(connectionID: connectionID, sessionID: sessionID, activeID: self.activeID)
+        }
+        TaskNotifications.shared.onOpen = { [weak self] event in
+            Task { @MainActor in await self?.handleNotificationOpen(event) }
+        }
+    }
+    @MainActor private func handleNotificationOpen(_ event: [String: Any]) async {
+        let id = event["id"] as? String ?? ""
+        let session = event["sessionId"] as? String ?? ""
+        guard !id.isEmpty, id.utf8.count <= 256, session.utf8.count <= 256 else { return }
+        if let existing = browser, existing.matchesNotificationConnection(id, activeID: activeID) {
+            existing.openSessionFromNotification(session)
+            return
+        }
+        if let existing = browser {
+            generation += 1; existing.invalidateTrust(); prompts.cancelInvalidRequests(); task?.cancel()
+            activeID = nil; browser = nil
+            let cleanup = detachTransport()
+            existing.stopLoading()
+            if let parent = existing.presentingViewController {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    parent.dismiss(animated: false) { continuation.resume() }
+                }
+            } else if existing.presentedViewController != nil {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    existing.dismiss(animated: false) { continuation.resume() }
+                }
+            }
+            Task { await cleanup() }
+        }
+        notifyListeners("notificationOpen", data: event, retainUntilConsumed: true)
     }
     @objc func notifications(_ call: CAPPluginCall) {
         Task {
@@ -351,10 +383,15 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
                     guard let value = try await accountRequest("/api/device-link/host/browser-ticket",token:token,body:body) as? [String:String], let url = value["url"] else {throw RemoteFailure(MobileText.get("mobile.native.connectResponseInvalid"))}
                     if body["deviceId"] != nil || body["grantId"] != nil {
                         try await MainActor.run {
+                            if let grantId = body["grantId"] as? String,
+                               let existing = browser,
+                               existing.matchesNotificationConnection("account_" + grantId.lowercased(), activeID: activeID) {
+                                existing.openSessionFromNotification(call.getString("sessionId") ?? "")
+                                return
+                            }
                             guard browser == nil, let address = URL(string: url), address.scheme == "https", address.host == "velaterm.com" else { throw RemoteFailure(MobileText.get("mobile.native.remoteWindowFailed")) }
                             activeID = "account"
-                            openBrowser(address, "", "VelaTerm")
-                            browser?.requestedSession = call.getString("sessionId")
+                            openBrowser(address, "", "VelaTerm", requestedSession: call.getString("sessionId"))
                         }
                     } else { try await MainActor.run {try accountPage(url)} }
                     call.resolve()
@@ -599,9 +636,7 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
                 guard generation == epoch else { throw RemoteFailure(MobileText.get("mobile.native.connectionCancelled")) }
                 let row = try record(id); var (url,password) = try await establish(row,epoch)
                 if let session = call.getString("sessionId"), !session.isEmpty, session.utf8.count <= 256 {
-                    var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-                    var query = parts.queryItems ?? []; query.removeAll { $0.name == "session" }; query.append(URLQueryItem(name: "session", value: session)); parts.queryItems = query
-                    url = parts.url ?? url
+                    url = NotificationSessionRouting.withSession(url, session: session)
                 }
                 guard generation == epoch else { throw RemoteFailure(MobileText.get("mobile.native.connectionCancelled")) }
                 self.openBrowser(url,password,string(row,"name")); state("ready"); call.resolve(["id":id])
@@ -620,10 +655,15 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
         Task { await cleanup() }
     }
     @objc func status(_ call: CAPPluginCall) { call.resolve(["connected":client?.isConnected ?? (browser != nil),"id":activeID ?? ""]) }
-    @MainActor private func openBrowser(_ url: URL, _ password: String, _ title: String) {
-        if let existing = browser { existing.load(url,password:password); return }
+    @MainActor private func openBrowser(_ url: URL, _ password: String, _ title: String, requestedSession: String? = nil) {
+        if let existing = browser {
+            existing.requestedSession = requestedSession
+            existing.load(url, password: password, preserveCurrentPath: false)
+            return
+        }
         let view = ProjectBrowser(url:url,password:password,title:title)
         view.connectionID = activeID
+        view.requestedSession = requestedSession
         let connectionID = activeID
         view.onSavePassword = { [weak self] value in
             guard let self, let id = connectionID, self.activeID == id, self.browser != nil else { throw RemoteFailure(MobileText.get("mobile.native.connectionClosed")) }
@@ -647,7 +687,7 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
                     guard self.generation == epoch else { return }
                     let row = try self.record(id); let (next, secret) = try await self.establish(row, epoch)
                     guard self.generation == epoch, self.browser === view else { return }
-                    view?.load(next, password: secret)
+                    view?.load(next, password: secret, preserveCurrentPath: true)
                 } catch {
                     guard self.generation == epoch, self.browser === view else { return }
                     let cleanup = self.detachTransport()
@@ -692,7 +732,7 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
     }
 }
 
-private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, UIAdaptivePresentationControllerDelegate {
+private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, UIAdaptivePresentationControllerDelegate, UIGestureRecognizerDelegate {
     var connectionID: String?
     var requestedSession: String?
     var onSavePassword: ((String) throws -> Void)?
@@ -709,18 +749,62 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
     private let recovery = ConnectionRecoveryView()
     private var navigationFailed = false
     private var reconnecting = false
+    private var pendingNotificationSession: String?
     private var loadTimeout: DispatchWorkItem?
     private var closed = false
     private var downloads: [ObjectIdentifier: URL] = [:]
+    private lazy var backEdgePan: UIPanGestureRecognizer = {
+        let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handleBackEdgePan(_:)))
+        recognizer.delegate = self
+        recognizer.cancelsTouchesInView = true
+        return recognizer
+    }()
     init(url:URL,password:String,title:String) {target=url;self.password=password;super.init(nibName:nil,bundle:nil);self.title=title}
     required init?(coder:NSCoder) {fatalError("Use init(url:password:title:)")}
-    func reloadAccount() { resetTrustLoad(); beginLoading(); web?.reload() }
-    private var notificationConnection: String? {
+    func reloadAccount() {
+        resetTrustLoad(); beginLoading()
+        if let session = pendingNotificationSession, let current = web?.url {
+            pendingNotificationSession = nil
+            let next = NotificationSessionRouting.withSession(current, session: session)
+            target = next
+            web?.load(URLRequest(url: next))
+        } else {
+            web?.reload()
+        }
+    }
+    var notificationConnection: String? {
         guard connectionID == "account" else { return connectionID }
-        guard let url = web?.url, url.host == "velaterm.com", url.scheme == "https" else { return nil }
-        let parts = url.pathComponents
-        guard parts.count >= 3, parts[1] == "r", UUID(uuidString: parts[2]) != nil else { return nil }
-        return "account_" + parts[2].lowercased()
+        return NotificationSessionRouting.accountNotificationId(for: web?.url)
+    }
+    func matchesNotificationConnection(_ id: String, activeID: String?) -> Bool {
+        NotificationSessionRouting.matchesConnection(targetId: id, activeId: activeID, webURL: web?.url)
+    }
+    func isViewingSession(connectionID: String, sessionID: String, activeID: String?) -> Bool {
+        guard !closed, !reconnecting, !navigationFailed, recovery.isHidden, view.window != nil else { return false }
+        guard matchesNotificationConnection(connectionID, activeID: activeID) else { return false }
+        return NotificationSessionRouting.activeSessionId(for: web?.url) == sessionID
+    }
+    func openSessionFromNotification(_ session: String) {
+        guard !closed, session.utf8.count <= 256 else { return }
+        presentedViewController?.dismiss(animated: false)
+        pendingNotificationSession = session
+        if !reconnecting, recovery.isHidden, !navigationFailed, let web {
+            let encoded = (try? String(data: JSONSerialization.data(withJSONObject: session, options: .fragmentsAllowed), encoding: .utf8)) ?? "\"\""
+            let script = "(typeof window.__VELATERM_OPEN_SESSION__ === 'function') ? Boolean(window.__VELATERM_OPEN_SESSION__(\(encoded))) : false"
+            web.evaluateJavaScript(script) { [weak self] result, _ in
+                guard let self, !self.closed, !self.reconnecting else { return }
+                if result as? Bool == true {
+                    if self.pendingNotificationSession == session { self.pendingNotificationSession = nil }
+                } else {
+                    self.pendingNotificationSession = nil
+                    let next = NotificationSessionRouting.withSession(web.url ?? self.target, session: session)
+                    self.target = next; self.resetTrustLoad(); self.beginLoading()
+                    web.load(URLRequest(url: next))
+                }
+            }
+        } else if navigationFailed, !reconnecting {
+            reconnect()
+        }
     }
     override func viewDidLoad() {
         super.viewDidLoad(); view.backgroundColor = .systemBackground
@@ -728,6 +812,7 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
         configuration.userContentController.addScriptMessageHandler(PageReadyMessageHandler(self), contentWorld: .page, name: "VelaPageReady")
         configuration.userContentController.addScriptMessageHandler(PasswordMessageHandler(self), contentWorld: .page, name: "VelaPassword")
         configuration.userContentController.addScriptMessageHandler(NotificationMessageHandler(self), contentWorld: .page, name: "VelaNotifications")
+        configuration.userContentController.add(HapticsMessageHandler(self), contentWorld: .page, name: "VelaHaptics")
         web=WKWebView(frame:.zero,configuration:configuration);web.navigationDelegate=self;web.uiDelegate=self;web.customUserAgent=nil
         web.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(web)
         NSLayoutConstraint.activate([web.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor),web.leadingAnchor.constraint(equalTo:view.leadingAnchor),web.trailingAnchor.constraint(equalTo:view.trailingAnchor)])
@@ -747,8 +832,45 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
         NSLayoutConstraint.activate([recovery.topAnchor.constraint(equalTo: web.topAnchor), recovery.bottomAnchor.constraint(equalTo: web.bottomAnchor), recovery.leadingAnchor.constraint(equalTo: web.leadingAnchor), recovery.trailingAnchor.constraint(equalTo: web.trailingAnchor)])
         recovery.onBack = { [weak self] in self?.close() }
         recovery.onRetry = { [weak self] in self?.reconnect() }
-        load(target,password:password)
+        view.addGestureRecognizer(backEdgePan)
+        web.scrollView.panGestureRecognizer.require(toFail: backEdgePan)
+        load(target, password: password, preserveCurrentPath: false)
         NotificationCenter.default.addObserver(self,selector:#selector(resumed),name:UIApplication.willEnterForegroundNotification,object:nil)
+    }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === backEdgePan else { return true }
+        return presentedViewController == nil && touch.location(in: view).x <= 24
+    }
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === backEdgePan, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        let velocity = pan.velocity(in: view)
+        return velocity.x > 0 && abs(velocity.x) > abs(velocity.y)
+    }
+    @objc private func handleBackEdgePan(_ recognizer: UIPanGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        let translation = recognizer.translation(in: view)
+        let velocity = recognizer.velocity(in: view)
+        guard translation.x > 56 || velocity.x > 500 else { return }
+        performBackNavigation()
+    }
+    private func performBackNavigation() {
+        guard !closed else { return }
+        if !recovery.isHidden || navigationFailed || web == nil { close(); return }
+        let script = "(typeof window.__VELATERM_HANDLE_BACK__ === 'function') ? (window.__VELATERM_HANDLE_BACK__() ? 'handled' : 'root') : 'missing'"
+        web.evaluateJavaScript(script) { [weak self] result, _ in
+            guard let self, !self.closed else { return }
+            switch result as? String {
+            case "handled":
+                return
+            case "root":
+                if self.connectionID == "account" { self.close() }
+                else if self.presentedViewController == nil { self.showConnectionPanel() }
+            default:
+                if self.web.canGoBack { self.web.goBack() }
+                else if self.connectionID == "account" { self.close() }
+                else if self.presentedViewController == nil { self.showConnectionPanel() }
+            }
+        }
     }
     @objc private func showConnectionPanel() {
         let details = [title ?? MobileText.get("mobile.native.currentServer"), message.text == title ? nil : message.text].compactMap { $0 }.joined(separator:"\n")
@@ -760,15 +882,17 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
         panel.popoverPresentationController?.sourceRect = CGRect(x:view.bounds.maxX-44,y:view.safeAreaInsets.top,width:44,height:44)
         present(panel, animated:true)
     }
-    func load(_ url:URL,password:String) {
+    func load(_ url:URL,password:String,preserveCurrentPath:Bool=false) {
         guard !closed else { return }
         reconnecting=false; navigationFailed=false
-        if let current=web?.url,current.host==target.host {
-            var restored=URLComponents(url:url,resolvingAgainstBaseURL:false)!
-            let previous=URLComponents(url:current,resolvingAgainstBaseURL:false)!
-            restored.path=previous.path;restored.query=previous.query;restored.fragment=previous.fragment
-            target=restored.url ?? url
-        } else {target=url}
+        let pendingSession = pendingNotificationSession
+        pendingNotificationSession = nil
+        target = NotificationSessionRouting.resolveLoadURL(
+            url,
+            previousURL: web?.url,
+            preserveCurrentPath: preserveCurrentPath,
+            pendingNotificationSession: pendingSession
+        )
         self.password=password;guard web != nil else{return}
         web.configuration.userContentController.removeAllUserScripts()
         let secret=String(data:try! JSONSerialization.data(withJSONObject:["password":password]),encoding:.utf8)!
@@ -778,9 +902,11 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
         let loginScript = (try? String(contentsOf: loginURL, encoding: .utf8)) ?? ""
         let notificationURL = Bundle.module.url(forResource: "notifications", withExtension: "js", subdirectory: "Bootstrap")!
         let notificationScript = (try? String(contentsOf: notificationURL, encoding: .utf8)) ?? ""
+        let hapticsURL = Bundle.module.url(forResource: "haptics", withExtension: "js", subdirectory: "Bootstrap")!
+        let hapticsScript = (try? String(contentsOf: hapticsURL, encoding: .utf8)) ?? ""
         let readinessURL = Bundle.module.url(forResource: "page-readiness", withExtension: "js", subdirectory: "Bootstrap")!
         let readinessScript = (try? String(contentsOf: readinessURL, encoding: .utf8)) ?? ""
-        let script="if(location.origin===\(expected)){window.__VELATERM_CONNECTION_MENU__=true;window.__VLX_AUTOLOGIN__=\(secret);\(loginScript)\n\(notificationScript)\n\(readinessScript)}"
+        let script="if(location.origin===\(expected)){window.__VELATERM_CONNECTION_MENU__=true;window.__VLX_AUTOLOGIN__=\(secret);\(loginScript)\n\(notificationScript)\n\(hapticsScript)\n\(readinessScript)}"
         web.configuration.userContentController.addUserScript(WKUserScript(source:script,injectionTime:.atDocumentStart,forMainFrameOnly:true))
         resetTrustLoad(); beginLoading(); message.text=title;web.load(URLRequest(url:target))
     }
@@ -803,6 +929,9 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
               (message.body as? [String: Any])?["ready"] as? Bool == true else { reply(nil, "Page unavailable"); return }
         loadTimeout?.cancel(); loadTimeout = nil; recovery.isHidden = true; reconnecting = false
         reply(true, nil)
+        if let session = pendingNotificationSession {
+            openSessionFromNotification(session)
+        }
     }
     private func resetTrustLoad() {
         trustLoad.begin(); cancelChallenges()
@@ -841,6 +970,9 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
             do { try await PushRegistration.shared.bound(connectionID, active: body["active"] as? Bool == true); await MainActor.run { reply(true, nil) } }
             catch { await MainActor.run { reply(nil, "PUSH_STORAGE_FAILED") } }
         }
+        case "dismiss":
+            TaskNotifications.shared.dismiss(connectionID: connectionID, sessionID: body["sessionId"] as? String ?? "")
+            reply(true, nil)
         default: reply(nil, "Unknown notification action")
         }
     }
@@ -888,9 +1020,8 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
            let session = requestedSession {
             requestedSession = nil
             if session.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil {
-                var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-                var query = parts.queryItems ?? []; query.removeAll { $0.name == "session" }; query.append(URLQueryItem(name: "session", value: session)); parts.queryItems = query
-                decisionHandler(.cancel); webView.load(URLRequest(url: parts.url!)); return
+                let next = NotificationSessionRouting.withSession(url, session: session)
+                decisionHandler(.cancel); webView.load(URLRequest(url: next)); return
             }
         }
         let allowed=sameOrigin || localDownload
@@ -984,7 +1115,36 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
         beginLoading()
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { invalidateTrust(); showError(MobileText.get("mobile.native.pageTerminated")) }
+    func haptic(_ message: WKScriptMessage) {
+        let origin = message.frameInfo.securityOrigin
+        guard !closed, message.frameInfo.isMainFrame,
+              origin.protocol == target.scheme, origin.host == target.host,
+              (origin.port == 0 ? (origin.protocol == "https" ? 443 : 80) : origin.port) == (target.port ?? (target.scheme == "https" ? 443 : 80)),
+              let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+        switch kind {
+        case "light":
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case "medium":
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case "selection":
+            UISelectionFeedbackGenerator().selectionChanged()
+        case "success":
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case "error":
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        default:
+            break
+        }
+    }
     deinit {loadTimeout?.cancel(); NotificationCenter.default.removeObserver(self)}
+}
+
+private final class HapticsMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var browser: ProjectBrowser?
+    init(_ browser: ProjectBrowser) { self.browser = browser }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        browser?.haptic(message)
+    }
 }
 
 // WKUserContentController retains its handlers; keep the browser reference weak.

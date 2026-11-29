@@ -60,7 +60,7 @@ export async function syncResources(root = new URL('../../../', import.meta.url)
     plist = plist.replace(pattern, (_, start, end) => start + escaped + end);
   }
   pending.set(mobile + 'ios/App/App/Info.plist', plist);
-  for (const file of ['bootstrap.py','bootstrap-code.txt','discover.json','runtime.json','login.js','notifications.js','page-readiness.js','native-text.json']) {
+  for (const file of ['bootstrap.py','bootstrap-code.txt','discover.json','runtime.json','login.js','notifications.js','haptics.js','page-readiness.js','native-text.json']) {
     pending.set(target + file, pending.get(shared + file) ?? await read(shared + file));
   }
   // The mobile package version stays independent of the remote server version.

@@ -2,6 +2,7 @@
 //! Active panes are shown while background panes remain alive under display:none, preserving xterm and PTY.
 //! `area` positions the pane within the terminal region as a percentage rectangle.
 
+import { DRAG_TYPE, draggedPaths, insertPaths } from "./fileDrop";
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -23,9 +24,13 @@ import {
   agentInstallFinished,
   agentInstallRecipe,
   agentLocateBin,
+  agentRuntimeCancel,
+  agentRuntimeInstall,
   ptyWrite,
   type AgentInstallRecipe,
 } from "../../ipc/commands";
+import { mapBackendError } from "../../ipc/backendError";
+import { useAgentRuntimeStatus } from "../../hooks/useAgentRuntime";
 import { flushNow as flushSettingsSync } from "../../ipc/settingsSync";
 import { isMac } from "../../ipc/transport";
 import { platform } from "../../platform";
@@ -477,9 +482,16 @@ export const TerminalView = memo(function TerminalView({
             })();
           }}
           onDragOver={(e) => {
-            if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+            if (e.dataTransfer?.types?.includes(DRAG_TYPE) || e.dataTransfer?.types?.includes("Files")) e.preventDefault();
           }}
           onDrop={(e) => {
+            // Files dragged from the file manager are typed as quoted paths; Alt inserts absolute paths.
+            const explorerPaths = e.dataTransfer ? draggedPaths(e.dataTransfer) : [];
+            if (explorerPaths.length) {
+              e.preventDefault();
+              void insertPaths(session.id, explorerPaths, e.altKey);
+              return;
+            }
             if (!e.dataTransfer?.files?.length) return;
             e.preventDefault();
             // Images keep their upload flow, which Codex and Claude turn into attachments. Everything else is
@@ -690,6 +702,12 @@ function ShellPicker({ session }: { session: Session }) {
  *  "Restart now" would kill the installer still running in the session shell. It waits for a complete
  *  installation and replaces the failed path with it. Retry-start detection passes false and never overwrites a
  *  user-configured path, since the user is already restarting and needs no additional dialog. */
+const MANAGED_RUNTIME_SENTINEL = "__managed__";
+
+function isManagedRuntimePath(path: string): boolean {
+  return /[/\\]agent-runtimes[/\\]/.test(path);
+}
+
 async function locateAndSaveAgentPath(
   kind: Session["kind"],
   sessionId: string,
@@ -700,12 +718,15 @@ async function locateAndSaveAgentPath(
   if (existing && !notify) return true;
   const located = await agentLocateBin(kind);
   if (!located) return false;
-  if (existing !== located) {
+  // Never freeze a versioned VelaTerm-managed path into global custom settings; managed copies are
+  // resolved dynamically so future updates and user-installed external copies keep proper precedence.
+  const managed = isManagedRuntimePath(located);
+  if (!managed && existing !== located) {
     st.setAgentDefault(kind, { path: located });
     // Flush before showing the dialog or restarting; spawn reads app_settings immediately and cannot see a debounced value.
     await flushSettingsSync();
   }
-  if (notify) st.setRuntime(sessionId, { agentPathSaved: located });
+  if (notify) st.setRuntime(sessionId, { agentPathSaved: managed ? MANAGED_RUNTIME_SENTINEL : located });
   return true;
 }
 
@@ -820,6 +841,24 @@ function AgentInstallCard({ session }: { session: Session }) {
   const eligible = kind in AGENT_KIND_LABEL;
   // The system file picker exists only in the desktop shells; browsers hide the Browse button.
   const nativeFilePicker = env.isTauri || env.isElectron;
+  const { status: rtStatus, refresh: refreshRt } = useAgentRuntimeStatus(
+    eligible && missing ? kind : null,
+    false,
+  );
+  const [managedError, setManagedError] = useState<string | null>(null);
+  const managedOpRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const op = rtStatus?.operation;
+    if (!op) return;
+    if (op.phase === "succeeded" && managedOpRef.current === op.id) {
+      managedOpRef.current = null;
+      setRuntime(session.id, { agentPathSaved: MANAGED_RUNTIME_SENTINEL });
+    } else if (op.phase === "failed" && op.error && managedOpRef.current === op.id) {
+      managedOpRef.current = null;
+      setManagedError(mapBackendError(op.error));
+    }
+  }, [rtStatus, session.id, setRuntime]);
 
   // Fetch OS-specific installation guidance once when a local agent is marked missing.
   useEffect(() => {
@@ -889,8 +928,36 @@ function AgentInstallCard({ session }: { session: Session }) {
     void restartSession(session.id);
   };
   const doInstall = () => {
+    setManagedError(null);
+    if (rtStatus?.method === "managed") {
+      void agentRuntimeInstall(kind).then(
+        (next) => {
+          if (next?.operation) {
+            managedOpRef.current = next.operation.id;
+            if (next.operation.phase === "succeeded") {
+              managedOpRef.current = null;
+              setRuntime(session.id, { agentPathSaved: MANAGED_RUNTIME_SENTINEL });
+            } else {
+              void refreshRt();
+            }
+          }
+        },
+        (err) => setManagedError(mapBackendError(err instanceof Error ? err.message : String(err))),
+      );
+      return;
+    }
     if (!recipe) return;
     void runInstall(session.id, kind, recipe.command);
+  };
+  const doShellInstall = () => {
+    if (!recipe) return;
+    void runInstall(session.id, kind, recipe.command);
+  };
+  const cancelManaged = () => {
+    const op = rtStatus?.operation;
+    if (!op) return;
+    managedOpRef.current = null;
+    void agentRuntimeCancel(kind, op.id).then(() => refreshRt()).catch(() => {});
   };
   // Save a manually entered executable path for this agent type and show the same completion dialog
   // as a located installation, which offers the relaunch that applies it.
@@ -990,21 +1057,29 @@ function AgentInstallCard({ session }: { session: Session }) {
               {t("agentInstall.doneTitle", label)}
             </span>
           </div>
-          <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--text-dim)" }}>
-            {t("agentInstall.pathSaved", label)}{" "}
-            <span
-              style={{
-                fontFamily: "var(--font-mono, monospace)",
-                color: "var(--text-secondary)",
-                overflowWrap: "anywhere",
-              }}
-            >
-              {pathSaved}
-            </span>
-          </div>
-          <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--text-dim)" }}>
-            {t("agentInstall.doneDesc")}
-          </div>
+          {pathSaved === MANAGED_RUNTIME_SENTINEL ? (
+            <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--text-dim)" }}>
+              {t("agentInstall.managedReadyDesc", label)}
+            </div>
+          ) : (
+            <>
+              <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--text-dim)" }}>
+                {t("agentInstall.pathSaved", label)}{" "}
+                <span
+                  style={{
+                    fontFamily: "var(--font-mono, monospace)",
+                    color: "var(--text-secondary)",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {pathSaved}
+                </span>
+              </div>
+              <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--text-dim)" }}>
+                {t("agentInstall.doneDesc")}
+              </div>
+            </>
+          )}
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
             <button style={ghostBtn} onMouseDown={stop} onClick={later}>
               {t("agentInstall.later")}
@@ -1122,18 +1197,83 @@ function AgentInstallCard({ session }: { session: Session }) {
           </div>
         )}
 
-        {recipe?.needsNode && (
+        {rtStatus?.method !== "managed" && recipe?.needsNode && (
           <div style={{ fontSize: 11.5, color: "var(--yellow)" }}>
             {t("agentInstall.needsNode")}
           </div>
         )}
 
+        {(() => {
+          const op = rtStatus?.operation;
+          const active =
+            op &&
+            (op.phase === "downloading" || op.phase === "extracting" || op.phase === "verifying");
+          if (!active) return null;
+          const pct =
+            op.phase === "verifying"
+              ? 100
+              : op.phase === "extracting"
+                ? 92
+                : op.totalBytes && op.totalBytes > 0
+                  ? Math.min(90, Math.round((op.downloadedBytes / op.totalBytes) * 90))
+                  : 45;
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11.5, color: "var(--text-dim)" }}>
+                <span>
+                  {t(
+                    op.phase === "verifying"
+                      ? "agentInstall.phaseVerify"
+                      : op.phase === "extracting"
+                        ? "agentInstall.phaseExtract"
+                        : "agentInstall.phaseDownload",
+                  )}
+                </span>
+                {op.downloadedBytes > 0 && (
+                  <span style={{ fontFamily: "var(--font-mono, monospace)" }}>
+                    {op.totalBytes && op.totalBytes > 0
+                      ? t(
+                          "agentInstall.progressMb",
+                          (op.downloadedBytes / (1024 * 1024)).toFixed(1),
+                          (op.totalBytes / (1024 * 1024)).toFixed(1),
+                        )
+                      : t("agentInstall.progressDownloaded", (op.downloadedBytes / (1024 * 1024)).toFixed(1))}
+                  </span>
+                )}
+              </div>
+              <div style={{ height: 5, borderRadius: 999, background: "var(--bg-0)", overflow: "hidden" }}>
+                <div style={{ height: "100%", width: `${pct}%`, background: "var(--accent)", transition: "width 160ms ease" }} />
+              </div>
+            </div>
+          );
+        })()}
+
+        {managedError && (
+          <div style={{ fontSize: 11.5, color: "var(--red)", lineHeight: 1.5 }} role="alert">
+            {managedError}
+          </div>
+        )}
+
         {/* Primary action. */}
-        <div style={{ display: "flex", gap: 8 }}>
-          {hasInstallCommand && (
-            <button style={primaryBtn} onMouseDown={stop} onClick={doInstall}>
-              {t("agentInstall.install")}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          {rtStatus?.operation &&
+          ["downloading", "extracting", "verifying"].includes(rtStatus.operation.phase) ? (
+            <button style={ghostBtn} onMouseDown={stop} onClick={cancelManaged}>
+              {t("common.cancel")}
             </button>
+          ) : (
+            <>
+              {(rtStatus?.method === "managed" || hasInstallCommand) && (
+                <button style={primaryBtn} onMouseDown={stop} onClick={doInstall}>
+                  {t("agentInstall.install")}
+                </button>
+              )}
+              {rtStatus?.method === "managed" && hasInstallCommand && (
+                <button style={ghostBtn} onMouseDown={stop} onClick={doShellInstall}>
+                  {t("agentInstall.openTerminal")}
+                </button>
+              )}
+            </>
           )}
           <button style={ghostBtn} onMouseDown={stop} onClick={retry}>
             {t("agentInstall.retry")}

@@ -32,6 +32,13 @@ pub struct AgentReadiness {
     pub installed: bool,
     /// `None` when this agent's sign-in cannot be told from outside it.
     pub signed_in: Option<bool>,
+    /// True when an installed CLI is older than the minimum compatible conversation protocol version.
+    #[serde(default)]
+    pub outdated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum_version: Option<&'static str>,
 }
 
 /// The session's agent as the chat engine would start it. Runs commands: never call it on the UI thread.
@@ -43,9 +50,21 @@ pub(in crate::agent::chat::engine) fn check(app: &AppCtx, session_id: &str) -> R
         (session, root)
     };
     if session.engine != "chat" || !session.kind.supports_chat() {
-        return Ok(AgentReadiness { installed: true, signed_in: None });
+        return Ok(AgentReadiness {
+            installed: true,
+            signed_in: None,
+            outdated: false,
+            installed_version: None,
+            minimum_version: None,
+        });
     }
-    let missing = AgentReadiness { installed: false, signed_in: None };
+    let missing = AgentReadiness {
+        installed: false,
+        signed_in: None,
+        outdated: false,
+        installed_version: None,
+        minimum_version: crate::agent::version::minimum_chat_version(session.kind),
+    };
     let kind = session.kind;
     let cwd = crate::host::spawn_dir(
         session.cwd.as_deref().filter(|c| !c.trim().is_empty()).or(root.as_deref()),
@@ -84,6 +103,19 @@ pub(in crate::agent::chat::engine) fn check(app: &AppCtx, session_id: &str) -> R
             name.to_string()
         }
     };
+    let minimum_version = crate::agent::version::minimum_chat_version(kind);
+    let installed_version = minimum_version
+        .and_then(|_| crate::agent::version::installed(&bin));
+    let outdated = crate::agent::version::is_below_minimum(kind, installed_version.as_deref());
+    if outdated {
+        return Ok(AgentReadiness {
+            installed: true,
+            signed_in: None,
+            outdated: true,
+            installed_version,
+            minimum_version,
+        });
+    }
     let args = crate::agent::inject::split_extra_args(Some(&session_settings::without_selection_args(kind, session.agent_args.as_deref())));
     let cmd = prepared(&bin);
     let signed_in = match kind {
@@ -100,7 +132,13 @@ pub(in crate::agent::chat::engine) fn check(app: &AppCtx, session_id: &str) -> R
         SessionKind::Cursor => cursor(cmd, &args),
         _ => None,
     };
-    Ok(AgentReadiness { installed: true, signed_in })
+    Ok(AgentReadiness {
+        installed: true,
+        signed_in,
+        outdated: false,
+        installed_version,
+        minimum_version,
+    })
 }
 
 /// Whether the system can start this command at all. The process does no work: it is stopped at once.

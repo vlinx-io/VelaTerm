@@ -2,6 +2,8 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+const srcDir = decodeURIComponent(new URL("./src", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
+
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
@@ -30,6 +32,11 @@ const devBackend = process.env.VLX_DEV_BACKEND || "https://localhost:8799";
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      "@": srcDir,
+    },
+  },
 
   // Relative asset URLs so the same bundle works at the root (desktop/LAN) and under the public share
   // prefix `/r/<grantId>/`, where the relay forwards from velaterm.com. The app has no path-based routes,
@@ -49,6 +56,8 @@ export default defineConfig(async () => ({
   // Two pages: the application and the screenshot overlay window, which loads its own small entry
   // instead of the whole application (see src-tauri/src/screenshot.rs).
   build: {
+    // Keep emitted JS syntax compatible with macOS 12 WKWebView (Safari 15.x); Vite 7 defaults to Safari 16.
+    target: ["chrome107", "edge107", "firefox104", "safari15"],
     rollupOptions: {
       input: {
         main: "index.html",
@@ -82,8 +91,21 @@ export default defineConfig(async () => ({
           }
         : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 3. tell Vite to ignore watching `src-tauri` and non-frontend subtrees/worktrees
+      ignored: [
+        "**/src-tauri/**",
+        "**/.vlx-worktrees/**",
+        "**/.claude/**",
+        "**/.dev-data/**",
+        "**/.codegraph/**",
+        "**/.cache/**",
+        "**/apps/**",
+        "**/dist-server/**",
+        "**/dist-electron/**",
+        "**/marketing/**",
+        "**/docs/**",
+        "**/plans/**",
+      ],
     },
     // 4. Browser UI debugging proxy: forward WebSocket traffic on /ws and HTTP traffic on /api to devBackend.
     //    The backend uses self-signed HTTPS, so secure:false accepts its certificate; /ws needs ws:true to

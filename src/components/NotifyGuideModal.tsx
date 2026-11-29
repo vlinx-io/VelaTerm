@@ -7,7 +7,15 @@ import { useT } from "../i18n";
 import type { I18nKey } from "../i18n";
 import { platform } from "../platform";
 import { useTermStore } from "../store/termStore";
-import { Backdrop } from "./Backdrop";
+import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
 
 /** Select the instruction text key for the current operating system. */
 function notifyStepsKey(): I18nKey {
@@ -26,7 +34,6 @@ export function NotifyGuideModal() {
   const t = useT();
   const open = useTermStore((s) => s.notifyGuideOpen);
   const setOpen = useTermStore((s) => s.setNotifyGuideOpen);
-  if (!open) return null;
 
   // macOS: open the Notifications settings page directly; capability core grants opener:allow-open-url.
   const openSystemSettings = () => {
@@ -36,66 +43,25 @@ export function NotifyGuideModal() {
   };
 
   return (
-    <Backdrop onClose={() => setOpen(false)} zIndex={10000}>
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: 380,
-          maxWidth: "90vw",
-          background: "var(--bg-app)",
-          border: "1px solid var(--border)",
-          borderRadius: 10,
-          padding: 20,
-          color: "var(--text-primary)",
-          boxShadow: "0 12px 40px rgba(0,0,0,0.4)",
-        }}
-      >
-        <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>
-          {t("settings.notify")}
-        </div>
-        <div
-          style={{
-            fontSize: 12.5,
-            lineHeight: 1.6,
-            color: "var(--text-dim)",
-            marginBottom: 16,
-          }}
-        >
-          {t("settings.notifyDeniedHint")} {t(notifyStepsKey())}
-        </div>
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="max-w-[390px]" showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>{t("settings.notify")}</DialogTitle>
+          <DialogDescription>
+            {t("settings.notifyDeniedHint")} {t(notifyStepsKey())}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
           {isMac() && (
-            <button
-              onClick={openSystemSettings}
-              style={{
-                padding: "6px 14px",
-                fontSize: 12,
-                borderRadius: 6,
-                border: "1px solid var(--accent)",
-                background: "var(--accent)",
-                color: "var(--text-on-accent)",
-                cursor: "pointer",
-              }}
-            >
+            <Button type="button" variant="default" onClick={openSystemSettings}>
               {t("settings.notifyOpenSettings")}
-            </button>
+            </Button>
           )}
-          <button
-            onClick={() => setOpen(false)}
-            style={{
-              padding: "6px 14px",
-              fontSize: 12,
-              borderRadius: 6,
-              border: "1px solid var(--border)",
-              background: "transparent",
-              color: "var(--text-primary)",
-              cursor: "pointer",
-            }}
-          >
+          <Button type="button" variant="outline" onClick={() => setOpen(false)}>
             {t("common.gotIt")}
-          </button>
-        </div>
-      </div>
-    </Backdrop>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -708,10 +708,12 @@ pub async fn open_remote_window(
 
     // Preserve __TAURI_INTERNALS__; __VLX_FORCE_BROWSER__ alone selects WebSocket transport, while
     // internals are needed to write OSC 52 selection copies to the local clipboard through the plugin.
+    let titlebar_js = crate::titlebar_init_script();
     let init_script = format!(
         r#"(function(){{
   window.__VLX_FORCE_BROWSER__=true;
   if(typeof window.OffscreenCanvas!=='undefined')window.OffscreenCanvas=undefined;
+  {titlebar_js}
   window.__VLX_REMOTE__={{address:{addr_js}}};
   {autologin_js}
 }})();"#
@@ -724,7 +726,9 @@ pub async fn open_remote_window(
 
     let layout = crate::window_layout::policy();
     let base_title = format!("VelaTerm · Remote: {display_addr}");
-    let win = with_download_handler(tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(parsed)))
+    let win = crate::configure_integrated_window_builder(with_download_handler(
+        tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(parsed)),
+    ))
         .title(&base_title)
         .inner_size(layout.fallback_width, layout.fallback_height)
         .min_inner_size(layout.min_width, layout.min_height)
@@ -1003,6 +1007,14 @@ pub fn set_native_theme(app: AppHandle, mode: String, dark: Option<bool>) {
     let _ = (app, mode, dark);
 }
 
+/// Report the host window's integrated title-bar chrome mode (`macos`, `windows-custom`, `linux-csd`,
+/// `linux-tiling`, or `none`). Synchronous because it only reads compile-time target flags and process
+/// environment variables with zero I/O.
+#[tauri::command]
+pub fn get_titlebar_chrome() -> &'static str {
+    crate::titlebar_chrome_mode()
+}
+
 // ─────────────────────────── SSH remote connections ───────────────────────────
 
 // SSH commands are async plus spawn_blocking because network/SSH/scp I/O must never occupy the UI thread.
@@ -1273,6 +1285,14 @@ fn grant_remote_window_capability<R: tauri::Runtime>(
             .permission("core:event:allow-unlisten")
             .permission("core:event:allow-emit")
             .permission("core:window:allow-set-focus")
+            .permission("core:window:allow-start-dragging")
+            .permission("core:window:allow-start-resize-dragging")
+            .permission("core:window:allow-minimize")
+            .permission("core:window:allow-toggle-maximize")
+            .permission("core:window:allow-internal-toggle-maximize")
+            .permission("core:window:allow-close")
+            .permission("core:window:allow-is-maximized")
+            .permission("core:window:allow-is-fullscreen")
             .permission("core:webview:allow-set-webview-zoom"),
     )
 }
@@ -1302,10 +1322,12 @@ fn open_login_window(
     let session_js = serde_json::to_string(session).unwrap_or_else(|_| "\"\"".into());
     let kind_js = serde_json::to_string(&kind.name().to_lowercase()).unwrap();
     // Force WebSocket mode, provide auto-login, and identify the native connection for recovery events.
+    let titlebar_js = crate::titlebar_init_script();
     let init_script = format!(
         r#"(function(){{
   window.__VLX_FORCE_BROWSER__=true;
   if(typeof window.OffscreenCanvas!=='undefined')window.OffscreenCanvas=undefined;
+  {titlebar_js}
   window.__VLX_REMOTE__={{address:{addr_js},session:{session_js},transport:{kind_js}}};
   window.__VLX_AUTOLOGIN__={{password:{pw_js}}};
 }})();"#
@@ -1321,7 +1343,9 @@ fn open_login_window(
         .map_err(|e| format!("Failed to grant connection window capability: {e}"))?;
 
     let layout = crate::window_layout::policy();
-    let win = with_download_handler(tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(parsed)))
+    let win = crate::configure_integrated_window_builder(with_download_handler(
+        tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(parsed)),
+    ))
         .title(&title)
         .inner_size(layout.fallback_width, layout.fallback_height)
         .min_inner_size(layout.min_width, layout.min_height)
@@ -1469,5 +1493,58 @@ mod tests {
         assert!(zoom_request(&remote, &loopback).is_ok());
         assert!(zoom_request(&remote, &external).is_err());
         assert!(zoom_request(&other, &loopback).is_err());
+    }
+
+    #[test]
+    fn remote_window_capability_allows_internal_toggle_maximize_only_on_granted_loopback_window() {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        let mut native_context = crate::tauri_context();
+        std::mem::swap(
+            context.runtime_authority_mut(),
+            native_context.runtime_authority_mut(),
+        );
+        let app = tauri::test::mock_builder().build(context).unwrap();
+        let loopback: url::Url = "http://127.0.0.1:32719".parse().unwrap();
+        let external: url::Url = "https://example.com".parse().unwrap();
+        let granted_label = "ssh-drag-max-test";
+        let remote = tauri::WebviewWindowBuilder::new(
+            &app,
+            granted_label,
+            tauri::WebviewUrl::External(loopback.clone()),
+        )
+        .build()
+        .unwrap();
+        let other = tauri::WebviewWindowBuilder::new(
+            &app,
+            "ssh-drag-max-other",
+            tauri::WebviewUrl::External(loopback.clone()),
+        )
+        .build()
+        .unwrap();
+
+        let toggle_max_request = |window: &tauri::WebviewWindow<tauri::test::MockRuntime>, url: &url::Url| {
+            tauri::test::get_ipc_response(
+                window,
+                tauri::webview::InvokeRequest {
+                    cmd: "plugin:window|internal_toggle_maximize".into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: url.clone(),
+                    body: serde_json::json!({}).into(),
+                    headers: Default::default(),
+                    invoke_key: tauri::test::INVOKE_KEY.into(),
+                },
+            )
+        };
+
+        // Denied before granting the window capability.
+        assert!(toggle_max_request(&remote, &loopback).is_err());
+
+        grant_remote_window_capability(app.handle(), "connection-caps-ssh-drag-max-test", granted_label).unwrap();
+
+        // Allowed on the granted window for loopback URLs, and still denied elsewhere.
+        assert!(toggle_max_request(&remote, &loopback).is_ok());
+        assert!(toggle_max_request(&remote, &external).is_err());
+        assert!(toggle_max_request(&other, &loopback).is_err());
     }
 }

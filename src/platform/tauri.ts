@@ -41,6 +41,8 @@ import type {
   Platform,
   QuitCapability,
   QuitRequest,
+  ResizeDirection,
+  TitlebarChrome,
   TransportCapability,
   UnlistenFn,
   UpdateDownloadEvent,
@@ -249,6 +251,141 @@ const windowCap: WindowCapability = {
     if (!env.isTauri) return () => {};
     const { listen } = await import("@tauri-apps/api/event");
     return listen("open-project://request", () => cb());
+  },
+  async resolveTitlebarChrome(): Promise<TitlebarChrome> {
+    if (!env.hasNativeHost) return "none";
+    if (typeof window !== "undefined") {
+      const injected = (window as unknown as { __VLX_TITLEBAR__?: { chrome?: TitlebarChrome } }).__VLX_TITLEBAR__
+        ?.chrome;
+      if (injected) return injected;
+    }
+    if (!env.isTauri) return env.titlebarChrome;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const mode = await invoke<string>("get_titlebar_chrome");
+      if (
+        mode === "macos" ||
+        mode === "windows-overlay" ||
+        mode === "windows-custom" ||
+        mode === "linux-csd" ||
+        mode === "linux-tiling" ||
+        mode === "none"
+      ) {
+        return mode;
+      }
+    } catch {
+      /* Older backend without get_titlebar_chrome falls back to the synchronous env default. */
+    }
+    return env.titlebarChrome;
+  },
+  async minimize() {
+    if (!env.hasNativeHost) return;
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().minimize();
+    } catch {
+      /* Ignore if unavailable in this window capability. */
+    }
+  },
+  async toggleMaximize() {
+    if (!env.hasNativeHost) return;
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().toggleMaximize();
+    } catch {
+      /* Ignore if unavailable in this window capability. */
+    }
+  },
+  async close() {
+    if (!env.hasNativeHost) return;
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().close();
+    } catch {
+      /* Ignore if unavailable in this window capability. */
+    }
+  },
+  async isMaximized() {
+    if (!env.hasNativeHost) return false;
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      return await getCurrentWindow().isMaximized();
+    } catch {
+      return false;
+    }
+  },
+  async isFullscreen() {
+    if (!env.hasNativeHost) return false;
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      return await getCurrentWindow().isFullscreen();
+    } catch {
+      return false;
+    }
+  },
+  async startDragging() {
+    if (!env.hasNativeHost) return;
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().startDragging();
+    } catch {
+      /* Ignore if unavailable. */
+    }
+  },
+  async startResizeDragging(direction: ResizeDirection) {
+    if (!env.hasNativeHost) return;
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().startResizeDragging(direction);
+    } catch {
+      /* Ignore if unavailable. */
+    }
+  },
+  async onFullscreenChanged(cb) {
+    if (!env.hasNativeHost) return () => {};
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const win = getCurrentWindow();
+      let last: boolean | null = null;
+      const check = () => {
+        void win
+          .isFullscreen()
+          .then((fs) => {
+            if (fs !== last) {
+              last = fs;
+              cb(fs);
+            }
+          })
+          .catch(() => {});
+      };
+      check();
+      return await win.onResized(check);
+    } catch {
+      return () => {};
+    }
+  },
+  async onMaximizedChanged(cb) {
+    if (!env.hasNativeHost) return () => {};
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const win = getCurrentWindow();
+      let last: boolean | null = null;
+      const check = () => {
+        void win
+          .isMaximized()
+          .then((max) => {
+            if (max !== last) {
+              last = max;
+              cb(max);
+            }
+          })
+          .catch(() => {});
+      };
+      check();
+      return await win.onResized(check);
+    } catch {
+      return () => {};
+    }
   },
 };
 

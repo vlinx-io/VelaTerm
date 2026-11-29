@@ -241,6 +241,29 @@ export function foldAgentTurns(
   return { rows, turns, hiddenIn };
 }
 
+/**
+ * Row ids that remain visible after grouping consecutive tool calls and collapsing agent turns.
+ *
+ * Used by the history window budget so hidden interim steps inside a collapsed turn or grouped
+ * tool run do not consume the visible-row quota and slice a single long turn in half.
+ */
+export function visibleRowIds(
+  rows: readonly ChatRow[],
+  isCollapsed: (turnId: string) => boolean,
+): Set<string> {
+  const entries = markAgentTurns(
+    groupToolRuns(rows.filter((r) => r.kind !== "reasoning" || r.text.trim() !== "")),
+  );
+  const folded = foldAgentTurns(entries, isCollapsed);
+  const ids = new Set<string>();
+  for (const entry of folded.rows) {
+    if (entry.kind === "row") ids.add(entry.row.id);
+    else if (entry.kind === "run" && entry.calls[0]) ids.add(entry.calls[0].id);
+    else if (entry.kind === "fold") ids.add(entry.head.fold?.id ?? entry.id);
+  }
+  return ids;
+}
+
 /** How many times each tool was called, in the order the names first appear: `Read ×4 · Grep ×2`. */
 export function runSummary(calls: readonly ToolRow[]): { name: string; count: number }[] {
   const counts = new Map<string, number>();

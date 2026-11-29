@@ -8,6 +8,8 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n";
 import { useSuspendNativeViews } from "../hooks/nativeViewSuspend";
+import { Backdrop } from "./Backdrop";
+import { RebasedPluginLink } from "../plugins/rebasedLink";
 import {
   gitBranchList,
   gitMergeApply,
@@ -18,11 +20,12 @@ import {
 import { useTermStore } from "../store/termStore";
 import { worktreeGroup } from "../types";
 import Select from "./Select";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 
 type Phase = "loading" | "notRepo" | "ready" | "working" | "done" | "conflict" | "error";
 
 export function MergeModal() {
-  const t = useT();
   const target = useTermStore((s) => s.mergeTarget);
   const sessions = useTermStore((s) => s.sessions);
   const groups = useTermStore((s) => s.groups);
@@ -46,6 +49,16 @@ export function MergeModal() {
     ""
   ).trim();
 
+  if (!target || !entity) return null;
+  return <RepositoryMergeModal key={target} repoDir={repoDir} displayName={entity.name} onClose={close} />;
+}
+
+/** Shared merge flow for session menus and URL-addressable repository workspaces. */
+export function RepositoryMergeModal({ repoDir, displayName = "", initialSource = "", initialTarget = "", onClose: close, onChanged, onSelection }: {
+  repoDir: string; displayName?: string; initialSource?: string; initialTarget?: string;
+  onClose: () => void; onChanged?: () => void; onSelection?: (source: string, target: string) => void;
+}) {
+  const t = useT();
   const [phase, setPhase] = useState<Phase>("loading");
   const [branches, setBranches] = useState<BranchList | null>(null);
   const [source, setSource] = useState("");
@@ -56,9 +69,11 @@ export function MergeModal() {
   const [error, setError] = useState("");
   const [conflicts, setConflicts] = useState<string[]>([]);
 
+  // Suspend native browser views while visible so they cannot cover the dialog.
+  useSuspendNativeViews(true);
+
   // Load branches on open. Default the source to the current branch and require an explicit target.
   useEffect(() => {
-    if (!target || !entity) return;
     setPhase("loading");
     setBranches(null);
     setSource("");
@@ -80,7 +95,8 @@ export function MergeModal() {
           return;
         }
         setBranches(b);
-        setSource(b.current ?? "");
+        setSource(initialSource || b.current || "");
+        setTargetBranch(initialTarget);
         setPhase("ready");
       })
       .catch((e) => {
@@ -91,8 +107,7 @@ export function MergeModal() {
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target]);
+  }, [repoDir, initialSource, initialTarget]);
 
   const sameBranch = !!source && source === targetBranch;
 
@@ -108,7 +123,7 @@ export function MergeModal() {
         setPreview(p);
         // For a dirty source worktree, prefill the session/group name as an editable commit message.
         if (p.sourceDirty) {
-          setCommitMsg((prev) => (prev.trim() ? prev : (entity?.name ?? "")));
+          setCommitMsg((prev) => (prev.trim() ? prev : displayName));
         }
       })
       .catch((e) => {
@@ -122,13 +137,7 @@ export function MergeModal() {
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoDir, source, targetBranch]);
-
-  // Suspend native browser views while visible so they cannot cover the dialog.
-  useSuspendNativeViews(Boolean(target && entity));
-
-  if (!target || !entity) return null;
+  }, [repoDir, source, targetBranch, sameBranch, displayName]);
 
   const canMerge =
     !!preview &&
@@ -162,6 +171,7 @@ export function MergeModal() {
         targetBranch,
         preview.sourceDirty ? commitMsg.trim() : null,
       );
+      onChanged?.();
       if (outcome.conflict) {
         setConflicts(outcome.conflicts);
         setPhase("conflict");
@@ -182,6 +192,7 @@ export function MergeModal() {
   const swap = () => {
     setSource(targetBranch);
     setTargetBranch(source);
+    onSelection?.(targetBranch, source);
   };
 
   const mono = "var(--font-mono, monospace)";
@@ -189,24 +200,11 @@ export function MergeModal() {
   const branchOptions = branchNames.map((n) => ({ value: n, label: n }));
 
   return (
-    <div
-      role="dialog"
-      aria-label={t("merge.title")}
-      onMouseDown={() => {
-        // Disable backdrop dismissal during a merge to avoid interruption.
-        if (phase !== "working") close();
-      }}
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 1200,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "rgba(0,0,0,0.45)",
-      }}
-    >
+    <Backdrop zIndex={1200} onClose={phase === "working" ? () => {} : close}>
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("merge.title")}
         onMouseDown={(e) => e.stopPropagation()}
         style={{
           width: 480,
@@ -261,7 +259,7 @@ export function MergeModal() {
                   disabled={phase === "working"}
                   width="100%"
                   mono
-                  onChange={setSource}
+                  onChange={(value) => { setSource(value); onSelection?.(value, targetBranch); }}
                 />
               </div>
               <button
@@ -286,7 +284,7 @@ export function MergeModal() {
                   disabled={phase === "working"}
                   width="100%"
                   mono
-                  onChange={setTargetBranch}
+                  onChange={(value) => { setTargetBranch(value); onSelection?.(source, value); }}
                 />
               </div>
             </div>
@@ -354,14 +352,12 @@ export function MergeModal() {
                     <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
                       {t("merge.commitMsgLabel")}
                     </div>
-                    <input
-                      className="vlx-input"
+                    <Input
                       type="text"
                       value={commitMsg}
                       onChange={(e) => setCommitMsg(e.target.value)}
                       placeholder={t("merge.commitMsgPlaceholder")}
                       disabled={phase === "working"}
-                      style={{ boxSizing: "border-box" }}
                     />
                     <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                       {t("merge.sourceDirtyNote")}
@@ -393,6 +389,7 @@ export function MergeModal() {
             >
               {conflicts.join("\n")}
             </pre>
+            <RebasedPluginLink onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) close(); }} cwd={preview?.targetDir || repoDir} values={{ gitView: "changes", gitMode: "conflicts", gitFile: conflicts[0] ?? null, gitAction: null }}>{t("gw.conflicts")}</RebasedPluginLink>
           </div>
         )}
 
@@ -424,11 +421,12 @@ export function MergeModal() {
         >
           {(phase === "ready" || phase === "working") && (
             <>
-              <button className="vlx-btn" onClick={close} disabled={phase === "working"}>
+              <Button variant="outline" size="sm" onClick={close} disabled={phase === "working"}>
                 {t("common.cancel")}
-              </button>
-              <button
-                className="vlx-btn vlx-btn-primary"
+              </Button>
+              <Button
+                variant="default"
+                size="sm"
                 onClick={() => void doMerge()}
                 disabled={phase === "working" || !canMerge}
               >
@@ -437,7 +435,7 @@ export function MergeModal() {
                   : preview?.sourceDirty
                     ? t("merge.commitAndApply")
                     : t("merge.apply")}
-              </button>
+              </Button>
             </>
           )}
           {(phase === "done" ||
@@ -445,12 +443,12 @@ export function MergeModal() {
             phase === "error" ||
             phase === "loading" ||
             phase === "notRepo") && (
-            <button className="vlx-btn vlx-btn-primary" onClick={close}>
+            <Button variant="default" size="sm" onClick={close}>
               {t("merge.close")}
-            </button>
+            </Button>
           )}
         </div>
       </div>
-    </div>
+    </Backdrop>
   );
 }

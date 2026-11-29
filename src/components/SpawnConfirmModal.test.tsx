@@ -278,7 +278,7 @@ it.each(["none", "shared", "each"] as const)("keeps both roles editable and subm
   const executor = within(screen.getByRole("region", { name: "launch.execTitle" }));
   expect(screen.getAllByRole("radio")).toHaveLength(3);
   const labels = { none: "orch.worktreeNone", shared: "orch.worktreeShared", each: "orch.worktreeEach" };
-  expect((screen.getByRole("radio", { name: /orch.worktreeShared/ }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.getByRole("radio", { name: /orch.worktreeShared/ }).getAttribute("aria-checked")).toBe("true");
   fireEvent.click(screen.getByRole("radio", { name: new RegExp(labels[mode]) }));
   expect(planner.getByLabelText("spawn.modelLabel").textContent).toContain("planner");
   expect(executor.getByLabelText("spawn.effortLabel").textContent).toContain("chat.effort.medium");
@@ -396,7 +396,7 @@ describe("new planning workflow from the session menu", () => {
     pickEffort(executor.getByLabelText("spawn.effortLabel"), "low");
     expect(screen.getAllByRole("radio")).toHaveLength(3);
     const labels = { none: "orch.worktreeNone", shared: "orch.worktreeShared", each: "orch.worktreeEach" };
-    expect((screen.getByRole("radio", { name: /orch.worktreeNone/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("radio", { name: /orch.worktreeNone/ }).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByRole("radio", { name: new RegExp(labels[mode]) }));
     fireEvent.click(screen.getByRole("button", { name: "launch.createAndStart" }));
     await waitFor(() => expect(mocks.store.openSession).toHaveBeenCalledWith("new-planner"));
@@ -599,7 +599,7 @@ it("carries automatic splitting from the command request and lets the user turn 
   mocks.planExecuteDefaults.mockResolvedValue(config);
   await open({ planExecute: config }, false);
   const toggle = await screen.findByRole("checkbox", { name: /launch.splitTasks/ });
-  expect((toggle as HTMLInputElement).checked).toBe(true);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(toggle);
   expect((await launch()).planExecute?.splitTasks).toBe(false);
 });
@@ -736,7 +736,7 @@ it("preserves pending text, attachment removal and model edits across copied rec
   view.rerender(<SpawnConfirmModal />);
   await waitFor(() => expect(screen.getByLabelText("spawn.modelLabel").textContent).toContain("approved-model"));
   expect((screen.getByLabelText("spawn.promptLabel") as HTMLTextAreaElement).value).toBe(approved.prompt);
-  expect((screen.getByRole("radio", { name: /orch.worktreeNone/ }) as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByRole("radio", { name: /orch.worktreeNone/ }).getAttribute("aria-checked")).toBe("false");
   expect(screen.getByAltText("image-1.png").getAttribute("src")).toBe("data:image/png;base64,BAUG");
   expect(screen.getByText("/approved/worktree")).toBeTruthy();
   expect((screen.getByTitle("chat.attach.remove") as HTMLButtonElement).disabled).toBe(true);
@@ -762,8 +762,8 @@ it.each(["pending", "failed", "uncertain", "dispatching"] as const)("locks both 
     fireEvent.click(section.getByLabelText("spawn.modelLabel"));
     expect(screen.queryByRole("listbox")).toBeNull();
   }
-  const split = screen.getByRole("checkbox") as HTMLInputElement;
-  expect(split.checked).toBe(true); expect(split.disabled).toBe(true);
+  const split = screen.getByRole<HTMLButtonElement>("checkbox");
+  expect(split.getAttribute("aria-checked")).toBe("true"); expect(split.disabled).toBe(true);
   expect(mocks.planExecuteDefaults).not.toHaveBeenCalled();
   expect(mocks.store.setPlanExecuteRolePrefs).not.toHaveBeenCalled();
   if (state === "failed") {
@@ -786,7 +786,7 @@ it("keeps pending workflow edits, closes an open role portal on confirmation and
   mocks.store.pendingSpawns = [{ ...request, planExecute: { ...config } }];
   view.rerender(<SpawnConfirmModal />);
   expect(planner.getByLabelText("spawn.modelLabel").textContent).toContain("local-plan");
-  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+  expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
   expect(mocks.planExecuteDefaults).toHaveBeenCalledOnce();
   fireEvent.click(planner.getByLabelText("spawn.agentLabel"));
   const staleOption = screen.getByRole("option", { name: "Claude" });
@@ -797,7 +797,7 @@ it("keeps pending workflow edits, closes an open role portal on confirmation and
   mocks.store.setPlanExecuteRolePrefs.mockClear();
   fireEvent.click(staleOption);
   expect(mocks.store.setPlanExecuteRolePrefs).not.toHaveBeenCalled();
-  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
   expect(within(screen.getByRole("region", { name: "launch.legacyPlanTitle" })).getByLabelText("spawn.modelLabel").textContent).toContain("initial-plan");
 });
 
@@ -819,7 +819,7 @@ it("discards late workflow defaults and accepts only a later persisted snapshot 
   mocks.store.spawnReceipts["request-id"] = confirmedReceipt(request, "dispatching", { ...config, worktreeMode: "each", exec: { ...config.exec, model: "persisted-exec" } });
   view.rerender(<SpawnConfirmModal />);
   await waitFor(() => expect(within(screen.getByRole("region", { name: "launch.execTitle" })).getByLabelText("spawn.modelLabel").textContent).toContain("persisted-exec"));
-  expect((screen.getAllByRole("radio")[2] as HTMLInputElement).checked).toBe(true);
+  expect(screen.getAllByRole("radio")[2].getAttribute("aria-checked")).toBe("true");
 });
 
 
@@ -835,7 +835,7 @@ describe("optional independent review", () => {
     mocks.planExecuteDefaults.mockResolvedValue(config);
     await open({ planExecute: { plan: {}, exec: {} } }, false);
     const reviewer = within(await screen.findByRole("region", { name: "launch.reviewTitle" }));
-    expect((screen.getByRole("checkbox", { name: "launch.reviewEnabled" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("checkbox", { name: "launch.reviewEnabled" }).getAttribute("aria-checked")).toBe("true");
     pickModel(reviewer.getByLabelText("spawn.modelLabel"), "custom-reviewer");
     fireEvent.click(screen.getByRole("checkbox", { name: "launch.reviewEnabled" }));
     expect(screen.queryByRole("region", { name: "launch.reviewTitle" })).toBeNull();
@@ -865,10 +865,10 @@ describe("optional independent review", () => {
     mocks.store.planExecutePrefs.review = { agent: "claude", model: "different" };
     render(<SpawnConfirmModal />);
     const reviewer = within(await screen.findByRole("region", { name: "launch.reviewTitle" }));
-    const toggle = screen.getByRole("checkbox", { name: "launch.reviewEnabled" }) as HTMLInputElement;
+    const toggle = screen.getByRole<HTMLButtonElement>("checkbox", { name: "launch.reviewEnabled" });
     expect(toggle.disabled).toBe(true);
     fireEvent.click(toggle);
-    expect(toggle.checked).toBe(true);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(reviewer.getByLabelText("spawn.modelLabel").textContent).toContain("reviewer");
     expect((reviewer.getByLabelText("spawn.modelLabel") as HTMLButtonElement).disabled).toBe(true);
     expect(mocks.planExecuteDefaults).not.toHaveBeenCalled();

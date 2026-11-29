@@ -41,7 +41,7 @@ vi.mock("../../hooks/shortcutRegistry", () => ({
   DEFAULT_BINDINGS: { openProject: "Mod+O" },
   formatCombo: (combo: string) => combo,
 }));
-vi.mock("../../ipc/shareBase", () => ({ isShareSurface: false }));
+vi.mock("../../ipc/shareBase", () => ({ isShareSurface: false, shareBasePath: "" }));
 vi.mock("../../terminal/registry", () => ({ focusTerminal: mocks.focusTerminal }));
 vi.mock("../CenterPane/session/composerFocus", () => ({ focusComposer: mocks.focusComposer }));
 vi.mock("../../sharing/sessionNavigation", () => ({

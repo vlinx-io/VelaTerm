@@ -70,7 +70,8 @@ pub(crate) fn resolve_cached(app: &AppCtx, kind: SessionKind, session_path: Opti
         return None;
     }
     let settings = load_vlx_settings(app).ok()?;
-    resolve_cached_with_settings(kind, session_path, &settings)
+    let data_dir = app.data_dir().ok();
+    resolve_cached_with_data_dir(kind, session_path, &settings, data_dir.as_deref())
 }
 
 /// Resolve using pre-loaded `vlx-settings` JSON and cached shell discovery to avoid repeated DB locks.
@@ -79,7 +80,16 @@ pub(crate) fn resolve_cached_with_settings(
     session_path: Option<&str>,
     settings: &serde_json::Value,
 ) -> Option<String> {
-    match resolve_binary_with_settings(kind, session_path, settings, discover_cached) {
+    resolve_cached_with_data_dir(kind, session_path, settings, None)
+}
+
+pub(crate) fn resolve_cached_with_data_dir(
+    kind: SessionKind,
+    session_path: Option<&str>,
+    settings: &serde_json::Value,
+    data_dir: Option<&Path>,
+) -> Option<String> {
+    match resolve_binary_with_data_dir(kind, session_path, settings, data_dir, discover_cached) {
         LaunchBinary::Path(path) => Some(path),
         _ => None,
     }
@@ -116,7 +126,12 @@ fn resolve_binary(
         return Ok(LaunchBinary::Unresolved);
     }
     let settings = load_vlx_settings(app)?;
-    Ok(resolve_binary_with_settings(kind, session_path, &settings, discover))
+    let data_dir = app.data_dir().ok();
+    Ok(resolve_binary_with_data_dir(kind, session_path, &settings, data_dir.as_deref(), discover))
+}
+
+pub(crate) fn load_settings_value(app: &AppCtx) -> Result<serde_json::Value, String> {
+    load_vlx_settings(app)
 }
 
 fn load_vlx_settings(app: &AppCtx) -> Result<serde_json::Value, String> {
@@ -127,11 +142,76 @@ fn load_vlx_settings(app: &AppCtx) -> Result<serde_json::Value, String> {
         .unwrap_or_default())
 }
 
-fn resolve_binary_with_settings(
+/// Classified resolution for installation UIs (`Settings > Agents`, `AgentMissingNotice`).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ClassifiedBinary {
+    Found { source: &'static str, path: String },
+    Broken { source: Option<&'static str>, path: Option<String> },
+    Missing,
+}
+
+pub(crate) fn classify_agent_binary(
+    kind: SessionKind,
+    settings: &serde_json::Value,
+    data_dir: Option<&Path>,
+) -> ClassifiedBinary {
+    classify_agent_binary_with(kind, settings, data_dir, discover_cached)
+}
+
+fn classify_agent_binary_with(
+    kind: SessionKind,
+    settings: &serde_json::Value,
+    data_dir: Option<&Path>,
+    discover_bin: impl FnOnce(SessionKind) -> LaunchBinary,
+) -> ClassifiedBinary {
+    if matches!(kind, SessionKind::Terminal | SessionKind::Browser) {
+        return ClassifiedBinary::Missing;
+    }
+    let global = settings
+        .get("agentDefaults")
+        .and_then(|v| v.get(kind.as_str()))
+        .and_then(|v| v.get("path"))
+        .and_then(|v| v.as_str());
+    if let Some(custom) = configured_path(global) {
+        let candidate = configured_binary(kind, custom.clone());
+        if !(kind == SessionKind::Deepseek && is_deepseek_harness(&candidate)) {
+            if !Path::new(&custom).exists() {
+                return ClassifiedBinary::Broken { source: Some("custom"), path: Some(custom) };
+            }
+            return match working(kind, candidate) {
+                LaunchBinary::Path(path) => ClassifiedBinary::Found { source: "custom", path },
+                LaunchBinary::Broken => ClassifiedBinary::Broken { source: Some("custom"), path: Some(custom) },
+                LaunchBinary::Unresolved => ClassifiedBinary::Missing,
+            };
+        }
+    }
+    match working(kind, discover_bin(kind)) {
+        LaunchBinary::Path(path) => return ClassifiedBinary::Found { source: "external", path },
+        LaunchBinary::Broken => {
+            if let Some(managed) = data_dir.and_then(|d| super::managed::executable_path(d, kind)) {
+                if working(kind, LaunchBinary::Path(managed.clone())) == LaunchBinary::Path(managed.clone()) {
+                    return ClassifiedBinary::Found { source: "managed", path: managed };
+                }
+            }
+            return ClassifiedBinary::Broken { source: Some("external"), path: None };
+        }
+        LaunchBinary::Unresolved => {}
+    }
+    if let Some(managed) = data_dir.and_then(|d| super::managed::executable_path(d, kind)) {
+        return match working(kind, LaunchBinary::Path(managed.clone())) {
+            LaunchBinary::Path(path) => ClassifiedBinary::Found { source: "managed", path },
+            _ => ClassifiedBinary::Broken { source: Some("managed"), path: Some(managed) },
+        };
+    }
+    ClassifiedBinary::Missing
+}
+
+fn resolve_binary_with_data_dir(
     kind: SessionKind,
     session_path: Option<&str>,
     settings: &serde_json::Value,
-    discover_bin: fn(SessionKind) -> LaunchBinary,
+    data_dir: Option<&Path>,
+    discover_bin: impl FnOnce(SessionKind) -> LaunchBinary,
 ) -> LaunchBinary {
     if matches!(kind, SessionKind::Terminal | SessionKind::Browser) {
         return LaunchBinary::Unresolved;
@@ -141,18 +221,30 @@ fn resolve_binary_with_settings(
         .and_then(|v| v.get(kind.as_str()))
         .and_then(|v| v.get("path"))
         .and_then(|v| v.as_str());
+    let discover_with_managed = || {
+        let external = working(kind, discover_bin(kind));
+        if matches!(external, LaunchBinary::Path(_)) {
+            return external;
+        }
+        if let Some(managed) = data_dir.and_then(|d| super::managed::executable_path(d, kind)) {
+            let candidate = working(kind, LaunchBinary::Path(managed));
+            if matches!(candidate, LaunchBinary::Path(_)) {
+                return candidate;
+            }
+        }
+        external
+    };
     let binary = match configured_session(session_path, global) {
         Some(path) => configured_binary(kind, path),
-        None => discover_bin(kind),
+        None => return discover_with_managed(),
     };
     // DeepSeek conversations used to run DeepSeek Harness. A path saved by an older install still
     // points at `dsh`, which is not an OpenCode server; discover OpenCode instead of launching it.
-    let binary = if kind == SessionKind::Deepseek && is_deepseek_harness(&binary) {
-        discover_bin(kind)
+    if kind == SessionKind::Deepseek && is_deepseek_harness(&binary) {
+        discover_with_managed()
     } else {
-        binary
-    };
-    working(kind, binary)
+        working(kind, binary)
+    }
 }
 
 /// Whether a resolved path is DeepSeek Harness rather than an OpenCode executable.
@@ -244,21 +336,129 @@ pub(crate) fn discover_with_path(
     LaunchBinary::Unresolved
 }
 
-/// Include the executable's directory so npm wrappers can find their adjacent Node runtime.
-pub fn prepare_command(command: &mut std::process::Command, bin: &str) {
-    let Some(parent) = Path::new(bin).parent().filter(|p| p.is_absolute()) else {
-        return;
-    };
-    let existing = command
-        .get_envs()
-        .find(|(key, _)| *key == "PATH")
-        .and_then(|(_, value)| value.map(|v| v.to_os_string()))
+/// Strip one layer of wrapping double quotes from a Windows PATH entry; POSIX entries are untouched.
+pub(crate) fn strip_windows_path_quotes(entry: &str) -> &str {
+    let trimmed = entry.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+/// Split a raw PATH string, stripping wrapping Windows double quotes on Windows hosts.
+fn split_clean_paths(raw: &std::ffi::OsStr) -> Vec<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        raw.to_string_lossy()
+            .split(';')
+            .map(|seg| strip_windows_path_quotes(seg).trim())
+            .filter(|seg| !seg.is_empty())
+            .map(std::path::PathBuf::from)
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::split_paths(raw).collect()
+    }
+}
+
+/// Read the existing PATH value from `command` (case-insensitively on Windows), falling back to the
+/// scrubbed host `PATH`, and remove any alternate-case duplicate keys on Windows so the normalized
+/// `PATH` entry cannot be shadowed by a leftover `Path` key.
+fn take_normalized_command_path(command: &mut std::process::Command) -> Vec<std::path::PathBuf> {
+    let mut existing: Option<std::ffi::OsString> = None;
+    let mut dup_keys: Vec<std::ffi::OsString> = Vec::new();
+    for (key, value) in command.get_envs() {
+        let is_path = if cfg!(windows) {
+            key.to_string_lossy().eq_ignore_ascii_case("PATH")
+        } else {
+            key == "PATH"
+        };
+        if is_path {
+            if existing.is_none() {
+                existing = value.map(|v| v.to_os_string());
+            }
+            if cfg!(windows) && key != "PATH" {
+                dup_keys.push(key.to_os_string());
+            }
+        }
+    }
+    for key in dup_keys {
+        command.env_remove(key);
+    }
+    let raw = existing
         .or_else(|| crate::appimage::clean_var("PATH").map(Into::into))
         .unwrap_or_default();
-    let mut paths: Vec<_> = std::env::split_paths(&existing).collect();
-    if !paths.iter().any(|p| p == parent) {
+    split_clean_paths(&raw)
+}
+
+/// Whether `path` starts with a native executable header (Mach-O, ELF, or Windows PE `MZ`).
+/// Script wrappers (`#!/usr/bin/env node`, `.cmd`, `.bat`) return `false` so their sibling `node`
+/// runtime can be placed first on `PATH` to preserve native-addon ABI compatibility.
+pub(crate) fn is_native_binary(path: &Path) -> bool {
+    use std::io::Read;
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let Ok(mut file) = std::fs::File::open(&resolved) else {
+        return false;
+    };
+    let mut header = [0u8; 4];
+    let Ok(n) = file.read(&mut header) else {
+        return false;
+    };
+    if n >= 2 && header[0] == b'M' && header[1] == b'Z' {
+        return true;
+    }
+    if n < 4 {
+        return false;
+    }
+    matches!(
+        header,
+        [0x7f, b'E', b'L', b'F']
+            | [0xfe, 0xed, 0xfa, 0xce]
+            | [0xce, 0xfa, 0xed, 0xfe]
+            | [0xfe, 0xed, 0xfa, 0xcf]
+            | [0xcf, 0xfa, 0xed, 0xfe]
+            | [0xca, 0xfe, 0xba, 0xbe]
+            | [0xbe, 0xba, 0xfe, 0xca]
+    )
+}
+
+fn has_sibling_node(dir: &Path) -> bool {
+    let names: &[&str] = if cfg!(windows) { &["node.exe"] } else { &["node"] };
+    names.iter().any(|name| is_executable_file(&dir.join(name)))
+}
+
+/// Include the executable's directory (and any paired VelaTerm-managed or sibling Node runtime)
+/// on the child `PATH` so script wrappers preserve their native-module ABI and Windows `PATH`
+/// entries stay unquoted and case-normalized.
+pub fn prepare_command(command: &mut std::process::Command, bin: &str) {
+    let bin_path = Path::new(bin);
+    let Some(parent) = bin_path.parent().filter(|p| p.is_absolute()) else {
+        return;
+    };
+    let mut paths = take_normalized_command_path(command);
+
+    // If the CLI is a non-native script wrapper beside a sibling `node` executable, force its
+    // directory to the very front of `PATH` even if it appeared later, preventing cross-version
+    // Node ABI crashes when a newer Node leads the inherited PATH.
+    let pair_sibling_node = !is_native_binary(bin_path) && has_sibling_node(parent);
+    if pair_sibling_node {
+        paths.retain(|p| p != parent);
+        paths.insert(0, parent.to_path_buf());
+    } else if !paths.iter().any(|p| p == parent) {
         paths.insert(0, parent.to_path_buf());
     }
+
+    // If the binary lives inside VelaTerm's isolated npm-packages directory and a managed Node
+    // runtime is present beside it, pair that managed Node bin directory right at the front so
+    // `#!/usr/bin/env node` resolves even on systems with no global Node installation.
+    if let Some(managed_node_dir) = super::managed::managed_node_bin_dir_for(bin_path) {
+        paths.retain(|p| p != &managed_node_dir);
+        let insert_at = usize::from(pair_sibling_node);
+        paths.insert(insert_at, managed_node_dir);
+    }
+
     if let Ok(path) = std::env::join_paths(paths) {
         command.env("PATH", path);
     }
@@ -399,6 +599,9 @@ pub(crate) fn terminal_environment(app: &AppCtx, shell: &str, cwd: Option<&Path>
     }
     let (installed, path) = super::install::locate_installed_bins(shell, cwd, agent);
     binaries.extend(installed);
+    if let Ok(data_dir) = app.data_dir() {
+        binaries.extend(super::managed::installed_managed_binaries(&data_dir));
+    }
     (binaries, path)
 }
 
@@ -478,21 +681,259 @@ fn posix_windows_path(path: &str) -> String {
     path
 }
 
-/// First executable of this name on PATH.
-///
-/// The agent may have been installed by a package manager none of the fixed-location probes know about,
-/// so PATH is the last word before declaring it absent.
+/// First executable of this name on PATH, followed by deterministic package and version-manager
+/// directories so GUI launches and Windows hosts find Volta, pnpm, Yarn, Bun, mise, asdf, fnm,
+/// Homebrew, Nix, and Snap installs without waiting for an interactive shell.
 pub(crate) fn find_on_path(bin: &str) -> Option<String> {
     #[cfg(windows)]
     if let Some(path) = crate::login_env::latest_path() {
         if let Some(found) = find_on_path_in(bin, &path) { return Some(found); }
     }
-    let path = std::env::var_os("PATH")?;
-    find_on_path_in(bin, &path)
+    if let Some(path) = std::env::var_os("PATH") {
+        if let Some(found) = find_on_path_in(bin, &path) {
+            return Some(found);
+        }
+    }
+    find_in_common_cli_dirs(bin)
+}
+
+fn parse_nvm_version_parts(raw: &str) -> Vec<u64> {
+    raw.trim_start_matches(['v', 'V'])
+        .split('.')
+        .map(|seg| seg.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+fn compare_nvm_version_desc(a: &str, b: &str) -> std::cmp::Ordering {
+    let pa = parse_nvm_version_parts(a);
+    let pb = parse_nvm_version_parts(b);
+    let len = pa.len().max(pb.len());
+    for idx in 0..len {
+        let va = pa.get(idx).copied().unwrap_or(0);
+        let vb = pb.get(idx).copied().unwrap_or(0);
+        if va != vb {
+            return vb.cmp(&va);
+        }
+    }
+    b.cmp(a)
+}
+
+#[cfg(any(not(windows), test))]
+fn is_valid_nvm_version_token(token: &str) -> bool {
+    let trimmed = token.strip_prefix('v').or_else(|| token.strip_prefix('V')).unwrap_or(token);
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.split('.').all(|seg| {
+        !seg.is_empty()
+            && seg.bytes().all(|b| b.is_ascii_digit())
+            && (seg.len() == 1 || !seg.starts_with('0'))
+    })
+}
+
+#[cfg(any(not(windows), test))]
+fn resolve_nvm_default_version(nvm_root: &Path, installed: &[String]) -> Option<String> {
+    let alias_dir = nvm_root.join("alias");
+    let read_alias = |rel: &str| -> Option<String> {
+        if rel.contains("..") || rel.starts_with('/') || rel.starts_with('\\') {
+            return None;
+        }
+        let path = rel.split('/').fold(alias_dir.clone(), |acc, p| acc.join(p));
+        let content = std::fs::read_to_string(path).ok()?;
+        let trimmed = content.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    };
+    let mut token = read_alias("default")?;
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..10 {
+        if !seen.insert(token.clone()) {
+            return None;
+        }
+        match read_alias(&token) {
+            Some(next) => token = next,
+            None => break,
+        }
+    }
+    if matches!(token.as_str(), "system" | "node" | "stable") || !is_valid_nvm_version_token(&token) {
+        return None;
+    }
+    let wanted = parse_nvm_version_parts(&token);
+    let mut matches: Vec<String> = installed
+        .iter()
+        .filter(|entry| {
+            let parts = parse_nvm_version_parts(entry);
+            wanted.iter().enumerate().all(|(idx, seg)| parts.get(idx) == Some(seg))
+        })
+        .cloned()
+        .collect();
+    matches.sort_by(|a, b| compare_nvm_version_desc(a, b));
+    matches.into_iter().next()
+}
+
+/// Statically enumerate installed NVM version bin directories without spawning a login shell.
+/// On Unix, resolves `$NVM_DIR` (default `~/.nvm`) and puts `alias/default` first followed by
+/// remaining versions in descending semver order; on Windows, scans `%NVM_SYMLINK%` and
+/// `%NVM_HOME%` / `%APPDATA%\nvm\v*` in descending semver order.
+pub(crate) fn nvm_version_dirs_at(home: &Path) -> Vec<std::path::PathBuf> {
+    #[cfg(not(windows))]
+    {
+        let nvm_root = std::env::var_os("NVM_DIR")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.join(".nvm"));
+        nvm_unix_version_dirs_in(&nvm_root)
+    }
+    #[cfg(windows)]
+    {
+        let mut dirs = Vec::new();
+        if let Some(symlink) = std::env::var_os("NVM_SYMLINK").filter(|v| !v.is_empty()) {
+            dirs.push(std::path::PathBuf::from(symlink));
+        }
+        let nvm_home = std::env::var_os("NVM_HOME")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("APPDATA")
+                    .filter(|v| !v.is_empty())
+                    .map(|p| std::path::PathBuf::from(p).join("nvm"))
+            })
+            .unwrap_or_else(|| home.join("AppData").join("Roaming").join("nvm"));
+        dirs.extend(nvm_windows_version_dirs_in(&nvm_home));
+        dirs
+    }
+}
+
+#[cfg(any(not(windows), test))]
+pub(crate) fn nvm_unix_version_dirs_in(nvm_root: &Path) -> Vec<std::path::PathBuf> {
+    let versions_dir = nvm_root.join("versions").join("node");
+    let Ok(entries) = std::fs::read_dir(&versions_dir) else {
+        return Vec::new();
+    };
+    let mut installed: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    installed.sort_by(|a, b| compare_nvm_version_desc(a, b));
+    let preferred = resolve_nvm_default_version(nvm_root, &installed);
+    let mut ordered = Vec::with_capacity(installed.len());
+    if let Some(pref) = preferred {
+        ordered.push(pref.clone());
+        for entry in installed {
+            if entry != pref {
+                ordered.push(entry);
+            }
+        }
+    } else {
+        ordered = installed;
+    }
+    ordered.into_iter().map(|ver| versions_dir.join(ver).join("bin")).collect()
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn nvm_windows_version_dirs_in(nvm_home: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(nvm_home) else {
+        return Vec::new();
+    };
+    let mut installed: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| name.starts_with(['v', 'V']))
+        .collect();
+    installed.sort_by(|a, b| compare_nvm_version_desc(a, b));
+    installed.into_iter().map(|ver| nvm_home.join(ver)).collect()
+}
+
+/// Common user and system package/version-manager directories ordered with user managers ahead of
+/// system prefixes, mirroring Orca's cold-GUI fallback table.
+pub(crate) fn common_cli_dirs_at(home: &Path) -> Vec<std::path::PathBuf> {
+    let mut dirs = nvm_version_dirs_at(home);
+    dirs.extend([
+        home.join(".volta").join("bin"),
+        home.join(".asdf").join("shims"),
+        home.join(".fnm").join("aliases").join("default").join("bin"),
+        home.join(".local").join("share").join("mise").join("shims"),
+        home.join(".local").join("bin"),
+    ]);
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()).map(std::path::PathBuf::from) {
+            dirs.push(appdata.join("fnm").join("aliases").join("default"));
+            dirs.push(appdata.join("npm"));
+        } else {
+            dirs.push(home.join("AppData").join("Roaming").join("npm"));
+        }
+        let local = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        dirs.push(local.join("Programs").join("OpenAI").join("Codex").join("bin"));
+        dirs.push(local.join("agy").join("bin"));
+        dirs.push(local.join("cursor-agent"));
+        dirs.push(local.join("omp"));
+        dirs.push(local.join("Kiro-Cli"));
+        dirs.push(local.join("pnpm"));
+        dirs.push(local.join("Yarn").join("bin"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push(home.join("Library").join("pnpm"));
+        dirs.push(home.join(".yarn").join("bin"));
+        dirs.push(home.join(".bun").join("bin"));
+        dirs.push(std::path::PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(std::path::PathBuf::from("/usr/local/bin"));
+        dirs.push(home.join(".nix-profile").join("bin"));
+        dirs.push(std::path::PathBuf::from("/nix/var/nix/profiles/default/bin"));
+        dirs.push(std::path::PathBuf::from("/opt/local/bin"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        dirs.push(home.join(".local").join("share").join("pnpm"));
+        dirs.push(home.join(".yarn").join("bin"));
+        dirs.push(home.join(".bun").join("bin"));
+        dirs.push(std::path::PathBuf::from("/usr/local/bin"));
+        dirs.push(std::path::PathBuf::from("/home/linuxbrew/.linuxbrew/bin"));
+        dirs.push(std::path::PathBuf::from("/snap/bin"));
+        dirs.push(home.join(".nix-profile").join("bin"));
+        dirs.push(std::path::PathBuf::from("/nix/var/nix/profiles/default/bin"));
+    }
+    #[cfg(windows)]
+    dirs.push(home.join(".bun").join("bin"));
+    dirs
+}
+
+fn find_in_common_cli_dirs(bin: &str) -> Option<String> {
+    let home = crate::host::home_dir()?;
+    for dir in common_cli_dirs_at(&home) {
+        for name in exe_names(bin) {
+            let candidate = dir.join(&name);
+            if is_executable_file(&candidate) {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Append existing version/package-manager directories to a child `Command`'s `PATH` without reordering
+/// entries already on `PATH`, so background recipe runners can find `node` and `npm` in cold GUI launches.
+pub(crate) fn append_common_cli_dirs_to_command(command: &mut std::process::Command) {
+    let Some(home) = crate::host::home_dir() else { return };
+    let mut paths = take_normalized_command_path(command);
+    for dir in common_cli_dirs_at(&home) {
+        if dir.is_dir() && !paths.iter().any(|p| p == &dir) {
+            paths.push(dir);
+        }
+    }
+    if let Ok(joined) = std::env::join_paths(paths) {
+        command.env("PATH", joined);
+    }
 }
 
 pub(crate) fn find_on_path_in(bin: &str, path: &std::ffi::OsStr) -> Option<String> {
-    for dir in std::env::split_paths(path) {
+    for dir in split_clean_paths(path) {
         for name in exe_names(bin) {
             let candidate = dir.join(&name);
             if is_executable_file(&candidate) {
@@ -1059,5 +1500,207 @@ mod tests {
         assert!(is_deepseek_harness(&LaunchBinary::Path("C:\\tools\\DSH.EXE".into())));
         assert!(!is_deepseek_harness(&LaunchBinary::Path("/opt/bin/opencode".into())));
         assert!(!is_deepseek_harness(&LaunchBinary::Unresolved));
+    }
+
+    #[test]
+    fn custom_and_external_installations_always_precede_managed_runtimes() {
+        let dir = std::env::temp_dir().join(format!("vlx-managed-prec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let managed_agy = super::super::managed::write_test_release(&dir, SessionKind::Antigravity, "1.5.0")
+            .to_string_lossy()
+            .into_owned();
+        let external_agy = dir.join("external-agy");
+        std::fs::write(&external_agy, b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&external_agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let external_str = external_agy.to_string_lossy().into_owned();
+        let custom_agy = dir.join("custom-agy");
+        std::fs::write(&custom_agy, b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&custom_agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let custom_str = custom_agy.to_string_lossy().into_owned();
+
+        let empty = serde_json::json!({});
+        // 1. Managed runtime is chosen when neither custom nor external exists.
+        assert_eq!(
+            resolve_binary_with_data_dir(SessionKind::Antigravity, None, &empty, Some(&dir), |_| LaunchBinary::Unresolved),
+            LaunchBinary::Path(managed_agy.clone())
+        );
+        assert_eq!(
+            classify_agent_binary_with(SessionKind::Antigravity, &empty, Some(&dir), |_| LaunchBinary::Unresolved),
+            ClassifiedBinary::Found { source: "managed", path: managed_agy.clone() }
+        );
+        // A broken external shim falls back to a healthy managed copy rather than blocking launch.
+        assert_eq!(
+            resolve_binary_with_data_dir(SessionKind::Antigravity, None, &empty, Some(&dir), |_| LaunchBinary::Broken),
+            LaunchBinary::Path(managed_agy.clone())
+        );
+
+        // 2. External installation beats managed runtime.
+        assert_eq!(
+            resolve_binary_with_data_dir(
+                SessionKind::Antigravity,
+                None,
+                &empty,
+                Some(&dir),
+                |_| LaunchBinary::Path(external_str.clone())
+            ),
+            LaunchBinary::Path(external_str.clone())
+        );
+        assert_eq!(
+            classify_agent_binary_with(
+                SessionKind::Antigravity,
+                &empty,
+                Some(&dir),
+                |_| LaunchBinary::Path(external_str.clone())
+            ),
+            ClassifiedBinary::Found { source: "external", path: external_str.clone() }
+        );
+
+        // 3. Explicit custom path beats both external and managed.
+        let with_custom = serde_json::json!({
+            "agentDefaults": { "antigravity": { "path": custom_str } }
+        });
+        assert_eq!(
+            resolve_binary_with_data_dir(
+                SessionKind::Antigravity,
+                None,
+                &with_custom,
+                Some(&dir),
+                |_| LaunchBinary::Path(external_str.clone())
+            ),
+            LaunchBinary::Path(custom_str.clone())
+        );
+        assert_eq!(
+            classify_agent_binary_with(
+                SessionKind::Antigravity,
+                &with_custom,
+                Some(&dir),
+                |_| LaunchBinary::Path(external_str)
+            ),
+            ClassifiedBinary::Found { source: "custom", path: custom_str }
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn common_cli_dirs_prioritize_user_version_managers_ahead_of_system_prefixes() {
+        let home = Path::new("/tmp/vlx-fake-home");
+        let dirs = common_cli_dirs_at(home);
+        let volta = dirs.iter().position(|d| d == &home.join(".volta").join("bin")).unwrap();
+        let mise = dirs.iter().position(|d| d == &home.join(".local").join("share").join("mise").join("shims")).unwrap();
+        let local_bin = dirs.iter().position(|d| d == &home.join(".local").join("bin")).unwrap();
+        assert!(volta < local_bin);
+        assert!(mise < local_bin);
+        #[cfg(target_os = "macos")]
+        {
+            let brew = dirs.iter().position(|d| d == Path::new("/opt/homebrew/bin")).unwrap();
+            assert!(local_bin < brew);
+        }
+    }
+
+    #[test]
+    fn nvm_static_scan_respects_default_alias_and_semver_descending_order() {
+        let dir = shim_dir("nvm-scan");
+        let versions = dir.join("versions").join("node");
+        for ver in ["v18.20.0", "v22.14.0", "v20.11.0", "v20.18.1"] {
+            std::fs::create_dir_all(versions.join(ver).join("bin")).unwrap();
+        }
+        let alias = dir.join("alias");
+        std::fs::create_dir_all(alias.join("lts")).unwrap();
+        std::fs::write(alias.join("default"), "lts/iron\n").unwrap();
+        std::fs::write(alias.join("lts").join("iron"), "20\n").unwrap();
+
+        let unix_dirs = nvm_unix_version_dirs_in(&dir);
+        let names: Vec<String> = unix_dirs
+            .iter()
+            .map(|p| p.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        // Default alias `20` selects the highest v20.x first, then remaining versions descending.
+        assert_eq!(names, vec!["v20.18.1", "v22.14.0", "v20.11.0", "v18.20.0"]);
+
+        // Cyclic aliases must not loop infinitely; they fall back cleanly to descending semver.
+        std::fs::write(alias.join("default"), "loop-a\n").unwrap();
+        std::fs::write(alias.join("loop-a"), "loop-b\n").unwrap();
+        std::fs::write(alias.join("loop-b"), "loop-a\n").unwrap();
+        let cyclic_names: Vec<String> = nvm_unix_version_dirs_in(&dir)
+            .iter()
+            .map(|p| p.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(cyclic_names, vec!["v22.14.0", "v20.18.1", "v20.11.0", "v18.20.0"]);
+
+        // Windows NVM directory layout scans `v*` folders in descending semver order.
+        let win_nvm = dir.join("win-nvm");
+        for ver in ["v18.19.0", "v24.1.0", "v22.5.0"] {
+            std::fs::create_dir_all(win_nvm.join(ver)).unwrap();
+        }
+        let win_names: Vec<String> = nvm_windows_version_dirs_in(&win_nvm)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(win_names, vec!["v24.1.0", "v22.5.0", "v18.19.0"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_path_quote_stripping_and_native_binary_detection_work() {
+        assert_eq!(strip_windows_path_quotes(r#""C:\Program Files\nodejs""#), r"C:\Program Files\nodejs");
+        assert_eq!(strip_windows_path_quotes(r"C:\Tools\bin"), r"C:\Tools\bin");
+
+        let dir = shim_dir("native-magic");
+        let elf = dir.join("elf-bin");
+        std::fs::write(&elf, b"\x7fELF\x02\x01\x01\x00").unwrap();
+        assert!(is_native_binary(&elf));
+
+        let pe = dir.join("win.exe");
+        std::fs::write(&pe, b"MZ\x90\x00").unwrap();
+        assert!(is_native_binary(&pe));
+
+        let script = dir.join("cli.js");
+        std::fs::write(&script, b"#!/usr/bin/env node\nconsole.log('hi')\n").unwrap();
+        assert!(!is_native_binary(&script));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn script_cli_pairs_sibling_node_ahead_of_inherited_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = shim_dir("sibling-node-abi");
+        let sys_bin = dir.join("sys-v22");
+        let nvm_bin = dir.join("nvm-v20");
+        std::fs::create_dir_all(&sys_bin).unwrap();
+        std::fs::create_dir_all(&nvm_bin).unwrap();
+
+        let cli = nvm_bin.join("pi");
+        let nvm_node = nvm_bin.join("node");
+        let sys_node = sys_bin.join("node");
+        std::fs::write(&cli, "#!/usr/bin/env node\n").unwrap();
+        std::fs::write(&nvm_node, "#!/bin/sh\necho v20\n").unwrap();
+        std::fs::write(&sys_node, "#!/bin/sh\necho v22\n").unwrap();
+        for p in [&cli, &nvm_node, &sys_node] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let mut cmd = std::process::Command::new(&cli);
+        let initial_path = std::env::join_paths([&sys_bin, &nvm_bin]).unwrap();
+        cmd.env("PATH", &initial_path);
+        prepare_command(&mut cmd, cli.to_str().unwrap());
+        let resolved_path = cmd.get_envs().find(|(k, _)| *k == "PATH").unwrap().1.unwrap();
+        let entries: Vec<_> = std::env::split_paths(resolved_path).collect();
+        // Sibling nvm-v20 MUST be promoted ahead of sys-v22 so native addons match ABI.
+        assert_eq!(entries[0], nvm_bin);
+        assert_eq!(entries[1], sys_bin);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

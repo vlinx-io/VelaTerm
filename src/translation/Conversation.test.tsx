@@ -63,10 +63,10 @@ it("hides the switch, language link and open language panel for an excluded conv
 
 it("shows the enabled default in each conversation and hides both controls when Settings disables it", () => {
   const { rerender } = render(<TranslationComposerControl />);
-  expect(screen.getByRole<HTMLInputElement>("switch", { name: "Translation" }).checked).toBe(true);
+  expect(screen.getByRole("switch", { name: "Translation" }).getAttribute("aria-checked")).toBe("true");
   mocks.state = { ...mocks.state!, sessionId: "new-session", value: { ...mocks.state!.value!, preferences: { ...mocks.state!.value!.preferences } } };
   rerender(<TranslationComposerControl />);
-  expect(screen.getByRole<HTMLInputElement>("switch", { name: "Translation" }).checked).toBe(true);
+  expect(screen.getByRole("switch", { name: "Translation" }).getAttribute("aria-checked")).toBe("true");
   expect(screen.getByTitle("Translation languages")).toBeTruthy();
   mocks.state!.value!.enabled = false;
   rerender(<TranslationComposerControl />);
@@ -83,16 +83,16 @@ it.each(["agent", "api", "google"] as const)("switches on without navigation eve
   Object.assign(mocks.state!.value!.preferences, { outgoing: false, replies: false, target: "" });
   mocks.save.mockImplementation(async prefs => { mocks.state!.value!.preferences = prefs; });
   render(<TranslationComposerControl />);
-  const toggle = screen.getByRole<HTMLInputElement>("switch", { name: "Translation" });
+  const toggle = screen.getByRole<HTMLButtonElement>("switch", { name: "Translation" });
   expect(toggle.disabled).toBe(false);
   fireEvent.click(toggle);
-  await waitFor(() => expect(toggle.checked).toBe(true));
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
   expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ outgoing: true, replies: true, target: "" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(window.location.search).toBe("");
   expect(screen.getByRole("status").textContent).toBe("Select a target language before translating.");
   fireEvent.click(toggle);
-  await waitFor(() => expect(toggle.checked).toBe(false));
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
   expect(screen.queryByRole("status")).toBeNull();
 });
 
@@ -142,9 +142,9 @@ it("shows save errors in place and keeps the saved switch value after failure", 
   render(<TranslationComposerControl />);
   fireEvent.click(screen.getByRole("switch", { name: "Translation" }));
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Translation unavailable"));
-  const toggle = screen.getByRole<HTMLInputElement>("switch", { name: "Translation" });
+  const toggle = screen.getByRole<HTMLButtonElement>("switch", { name: "Translation" });
   expect(toggle.disabled).toBe(false);
-  expect(toggle.checked).toBe(true);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(window.location.search).toBe("");
 });
@@ -152,15 +152,15 @@ it("shows save errors in place and keeps the saved switch value after failure", 
 it("retains saved directions through off/on and displays the next conversation's own preferences", async () => {
   mocks.save.mockImplementation(async prefs => { mocks.state!.value!.preferences = prefs; });
   const { rerender } = render(<TranslationComposerControl />);
-  const toggle = screen.getByRole<HTMLInputElement>("switch", { name: "Translation" });
+  const toggle = screen.getByRole<HTMLButtonElement>("switch", { name: "Translation" });
   fireEvent.click(toggle);
-  await waitFor(() => expect(toggle.checked).toBe(false));
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
   fireEvent.click(toggle);
-  await waitFor(() => expect(toggle.checked).toBe(true));
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
   expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ outgoing: true, replies: true, target: "en", replyTarget: "de" }));
   mocks.state = { ...mocks.state!, sessionId: "another", value: { ...mocks.state!.value!, preferences: { ...mocks.state!.value!.preferences, outgoing: false, replies: false, target: "de" } } };
   rerender(<TranslationComposerControl />);
-  expect(toggle.checked).toBe(false);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByRole("link", { name: "Translation languages" }));
   expect(screen.getByRole("combobox", { name: "Target language" }).textContent).toContain("Deutsch");
@@ -296,8 +296,8 @@ it("retains the untranslated tail while the next streamed batch is pending", () 
 it("shows the backend's default checked reply switch and preserves an explicit opt-out", () => {
   const { rerender } = render(<TranslationComposerControl />);
   fireEvent.click(screen.getByTitle("Translation languages"));
-  expect(screen.getByRole<HTMLInputElement>("switch", { name: "Translate replies" }).checked).toBe(true);
+  expect(screen.getByRole("switch", { name: "Translate replies" }).getAttribute("aria-checked")).toBe("true");
   mocks.state!.value!.preferences.replies = false;
   rerender(<TranslationComposerControl />);
-  expect(screen.getByRole<HTMLInputElement>("switch", { name: "Translate replies" }).checked).toBe(false);
+  expect(screen.getByRole("switch", { name: "Translate replies" }).getAttribute("aria-checked")).toBe("false");
 });

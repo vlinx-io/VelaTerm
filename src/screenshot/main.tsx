@@ -1,6 +1,7 @@
 //! Entry of the screenshot overlay window (screenshot.html). Kept separate from the application entry
 //! so the overlay loads only the editor, the icon set, and the active dictionary.
 
+import "../platform/webkitCompat";
 import ReactDOM from "react-dom/client";
 import { initI18n } from "../i18n";
 import { installWebkitArrowInputGuard } from "../platform/webkitArrowInputGuard";

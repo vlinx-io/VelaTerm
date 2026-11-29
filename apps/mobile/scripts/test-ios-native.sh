@@ -4,9 +4,10 @@
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 sources="$root/plugins/remote/ios/Sources/VelaRemotePlugin"
-out="$(mktemp -d)"
+out="$(mktemp -d /tmp/ios-native-tests.XXXXXX)"
 trap 'rm -rf "$out"' EXIT
-swiftc -swift-version 5 -o "$out/ios-native-tests" \
+swiftc -module-cache-path "$out/module-cache" -swift-version 5 -o "$out/ios-native-tests" \
   "$sources/TrustPromptCoordinator.swift" \
+  "$sources/NotificationSessionRouting.swift" \
   "$root/scripts/ios-native-tests/main.swift"
 "$out/ios-native-tests"

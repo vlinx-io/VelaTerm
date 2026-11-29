@@ -29,6 +29,8 @@ pub struct LaunchOption {
     pub accepts_task: bool,
     pub effort_flag: Option<&'static str>,
     pub effort_levels: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed: Option<bool>,
 }
 
 /// Display name for one agent kind.
@@ -130,6 +132,30 @@ pub fn catalog() -> Vec<LaunchOption> {
             accepts_task: *id != Terminal,
             effort_flag: *effort_flag,
             effort_levels: levels.to_vec(),
+            installed: None,
+        })
+        .collect()
+}
+
+/// Populate `installed` across the launch catalog using cached discovery and managed runtime receipts.
+pub fn catalog_for_app(app: &crate::host::AppCtx) -> Vec<LaunchOption> {
+    let settings = super::executable::load_settings_value(app).unwrap_or_default();
+    let data_dir = app.data_dir().ok();
+    catalog()
+        .into_iter()
+        .map(|mut opt| {
+            if opt.accepts_task {
+                opt.installed = Some(
+                    super::executable::resolve_cached_with_data_dir(
+                        opt.id,
+                        None,
+                        &settings,
+                        data_dir.as_deref(),
+                    )
+                    .is_some(),
+                );
+            }
+            opt
         })
         .collect()
 }

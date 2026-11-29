@@ -28,6 +28,8 @@ pub mod history_store;
 pub mod hook_bridge;
 pub mod inject;
 pub mod install;
+pub mod managed;
+pub mod node_runtime;
 pub mod kimi;
 pub mod kiro;
 pub mod kiro_store;

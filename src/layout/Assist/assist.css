@@ -17,7 +17,8 @@
 .assist-choices { display: flex; flex-direction: column; gap: 4px; color: var(--text-mid); }
 .assist-card-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .assist-card-actions .vlx-btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.assist-card.danger .assist-confirm { background: var(--red); border-color: var(--red); }
+.assist-card.danger .assist-confirm { background: var(--red); border-color: var(--red); color: var(--sh-destructive-foreground, #ffffff); }
+.assist-card.danger .assist-confirm:hover:not(:disabled) { background: color-mix(in oklch, var(--red) 90%, black); border-color: transparent; color: var(--sh-destructive-foreground, #ffffff); }
 /* Consecutive host changes confirmed together: one card, a scrolling list of every change in order. */
 .assist-batch-list { max-height: min(40vh, 320px); overflow-y: auto; margin: 0; padding: 0 0 0 21px; color: var(--text-mid); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .assist-batch-list li.danger { color: var(--red); }

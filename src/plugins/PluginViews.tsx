@@ -7,7 +7,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import Icons from "../components/Icons";
 import { useT } from "../i18n";
 import { pluginReload, type PluginSummary } from "../ipc/plugins";
-import { translatePluginKey, useLoadedPlugin, usePlugins } from "./host";
+import { pluginHasManagedTabs, translatePluginKey, useLoadedPlugin, usePlugins, usePluginTabs } from "./host";
 import {
   clearPluginSearchParams,
   pluginNavigate,
@@ -51,6 +51,7 @@ export function PluginTab({
 }) {
   const t = useT();
   const plugins = usePlugins();
+  usePluginTabs();
   const search = usePluginLocation();
   const activeRoute = readPluginRoute(search);
 
@@ -58,14 +59,21 @@ export function PluginTab({
     () => activeRoute?.pluginId ?? null,
   );
   const lastRouteRef = useRef<Record<string, string>>({});
+  const lastExtraRef = useRef<Record<string, Record<string, string>>>({});
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (activeRoute) {
       lastRouteRef.current[activeRoute.pluginId] = activeRoute.route;
+      const extra: Record<string, string> = {};
+      const params = new URLSearchParams(search);
+      for (const [key, value] of params) {
+        if (key !== "plugin" && key !== "pluginRoute") extra[key] = value;
+      }
+      lastExtraRef.current[activeRoute.pluginId] = extra;
       setPinnedPluginId(activeRoute.pluginId);
     }
-  }, [activeRoute?.pluginId, activeRoute?.route]);
+  }, [activeRoute?.pluginId, activeRoute?.route, search]);
 
   // Drop pinned tab automatically if the plugin was disabled or uninstalled.
   const plugin = pinnedPluginId
@@ -78,18 +86,24 @@ export function PluginTab({
     }
   }, [pinnedPluginId, plugin]);
 
-  if (!plugin) return null;
+  if (!plugin || pluginHasManagedTabs(plugin.id)) return null;
 
   const isActive = activeRoute?.pluginId === plugin.id;
   const titleKey = plugin.ui?.centerPage?.tabTitleKey ?? plugin.ui?.rail?.labelKey ?? "";
   const label = titleKey ? translatePluginKey(plugin.id, titleKey) : plugin.name;
-  const resolvedLabel = label === titleKey ? plugin.name : label;
+  const baseLabel = label === titleKey ? plugin.name : label;
+  const activeGitPath = isActive
+    ? new URLSearchParams(search).get("git")
+    : lastExtraRef.current[plugin.id]?.git;
+  const repoName = activeGitPath ? activeGitPath.split(/[\\/]/).filter(Boolean).pop() || activeGitPath : "";
+  const resolvedLabel = repoName ? `${baseLabel} · ${repoName}` : baseLabel;
   const defaultRoute = plugin.ui?.rail?.defaultRoute || "overview";
 
   const activate = () => {
     if (isActive) return;
     const saved = lastRouteRef.current[plugin.id] || defaultRoute;
-    pluginNavigate(pluginUrl(plugin.id, saved));
+    const savedExtra = lastExtraRef.current[plugin.id];
+    pluginNavigate(pluginUrl(plugin.id, saved, savedExtra));
   };
 
   const close = () => {
@@ -227,6 +241,41 @@ export function PluginSidebarHost({ pluginId }: { pluginId: string }) {
       )}
     >
       <Sidebar />
+    </ErrorBoundary>
+  );
+}
+
+/** LeftSidebar header action slot rendered inside `.col-head` when a plugin registers `SidebarHeaderActions`. */
+export function PluginSidebarHeaderActions({ pluginId }: { pluginId: string }) {
+  const runtime = useLoadedPlugin(pluginId);
+  const Actions = runtime?.registration?.SidebarHeaderActions;
+  if (!Actions) return null;
+  return (
+    <ErrorBoundary key={`hdr:${pluginId}:${runtime.revision}`} fallback={() => null}>
+      <Actions />
+    </ErrorBoundary>
+  );
+}
+
+/** RightPanel slot rendering a plugin's custom RightPanel component inside an ErrorBoundary. */
+export function PluginRightPanelHost({ pluginId }: { pluginId: string }) {
+  const t = useT();
+  const runtime = useLoadedPlugin(pluginId);
+  const RightPanel = runtime?.registration?.RightPanel;
+  if (!RightPanel) return null;
+  return (
+    <ErrorBoundary
+      key={`right:${pluginId}:${runtime.revision}`}
+      fallback={(err, retry) => (
+        <div style={{ padding: 12, fontSize: 12, color: "var(--red)", display: "flex", flexDirection: "column", gap: 8 }}>
+          <span>{err.message}</span>
+          <button type="button" className="vlx-btn" onClick={retry}>
+            {t("common.retry")}
+          </button>
+        </div>
+      )}
+    >
+      <RightPanel />
     </ErrorBoundary>
   );
 }

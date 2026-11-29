@@ -385,7 +385,7 @@ pub fn start(app: &AppCtx, request: &super::server::SpawnRequest) -> Result<Valu
         }
         return Ok(json!({"run":brief(&get(app,&id)?),"planner":planner}));
     }
-    let root = repo::get_project_root(&app.db().conn.lock().unwrap(), &parent.project_id)?;
+    let root = repo::resolve_project_working_dir(&app.db().conn.lock().unwrap(), &parent.project_id)?;
     let cwd = request.cwd.clone().or(parent.cwd.clone()).or(root);
     let planner = create_role_bound(app, &role_id(&id, "planner"), &parent.project_id,
         parent.group_id.as_deref(), Some(&parent), request.title.as_deref().map_or("Orchestration", str::trim), &config.plan, cwd.as_deref(),
@@ -667,6 +667,9 @@ fn apply_action(app: &AppCtx, req: &Request) -> Result<Value, String> {
             return Err("This message belongs to an earlier workflow round".into());
         }
         if let Some(parent) = split::parent_id(app,&run.id)? { split::refresh_parent(app,&parent)?; }
+        if is_exec || is_review {
+            crate::session_state::note_worker_handoff(&req.session_id);
+        }
         return review::deliver_handoff(app, &run, &target, &wire, &req.message_id);
     }
     let reopening = req.action == "dispatch" && run.state == "completed"
@@ -796,6 +799,9 @@ fn apply_action(app: &AppCtx, req: &Request) -> Result<Value, String> {
         tx.commit().map_err(|e| e.to_string())?;
     }
     if let Some(parent) = split::parent_id(app,&run.id)? { split::refresh_parent(app,&parent)?; }
+    if is_exec || is_review {
+        crate::session_state::note_worker_handoff(&req.session_id);
+    }
     sync_session_states(app);
     run = get(app, &run.id)?;
     review::deliver_handoff(app, &run, &target, &wire, &req.message_id)
@@ -838,9 +844,25 @@ fn deliver(app: &AppCtx, run: &Run, target: &str, wire: &str, id: &str) -> Resul
 
 /// Workflow peers remain available while the user opens another pane.
 pub fn active(app: &AppCtx, id: &str) -> bool {
-    app.db().conn.lock().unwrap().query_row(
-        "SELECT 1 FROM plan_execute_runs WHERE (planner_id=?1 OR executor_id=?1 OR reviewer_id=?1) AND state NOT IN ('completed','stopped') LIMIT 1",
-        [id],|_|Ok(())).optional().ok().flatten().is_some()
+    app.db()
+        .conn
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT 1 FROM plan_execute_runs r \
+             LEFT JOIN plan_execute_tasks t ON t.run_id = r.id \
+             LEFT JOIN plan_execute_runs pr ON pr.id = t.parent_id \
+             WHERE (r.planner_id = ?1 OR r.executor_id = ?1 OR r.reviewer_id = ?1) \
+               AND r.state != 'stopped' \
+               AND COALESCE(pr.state, r.state) NOT IN ('completed', 'stopped') \
+             LIMIT 1",
+            [id],
+            |_| Ok(()),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .is_some()
 }
 
 /// Synchronize active workflow wait roles into `session_state` so sessions awaiting another
@@ -852,18 +874,31 @@ pub fn sync_session_states(app: &AppCtx) {
 
 fn compute_workflow_waits(app: &AppCtx) -> std::collections::HashMap<String, &'static str> {
     use std::collections::{HashMap, HashSet};
-    let rows: Vec<(String, Option<String>, Option<String>, String, String)> = {
+    let rows: Vec<(String, Option<String>, Option<String>, String, String, bool, bool)> = {
         let Ok(conn) = app.db().conn.lock() else { return HashMap::new(); };
         let Ok(mut stmt) = conn.prepare(
-            "SELECT r.planner_id, r.executor_id, r.reviewer_id, r.state, r.config \
+            "SELECT r.planner_id, \
+                    r.executor_id, \
+                    r.reviewer_id, \
+                    r.state, \
+                    r.config, \
+                    EXISTS(SELECT 1 FROM plan_execute_tasks pt WHERE pt.parent_id = r.id) AS is_split_parent, \
+                    EXISTS( \
+                        SELECT 1 FROM plan_execute_tasks pt \
+                        JOIN plan_execute_runs cr ON cr.id = pt.run_id \
+                        WHERE pt.parent_id = r.id AND cr.state NOT IN ('completed', 'stopped') \
+                    ) AS has_open_children \
              FROM plan_execute_runs r \
              JOIN sessions p ON p.id = r.planner_id AND p.archived_at IS NULL \
-             WHERE r.state NOT IN ('completed', 'stopped')",
+             LEFT JOIN plan_execute_tasks t ON t.run_id = r.id \
+             LEFT JOIN plan_execute_runs pr ON pr.id = t.parent_id \
+             WHERE r.state != 'stopped' \
+               AND COALESCE(pr.state, r.state) NOT IN ('completed', 'stopped')",
         ) else {
             return HashMap::new();
         };
         let Ok(mapped) = stmt.query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
         }) else {
             return HashMap::new();
         };
@@ -874,12 +909,22 @@ fn compute_workflow_waits(app: &AppCtx) -> std::collections::HashMap<String, &'s
     let mut planners_waiting_children: HashSet<String> = HashSet::new();
     let mut planners_needing_attention: HashSet<String> = HashSet::new();
 
-    for (planner_id, executor_id, reviewer_id, state, config_json) in rows {
+    for (planner_id, executor_id, reviewer_id, state, config_json, is_split_parent, has_open_children) in rows {
         if let Some(exec_id) = executor_id {
             waits.insert(exec_id, "parent");
         }
         if let Some(rev_id) = reviewer_id {
             waits.insert(rev_id, "parent");
+        }
+        // A completed child task stays on `parent` wait until its root workflow ends because
+        // integration or review can still reopen it, while the planner has already handled it.
+        if state == "completed" {
+            continue;
+        }
+        // An `executing` split-parent delegates passive vs. attention status to its open child
+        // runs; if none remain open (for example, remaining tasks were stopped), keep the planner alertable.
+        if is_split_parent && state == "executing" && has_open_children {
+            continue;
         }
         let review_enabled = serde_json::from_str::<Config>(&config_json)
             .ok()
@@ -888,7 +933,8 @@ fn compute_workflow_waits(app: &AppCtx) -> std::collections::HashMap<String, &'s
         // on those sessions rather than the user. Legacy runs (review_enabled = None) have the
         // planner itself act as reviewer during `reviewing`.
         let planner_passive =
-            state == "executing" || (state == "reviewing" && review_enabled == Some(true));
+            (!is_split_parent && state == "executing")
+                || (state == "reviewing" && review_enabled == Some(true));
         if planner_passive {
             planners_waiting_children.insert(planner_id);
         } else {
@@ -1201,5 +1247,150 @@ mod workflow_wait_tests {
         assert_eq!(states["plan"].workflow_wait, None);
         assert_eq!(states["exec"].workflow_wait, None);
         assert_eq!(states["rev"].workflow_wait, None);
+    }
+
+    #[test]
+    fn split_task_keeps_completed_child_on_parent_wait_and_raises_parent_pending() {
+        let _lock = crate::session_state::test_lock();
+        let app = test_app("split-child-complete");
+        {
+            let conn = app.db().conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO projects(id,name,root_path,sort_order,created_at) VALUES ('proj','P','/tmp',0,1)",
+                [],
+            )
+            .unwrap();
+            for sid in ["root-plan", "exec-a", "exec-b"] {
+                conn.execute(
+                    "INSERT INTO sessions(id,project_id,name,kind,engine,sort_order,created_at) \
+                     VALUES (?1,'proj',?1,'antigravity','chat',0,1)",
+                    [sid],
+                )
+                .unwrap();
+            }
+            let root_cfg = json!({"splitTasks": true, "reviewEnabled": false}).to_string();
+            let child_cfg = json!({"reviewEnabled": false}).to_string();
+            conn.execute(
+                "INSERT INTO plan_execute_runs(id,owner_id,planner_id,config,task,state,round,review_status) \
+                 VALUES ('w-root','root-plan','root-plan',?1,'wave 1','executing',1,'not_enabled')",
+                [&root_cfg],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO plan_execute_runs(id,owner_id,planner_id,executor_id,config,task,state,round,review_status) \
+                 VALUES ('t-a','root-plan','root-plan','exec-a',?1,'lesson a','executing',1,'not_enabled')",
+                [&child_cfg],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO plan_execute_runs(id,owner_id,planner_id,executor_id,config,task,state,round,review_status) \
+                 VALUES ('t-b','root-plan','root-plan','exec-b',?1,'lesson b','executing',1,'not_enabled')",
+                [&child_cfg],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO plan_execute_tasks(parent_id,run_id,position,name,dispatch_id,launch_pending) \
+                 VALUES ('w-root','t-a',0,'Lesson A','msg-a',0), ('w-root','t-b',1,'Lesson B','msg-b',0)",
+                [],
+            )
+            .unwrap();
+        }
+
+        sync_session_states(&app);
+        let states = crate::session_state::snapshot();
+        assert_eq!(states["exec-a"].workflow_wait.as_deref(), Some("parent"));
+        assert_eq!(states["exec-b"].workflow_wait.as_deref(), Some("parent"));
+        assert_eq!(states["root-plan"].workflow_wait.as_deref(), Some("children"));
+
+        // `exec-a` submits its report mid-turn (`working`), and `root-plan` finishes `t-a` before
+        // `exec-a` emits its final `waiting` state while `t-b` is still executing.
+        crate::session_state::observe_status(
+            &app,
+            "exec-a",
+            &json!({"kind": "state", "state": "working", "authoritative": true}),
+            None,
+        );
+        app.db()
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE plan_execute_runs SET state='completed' WHERE id='t-a'", [])
+            .unwrap();
+        sync_session_states(&app);
+
+        let states = crate::session_state::snapshot();
+        assert_eq!(
+            states["exec-a"].workflow_wait.as_deref(),
+            Some("parent"),
+            "completed child executor stays on parent wait while root workflow is active"
+        );
+        assert_eq!(states["root-plan"].workflow_wait.as_deref(), Some("children"));
+        assert!(active(&app, "exec-a"), "completed child executor stays active while root can reopen it");
+        let prep = bind::prepare(&app, &["exec-a".into()], None).unwrap();
+        let exec_a_cand = prep["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "exec-a")
+            .unwrap();
+        assert_eq!(exec_a_cand["activeRole"], "executor");
+
+        crate::session_state::observe_status(
+            &app,
+            "exec-a",
+            &json!({"kind": "state", "state": "waiting", "authoritative": true}),
+            Some(&json!({"kind": "state", "state": "working", "authoritative": true})),
+        );
+        assert!(!crate::session_state::snapshot()["exec-a"].unread);
+
+        // Once `t-b` reports (`summarizing`), the parent planner leaves `children` wait and can raise Pending.
+        app.db()
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE plan_execute_runs SET state='summarizing' WHERE id='t-b'", [])
+            .unwrap();
+        sync_session_states(&app);
+        assert_eq!(crate::session_state::snapshot()["root-plan"].workflow_wait, None);
+
+        // Both child tasks complete and the root workflow completes while `exec-b` is still wrapping up its turn.
+        crate::session_state::observe_status(
+            &app,
+            "exec-b",
+            &json!({"kind": "state", "state": "working", "authoritative": true}),
+            None,
+        );
+        crate::session_state::observe_status(
+            &app,
+            "root-plan",
+            &json!({"kind": "state", "state": "working", "authoritative": true}),
+            None,
+        );
+        {
+            let conn = app.db().conn.lock().unwrap();
+            conn.execute("UPDATE plan_execute_runs SET state='completed' WHERE id IN ('t-b','w-root')", []).unwrap();
+        }
+        sync_session_states(&app);
+        assert!(!active(&app, "exec-a"));
+        assert_eq!(crate::session_state::snapshot()["exec-a"].workflow_wait, None);
+        assert_eq!(crate::session_state::snapshot()["exec-b"].workflow_wait, None);
+        assert_eq!(crate::session_state::snapshot()["root-plan"].workflow_wait, None);
+
+        // Parent planner's final summary raises Pending, whereas `exec-b`'s draining tail turn stays quiet.
+        crate::session_state::observe_status(
+            &app,
+            "root-plan",
+            &json!({"kind": "state", "state": "waiting", "authoritative": true}),
+            Some(&json!({"kind": "state", "state": "working", "authoritative": true})),
+        );
+        crate::session_state::observe_status(
+            &app,
+            "exec-b",
+            &json!({"kind": "state", "state": "waiting", "authoritative": true}),
+            Some(&json!({"kind": "state", "state": "working", "authoritative": true})),
+        );
+        let states = crate::session_state::snapshot();
+        assert!(states["root-plan"].unread, "parent orchestration must show Pending upon completion");
+        assert!(!states["exec-b"].unread, "executor tail turn must not show Pending");
     }
 }

@@ -5,11 +5,14 @@ import { invoke, listen, type UnlistenFn } from "./transport";
 export type PluginSource = "installed" | "dev";
 export type PluginRuntimeStatus = "disabled" | "starting" | "running" | "stopped" | "error";
 
+export type PluginSidebarMode = "custom" | "projects" | "project-files";
+
 export interface PluginUiRailManifest {
   labelKey: string;
   defaultRoute: string;
   iconSvg?: string | null;
   separatorBefore: boolean;
+  sidebarMode?: PluginSidebarMode | null;
 }
 
 export interface PluginUiCenterPageManifest {
@@ -42,6 +45,7 @@ export interface PluginSummary {
   commands: string[];
   secretCommands: string[];
   ptySchemes: string[];
+  permissions?: string[];
   cli: string[];
   skills: string[];
   installedAt: number;

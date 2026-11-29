@@ -129,3 +129,23 @@ it("limits mounted owned bytes without changing a retained body or dropping cont
   expect(result.queue).toEqual(snapshot.queue);
   expect(result.permissions).toEqual(snapshot.permissions);
 });
+
+it("keeps a full collapsed turn beyond 240 raw rows when visibleIds excludes hidden interim steps", () => {
+  const rows: ChatRow[] = [
+    row("u-0", 0),
+    ...Array.from({ length: 320 }, (_, index): ChatRow => {
+      const value: ChatRow = { kind: "tool", id: `t-${index}`, name: "Read", input: { file_path: `/tmp/${index}` }, status: "completed", isError: false };
+      registerRowPositions([value], { [value.id]: index + 1 });
+      return value;
+    }),
+    (() => {
+      const value: ChatRow = { kind: "assistant", id: "a-final", text: "Done", streaming: false };
+      registerRowPositions([value], { "a-final": 321 });
+      return value;
+    })(),
+  ];
+  const window = limitHistoryWindow(rows, "older", { visibleIds: new Set(["u-0", "a-final"]) });
+  expect(window.rows).toHaveLength(322);
+  expect(window.droppedBefore).toBe(false);
+  expect(window.droppedAfter).toBe(false);
+});

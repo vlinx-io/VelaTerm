@@ -6,6 +6,9 @@ import "./folder-picker.css";
 import { useEffect, useState } from "react";
 import { Backdrop } from "../components/Backdrop";
 import Icons from "../components/Icons";
+import { Alert } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import { useT } from "../i18n";
 import { createDir } from "../ipc/info";
 import { useTermStore } from "../store/termStore";
@@ -88,17 +91,18 @@ export function CreateProjectModal() {
       >
         <div className="fp-head">
           <span className="fp-title">{t("createProject.title")}</span>
-          <button type="button" className="icon-btn" aria-label={t("common.cancel")} title={t("common.cancel")} disabled={creating} onClick={() => setOpen(false)}>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={t("common.cancel")} title={t("common.cancel")} disabled={creating} onClick={() => setOpen(false)}>
             <Icons.x size={14} />
-          </button>
+          </Button>
         </div>
         <ExecutionContext />
 
         <div className="fp-fields">
           <label className="fp-field">
             <span className="fp-label">{t("createProject.name")}</span>
-            <input
-              className={"vlx-input" + (dest.kind === "bad" && dest.field === "name" ? " bad" : "")}
+            <Input
+              aria-invalid={dest.kind === "bad" && dest.field === "name"}
+              className={dest.kind === "bad" && dest.field === "name" ? "bad" : undefined}
               autoFocus
               disabled={locked}
               placeholder={t("createProject.namePlaceholder")}
@@ -138,17 +142,17 @@ export function CreateProjectModal() {
             <DestinationBox dest={dest} label={t("location.createTo")} />
           )}
 
-          {error && <div className="fp-error">{error}</div>}
+          {error && <Alert variant="destructive" className="fp-error py-2 text-[12px]">{error}</Alert>}
         </div>
 
         <div className="fp-foot">
           <span className="fp-spacer" />
-          <button type="button" className="vlx-btn" onClick={() => setOpen(false)} disabled={creating}>
+          <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={creating}>
             {t("common.cancel")}
-          </button>
-          <button type="submit" className="vlx-btn vlx-btn-primary" disabled={!canCreate}>
+          </Button>
+          <Button type="submit" variant="default" disabled={!canCreate}>
             {creating ? t("createProject.creating") : createdPath ? t("createProject.retryImport") : t("createProject.submit")}
-          </button>
+          </Button>
         </div>
       </form>
     </Backdrop>

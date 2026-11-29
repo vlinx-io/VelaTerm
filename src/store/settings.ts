@@ -3,11 +3,13 @@
 //! SettingsModal and the store share types while reducing the size of the main store.
 
 import { parseDefaultViewSection, type DefaultViewSection } from "../layout/LeftSidebar/systemCollections";
+import { sanitizeRailLayout, type RailLayoutEntry } from "../layout/LeftSidebar/railLayout";
 import { sanitizeDarkStyle, sanitizeLightStyle } from "../themes";
 import { pushSetting } from "../ipc/settingsSync";
-import { DEFAULT_CONVERSATION_FONT_SIZE, DEFAULT_TERMINAL_FONT_SIZE, DEFAULT_TERMINAL_LINE_HEIGHT, SETTINGS_TABS, normalizeFontFamily, normalizeLetterSpacing, normalizeTextSize, normalizeTextLineHeight } from "../theme";
+import { DEFAULT_CONVERSATION_FONT_SIZE, DEFAULT_TERMINAL_FONT_SIZE, DEFAULT_TERMINAL_LINE_HEIGHT, SETTINGS_TABS, normalizeFontFamily, normalizeLetterSpacing, normalizeTextSize, normalizeTextLineHeight, sanitizeAccentName } from "../theme";
 import type {
   AccentChoice,
+  AccentName,
   DarkStyle,
   LightStyle,
   Density,
@@ -122,6 +124,8 @@ export const SETTINGS_KEY = "vlx-settings";
 export interface PersistedSettings {
   darkStyle: DarkStyle;
   lightStyle: LightStyle;
+  darkAccent: AccentName;
+  lightAccent: AccentName;
   accent: AccentChoice;
   density: Density;
   paneStyle: PaneStyle;
@@ -194,6 +198,8 @@ export interface PersistedSettings {
   /** Whether a Claude or Codex conversation stopped by a five-hour or weekly usage limit continues on its own
    * once the limit resets. The backend scheduler reads this key from the shared settings block. */
   autoContinueAtUsageLimit: boolean;
+  /** Whether VelaTerm silently updates its own managed agent runtimes in the background when used. */
+  autoUpdateManagedAgents: boolean;
   /** Whether the Antigravity quota section in the Info panel expands non-Gemini buckets (such as
    * `claude/gpt`). Hidden by default so only Gemini quotas appear until the user clicks to show them. */
   usageAntigravityShowOther: boolean;
@@ -245,6 +251,13 @@ export interface PersistedSettings {
   composerInlineChipsRevision: number;
   /** Sidebar section a fresh launch opens on, chosen from the activity bar. `null` opens Projects. */
   defaultSidebarSection: DefaultViewSection | null;
+  /** Custom activity-bar order and user-placed dividers (`"---"`). `null` uses the built-in layout. */
+  sidebarRailLayout: RailLayoutEntry[] | null;
+  /** Whether the Mobile App space icon is shown in the left activity bar. Enabled by default. */
+  showMobileRail: boolean;
+  /** Sidebar order: on keeps the most recently active projects and sessions at the top, off renders the
+   * manual order. Off by default; the manual order is never changed by the mode. */
+  sortByActivity: boolean;
 }
 
 /** Every composer chip the toolbar can show, in the order the toolbar used before the list became
@@ -293,6 +306,8 @@ export const COMPOSER_INLINE_CHIPS_REVISION = 1;
 export const SETTINGS_DEFAULTS: PersistedSettings = {
   darkStyle: "classic",
   lightStyle: "classic",
+  darkAccent: "green",
+  lightAccent: "blue",
   accent: "auto",
   density: "regular",
   paneStyle: "flush",
@@ -328,6 +343,7 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   usageAutoRefresh: true,
   usageRefreshSec: 300,
   autoContinueAtUsageLimit: true,
+  autoUpdateManagedAgents: true,
   usageAntigravityShowOther: false,
   imagePasteMode: "upload",
   chatModel: "",
@@ -346,6 +362,9 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   composerInlineChips: DEFAULT_COMPOSER_INLINE_CHIPS,
   composerInlineChipsRevision: COMPOSER_INLINE_CHIPS_REVISION,
   defaultSidebarSection: null,
+  sidebarRailLayout: null,
+  showMobileRail: true,
+  sortByActivity: false,
 };
 
 /** Keeps only known chip ids, once each and in the saved order. A missing or malformed value falls back
@@ -418,6 +437,18 @@ export function loadSettings(): PersistedSettings {
     // Retired comparison styles, unknown themes and missing preferences use the classic palettes.
     merged.darkStyle = sanitizeDarkStyle(parsed.darkStyle);
     merged.lightStyle = sanitizeLightStyle(parsed.lightStyle);
+    const legacyFixedAccent: AccentName | null =
+      parsed.accent === "green" || parsed.accent === "blue" || parsed.accent === "amber" || parsed.accent === "violet"
+        ? parsed.accent
+        : null;
+    merged.darkAccent =
+      "darkAccent" in parsed
+        ? sanitizeAccentName(parsed.darkAccent, "green")
+        : (legacyFixedAccent ?? "green");
+    merged.lightAccent =
+      "lightAccent" in parsed
+        ? sanitizeAccentName(parsed.lightAccent, "blue")
+        : (legacyFixedAccent ?? "blue");
     // Before v0.3.0, uiFontFamily held the retired monospace interface face, and v0.3.0 fixed the interface to Inter.
     // Saves without uiMonoFontFamily predate the current interface font settings, so a leftover value there would
     // turn the whole interface monospace. Drop it to keep the Inter default.
@@ -448,6 +479,7 @@ export function loadSettings(): PersistedSettings {
         : {};
     merged.turnFilesView = merged.turnFilesView === true;
     merged.usageAntigravityShowOther = merged.usageAntigravityShowOther === true;
+    merged.autoUpdateManagedAgents = parsed.autoUpdateManagedAgents !== false;
     // The right panel's knowledge tab was removed; a saved value for it, or any unknown value, opens Info.
     if (!["files", "info", "git", "ports"].includes(merged.inspectorTab)) merged.inspectorTab = "info";
     merged.planExecutePrefs = sanitizePlanExecutePrefs(parsed.planExecutePrefs);
@@ -469,6 +501,10 @@ export function loadSettings(): PersistedSettings {
     merged.composerInlineChipsRevision = COMPOSER_INLINE_CHIPS_REVISION;
     // An unknown or corrupted section name simply means no default was chosen, which opens Projects.
     merged.defaultSidebarSection = parseDefaultViewSection(parsed.defaultSidebarSection) ?? null;
+    merged.sidebarRailLayout = sanitizeRailLayout(parsed.sidebarRailLayout);
+    merged.showMobileRail = parsed.showMobileRail !== false;
+    // Only an explicit boolean true switches the activity order on; anything else keeps the manual order.
+    merged.sortByActivity = parsed.sortByActivity === true;
     // Migrate boolean gpuRender to termRenderer only when the new key is absent, preserving WebGL for
     // existing users. Future saves write only the new structure and naturally discard the old field.
     if (parsed.termRenderer === undefined && typeof parsed.gpuRender === "boolean") {
@@ -511,6 +547,8 @@ export function saveSettings(s: PersistedSettings) {
 export const visualOf = (s: PersistedSettings): VisualSettings => ({
   darkStyle: s.darkStyle,
   lightStyle: s.lightStyle,
+  darkAccent: s.darkAccent,
+  lightAccent: s.lightAccent,
   accent: s.accent,
   density: s.density,
   paneStyle: s.paneStyle,

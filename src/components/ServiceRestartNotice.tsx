@@ -3,8 +3,11 @@
 //! even if they return to the window later.
 
 import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 import { useT } from "../i18n";
 import { platform } from "../platform";
+import { Alert } from "./ui/alert";
+import { Button } from "./ui/button";
 
 export function ServiceRestartNotice() {
   const tt = useT();
@@ -25,44 +28,21 @@ export function ServiceRestartNotice() {
 
   if (!visible) return null;
   return (
-    <div
-      role="alert"
-      style={{
-        position: "fixed",
-        top: 44,
-        left: "50%",
-        transform: "translateX(-50%)",
-        zIndex: 9998,
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-        padding: "8px 12px 8px 14px",
-        borderRadius: 6,
-        background: "var(--red, #c0392b)",
-        color: "var(--bg-0)",
-        fontSize: 12,
-        maxWidth: "80%",
-        boxShadow: "0 4px 16px rgba(0, 0, 0, 0.28)",
-      }}
+    <Alert
+      variant="destructive"
+      className="fixed left-1/2 top-11 z-[9998] w-auto max-w-[80%] -translate-x-1/2 items-center gap-2.5 bg-destructive text-destructive-foreground border-transparent shadow-[var(--sh-shadow-md)]"
     >
-      <span>{tt("service.restartedNotice")}</span>
-      <button
+      <span className="text-[12px]">{tt("service.restartedNotice")}</span>
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         aria-label={tt("common.close")}
         onClick={() => setVisible(false)}
-        style={{
-          background: "transparent",
-          border: "none",
-          color: "inherit",
-          cursor: "pointer",
-          padding: "0 4px",
-          fontSize: 14,
-          lineHeight: 1,
-          opacity: 0.9,
-        }}
+        className="text-destructive-foreground/90 hover:bg-white/15 hover:text-destructive-foreground"
       >
-        ×
-      </button>
-    </div>
+        <X className="size-3.5" />
+      </Button>
+    </Alert>
   );
 }

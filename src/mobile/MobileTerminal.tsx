@@ -13,8 +13,30 @@ import { useRef } from "react";
 import { useT } from "../i18n";
 import { usePtySession } from "../hooks/usePtySession";
 import { imagesFromClipboard, imagesFromDrop } from "../terminal/imageInput";
-import type { Session } from "../types";
+import type { Session, SessionKind } from "../types";
 import { useTouchTerminal } from "./useTouchTerminal";
+import { useMobileBackClaim } from "./backStack";
+
+const AGENT_DISPLAY_NAMES: Record<SessionKind, string> = {
+  terminal: "Terminal",
+  claude: "Claude",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  opencode: "OpenCode",
+  copilot: "Copilot",
+  cursor: "Cursor",
+  cline: "Cline",
+  pi: "Pi",
+  omp: "OMP",
+  kimi: "Kimi Code",
+  kiro: "Kiro",
+  grok: "Grok Build",
+  zoo: "Zoo Code",
+  zcode: "ZCode",
+  crush: "Crush",
+  deepseek: "DeepSeek",
+  browser: "Browser",
+};
 
 export function MobileTerminal({
   session,
@@ -42,6 +64,10 @@ export function MobileTerminal({
   // Touch layer: swipe to scroll, tap for the keyboard, long-press to select, and suppress synthetic mouse events.
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const { overlay, copy, cancel } = useTouchTerminal(wrapRef, session.id, onTap);
+  useMobileBackClaim(() => {
+    cancel();
+    return true;
+  }, overlay !== null);
 
   return (
     <div
@@ -125,38 +151,7 @@ export function MobileTerminal({
       {imgError && <div className="m-img-error">{imgError}</div>}
       {starting && (
         <div className="m-starting">
-          {t(
-            "term.starting",
-            session.kind === "codex"
-              ? "Codex"
-              : session.kind === "opencode"
-                ? "OpenCode"
-                : session.kind === "copilot"
-                  ? "Copilot"
-                  : session.kind === "cursor"
-                    ? "Cursor"
-                    : session.kind === "antigravity"
-                      ? "Antigravity"
-                      : session.kind === "cline"
-                        ? "Cline"
-                        : session.kind === "pi"
-                          ? "Pi"
-                          : session.kind === "omp"
-                          ? "OMP"
-                          : session.kind === "crush"
-                            ? "Crush"
-                            : session.kind === "kimi"
-                              ? "Kimi Code"
-                              : session.kind === "kiro"
-                                ? "Kiro"
-                              : session.kind === "grok"
-                                ? "Grok Build"
-                              : session.kind === "zoo"
-                                ? "Zoo Code"
-                              : session.kind === "zcode"
-                                ? "ZCode"
-                            : "Claude",
-          )}
+          {t("term.starting", AGENT_DISPLAY_NAMES[session.kind] ?? "Claude")}
         </div>
       )}
     </div>

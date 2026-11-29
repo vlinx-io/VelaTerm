@@ -8,7 +8,18 @@ import {
   installVelaSkills,
   useVelaSkillsState,
 } from "../ipc/velaSkills";
-import { Backdrop } from "./Backdrop";
+import { Alert } from "./ui/alert";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
+import { Separator } from "./ui/separator";
 
 /** Skill names stay untranslated because users type them as commands. */
 const SKILLS = [
@@ -28,86 +39,63 @@ const SKILLS = [
 export function VelaSkillsModal() {
   const t = useT();
   const { modalOpen, installing, error } = useVelaSkillsState();
-  if (!modalOpen) return null;
 
   return (
-    <Backdrop onClose={closeVelaSkillsModal}>
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: 520,
-          maxWidth: "92vw",
-          background: "var(--bg-app)",
-          border: "1px solid var(--border)",
-          borderRadius: 10,
-          padding: 20,
-          color: "var(--text-primary)",
-          boxShadow: "0 12px 40px rgba(0,0,0,0.4)",
-        }}
-      >
-        <div style={{ fontSize: 14, fontWeight: 600 }}>{t("skills.title")}</div>
-        <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--text-dim)", marginTop: 6 }}>
-          {t("skills.subtitle")}
-        </div>
+    <Dialog open={modalOpen} onOpenChange={(next) => { if (!next && !installing) closeVelaSkillsModal(); }}>
+      <DialogContent className="max-w-[540px]" showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>{t("skills.title")}</DialogTitle>
+          <DialogDescription>{t("skills.subtitle")}</DialogDescription>
+        </DialogHeader>
 
-        <div
-          style={{
-            margin: "14px 0",
-            padding: "10px 0",
-            maxHeight: 320,
-            overflowY: "auto",
-            borderTop: "1px solid var(--border)",
-            borderBottom: "1px solid var(--border)",
-            display: "grid",
-            gridTemplateColumns: "max-content 1fr",
-            columnGap: 14,
-            rowGap: 8,
-            fontSize: 12.5,
-            lineHeight: 1.5,
-          }}
-        >
+        <Separator />
+
+        <div className="grid max-h-[320px] grid-cols-[max-content_1fr] items-baseline gap-x-3.5 gap-y-2 overflow-y-auto py-1 text-[12.5px] leading-relaxed">
           {SKILLS.map(([name, key]) => (
-            <div key={name} style={{ display: "contents" }}>
-              <code
-                style={{
-                  fontFamily: "var(--font-mono, monospace)",
-                  fontSize: 12,
-                  color: "var(--accent)",
-                }}
-              >
+            <div key={name} className="contents">
+              <Badge variant="accent" className="font-[family-name:var(--font-mono)] text-[11px]">
                 {name}
-              </code>
-              <span style={{ color: "var(--text-dim)" }}>{t(key)}</span>
+              </Badge>
+              <span className="text-muted-foreground">{t(key)}</span>
             </div>
           ))}
         </div>
 
-        <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginBottom: 12 }}>
+        <Separator />
+
+        <div className="text-[11.5px] text-muted-foreground">
           {t("skills.settingsHint")}
         </div>
+
         {error && (
-          <div style={{ fontSize: 12, color: "var(--status-asking)", marginBottom: 12 }}>
+          <Alert variant="warning" className="py-2 text-[12px]">
             {t("skills.installFailed", error)}
-          </div>
+          </Alert>
         )}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <button className="vlx-btn" onClick={dismissVelaSkillsPrompt} disabled={installing}>
+        <DialogFooter className="w-full">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={dismissVelaSkillsPrompt}
+            disabled={installing}
+            className="mr-auto"
+          >
             {t("skills.dontRemind")}
-          </button>
-          <div style={{ flex: 1 }} />
-          <button className="vlx-btn" onClick={closeVelaSkillsModal} disabled={installing}>
+          </Button>
+          <Button type="button" variant="outline" onClick={closeVelaSkillsModal} disabled={installing}>
             {t("skills.later")}
-          </button>
-          <button
-            className="vlx-btn vlx-btn-primary"
+          </Button>
+          <Button
+            type="button"
+            variant="default"
             onClick={() => void installVelaSkills().catch(() => {})}
             disabled={installing}
           >
             {installing ? t("skills.installing") : t("skills.install")}
-          </button>
-        </div>
-      </div>
-    </Backdrop>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

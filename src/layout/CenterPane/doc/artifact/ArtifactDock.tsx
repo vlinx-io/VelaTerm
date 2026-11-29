@@ -77,8 +77,22 @@ export function ArtifactDock({ path, onClose, style }: { path: string; onClose: 
         <span className="artifact-dock-title" title={path}>
           {baseName(path)}
         </span>
-        <ArtifactHeaderControls state={state} path={path} consoleOpen={consoleOpen} onToggleConsole={() => setConsoleOpen((o) => !o)} compact />
-        <span className="grow" />
+        <div className="artifact-dock-actions">
+          <button className="artifact-icon-btn" title={t("artifact.source")} aria-label={t("artifact.source")} onClick={() => openTab("source")}>
+            <Icons.code size={14} />
+          </button>
+          <button className="artifact-icon-btn" title={t("artifact.openAsTab")} aria-label={t("artifact.openAsTab")} onClick={() => openTab()}>
+            <Icons.external size={14} />
+          </button>
+          <button className="artifact-icon-btn" title={t("artifact.closePanel")} aria-label={t("artifact.closePanel")} onClick={onClose}>
+            <Icons.close size={14} />
+          </button>
+        </div>
+      </div>
+      <div className="artifact-dock-toolbar">
+        <div className="artifact-dock-controls">
+          <ArtifactHeaderControls state={state} path={path} consoleOpen={consoleOpen} onToggleConsole={() => setConsoleOpen((o) => !o)} compact />
+        </div>
         {state.versions.length > 1 && (
           <div className="artifact-versions" role="group">
             {state.versions.slice(-VISIBLE_VERSIONS).map((v) => (
@@ -94,15 +108,6 @@ export function ArtifactDock({ path, onClose, style }: { path: string; onClose: 
             ))}
           </div>
         )}
-        <button className="artifact-icon-btn" title={t("artifact.source")} aria-label={t("artifact.source")} onClick={() => openTab("source")}>
-          <Icons.code size={14} />
-        </button>
-        <button className="artifact-icon-btn" title={t("artifact.openAsTab")} aria-label={t("artifact.openAsTab")} onClick={() => openTab()}>
-          <Icons.external size={14} />
-        </button>
-        <button className="artifact-icon-btn" title={t("artifact.closePanel")} aria-label={t("artifact.closePanel")} onClick={onClose}>
-          <Icons.close size={14} />
-        </button>
       </div>
       {viewed && (
         <div className="docview-banner" role="status">

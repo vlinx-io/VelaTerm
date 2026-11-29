@@ -35,9 +35,10 @@
   width: min(640px, 100%);
   box-sizing: border-box;
   padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-2);
+  border: 1px solid var(--sh-border);
+  border-radius: calc(var(--sh-radius) + 2px);
+  background: var(--sh-card);
+  box-shadow: var(--sh-shadow-xs);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -72,12 +73,13 @@
 .nsv-composer {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  background: var(--bg-2);
-  box-shadow: var(--shadow);
+  border: 1px solid var(--sh-input);
+  border-radius: calc(var(--sh-radius) + 4px);
+  background: var(--sh-card);
+  box-shadow: var(--sh-shadow-xs);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
-.nsv-composer:focus-within { border-color: var(--accent-line); }
+.nsv-composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .nsv-prompt {
   resize: none;
   overflow-x: hidden;
@@ -123,12 +125,10 @@
 .nsv-check-note { margin-left: -8px; color: var(--text-faint); font-size: calc(var(--ui-fs) - 1px); }
 /* The shared .vlx-input supplies border, background, radius, font and focus; this only sizes it to the
    view switch beside it. */
-.vlx-input.nsv-worktree-name {
+.nsv-worktree-name {
   width: 220px;
   max-width: 100%;
   height: calc(var(--ui-fs) + 13.5px);
-  padding: 0 8px;
-  font-size: var(--ui-fs);
 }
 .nsv-worktree-name::placeholder { color: var(--text-faint); }
 .nsv-error { margin: 0; padding: 0 6px; color: var(--red); font-size: var(--ui-fs); overflow-wrap: anywhere; }
@@ -151,15 +151,17 @@
   gap: 4px;
   min-width: 0;
   padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-2);
-  color: var(--text);
+  border: 1px solid var(--sh-border);
+  border-radius: calc(var(--sh-radius) + 2px);
+  background: var(--sh-card);
+  box-shadow: var(--sh-shadow-xs);
+  color: var(--sh-foreground);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
 }
-.nsv-type:hover:not(:disabled) { border-color: var(--border-strong, var(--text-faint)); }
+.nsv-type:hover:not(:disabled) { background: var(--sh-accent); border-color: var(--sh-input); }
 .nsv-type.is-active { border-color: var(--accent); background: var(--accent-soft); }
 .nsv-type:disabled { opacity: .5; cursor: default; }
 .nsv-type:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

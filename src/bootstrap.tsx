@@ -1,5 +1,6 @@
 //! The application itself: styles, global guards, the active dictionary and the React root.
 //! It is loaded as a dynamic chunk by main.tsx, so none of it delays the startup skeleton in index.html.
+import "./platform/webkitCompat";
 import { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import "@xterm/xterm/css/xterm.css";

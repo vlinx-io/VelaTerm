@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { useTermStore } from "../../store/termStore";
-import { memoryNavigate, memoryUrl } from "./navigation";
+import { memoryNavigate } from "./navigation";
 
-/** Coordinate the URL-owned library tab with the existing session/document tab selection. */
+/** Coordinate URL-owned library pages with session/document tab selection. */
 export function useMemoryTab() {
   useEffect(() => {
     let selected = false;
@@ -14,15 +14,15 @@ export function useMemoryTab() {
       updating = false;
     };
     const sync = () => {
-      const open = !!new URLSearchParams(window.location.search).get("memory");
+      const params = new URLSearchParams(window.location.search);
+      const open = !!params.get("memory");
       if (open && !selected) {
         previous = useTermStore.getState().activeTabId;
         selected = true;
         clearSelection();
       } else if (!open && selected) {
         selected = false;
-        const params = new URLSearchParams(window.location.search);
-        if (!params.get("plugin")) {
+        if (!params.get("plugin") && !params.get("git")) {
           const state = useTermStore.getState();
           const target = previous && state.openTabs.includes(previous) ? previous : state.openTabs[0];
           if (target) state.setActiveTab(target);
@@ -30,17 +30,24 @@ export function useMemoryTab() {
       }
     };
     const unsubscribe = useTermStore.subscribe((state, before) => {
-      if (updating || !selected || !state.activeTabId || state.activeTabId === before.activeTabId) return;
-      const target = state.activeTabId;
-      clearSelection();
+      if (updating || !selected) return;
       // Tree restoration and mirrored layouts must not override an explicitly opened URL.
-      if (state.projects !== before.projects || state.sidebarTreeViews !== before.sidebarTreeViews) {
-        if (!previous || !state.openTabs.includes(previous)) previous = target;
+      if (state.treeLoaded !== before.treeLoaded || state.projects !== before.projects || state.sidebarTreeViews !== before.sidebarTreeViews) {
+        if (state.activeTabId && state.activeTabId !== before.activeTabId) {
+          clearSelection();
+          if (!previous || !state.openTabs.includes(previous)) previous = state.activeTabId;
+        }
         return;
       }
-      previous = target;
+      if (!state.activeTabId || state.activeTabId === before.activeTabId) return;
+      previous = state.activeTabId;
+      clearSelection();
       // The editor's existing discard guard also applies when selecting another tab.
-      memoryNavigate(memoryUrl(""));
+      const url = new URL(window.location.href);
+      for (const key of [...url.searchParams.keys()]) {
+        if (key.startsWith("memory")) url.searchParams.delete(key);
+      }
+      memoryNavigate(url.href);
     });
     window.addEventListener("popstate", sync);
     sync();

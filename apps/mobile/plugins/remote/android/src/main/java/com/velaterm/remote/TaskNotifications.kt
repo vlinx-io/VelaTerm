@@ -47,7 +47,8 @@ internal class TaskNotifications(private val activity: ComponentActivity) {
         intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         intent.putExtra("velaNotificationConnection", connectionId); intent.putExtra("velaNotificationSession", session)
         intent.data = android.net.Uri.Builder().scheme("velaterm-notification").authority("session").appendPath(connectionId).appendPath(session).build()
-        val pending = PendingIntent.getActivity(activity, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val requestCode = (connectionId + ":" + session).hashCode()
+        val pending = PendingIntent.getActivity(activity, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(activity, channelId)
             .setSmallIcon(R.drawable.push_small).setContentTitle(title).setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(pending)
@@ -55,6 +56,23 @@ internal class TaskNotifications(private val activity: ComponentActivity) {
         if (sound) notification.setDefaults(android.app.Notification.DEFAULT_SOUND)
         else notification.setSilent(true)
         NotificationManagerCompat.from(activity).notify(connectionId + ":" + session, 1, notification.build())
+    }
+    fun dismiss(connectionId: String, session: String) {
+        val manager = NotificationManagerCompat.from(activity)
+        manager.cancel(connectionId + ":" + session, 1)
+        if (session.isEmpty()) manager.cancel(connectionId + ":", 1)
+        if (Build.VERSION.SDK_INT >= 23) {
+            val system = activity.getSystemService(NotificationManager::class.java)
+            val prefix = "$connectionId:"
+            for (active in system?.activeNotifications.orEmpty()) {
+                val tag = active.tag ?: continue
+                if (session.isEmpty() && tag.startsWith(prefix)) {
+                    manager.cancel(tag, active.id)
+                } else if (session.isNotEmpty() && tag == "$prefix$session") {
+                    manager.cancel(tag, active.id)
+                }
+            }
+        }
     }
     fun close() { launcher.unregister(); waiting?.invoke("unsupported"); waiting = null }
 }

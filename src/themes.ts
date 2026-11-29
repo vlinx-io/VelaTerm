@@ -167,7 +167,7 @@ export type LightStyle = "classic" | LightThemeName;
 /** The named theme a style refers to, or null for "classic" and for anything unrecognised. */
 export function namedTheme(base: ThemeBase, style: unknown): ThemeDef | null {
   const table: Record<string, ThemeDef> = base === "dark" ? DARK_THEMES : LIGHT_THEMES;
-  return typeof style === "string" && Object.hasOwn(table, style) ? table[style] : null;
+  return typeof style === "string" && Object.prototype.hasOwnProperty.call(table, style) ? table[style] : null;
 }
 
 /** Restore a saved style; retired, unknown and other-base values fall back to classic. */

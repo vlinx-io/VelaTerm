@@ -41,5 +41,15 @@ test('background subscription returns only the native capability and requires ex
   }}}}});
   assert.deepEqual(JSON.parse(JSON.stringify(await bridge.getSubscription())),{subscriptionId:'sub',publisherToken:'capability'});
   await bridge.setBound(true);await bridge.setBound(false);
-  assert.deepEqual(calls.map(item=>JSON.parse(JSON.stringify(item))),[{action:'subscription'},{action:'bound',active:true},{action:'bound',active:false}]);
+  await bridge.dismiss('session-42');
+  assert.deepEqual(calls.map(item=>JSON.parse(JSON.stringify(item))),[{action:'subscription'},{action:'bound',active:true},{action:'bound',active:false},{action:'dismiss',sessionId:'session-42'}]);
+});
+test('Android dismisses delivered OS notifications for a viewed session',async()=>{
+  const calls:any[]=[];const native:any={postMessage:(raw:string)=>calls.push(JSON.parse(raw))};
+  const bridge=load({VelaNotifications:native});
+  const dismissing=bridge.dismiss('session-99');
+  native.onmessage({data:JSON.stringify({id:calls[0].id,result:true})});
+  await dismissing;
+  assert.equal(calls[0].action,'dismiss');
+  assert.equal(calls[0].sessionId,'session-99');
 });

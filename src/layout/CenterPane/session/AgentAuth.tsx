@@ -4,6 +4,7 @@ import { chatAuthCancel, chatAuthLogout, chatAuthStart, chatAuthSubmit, type Cha
 import { copyText } from "../../../ipc/transport";
 import { platform } from "../../../platform";
 import Icons from "../../../components/Icons";
+import { Input } from "@/components/ui/input";
 import { ChipPopover } from "./extras";
 
 type AuthProps = { provider: "Claude" | "Codex" | "ZCode" | "Antigravity"; sessionId: string; state?: ChatAuthState; busy: boolean };
@@ -32,8 +33,8 @@ export function AgentAuth(props: AuthProps) {
  */
 export function AgentAccountMenu(props: AuthProps) {
   const t = useT();
-  return <ChipPopover key={props.state?.status ?? "idle"} glyph={<Icons.lock size={14} />}
-    label={t("chat.auth.title", props.provider)} title={t("chat.auth.title", props.provider)} width={320} fitViewport
+  return <ChipPopover key={props.state?.status ?? "idle"} glyph={<Icons.lock size={15} />}
+    label={t("chat.auth.title", props.provider)} title={t("chat.auth.title", props.provider)} width={380} fitViewport
     disabled={needsAttention(props.state)}>
     <div className="sv-auth-menu"><AuthPanel {...props} state={undefined} /></div>
   </ChipPopover>;
@@ -103,7 +104,7 @@ function AuthPanel({ provider, sessionId, state, busy }: AuthProps) {
     }}>
       <label htmlFor={`auth-code-${sessionId}`}>{t(provider === "Antigravity" ? "chat.auth.antigravity.code" : "chat.auth.claude.code")}</label>
       <div className="sv-auth-actions">
-        <input id={`auth-code-${sessionId}`} type="password" autoComplete="off" spellCheck={false}
+        <Input id={`auth-code-${sessionId}`} type="password" autoComplete="off" spellCheck={false}
           value={code} disabled={sending} onChange={(event) => setCode(event.target.value)} />
         <button type="submit" disabled={sending || !code.trim()}>{t("chat.auth.claude.submit")}</button>
       </div>

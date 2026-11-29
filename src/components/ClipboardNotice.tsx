@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n";
 import { onClipboardUnresponsive } from "../platform/clipboardStall";
+import { Alert } from "./ui/alert";
 
 const VISIBLE_MS = 5000;
 
@@ -26,24 +27,12 @@ export function ClipboardNotice() {
 
   if (!visible) return null;
   return (
-    <div
+    <Alert
       role="status"
-      style={{
-        position: "fixed",
-        top: 44,
-        left: "50%",
-        transform: "translateX(-50%)",
-        zIndex: 9999,
-        padding: "6px 14px",
-        borderRadius: 6,
-        background: "var(--red, #c0392b)",
-        color: "var(--bg-0)",
-        fontSize: 12,
-        pointerEvents: "none",
-        maxWidth: "80%",
-      }}
+      variant="destructive"
+      className="pointer-events-none fixed left-1/2 top-11 z-[9999] w-auto max-w-[80%] -translate-x-1/2 border-transparent bg-destructive px-3.5 py-1.5 text-[12px] text-destructive-foreground shadow-[var(--sh-shadow-md)]"
     >
       {tt("clipboard.unresponsive")}
-    </div>
+    </Alert>
   );
 }

@@ -1,0 +1,432 @@
+/* ============================================================================
+   shadcn.css — shadcn/ui New York × VelaTerm Accent (Option 1a) token bridge.
+   Maps shadcn semantic tokens dynamically onto VelaTerm's live theme variables
+   so Classic Dark, Classic Light, all named themes (themes.ts), all 4 accent
+   presets, and all 3 density tiers remain 100% synchronized.
+   ============================================================================ */
+
+@theme inline {
+  --color-background: var(--sh-background);
+  --color-foreground: var(--sh-foreground);
+  --color-card: var(--sh-card);
+  --color-card-foreground: var(--sh-card-foreground);
+  --color-popover: var(--sh-popover);
+  --color-popover-foreground: var(--sh-popover-foreground);
+  --color-primary: var(--sh-primary);
+  --color-primary-foreground: var(--sh-primary-foreground);
+  --color-secondary: var(--sh-secondary);
+  --color-secondary-foreground: var(--sh-secondary-foreground);
+  --color-muted: var(--sh-muted);
+  --color-muted-foreground: var(--sh-muted-foreground);
+  --color-accent: var(--sh-accent);
+  --color-accent-foreground: var(--sh-accent-foreground);
+  --color-destructive: var(--sh-destructive);
+  --color-destructive-foreground: var(--sh-destructive-foreground);
+  --color-border: var(--sh-border);
+  --color-input: var(--sh-input);
+  --color-ring: var(--sh-ring);
+  --radius-sm: calc(var(--sh-radius) - 2px);
+  --radius-md: var(--sh-radius);
+  --radius-lg: calc(var(--sh-radius) + 2px);
+  --radius-xl: calc(var(--sh-radius) + 4px);
+}
+
+/* Option 1a: shadcn New York calibrated surfaces, ink, and accents for Classic Light & Dark.
+   Named themes write inline custom properties on documentElement (theme.ts), which override
+   --bg-* / --border* / --text* / --accent automatically while preserving every derived --sh-* mapping. */
+[data-theme="light"] {
+  --bg-0: #ffffff;
+  --bg-1: #ffffff;
+  --bg-2: #ffffff;
+  --bg-term: #ffffff;
+  --bg-hover: oklch(0 0 0 / 0.045);
+  --bg-active: oklch(0 0 0 / 0.075);
+  --border: #e4e4e7;
+  --border-card: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --text: #09090b;
+  --text-mid: #3f3f46;
+  --text-dim: #71717a;
+  --text-faint: #a1a1aa;
+  --accent: oklch(0.7 0.15 250);
+  --accent-soft: oklch(0.7 0.15 250 / 0.16);
+  --accent-line: oklch(0.7 0.15 250 / 0.5);
+  --text-on-accent: #ffffff;
+  --shadow: 0 10px 28px -8px oklch(0 0 0 / 0.14), 0 2px 6px -2px oklch(0 0 0 / 0.06);
+  --sh-shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.05);
+  --sh-shadow-md: 0 6px 20px -4px oklch(0 0 0 / 0.14), 0 2px 6px -2px oklch(0 0 0 / 0.07);
+}
+
+[data-theme="light"][data-accent="blue"] {
+  --accent: oklch(0.7 0.15 250);
+  --accent-soft: oklch(0.7 0.15 250 / 0.16);
+  --accent-line: oklch(0.7 0.15 250 / 0.5);
+  --text-on-accent: #ffffff;
+}
+[data-theme="light"][data-accent="green"] {
+  --accent: #059669;
+  --accent-soft: oklch(0.6 0.14 163 / 0.11);
+  --accent-line: oklch(0.6 0.14 163 / 0.48);
+  --text-on-accent: #ffffff;
+}
+[data-theme="light"][data-accent="amber"] {
+  --accent: #d97706;
+  --accent-soft: oklch(0.67 0.16 64 / 0.12);
+  --accent-line: oklch(0.67 0.16 64 / 0.48);
+  --text-on-accent: #ffffff;
+}
+[data-theme="light"][data-accent="violet"] {
+  --accent: #7c3aed;
+  --accent-soft: oklch(0.54 0.23 293 / 0.11);
+  --accent-line: oklch(0.54 0.23 293 / 0.48);
+  --text-on-accent: #ffffff;
+}
+
+[data-theme="dark"] {
+  --bg-0: oklch(0.2 0.006 260);
+  --bg-1: oklch(0.21 0.006 260);
+  --bg-2: oklch(0.232 0.007 260);
+  --bg-term: oklch(0.175 0.006 260);
+  --bg-hover: oklch(1 0 0 / 0.055);
+  --bg-active: oklch(1 0 0 / 0.09);
+  --border: oklch(1 0 0 / 0.09);
+  --border-card: oklch(1 0 0 / 0.115);
+  --border-strong: oklch(1 0 0 / 0.165);
+  /* Classic Dark inherits the brighter text ramp (--text through --text-faint) from vlinx.css so
+     auxiliary hints, timestamps, and placeholders remain legible on dark surfaces. */
+  --accent: #10b981;
+  --accent-soft: oklch(0.7 0.15 162 / 0.16);
+  --accent-line: oklch(0.7 0.15 162 / 0.52);
+  --text-on-accent: #052e1c;
+  --shadow: 0 12px 34px -10px oklch(0 0 0 / 0.6);
+  --sh-shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.28);
+  --sh-shadow-md: 0 10px 28px -4px oklch(0 0 0 / 0.52);
+}
+
+[data-theme="dark"][data-accent="blue"] {
+  --accent: oklch(0.7 0.15 250);
+  --accent-soft: oklch(0.7 0.15 250 / 0.16);
+  --accent-line: oklch(0.7 0.15 250 / 0.5);
+  --text-on-accent: #ffffff;
+}
+[data-theme="dark"][data-accent="green"] {
+  --accent: #10b981;
+  --accent-soft: oklch(0.7 0.15 162 / 0.16);
+  --accent-line: oklch(0.7 0.15 162 / 0.52);
+  --text-on-accent: #052e1c;
+}
+[data-theme="dark"][data-accent="amber"] {
+  --accent: #f59e0b;
+  --accent-soft: oklch(0.77 0.17 70 / 0.17);
+  --accent-line: oklch(0.77 0.17 70 / 0.52);
+  --text-on-accent: #1c1304;
+}
+[data-theme="dark"][data-accent="violet"] {
+  --accent: #8b5cf6;
+  --accent-soft: oklch(0.61 0.22 293 / 0.18);
+  --accent-line: oklch(0.61 0.22 293 / 0.54);
+  --text-on-accent: #ffffff;
+}
+
+/* Dynamic shadcn semantic token bindings — automatically follow Classic & Named themes. */
+:root {
+  --sh-radius: 6px;
+  --sh-ctrl-h: 30px;
+  --sh-ctrl-h-sm: 26px;
+  --sh-background: var(--bg-0);
+  --sh-foreground: var(--text);
+  --sh-card: var(--bg-2);
+  --sh-card-foreground: var(--text);
+  --sh-popover: var(--bg-2);
+  --sh-popover-foreground: var(--text);
+  --sh-primary: var(--accent);
+  --sh-primary-foreground: var(--text-on-accent);
+  --sh-secondary: var(--bg-hover);
+  --sh-secondary-foreground: var(--text);
+  --sh-muted: var(--bg-hover);
+  --sh-muted-foreground: var(--text-dim);
+  --sh-accent: var(--bg-hover);
+  --sh-accent-foreground: var(--text);
+  --sh-destructive: var(--red, #dc2626);
+  --sh-destructive-foreground: #ffffff;
+  --sh-border: var(--border);
+  --sh-input: var(--border-strong);
+  --sh-ring: var(--accent-line);
+  --sh-shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.06);
+  --sh-shadow-md: var(--shadow);
+  /* Three-tier surface elevation helpers for dashboard/workbench surfaces (canvas -> card -> inset)
+     so Classic Light (#fff cards), Classic Dark, and named themes all preserve crisp depth hierarchy. */
+  --sh-canvas: color-mix(in oklch, var(--sh-muted) 58%, var(--sh-background));
+  --sh-inset: color-mix(in oklch, var(--sh-muted) 80%, var(--sh-background));
+}
+
+[data-theme="dark"] {
+  --sh-canvas: var(--bg-0);
+  --sh-inset: color-mix(in oklch, var(--bg-0) 68%, var(--bg-2));
+}
+
+[data-density="compact"] {
+  --sh-ctrl-h: 27px;
+  --sh-ctrl-h-sm: 23px;
+}
+
+[data-density="comfy"] {
+  --sh-ctrl-h: 32px;
+  --sh-ctrl-h-sm: 28px;
+}
+
+/* Harmonize legacy .vlx-btn / .vlx-input / .tb-seg classes with shadcn New York defaults so
+   gradually migrated surfaces share identical borders, radii, shadow-xs, and focus rings. */
+.vlx-input {
+  border-radius: var(--sh-radius);
+  border-color: var(--sh-input);
+  background: var(--sh-card);
+  color: var(--sh-foreground);
+  box-shadow: var(--sh-shadow-xs);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.vlx-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.vlx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--sh-radius);
+  border-color: var(--sh-input);
+  background: var(--sh-card);
+  color: var(--sh-foreground);
+  font-weight: 500;
+  box-shadow: var(--sh-shadow-xs);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+.vlx-btn:hover:not(:disabled) {
+  background: var(--sh-accent);
+  border-color: var(--sh-input);
+}
+.vlx-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.vlx-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.vlx-btn-primary {
+  background: var(--sh-primary);
+  border-color: transparent;
+  color: var(--sh-primary-foreground);
+}
+.vlx-btn-primary:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--sh-primary) 90%, black);
+  border-color: transparent;
+}
+[data-theme="dark"] .vlx-btn-primary:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--sh-primary) 90%, white);
+}
+
+/* Segmented track styled as shadcn ToggleGroup */
+.tb-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  background: var(--sh-muted);
+  border: 1px solid var(--sh-border);
+  border-radius: var(--sh-radius);
+  overflow: visible;
+}
+.tb-seg button {
+  padding: 0 9px;
+  min-height: 22px;
+  border-radius: calc(var(--sh-radius) - 1px);
+  color: var(--sh-muted-foreground);
+  font-weight: 500;
+  transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+.tb-seg button:hover {
+  color: var(--sh-foreground);
+}
+.tb-seg button.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: var(--sh-shadow-xs);
+}
+[data-theme="light"] .tb-seg button.on {
+  background: var(--sh-card);
+  color: var(--accent);
+  box-shadow: var(--sh-shadow-xs), inset 0 0 0 1px var(--sh-border);
+}
+
+/* Harmonize remaining workbench chrome (TitleBar search pill, popovers, inspector tabs,
+   empty-state CTAs, filter dropdowns, and cards) with shadcn New York Option 1a. */
+.tb-cmd {
+  border-radius: var(--sh-radius);
+  border-color: var(--sh-input);
+  background: var(--sh-card);
+  box-shadow: var(--sh-shadow-xs);
+}
+[data-theme="light"] .tb-cmd {
+  background: oklch(0 0 0 / 0.032);
+  border-color: var(--sh-input);
+  box-shadow: inset 0 1px 1.5px oklch(0 0 0 / 0.025);
+}
+.tb-cmd:hover {
+  background: var(--sh-accent);
+  border-color: var(--sh-input);
+  color: var(--sh-foreground);
+}
+.tb-cmd:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.tb-popover,
+.filter-menu,
+.menubar-dropdown {
+  background: var(--sh-popover);
+  border: 1px solid var(--sh-border);
+  border-radius: calc(var(--sh-radius) + 2px);
+  box-shadow: var(--sh-shadow-md);
+}
+
+/* Inspector tab strip aligned with shadcn TabsList pill track */
+.insp-tabs {
+  height: 36px;
+  padding: 4px 8px;
+  gap: 2px;
+  align-items: center;
+}
+.insp-tab {
+  margin: 0;
+  height: 24px;
+  border-radius: var(--sh-radius);
+  font-weight: 500;
+  transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+.insp-tab.on {
+  background: var(--sh-card);
+  color: var(--sh-foreground);
+  box-shadow: var(--sh-shadow-xs), inset 0 0 0 1px var(--sh-border);
+}
+[data-theme="light"] .insp-tab.on {
+  background: var(--bg-hover);
+  color: var(--sh-foreground);
+  box-shadow: inset 0 0 0 1px var(--sh-border);
+}
+
+/* Sidebar search input aligned with shadcn Input */
+.searchbar .box {
+  border-radius: var(--sh-radius);
+  border-color: var(--sh-input);
+  background: var(--sh-card);
+  box-shadow: var(--sh-shadow-xs);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.searchbar .box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Preserve subtle surface hierarchy for code blocks and expanded tool outputs on pure-white
+   light-mode panes without splitting the outer workbench chrome or input fields into gray. */
+[data-theme="light"] .sv-code pre,
+[data-theme="light"] .sv-out pre,
+[data-theme="light"] .sv-task-code,
+[data-theme="light"] .sv-tool-open > .sv-tool-head {
+  background: oklch(0 0 0 / 0.028);
+}
+
+/* Empty-state actions aligned with shadcn Button (outline / primary / ghost) */
+.empty-action {
+  border-radius: var(--sh-radius);
+  background: var(--sh-card);
+  color: var(--sh-foreground);
+  border: 1px solid var(--sh-input);
+  box-shadow: var(--sh-shadow-xs);
+  font-weight: 500;
+}
+.empty-action:hover {
+  background: var(--sh-accent);
+  border-color: var(--sh-input);
+  box-shadow: var(--sh-shadow-xs);
+}
+.empty-action.primary {
+  background: var(--sh-primary);
+  border-color: transparent;
+  color: var(--sh-primary-foreground);
+  box-shadow: var(--sh-shadow-xs);
+}
+.empty-action.primary:hover {
+  background: color-mix(in oklch, var(--sh-primary) 90%, black);
+  transform: none;
+  box-shadow: var(--sh-shadow-xs);
+}
+[data-theme="dark"] .empty-action.primary {
+  background: var(--sh-primary);
+  color: var(--sh-primary-foreground);
+}
+[data-theme="dark"] .empty-action.primary:hover {
+  background: color-mix(in oklch, var(--sh-primary) 90%, white);
+}
+.empty-action.ghost {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Git & inspector cards aligned with shadcn Card & Badge */
+.git-pr-card {
+  border-radius: calc(var(--sh-radius) + 2px);
+  border-color: var(--sh-border);
+  background: var(--sh-card);
+  box-shadow: var(--sh-shadow-xs);
+}
+.git-commit-btn {
+  border-radius: var(--sh-radius);
+}
+.res-meter {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--sh-muted);
+}
+.res-meter > i {
+  border-radius: 999px;
+}
+
+/* Slightly deepen solid primary buttons under light blue accent so white text stays crisp on airy
+   oklch(0.7 0.15 250) without darkening resource meters, focus rings, or indicators. */
+[data-theme="light"]:not([data-accent]) .empty-action.primary,
+[data-theme="light"]:not([data-accent]) .vlx-btn-primary,
+[data-theme="light"]:not([data-accent]) [data-slot="button"][data-variant="default"],
+[data-theme="light"][data-accent="blue"] .empty-action.primary,
+[data-theme="light"][data-accent="blue"] .vlx-btn-primary,
+[data-theme="light"][data-accent="blue"] [data-slot="button"][data-variant="default"] {
+  background: color-mix(in oklch, var(--sh-primary) 88%, black);
+}
+[data-theme="light"]:not([data-accent]) .empty-action.primary:hover:not(:disabled),
+[data-theme="light"]:not([data-accent]) .vlx-btn-primary:hover:not(:disabled),
+[data-theme="light"]:not([data-accent]) [data-slot="button"][data-variant="default"]:hover:not(:disabled),
+[data-theme="light"][data-accent="blue"] .empty-action.primary:hover:not(:disabled),
+[data-theme="light"][data-accent="blue"] .vlx-btn-primary:hover:not(:disabled),
+[data-theme="light"][data-accent="blue"] [data-slot="button"][data-variant="default"]:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--sh-primary) 80%, black);
+}
+
+/* Keep project type markers crisp on solid accent buttons across both light & dark themes. */
+.empty-action.primary,
+.vlx-btn-primary,
+[data-slot="button"][data-variant="default"] {
+  --project-marker: currentColor;
+}
+
+/* Straight-line active indicators: enforce crisp 0px radius on all rail/tab/tree selection bars. */
+.sidebar-rail-btn.active::before,
+.sidebar-tree-pane.split.active::before,
+.tab.on::after,
+.file-row.sel::before {
+  border-radius: 0;
+}
+

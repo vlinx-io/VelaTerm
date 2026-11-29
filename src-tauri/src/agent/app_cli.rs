@@ -14,6 +14,7 @@ const USAGE: &str = "usage: vapp catalog [area]
        vapp session move <item> [--group <group> | --root] [--parent-session <session>] [--project <project>] [--order N]
        vapp session sort <group|project|session> [--by name | --order <id,id,...>]
        vapp session kill <session>
+       vapp session orchestrate [--planner <session>] [--executor <id,...>] [--review] [--split] [--worktree none|each] [--no-reparent] [--prompt <text>]
        vapp do [JSON]
        vapp status <id>
 catalog  Print the actions VelaTerm can perform and the current state (collections, projects, vaults...).
@@ -230,6 +231,54 @@ fn session_action(command: &str, positional: &[String], options: &[(String, Opti
             let [session] = positional else { return Err(usage("kill <session>")) };
             Ok(json!({"kind": "killProcess", "id": session}))
         }
+        "orchestrate" | "bind-orchestration" => {
+            let mut executors = Vec::new();
+            let mut planner: Option<String> = None;
+            let mut worktree: Option<String> = None;
+            let mut prompt: Option<String> = None;
+            let mut review = false;
+            let mut split_tasks = false;
+            let mut reparent = true;
+            let mut notify_planner: Option<bool> = None;
+            for (name, value) in options {
+                match name.as_str() {
+                    "planner" => planner = value.clone(),
+                    "executor" | "executors" => {
+                        if let Some(raw) = value {
+                            for item in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                                executors.push(item.to_string());
+                            }
+                        }
+                    }
+                    "review" => review = true,
+                    "split" => split_tasks = true,
+                    "worktree" => worktree = value.clone(),
+                    "no-reparent" => reparent = false,
+                    "prompt" => prompt = value.clone(),
+                    "notify-planner" => {
+                        if notify_planner == Some(false) { return Err("Cannot combine --notify-planner with --no-notify-planner".into()); }
+                        notify_planner = Some(true);
+                    }
+                    "no-notify-planner" => {
+                        if notify_planner == Some(true) { return Err("Cannot combine --notify-planner with --no-notify-planner".into()); }
+                        notify_planner = Some(false);
+                    }
+                    other => return Err(format!("Unknown option: --{other}")),
+                }
+            }
+            for item in positional {
+                let trimmed = item.trim();
+                if !trimmed.is_empty() { executors.push(trimmed.to_string()); }
+            }
+            let mut action = json!({"kind": "bindOrchestration", "executorIds": executors, "reparentExecutors": reparent});
+            if let Some(planner) = planner.filter(|s| !s.trim().is_empty()) { action["plannerId"] = json!(planner); }
+            if review { action["reviewEnabled"] = json!(true); }
+            if split_tasks { action["splitTasks"] = json!(true); }
+            if let Some(worktree) = worktree { action["worktreeMode"] = json!(worktree); }
+            if let Some(prompt) = prompt { action["prompt"] = json!(prompt); }
+            if let Some(notify) = notify_planner { action["notifyPlanner"] = json!(notify); }
+            Ok(action)
+        }
         "" => Err(format!("Missing session command\n{USAGE}")),
         other => Err(format!("Unknown session command: {other}\n{USAGE}")),
     }
@@ -237,7 +286,10 @@ fn session_action(command: &str, positional: &[String], options: &[(String, Opti
 
 fn session(args: &[String]) -> Result<i32, String> {
     let command = args.first().map(String::as_str).unwrap_or_default().replace('_', "-");
-    let (positional, mut options) = split(&args[args.len().min(1)..], &["json", "root", "no-wait", "yes", "no-confirm"])?;
+    let (positional, mut options) = split(
+        &args[args.len().min(1)..],
+        &["json", "root", "no-wait", "yes", "no-confirm", "review", "split", "no-reparent", "notify-planner", "no-notify-planner"],
+    )?;
     let flag = |options: &[(String, Option<String>)], name: &str| options.iter().any(|(n, _)| n == name);
     if command == "list" {
         let session = std::env::var("VLX_SESSION_ID").unwrap_or_default();
@@ -348,5 +400,52 @@ mod tests {
         assert_eq!(session_action("kill", &["s1".into()], &[]).unwrap(), json!({"kind": "killProcess", "id": "s1"}));
         assert_eq!(session_action("kill-process", &["s1".into()], &[]).unwrap(), json!({"kind": "killProcess", "id": "s1"}));
         assert!(session_action("kill", &[], &[]).unwrap_err().contains("vapp session kill <session>"));
+    }
+
+    #[test]
+    fn session_orchestrate_builds_bind_action_with_flags_and_executors() {
+        let (pos, opts) = split(
+            &[
+                "--planner", "p1",
+                "--executor", "e1,e2",
+                "--executor", "e3",
+                "--review",
+                "--no-reparent",
+                "--prompt", "Ship feature",
+                "e4",
+            ].map(String::from),
+            &["review", "split", "no-reparent", "notify-planner", "no-notify-planner"],
+        ).unwrap();
+        let action = session_action("orchestrate", &pos, &opts).unwrap();
+        assert_eq!(action, json!({
+            "kind": "bindOrchestration",
+            "plannerId": "p1",
+            "executorIds": ["e1", "e2", "e3", "e4"],
+            "reparentExecutors": false,
+            "reviewEnabled": true,
+            "prompt": "Ship feature",
+        }));
+
+        let (pos2, opts2) = split(
+            &["--split", "--worktree", "each", "--no-notify-planner"].map(String::from),
+            &["review", "split", "no-reparent", "notify-planner", "no-notify-planner"],
+        ).unwrap();
+        let action2 = session_action("bind-orchestration", &pos2, &opts2).unwrap();
+        assert_eq!(action2, json!({
+            "kind": "bindOrchestration",
+            "executorIds": [],
+            "reparentExecutors": true,
+            "splitTasks": true,
+            "worktreeMode": "each",
+            "notifyPlanner": false,
+        }));
+
+        let conflict = session_action(
+            "orchestrate",
+            &[],
+            &[("notify-planner".into(), None), ("no-notify-planner".into(), None)],
+        );
+        assert!(conflict.is_err());
+        assert!(session_action("orchestrate", &[], &[("bogus".into(), Some("1".into()))]).unwrap_err().contains("Unknown option"));
     }
 }

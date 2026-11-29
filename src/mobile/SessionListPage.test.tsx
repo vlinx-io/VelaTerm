@@ -8,7 +8,14 @@ vi.mock("../ipc/commands", () => ({
   ptyWrite: vi.fn().mockResolvedValue(undefined),
   listShells: vi.fn().mockResolvedValue([]),
 }));
-vi.mock("../ipc/tree", () => ({ listTree: vi.fn().mockResolvedValue({ projects: [], groups: [], sessions: [] }) }));
+vi.mock("../ipc/tree", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../ipc/tree")>();
+  return {
+    ...actual,
+    listTree: vi.fn().mockResolvedValue({ projects: [], groups: [], sessions: [] }),
+    listArchivedSessions: vi.fn().mockResolvedValue([]),
+  };
+});
 vi.mock("../notify", () => ({
   notify: vi.fn(),
   getNotifyPermission: vi.fn().mockResolvedValue("granted"),
@@ -80,5 +87,44 @@ describe("mobile status chips", () => {
     act(() => useTermStore.setState((s) => ({ runtimes: { ...s.runtimes, later: working } })));
 
     expect(screen.queryByText("later")).toBeNull();
+  });
+
+  it("renders header actions (new session and refresh) and Antigravity session rows cleanly", () => {
+    const onRefresh = vi.fn();
+    useTermStore.setState((s) => ({
+      sessions: [...s.sessions, { ...session("agy-1"), kind: "antigravity", name: "AGY Session" }],
+    }));
+    render(<SessionListPage onOpen={() => {}} onRefresh={onRefresh} />);
+    expect(screen.getByText("AGY Session")).toBeTruthy();
+    const refreshBtn = screen.getByLabelText("Refresh");
+    fireEvent.click(refreshBtn);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters sessions by emoji mark chip and opens scoped picker from project inline + button", () => {
+    window.history.replaceState(null, "", new URL("/?view=mobile", window.location.href).href);
+    useTermStore.setState({
+      markFilter: null,
+      sessions: [
+        { ...session("s-fire"), mark: "🔥", name: "Hot Task" },
+        { ...session("s-plain"), name: "Plain Task" },
+      ],
+    });
+    render(<SessionListPage onOpen={() => {}} />);
+
+    // Emoji mark chip renders and filters down to marked session
+    const fireChip = screen.getByRole("button", { name: /Urgent|🔥/i });
+    fireEvent.click(fireChip);
+    expect(screen.getByText("Hot Task")).toBeTruthy();
+    expect(screen.queryByText("Plain Task")).toBeNull();
+
+    // Tapping same mark chip again clears filter
+    fireEvent.click(fireChip);
+    expect(screen.getByText("Plain Task")).toBeTruthy();
+
+    // Project inline `+` opens NewAgentSessionRoute scoped to p1
+    fireEvent.click(screen.getByLabelText("New session: project"));
+    expect(window.location.search).toContain("newAgent=");
+    expect(window.location.search).toContain("agentProject=p1");
   });
 });

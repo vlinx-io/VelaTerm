@@ -1,9 +1,10 @@
-//! Shared form field: a label, its control and optional supporting text with one typography and spacing.
+//! Shared form field: a shadcn Label, its control and optional supporting text with one typography and spacing.
 //!
 //! Dialogs built from different components (FormModal, launch dialogs) render their labels through this
 //! component, so fields from both can sit in one dialog without visible seams.
 
 import type { ReactNode } from "react";
+import { Label } from "./ui/label";
 import "./field.css";
 
 export function Field({
@@ -21,15 +22,29 @@ export function Field({
   as?: "label" | "div";
   children: ReactNode;
 }) {
-  const Tag = as;
   return (
     <div className="vlx-field">
-      <Tag className="vlx-field">
-        {label && <span className="vlx-field-label">
-          {label}{required && <span className="vlx-field-required"> *</span>}
-        </span>}
-        {children}
-      </Tag>
+      {as === "label" ? (
+        <Label className="vlx-field">
+          {label && (
+            <span className="vlx-field-label">
+              {label}
+              {required && <span className="vlx-field-required"> *</span>}
+            </span>
+          )}
+          {children}
+        </Label>
+      ) : (
+        <div className="vlx-field">
+          {label && (
+            <span className="vlx-field-label">
+              {label}
+              {required && <span className="vlx-field-required"> *</span>}
+            </span>
+          )}
+          {children}
+        </div>
+      )}
       {hint && <span className="vlx-field-hint">{hint}</span>}
     </div>
   );

@@ -72,6 +72,16 @@ pub fn finish_dispatch(conn: &Connection, session: &str, id: &str, receipt: &str
     Ok(())
 }
 
+/// Undo `begin_dispatch` when a pre-commit race prevented any write or startup park from occurring.
+pub fn abort_dispatch(conn: &Connection, session: &str, id: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE chat_submissions SET outcome=NULL WHERE session_id=?1 AND id=?2 AND outcome='{\"dispatching\":true}'",
+        params![session, id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// The caller first confirms that the process is gone. A queue receipt proves dispatch never began;
 /// an unknown write, older error or different payload is never converted into a retryable rejection.
 pub fn recover_queued(conn: &Connection, session: &str, id: &str, payload: &[u8]) -> Result<bool, String> {

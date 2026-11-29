@@ -184,6 +184,12 @@ struct Accounting {
     tools: HashSet<String>,
     pending_files: HashMap<String, Vec<(String, Lines)>>,
     files: HashMap<String, Lines>,
+    /// Every file edited successfully across all turns, with the transcript timestamp of its last edit.
+    history: HashMap<String, String>,
+    /// Timestamp of the line being consumed.
+    stamp: String,
+    /// Every successful edit of the session; unlike `files`, never reset when a turn starts.
+    all_files: HashSet<String>,
     session: Option<Usage>,
     baseline: Option<Usage>,
     turn: Option<Usage>,
@@ -208,6 +214,9 @@ impl Accounting {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return;
         };
+        if let Some(stamp) = v.get("timestamp").and_then(Value::as_str) {
+            self.stamp = stamp.to_string();
+        }
         if kind == SessionKind::Claude {
             self.claude(&v, line);
         } else {
@@ -243,6 +252,8 @@ impl Accounting {
                     if block.get("is_error").and_then(Value::as_bool) != Some(true) {
                         let lines = claude_result_lines(recorded);
                         for (path, _) in edits {
+                            self.history.insert(path.clone(), self.stamp.clone());
+                            self.all_files.insert(path.clone());
                             add_file(&mut self.files, path, lines);
                         }
                     }
@@ -392,6 +403,8 @@ impl Accounting {
                             || output.contains("\"exit_code\": 0"))
                 {
                     for (path, lines) in edits {
+                        self.history.insert(path.clone(), self.stamp.clone());
+                        self.all_files.insert(path.clone());
                         add_file(&mut self.files, path, lines);
                     }
                 }
@@ -687,6 +700,12 @@ struct PiAccounting {
     tools: HashSet<String>,
     pending_files: HashMap<String, Vec<(String, Lines)>>,
     files: HashMap<String, Lines>,
+    /// Every file edited successfully across all turns, with the transcript timestamp of its last edit.
+    history: HashMap<String, String>,
+    /// Timestamp of the line being consumed.
+    stamp: String,
+    /// Every successful edit of the session; unlike `files`, never reset when a turn starts.
+    all_files: HashSet<String>,
     session: Option<Usage>,
     turn: Option<Usage>,
     generated_ms: u64,
@@ -709,6 +728,11 @@ impl PiAccounting {
     fn consume(&mut self, entry: &Value) {
         if let Some(id) = entry.get("id").and_then(Value::as_str) {
             self.tail = Some(id.to_string());
+        }
+        match entry.get("timestamp") {
+            Some(Value::String(stamp)) => self.stamp = stamp.clone(),
+            Some(Value::Number(stamp)) => self.stamp = stamp.to_string(),
+            _ => {}
         }
         if entry.get("type").and_then(Value::as_str) != Some("message") {
             return;
@@ -785,6 +809,8 @@ impl PiAccounting {
                 .and_then(Value::as_str)
                 .map(|diff| diff_lines(diff.lines()));
             for (path, _) in edits {
+                self.history.insert(path.clone(), self.stamp.clone());
+                self.all_files.insert(path.clone());
                 add_file(&mut self.files, path, lines);
             }
         }
@@ -1002,6 +1028,126 @@ fn read_cached(entry: &mut Cached, kind: SessionKind) -> Result<TurnStats, Strin
     entry.offset += complete_bytes;
     entry.modified = modified;
     Ok(entry.accounting.snapshot())
+}
+
+/// Files an agent successfully edited over its whole recorded session.
+#[derive(Clone, Debug, Default)]
+pub struct SessionEdits {
+    /// Absolute paths; relative paths in the recording are resolved against the session directory.
+    pub paths: Vec<String>,
+    /// When the recording last changed, used to order sessions by recent activity.
+    pub modified: Option<SystemTime>,
+}
+
+/// Whole-session accounting state for one recording, consumed incrementally like [`Cached`].
+#[derive(Default)]
+struct EditsCached {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    offset: u64,
+    lines: Accounting,
+    pi: PiAccounting,
+}
+static EDITS_CACHE: OnceLock<Mutex<HashMap<String, EditsCached>>> = OnceLock::new();
+
+/// Collect every file the agent successfully edited across the session, not only in the current turn.
+///
+/// Claude, Codex and Antigravity recordings are consumed in file order, so edits on a rewound branch
+/// still count: they were written to disk. Pi and OMP entries are consumed the same way for the same reason.
+pub fn session_edited_files(
+    kind: SessionKind,
+    agent_session_id: &str,
+    session_cwd: &std::path::Path,
+) -> Result<SessionEdits, String> {
+    let resolve = |paths: Vec<String>| -> Vec<String> {
+        let mut out: Vec<String> = paths
+            .into_iter()
+            .map(|p| {
+                let path = std::path::Path::new(&p);
+                if path.is_absolute() { p } else { session_cwd.join(path).to_string_lossy().into_owned() }
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    if kind == SessionKind::Antigravity {
+        let (files, modified) = crate::agent::antigravity_stats::edited_files(agent_session_id)?;
+        return Ok(SessionEdits { paths: resolve(files), modified });
+    }
+    if kind.uses_opencode() {
+        let messages = opencode_store::messages(agent_session_id)?;
+        let mut files = Vec::new();
+        let mut latest = 0u64;
+        for message in &messages {
+            for key in ["/time/completed", "/time/created"] {
+                latest = latest.max(message.info.pointer(key).and_then(Value::as_u64).unwrap_or(0));
+            }
+            if message.info.get("role").and_then(Value::as_str) != Some("assistant") {
+                continue;
+            }
+            for part in &message.parts {
+                if part.get("type").and_then(Value::as_str) != Some("patch") {
+                    continue;
+                }
+                for file in part.get("files").and_then(Value::as_array).into_iter().flatten() {
+                    if let Some(path) = file.as_str() {
+                        files.push(path.to_string());
+                    }
+                }
+            }
+        }
+        let modified = (latest > 0)
+            .then(|| SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(latest));
+        return Ok(SessionEdits { paths: resolve(files), modified });
+    }
+    let pi = matches!(kind, SessionKind::Pi | SessionKind::Omp);
+    if !pi && !matches!(kind, SessionKind::Claude | SessionKind::Codex) {
+        return Ok(SessionEdits::default());
+    }
+    let key = format!("{kind:?}:{agent_session_id}");
+    let mut cache = EDITS_CACHE.get_or_init(Default::default).lock().unwrap();
+    if cache.len() >= 64 && !cache.contains_key(&key) {
+        cache.clear();
+    }
+    let entry = cache.entry(key).or_default();
+    if entry.path.as_os_str().is_empty() || !entry.path.is_file() {
+        entry.path = match kind {
+            SessionKind::Claude => resume::find_claude_transcript(agent_session_id),
+            SessionKind::Codex => resume::find_codex_rollout(agent_session_id),
+            _ => resume::find_pi_session(kind, agent_session_id),
+        }
+        .ok_or("Agent transcript not found")?;
+        *entry = EditsCached { path: std::mem::take(&mut entry.path), ..EditsCached::default() };
+    }
+    let metadata = std::fs::metadata(&entry.path).map_err(|e| e.to_string())?;
+    let modified = metadata.modified().ok();
+    if entry.modified != modified || entry.offset != metadata.len() {
+        if metadata.len() < entry.offset {
+            // The recording was replaced rather than appended to.
+            *entry = EditsCached { path: std::mem::take(&mut entry.path), ..EditsCached::default() };
+        }
+        let mut file = BufReader::new(std::fs::File::open(&entry.path).map_err(|e| e.to_string())?);
+        file.seek(SeekFrom::Start(entry.offset)).map_err(|e| e.to_string())?;
+        loop {
+            let mut line = String::new();
+            let n = file.read_line(&mut line).map_err(|e| e.to_string())?;
+            if n == 0 || !line.ends_with('\n') {
+                break;
+            }
+            entry.offset += n as u64;
+            if pi {
+                if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                    entry.pi.consume(&value);
+                }
+            } else {
+                entry.lines.consume(line.trim_end(), kind);
+            }
+        }
+        entry.modified = modified;
+    }
+    let files = if pi { &entry.pi.all_files } else { &entry.lines.all_files };
+    Ok(SessionEdits { paths: resolve(files.iter().cloned().collect()), modified: entry.modified })
 }
 
 #[cfg(test)]
@@ -1513,5 +1659,37 @@ mod file_tests {
         let output = std::env::var("VLX_TURN_STATS_SAMPLE_OUTPUT").unwrap();
         std::fs::write(output, serde_json::to_string_pretty(&stats).unwrap()).unwrap();
         assert!(stats.total_tokens.is_some());
+    }
+}
+
+/// Every file an agent session edited successfully, paired with the transcript timestamp of its last edit.
+/// Claude follows the active branch after rewinds and Pi/OMP follow the active branch; paths are as the agent
+/// wrote them, absolute or relative to the session's folder.
+pub fn session_touched_files(kind: SessionKind, agent_session_id: &str) -> Result<Vec<(String, String)>, String> {
+    let collect = |history: &HashMap<String, String>| history.iter().map(|(path, at)| (path.clone(), at.clone())).collect::<Vec<_>>();
+    match kind {
+        SessionKind::Opencode => {
+            let mut history = HashMap::new();
+            for message in opencode_store::messages(agent_session_id)? {
+                let at = message.info.get("time").and_then(|t| t.get("created")).map(Value::to_string).unwrap_or_default();
+                for part in message.parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("patch")) {
+                    for file in part.get("files").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                        history.insert(file.to_string(), at.clone());
+                    }
+                }
+            }
+            Ok(collect(&history))
+        }
+        SessionKind::Pi | SessionKind::Omp => {
+            pi_stats_from_file(kind, agent_session_id)?;
+            let cache = PI_CACHE.get_or_init(Default::default).lock().unwrap();
+            Ok(cache.get(&format!("{kind:?}:{agent_session_id}")).map(|e| collect(&e.accounting.history)).unwrap_or_default())
+        }
+        SessionKind::Claude | SessionKind::Codex => {
+            current_turn_stats(kind, agent_session_id)?;
+            let cache = CACHE.get_or_init(Default::default).lock().unwrap();
+            Ok(cache.get(&format!("{kind:?}:{agent_session_id}")).map(|e| collect(&e.accounting.history)).unwrap_or_default())
+        }
+        _ => Ok(Vec::new()),
     }
 }

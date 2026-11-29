@@ -23,7 +23,18 @@ import {
 } from "../ipc/updater";
 import { platform } from "../platform";
 import { useTermStore } from "../store/termStore";
-import { Backdrop } from "./Backdrop";
+import { Alert } from "./ui/alert";
+import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
+import { Progress } from "./ui/progress";
+import { Separator } from "./ui/separator";
 
 /** On Windows the plugin exits after download so NSIS can take over; warn the user beforehand. */
 const isWindows = () => /Win/i.test(navigator.userAgent);
@@ -234,13 +245,6 @@ function ReleaseNotes({ markdown }: { markdown: string }) {
 
 // ── Dialog ────────────────────────────────────────────────────────────────
 
-const BTN_BASE = {
-  padding: "6px 14px",
-  fontSize: 12,
-  borderRadius: 6,
-  cursor: "pointer",
-} as const;
-
 export function UpdateModal() {
   const t = useT();
   const { prompt, stage, modalOpen } = useUpdateState();
@@ -255,84 +259,43 @@ export function UpdateModal() {
   const releaseNotes = prompt.localizedNotes[getLocale()] ?? prompt.notes;
 
   return (
-    <Backdrop onClose={closeUpdateModal} zIndex={10000}>
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: 560,
-          maxWidth: "92vw",
-          background: "var(--bg-app)",
-          border: "1px solid var(--border)",
-          borderRadius: 10,
-          padding: 20,
-          color: "var(--text-primary)",
-          boxShadow: "0 12px 40px rgba(0,0,0,0.4)",
-        }}
-      >
-        <div style={{ fontSize: 14, fontWeight: 600 }}>{t("updater.available")}</div>
-        <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
-          {t("updater.versionLine", prompt.version, prompt.currentVersion)}
-        </div>
+    <Dialog open={modalOpen} onOpenChange={(next) => { if (!next) closeUpdateModal(); }}>
+      <DialogContent className="max-w-[min(560px,92vw)]" showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>{t("updater.available")}</DialogTitle>
+          <DialogDescription>
+            {t("updater.versionLine", prompt.version, prompt.currentVersion)}
+          </DialogDescription>
+        </DialogHeader>
 
-        <div
-          style={{
-            margin: "14px 0",
-            padding: "2px 14px 10px 0",
-            maxHeight: 320,
-            overflowY: "auto",
-            borderTop: "1px solid var(--border)",
-            borderBottom: "1px solid var(--border)",
-            fontSize: 12.5,
-            lineHeight: 1.6,
-            color: "var(--text-dim)",
-          }}
-        >
+        <Separator />
+
+        <div className="max-h-[320px] overflow-y-auto pr-3 text-[12.5px] leading-relaxed text-muted-foreground">
           <ReleaseNotes markdown={releaseNotes} />
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: 10,
-            marginBottom: 12,
-            padding: "10px 12px",
-            border: "1px solid var(--accent-line)",
-            borderRadius: 8,
-            background: "var(--accent-soft)",
-          }}
-        >
-          <div
-            style={{
-              flex: "1 1 330px",
-              fontSize: 12,
-              lineHeight: 1.55,
-              color: "var(--text-primary)",
-            }}
-          >
+        <Separator />
+
+        <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-[var(--accent-line)] bg-[var(--accent-soft)] px-3 py-2.5">
+          <div className="flex-1 basis-[280px] text-[12px] leading-relaxed text-foreground">
             {t("share.subtitle")}
           </div>
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => {
               closeUpdateModal();
               setShareOpen(true);
             }}
-            style={{
-              ...BTN_BASE,
-              marginLeft: "auto",
-              border: "1px solid var(--accent)",
-              background: "transparent",
-              color: "var(--accent)",
-              whiteSpace: "nowrap",
-            }}
+            className="ml-auto border-primary/60 text-primary hover:bg-primary/10"
           >
             {t("share.title")}
-          </button>
+          </Button>
         </div>
 
         {stage.kind === "available" && win && (
-          <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginBottom: 12 }}>
+          <div className="text-[11.5px] text-muted-foreground">
             {manualOnly ? t("updater.portableNotice") : t("updater.windowsNotice")}
           </div>
         )}
@@ -340,110 +303,83 @@ export function UpdateModal() {
           <DownloadProgress received={stage.received} total={stage.total} />
         )}
         {stage.kind === "installing" && (
-          <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 12 }}>
+          <div className="text-[12px] text-muted-foreground">
             {win ? t("updater.installingWindows") : t("updater.installing")}
           </div>
         )}
         {stage.kind === "ready" && (
-          <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 12 }}>
+          <div className="text-[12px] text-muted-foreground">
             {t("updater.installed")}
           </div>
         )}
         {stage.kind === "error" && (
-          <div style={{ fontSize: 12, color: "var(--status-asking)", marginBottom: 12 }}>
+          <Alert variant="warning" className="py-2 text-[12px]">
             {t("updater.downloadFailed", stage.detail)}
-          </div>
+          </Alert>
         )}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <DialogFooter className="w-full">
           {stage.kind === "available" && (
-            <button
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => dismissUpdate({ skip: true })}
               title={t("updater.skipVersionHint")}
-              style={{
-                ...BTN_BASE,
-                border: "1px solid transparent",
-                background: "transparent",
-                color: "var(--text-dim)",
-              }}
+              className="mr-auto"
             >
               {t("updater.skipVersion")}
-            </button>
+            </Button>
           )}
           {stage.kind === "error" && (
-            <button
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={() => {
                 void platform.opener.openExternal(downloadPageUrl()).catch(() => {});
               }}
               title={t("updater.downloadManuallyHint")}
-              style={{
-                ...BTN_BASE,
-                border: "1px solid var(--border)",
-                background: "transparent",
-                color: "var(--text-primary)",
-              }}
+              className="mr-auto"
             >
               {t("updater.downloadManually")}
-            </button>
+            </Button>
           )}
-          <div style={{ flex: 1 }} />
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={closeUpdateModal}
             title={busy ? t("updater.hideHint") : undefined}
-            style={{
-              ...BTN_BASE,
-              border: "1px solid var(--border)",
-              background: "transparent",
-              color: "var(--text-primary)",
-            }}
           >
             {busy ? t("updater.hide") : t("updater.later")}
-          </button>
+          </Button>
           {manualOnly && stage.kind === "available" && (
-            <button
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
               onClick={() => {
                 void platform.opener.openExternal(downloadPageUrl()).catch(() => {});
               }}
               title={t("updater.downloadManuallyHint")}
-              style={{
-                ...BTN_BASE,
-                border: "1px solid var(--accent)",
-                background: "var(--accent)",
-                color: "var(--text-on-accent)",
-              }}
             >
               {t("updater.downloadManually")}
-            </button>
+            </Button>
           )}
           {!manualOnly && (stage.kind === "available" || stage.kind === "error") && (
-            <button
-              onClick={() => void startInstall()}
-              style={{
-                ...BTN_BASE,
-                border: "1px solid var(--accent)",
-                background: "var(--accent)",
-                color: "var(--text-on-accent)",
-              }}
-            >
+            <Button type="button" variant="default" size="sm" onClick={() => void startInstall()}>
               {stage.kind === "error" ? t("updater.retry") : t("updater.updateNow")}
-            </button>
+            </Button>
           )}
           {stage.kind === "ready" && (
-            <button
-              onClick={() => void restartApp()}
-              style={{
-                ...BTN_BASE,
-                border: "1px solid var(--accent)",
-                background: "var(--accent)",
-                color: "var(--text-on-accent)",
-              }}
-            >
+            <Button type="button" variant="default" size="sm" onClick={() => void restartApp()}>
               {t("updater.restartNow")}
-            </button>
+            </Button>
           )}
-        </div>
-      </div>
-    </Backdrop>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -453,26 +389,12 @@ function DownloadProgress({ received, total }: { received: number; total: number
   const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
   const mb = (n: number) => (n / 1024 / 1024).toFixed(1);
   return (
-    <div style={{ marginBottom: 12 }}>
-      <div
-        style={{
-          height: 4,
-          borderRadius: 2,
-          background: "var(--bg-elevated)",
-          overflow: "hidden",
-        }}
-      >
-        <div
-          style={{
-            height: "100%",
-            width: total > 0 ? `${pct}%` : "100%",
-            background: "var(--accent)",
-            opacity: total > 0 ? 1 : 0.4,
-            transition: "width 120ms linear",
-          }}
-        />
-      </div>
-      <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 6 }}>
+    <div className="flex flex-col gap-1.5">
+      <Progress
+        value={total > 0 ? pct : 100}
+        indicatorClassName={total > 0 ? undefined : "opacity-40 animate-pulse"}
+      />
+      <div className="text-[11.5px] text-muted-foreground">
         {total > 0
           ? t("updater.downloadingPct", pct)
           : t("updater.downloadingBytes", mb(received))}

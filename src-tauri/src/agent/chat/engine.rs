@@ -1295,6 +1295,15 @@ fn initial_mode(kind: SessionKind, stored: Option<&str>) -> String {
 /// Maximum consecutive automatic process restarts allowed for HTTP 401 recovery within one turn.
 const MAX_ANTIGRAVITY_401_RESTARTS: usize = 2;
 
+/// In-memory runtime overrides configured by an authorized plugin for a specific chat session.
+#[derive(Clone, Debug, Default)]
+pub struct PluginRuntimeOverrides {
+    pub system_preamble: Option<String>,
+    pub extra_mcp_servers: Vec<Value>,
+    pub read_only_mode: Option<String>,
+    pub preamble_sent: bool,
+}
+
 /// All chat-engine sessions, keyed by VelaTerm session id.
 #[derive(Default)]
 pub struct ChatManager {
@@ -1311,6 +1320,8 @@ pub struct ChatManager {
     antigravity_stall_attempts: Mutex<HashSet<String>>,
     /// Cancellation flags for in-flight Antigravity 401 or stall process-restart recoveries.
     antigravity_401_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Per-session runtime preamble / extra MCP / read-only overrides configured by plugins.
+    plugin_overrides: Mutex<HashMap<String, PluginRuntimeOverrides>>,
 }
 
 #[derive(Debug)]
@@ -1374,6 +1385,67 @@ impl ChatManager {
     pub fn turn_in_progress(&self, session_id: &str) -> bool {
         self.sessions.lock().unwrap().get(session_id).cloned()
             .is_some_and(|proc| proc.turn.lock().unwrap().running)
+    }
+
+    /// Configure per-session runtime preamble, private MCP servers, and read-only mode for a plugin-managed session.
+    pub fn configure_plugin_runtime(
+        &self,
+        session_id: &str,
+        system_preamble: Option<String>,
+        extra_mcp_servers: Vec<Value>,
+        read_only_mode: Option<String>,
+    ) {
+        let mut map = self.plugin_overrides.lock().unwrap();
+        let entry = map.entry(session_id.to_string()).or_default();
+        if let Some(p) = system_preamble {
+            if entry.system_preamble.as_deref() != Some(p.as_str()) {
+                entry.system_preamble = Some(p);
+                entry.preamble_sent = false;
+            }
+        }
+        entry.extra_mcp_servers = extra_mcp_servers;
+        if read_only_mode.is_some() {
+            entry.read_only_mode = read_only_mode;
+        }
+    }
+
+    /// Update the read-only mode flag for a plugin-managed session.
+    pub fn set_plugin_read_only_mode(&self, session_id: &str, mode: Option<String>) {
+        let mut map = self.plugin_overrides.lock().unwrap();
+        let entry = map.entry(session_id.to_string()).or_default();
+        entry.read_only_mode = mode;
+    }
+
+    /// Return the private MCP servers configured by a plugin for this session (e.g. for ACP `session/new`).
+    pub fn plugin_extra_mcp_servers(&self, session_id: &str) -> Vec<Value> {
+        self.plugin_overrides
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|o| o.extra_mcp_servers.clone())
+            .unwrap_or_default()
+    }
+
+    /// Return and mark sent any inline preamble for providers that do not take a CLI system-prompt flag
+    /// (Antigravity ACP, Copilot, Cursor, Kimi, Grok, Pi, OMP, OpenCode, ZCode).
+    pub fn take_inline_preamble_if_needed(&self, session_id: &str) -> Option<String> {
+        let mut map = self.plugin_overrides.lock().unwrap();
+        let entry = map.get_mut(session_id)?;
+        if entry.preamble_sent {
+            return None;
+        }
+        entry.preamble_sent = true;
+        entry.system_preamble.clone().filter(|s| !s.trim().is_empty())
+    }
+
+    /// Read the most recent top-level assistant text reply from a live chat session timeline.
+    pub fn read_last_assistant_reply(&self, session_id: &str) -> Option<String> {
+        let proc = self.sessions.lock().unwrap().get(session_id).cloned()?;
+        let timeline = proc.timeline.lock().unwrap();
+        timeline.rows.iter().rev().find_map(|row| match row {
+            ChatRow::Assistant { text, .. } if !text.trim().is_empty() => Some(text.clone()),
+            _ => None,
+        })
     }
 
     /// End idle DeepSeek servers so the endpoint or key just saved reaches the next message.
@@ -1657,12 +1729,26 @@ impl ChatManager {
         if kind == SessionKind::Zcode {
             crate::agent::zcode::refresh_builtin_config(bin);
         }
+        let plugin_override = self.plugin_overrides.lock().unwrap().get(session_id).cloned();
         let mut cmd = if kind == SessionKind::Zcode { crate::agent::zcode::command(bin) } else { crate::host::command(bin) };
         // OpenCode is reached over HTTP: the port it listens on and the password that guards it.
         let mut opencode_launch: Option<(u16, String)> = None;
         match kind {
             SessionKind::Claude => {
                 cmd.args(protocol::launch_args(resume, fork, model, effort, &mode));
+                if let Some(ov) = &plugin_override {
+                    if let Some(preamble) = ov.system_preamble.as_deref().filter(|s| !s.trim().is_empty()) {
+                        cmd.arg("--append-system-prompt").arg(preamble);
+                        if let Some(entry) = self.plugin_overrides.lock().unwrap().get_mut(session_id) {
+                            entry.preamble_sent = true;
+                        }
+                    }
+                    if !ov.extra_mcp_servers.is_empty() {
+                        if let Ok(mcp_path) = write_session_claude_mcp_config(app, session_id, &ov.extra_mcp_servers) {
+                            cmd.arg("--mcp-config").arg(mcp_path);
+                        }
+                    }
+                }
                 cmd.args(extra_args);
             }
             kind if acp_protocol::supported(kind) => {
@@ -1671,6 +1757,16 @@ impl ChatManager {
             }
             SessionKind::Codex => {
                 cmd.arg("app-server").arg("--stdio");
+                if let Some(ov) = &plugin_override {
+                    if let Some(preamble) = ov.system_preamble.as_deref().filter(|s| !s.trim().is_empty()) {
+                        if let Ok(quoted) = serde_json::to_string(preamble) {
+                            cmd.arg("-c").arg(format!("developer_instructions={quoted}"));
+                            if let Some(entry) = self.plugin_overrides.lock().unwrap().get_mut(session_id) {
+                                entry.preamble_sent = true;
+                            }
+                        }
+                    }
+                }
                 cmd.args(crate::agent::codex_models::app_server_args(extra_args));
             }
             kind if kind.uses_opencode() => {
@@ -1743,6 +1839,23 @@ impl ChatManager {
                 crate::diagnostic_warn!("failed to install antigravity hooks (antigravity status reporting unavailable): {e}");
             }
         }
+        if kind == SessionKind::Copilot {
+            // Scrub inherited COPILOT_ALLOW_ALL so `default` permission mode still asks for approval.
+            cmd.env_remove("COPILOT_ALLOW_ALL");
+        }
+        if kind == SessionKind::Kimi {
+            cmd.env("KIMI_CODE_NO_AUTO_UPDATE", "1");
+        }
+        if kind == SessionKind::Cline {
+            // Run Cline tools in-process so they inherit this session's environment rather than a global hub,
+            // and strip terminal-only status hooks so ACP does not double-report lifecycle events.
+            cmd.env("CLINE_SESSION_BACKEND_MODE", "local");
+            cmd.env_remove("CLINE_HOOKS_DIR");
+        }
+        if matches!(kind, SessionKind::Pi | SessionKind::Omp) {
+            // Prevent headless RPC sessions from hanging on interactive PTY bash overlays.
+            cmd.env("PI_NO_PTY", "1");
+        }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
         let (service_tier, personality) = {
@@ -1751,6 +1864,7 @@ impl ChatManager {
         };
 
         let (initial_turn, release_when_idle) = (TurnQueue::default(), Arc::new(AtomicBool::new(false)));
+        crate::agent::managed::notify_managed_use(app, kind, bin);
         crate::agent::executable::prepare_command(&mut cmd, bin);
         // Read with the environment the agent gets, which decides where its account is kept.
         let zcode_account = (kind == SessionKind::Zcode).then(|| crate::agent::zcode_account::Account::for_command(&cmd)).flatten();
@@ -2327,6 +2441,12 @@ impl ChatManager {
         if auth::active(&proc) {
             return Err("Finish or cancel Codex sign-in before sending a message.".into());
         }
+        if proc.kind == SessionKind::Antigravity
+            && !proc.ready.load(Ordering::Relaxed)
+            && (auth::blocks_queue(proc) || proc.acp.lock().unwrap().startup_failed)
+        {
+            return Err("agent_sign_in_required:antigravity".into());
+        }
         if !proc.kind.uses_opencode() && proc.ready.load(Ordering::Relaxed) && proc.stdin.lock().unwrap().is_none() {
             return Err("The agent's input stream has closed. Restart its process before sending a message.".into());
         }
@@ -2363,78 +2483,130 @@ impl ChatManager {
             }
         }
         if !proc.ready.load(Ordering::Relaxed) {
+            let mut fell_through_to_ready = false;
             if proc.kind == SessionKind::Antigravity && !turn.running {
                 let sent_at = now_ms();
-                turn.running = true;
-                turn.interrupted = false;
-                turn.started_at = Some(sent_at);
-                drop(turn);
-                proc.extras.lock().unwrap().generation = generation::GenerationTiming::default();
                 let commands = proc.commands.lock().unwrap().clone();
                 let normalized = skills::native_text(text, &commands);
                 let text = normalized.as_ref();
                 let row_id = message_id
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("u-{}", proc.next_request.fetch_add(1, Ordering::Relaxed)));
+                drop(turn);
                 if let Some(id) = message_id {
-                    if let Err(err) = super::submissions::begin_dispatch(&app.db().conn.lock().unwrap(), session_id, id) {
-                        let mut turn = proc.turn.lock().unwrap();
-                        turn.running = false;
-                        turn.started_at = None;
-                        return Err(err);
-                    }
+                    super::submissions::begin_dispatch(&app.db().conn.lock().unwrap(), session_id, id)?;
                 }
-                *attempted = true;
-                if prune_finished_tasks(&mut proc.extras.lock().unwrap()) {
-                    emit_extras(app, session_id, proc);
-                }
-                proc.acp.lock().unwrap().startup_prompt = Some(acp::StartupPrompt {
-                    id: row_id.clone(),
-                    text: text.to_string(),
-                    images: images.clone(),
-                    sent_at,
-                });
+                // Insert the optimistic row before exposing `startup_prompt`, so a concurrent
+                // `fail_start` or `finish_startup` always finds the row if it rolls back or dispatches.
                 proc.timeline
                     .lock()
                     .unwrap()
-                    .upsert(user_row(row_id, text, images, Some(sent_at as i64)));
-                flush_timeline_now(app, session_id, proc);
-                emit(app, session_id, json!({"type":"turnStarted","startedAt":sent_at}));
-                emit_state(app, session_id, AgentState::Working);
-                let receipt = message_id
-                    .map(|id| super::submissions::finish_dispatch(&app.db().conn.lock().unwrap(), session_id, id, "sent"))
-                    .transpose();
-                if !super::shell::is_tagged(text) {
-                    crate::agent::server::try_auto_rename(app, session_id, text);
+                    .upsert(user_row(row_id.clone(), text, images.clone(), Some(sent_at as i64)));
+                enum StartupPark {
+                    Parked,
+                    AlreadyReady,
+                    AuthBlocked,
+                    TurnBusy,
                 }
-                receipt?;
-                return Ok("sent");
-            }
-            drop(turn);
-            let item = QueuedMessage {
-                id: message_id.map(str::to_owned).unwrap_or_else(|| format!("q-{}", proc.next_request.fetch_add(1, Ordering::Relaxed))),
-                text: text.to_string(),
-                images,
-            };
-            let mut turn=proc.turn.lock().unwrap();
-            *attempted = true;
-            if behavior == "interrupt" && proc.kind == SessionKind::Antigravity {
-                turn.waiting.insert(0, item);
-                if proc.acp.lock().unwrap().startup_prompt.take().is_some() {
-                    turn.running = false;
-                    turn.started_at = None;
-                    drop(turn);
-                    emit(app, session_id, json!({"type":"turnInterrupted"}));
-                    emit_queue(app, session_id, &proc);
-                    return Ok("queued");
+                let parked = {
+                    let mut turn = proc.turn.lock().unwrap();
+                    let mut acp = proc.acp.lock().unwrap();
+                    if acp.startup_failed || auth::blocks_queue(proc) {
+                        StartupPark::AuthBlocked
+                    } else if acp.startup_finished || proc.ready.load(Ordering::Relaxed) {
+                        StartupPark::AlreadyReady
+                    } else if turn.running {
+                        StartupPark::TurnBusy
+                    } else {
+                        turn.running = true;
+                        turn.interrupted = false;
+                        turn.started_at = Some(sent_at);
+                        acp.startup_prompt = Some(acp::StartupPrompt {
+                            id: row_id.clone(),
+                            text: text.to_string(),
+                            images: images.clone(),
+                            sent_at,
+                        });
+                        StartupPark::Parked
+                    }
+                };
+                match parked {
+                    StartupPark::AuthBlocked => {
+                        proc.timeline.lock().unwrap().remove_row(&row_id);
+                        if let Some(id) = message_id {
+                            let _ = super::submissions::abort_dispatch(&app.db().conn.lock().unwrap(), session_id, id);
+                        }
+                        return Err("agent_sign_in_required:antigravity".into());
+                    }
+                    StartupPark::AlreadyReady => {
+                        proc.timeline.lock().unwrap().remove_row(&row_id);
+                        if let Some(id) = message_id {
+                            let _ = super::submissions::abort_dispatch(&app.db().conn.lock().unwrap(), session_id, id);
+                        }
+                        fell_through_to_ready = true;
+                    }
+                    StartupPark::TurnBusy => {
+                        proc.timeline.lock().unwrap().remove_row(&row_id);
+                        if let Some(id) = message_id {
+                            let _ = super::submissions::abort_dispatch(&app.db().conn.lock().unwrap(), session_id, id);
+                        }
+                    }
+                    StartupPark::Parked => {
+                        proc.extras.lock().unwrap().generation = generation::GenerationTiming::default();
+                        *attempted = true;
+                        if prune_finished_tasks(&mut proc.extras.lock().unwrap()) {
+                            emit_extras(app, session_id, proc);
+                        }
+                        let still_live = proc.turn.lock().unwrap().started_at == Some(sent_at);
+                        if still_live {
+                            flush_timeline_now(app, session_id, proc);
+                            emit(app, session_id, json!({"type":"turnStarted","startedAt":sent_at}));
+                            emit_state(app, session_id, AgentState::Working);
+                        }
+                        let receipt = message_id
+                            .map(|id| super::submissions::finish_dispatch(&app.db().conn.lock().unwrap(), session_id, id, "sent"))
+                            .transpose();
+                        if still_live && !super::shell::is_tagged(text) {
+                            crate::agent::server::try_auto_rename(app, session_id, text);
+                        }
+                        receipt?;
+                        return Ok("sent");
+                    }
                 }
-            } else {
-                turn.waiting.push(item);
+                turn = proc.turn.lock().unwrap();
             }
-            drop(turn);
-            emit_queue(app, session_id, &proc);
-            start_waiting_message(app,session_id,proc);
-            return Ok("queued");
+            if !fell_through_to_ready && !proc.ready.load(Ordering::Relaxed) {
+                if proc.kind == SessionKind::Antigravity
+                    && (auth::blocks_queue(proc) || proc.acp.lock().unwrap().startup_failed)
+                {
+                    return Err("agent_sign_in_required:antigravity".into());
+                }
+                drop(turn);
+                let item = QueuedMessage {
+                    id: message_id.map(str::to_owned).unwrap_or_else(|| format!("q-{}", proc.next_request.fetch_add(1, Ordering::Relaxed))),
+                    text: text.to_string(),
+                    images,
+                };
+                let mut turn=proc.turn.lock().unwrap();
+                *attempted = true;
+                if behavior == "interrupt" && proc.kind == SessionKind::Antigravity {
+                    turn.waiting.insert(0, item);
+                    if proc.acp.lock().unwrap().startup_prompt.take().is_some() {
+                        turn.running = false;
+                        turn.started_at = None;
+                        drop(turn);
+                        emit(app, session_id, json!({"type":"turnInterrupted"}));
+                        emit_queue(app, session_id, &proc);
+                        return Ok("queued");
+                    }
+                } else {
+                    turn.waiting.push(item);
+                }
+                drop(turn);
+                emit_queue(app, session_id, &proc);
+                start_waiting_message(app,session_id,proc);
+                return Ok("queued");
+            }
         }
         if turn.running {
             drop(turn);
@@ -2656,7 +2828,14 @@ impl ChatManager {
             );
         }
         if proc.kind == SessionKind::Omp {
-            return pi::respond_extension_ui(app, session_id, &proc, request_id, allow);
+            return pi::respond_extension_ui(
+                app,
+                session_id,
+                &proc,
+                request_id,
+                allow,
+                updated_input.as_ref(),
+            );
         }
         if proc.kind == SessionKind::Zcode {
             return zcode::respond(app, session_id, &proc, request_id, &request, allow,
@@ -2794,6 +2973,14 @@ impl ChatManager {
                     acp::sync_antigravity_permission(&proc, mode)?;
                 } else {
                     let acp_mode = antigravity_protocol::acp_mode_for_permission(mode);
+                    proc.acp.lock().unwrap().desired_mode = Some(acp_mode.to_string());
+                    *proc.collaboration_mode.lock().unwrap() = Some(acp_mode.to_string());
+                }
+            } else if proc.kind == SessionKind::Kimi {
+                if proc.ready.load(Ordering::Relaxed) {
+                    acp::sync_kimi_permission(&proc, mode)?;
+                } else {
+                    let acp_mode = acp_protocol::kimi_acp_mode_for_permission(mode);
                     proc.acp.lock().unwrap().desired_mode = Some(acp_mode.to_string());
                     *proc.collaboration_mode.lock().unwrap() = Some(acp_mode.to_string());
                 }
@@ -3159,11 +3346,14 @@ impl ChatManager {
         Ok(proc)
     }
 
-    /// Switch Claude's fast mode for this process. The catalogue says which models honour it.
+    /// Switch fast mode for this process (Claude via flag settings, Cursor via ACP `fast` config option).
     pub fn set_fast_mode(&self, app: &AppCtx, session_id: &str, enabled: bool) -> Result<(), String> {
         let proc = self.get(session_id)?;
+        if proc.kind == SessionKind::Cursor {
+            return acp::set_fast_mode(app, session_id, &proc, enabled);
+        }
         if proc.kind != SessionKind::Claude {
-            return Err("Fast mode is available only for Claude conversations".to_string());
+            return Err("Fast mode is available only for Claude and Cursor conversations".to_string());
         }
         proc.request_and_wait("apply_flag_settings", |id| {
             protocol::control_request(id, protocol::apply_flag_settings(json!({"fastMode":enabled})))
@@ -3220,6 +3410,9 @@ impl ChatManager {
         let proc = self.get(session_id)?;
         if proc.kind.uses_opencode() {
             return opencode::stop_task(app, session_id, &proc, task_id);
+        }
+        if proc.kind == SessionKind::Grok {
+            return acp::stop_grok_task(app, session_id, &proc, task_id);
         }
         let proc = self.claude(session_id)?;
         proc.request_and_wait("stop_task", |id| protocol::control_request(id, protocol::stop_task(task_id)))?;
@@ -3402,6 +3595,9 @@ impl ChatManager {
         }
         if proc.kind == SessionKind::Antigravity {
             return antigravity_tasks::task_output(&proc, task_id);
+        }
+        if proc.kind == SessionKind::Grok {
+            return acp::grok_task_output(&proc, task_id);
         }
         let proc = self.claude(session_id)?;
         let (tool_use_id, output_file) = {
@@ -4679,6 +4875,9 @@ fn spawn_stdout_reader(
         auth::claude::exited(&app, &session_id, &proc);
         let _exit_callback = proc.callbacks.read().unwrap();
         if acp_protocol::supported(proc.kind) { acp::finish(&proc); }
+        if matches!(proc.kind, SessionKind::Pi | SessionKind::Omp) {
+            pi::cancel_pending(&app, &session_id, &proc, false);
+        }
         proc.alive.store(false, Ordering::Relaxed);
         for (_, waiter) in proc.waiters.lock().unwrap().drain() {
             let _ = waiter.send(Err("The agent exited before answering the request".to_string()));
@@ -6585,6 +6784,39 @@ fn finish_turn_end(
             emit_state(app, session_id, AgentState::Waiting);
         }
         emit(app, session_id, json!({"type":"turnCompleted"}));
+        // Notify any external plugin watching this session so it can run post-turn memory guards,
+        // quiet-reply checks, or IM thread replies without polling.
+        {
+            let (final_text, wrote_files) = {
+                let tl = proc.timeline.lock().unwrap();
+                let mut text = String::new();
+                let mut files: Vec<String> = Vec::new();
+                for row in tl.rows.iter().rev() {
+                    match row {
+                        ChatRow::User { .. } => break,
+                        ChatRow::Assistant { text: t, .. } if text.is_empty() && !t.trim().is_empty() => {
+                            text = t.clone();
+                        }
+                        ChatRow::Tool { name, input, .. } => {
+                            let lower = name.to_ascii_lowercase();
+                            if lower.contains("write") || lower.contains("edit") || lower.contains("file") {
+                                for key in ["file_path", "path", "target_file", "TargetFile"] {
+                                    if let Some(p) = input.get(key).and_then(Value::as_str) {
+                                        if !files.iter().any(|x| x == p) {
+                                            files.push(p.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                (text, files)
+            };
+            let turn_status = if interrupted { "cancelled" } else if subtype == "success" { "success" } else { subtype };
+            app.plugins().notify_session_turn_ended(session_id, turn_status, &final_text, wrote_files);
+        }
         // The view that asked for this went away while the turn was running; now that the turn is
         // over and nothing waits behind it, the process has nothing left to do.
         release_if_idle(app, session_id, proc);
@@ -6605,6 +6837,39 @@ fn finish_turn_end(
         emit(app, session_id, json!({"type":"turnCompleted"}));
         emit_state(app, session_id, AgentState::Waiting);
     }
+}
+
+/// Write a temporary 0600 Claude `--mcp-config` JSON file for a plugin-managed session.
+fn write_session_claude_mcp_config(
+    app: &AppCtx,
+    session_id: &str,
+    servers: &[Value],
+) -> Result<std::path::PathBuf, String> {
+    let dir = app.data_dir()?.join("plugins").join("runtime-mcp");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut map = serde_json::Map::new();
+    for (idx, srv) in servers.iter().enumerate() {
+        let name = srv
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("plugin_mcp_{idx}"));
+        let mut obj = srv.clone();
+        if let Some(m) = obj.as_object_mut() {
+            m.remove("name");
+        }
+        map.insert(name, obj);
+    }
+    let path = dir.join(format!("{session_id}.json"));
+    let body = serde_json::to_string_pretty(&json!({ "mcpServers": map }))
+        .map_err(|e| e.to_string())?;
+    std::fs::write(&path, body).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(path)
 }
 
 /// Tell automatic continuation how the turn ended, with the reset time when a usage limit refused it.
@@ -11664,6 +11929,76 @@ mod tests {
         assert!(proc.alive.load(Ordering::Relaxed));
         assert_eq!(app.chat().snapshot("s").extras.auth.unwrap().status, "required");
         assert!(proc.turn.lock().unwrap().waiting.is_empty());
+        proc.child.lock().unwrap().kill().unwrap();
+        proc.child.lock().unwrap().wait().unwrap();
+    }
+
+    #[test]
+    fn antigravity_send_after_auth_required_start_failure_does_not_stick_working_or_block_auth() {
+        let (app, proc, mut reader) = antigravity_auth_fixture("agy-send-after-auth-required", "true");
+        proc.ready.store(false, Ordering::Relaxed);
+        proc.acp.lock().unwrap().initialized = false;
+        let init_id = proc.request_id("acp_initialize");
+        acp::handle_line(&app, "s", &proc, &json!({
+            "jsonrpc":"2.0",
+            "id":init_id,
+            "result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"auth":{"logout":{}}}}
+        }).to_string());
+        let open_req = read_codex_request(&mut reader);
+        acp::handle_line(&app, "s", &proc, &json!({
+            "jsonrpc":"2.0",
+            "id":open_req["id"],
+            "error":{"code":-32000,"message":"Authentication required"}
+        }).to_string());
+
+        assert_eq!(
+            app.chat().send(&app, "s", "Fix the gap", vec![], "queue"),
+            Err("agent_sign_in_required:antigravity".into())
+        );
+        let snap = app.chat().snapshot("s");
+        assert!(!proc.turn.lock().unwrap().running);
+        assert_eq!(snap.turn_started_at, None);
+        assert!(proc.acp.lock().unwrap().startup_prompt.is_none());
+        assert_eq!(snap.rows.len(), 1);
+        assert_eq!(snap.rows[0].id(), "history");
+        assert_eq!(snap.extras.auth.unwrap().status, "required");
+        // Sign-in must remain available rather than deadlocking behind a stuck startup turn.
+        app.chat().auth_start(&app, "s", None).unwrap();
+        proc.child.lock().unwrap().kill().unwrap();
+        proc.child.lock().unwrap().wait().unwrap();
+    }
+
+    #[test]
+    fn antigravity_auth_required_during_startup_prompt_clears_turn_and_unblocks_auth() {
+        let (app, proc, mut reader) = antigravity_auth_fixture("agy-auth-required-startup-prompt", "true");
+        proc.ready.store(false, Ordering::Relaxed);
+        proc.acp.lock().unwrap().initialized = false;
+        assert_eq!(app.chat().send(&app, "s", "Fix the gap", vec![], "queue").unwrap(), "sent");
+        assert!(proc.turn.lock().unwrap().running);
+        assert!(app.chat().snapshot("s").turn_started_at.is_some());
+        assert!(proc.acp.lock().unwrap().startup_prompt.is_some());
+
+        let init_id = proc.request_id("acp_initialize");
+        acp::handle_line(&app, "s", &proc, &json!({
+            "jsonrpc":"2.0",
+            "id":init_id,
+            "result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"auth":{"logout":{}}}}
+        }).to_string());
+        let open_req = read_codex_request(&mut reader);
+        acp::handle_line(&app, "s", &proc, &json!({
+            "jsonrpc":"2.0",
+            "id":open_req["id"],
+            "error":{"code":-32000,"message":"Authentication required"}
+        }).to_string());
+
+        let snap = app.chat().snapshot("s");
+        assert!(!proc.turn.lock().unwrap().running);
+        assert_eq!(snap.turn_started_at, None);
+        assert!(proc.acp.lock().unwrap().startup_prompt.is_none());
+        assert_eq!(snap.rows.len(), 1);
+        assert_eq!(snap.rows[0].id(), "history");
+        assert_eq!(snap.extras.auth.unwrap().status, "required");
+        app.chat().auth_start(&app, "s", None).unwrap();
         proc.child.lock().unwrap().kill().unwrap();
         proc.child.lock().unwrap().wait().unwrap();
     }

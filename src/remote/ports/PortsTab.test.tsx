@@ -42,15 +42,50 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("lists on mount and forwards a detected port", async () => {
+it("lists on mount, filters detected ports in a dropdown, and forwards the chosen port", async () => {
   render(<PortsTab />);
   await act(async () => {});
   expect(requests()).toEqual([{ session: "s1", action: "list" }]);
-  push();
-  expect(screen.getByRole("button", { name: "Forward 3000" }).getAttribute("title")).toBe("Forward");
-  fireEvent.click(screen.getByRole("button", { name: "Forward 3000" }));
+  push({ detected: [3000, 5173, 8080] });
+
+  // Detected ports stay collapsed in the dropdown instead of rendering a row per port.
+  expect(screen.queryByRole("button", { name: "Forward 3000" })).toBeNull();
+  const forwardBtn = screen.getByRole("button", { name: "Forward detected port" }) as HTMLButtonElement;
+  expect(forwardBtn.disabled).toBe(true);
+  expect(forwardBtn.getAttribute("title")).toBe("Forward");
+
+  const picker = screen.getByRole("combobox", { name: "Detected" });
+  expect(picker.textContent).toContain("Select a port…");
+  fireEvent.click(picker);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["3000", "5173", "8080"]);
+
+  const filter = screen.getByPlaceholderText("Filter ports…");
+  fireEvent.change(filter, { target: { value: "9999" } });
+  expect(screen.getByText("No matches")).toBeTruthy();
+
+  fireEvent.change(filter, { target: { value: "51" } });
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["5173"]);
+  fireEvent.click(screen.getByRole("option", { name: "5173" }));
+
+  const selectedForwardBtn = screen.getByRole("button", { name: "Forward 5173" }) as HTMLButtonElement;
+  expect(selectedForwardBtn.disabled).toBe(false);
+  fireEvent.click(selectedForwardBtn);
   await act(async () => {});
-  expect(requests().at(-1)).toEqual({ session: "s1", action: "forward", rport: 3000 });
+  expect(requests().at(-1)).toEqual({ session: "s1", action: "forward", rport: 5173 });
+  expect((screen.getByRole("button", { name: "Forward detected port" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("clears the detected port selection when a poll removes that port", async () => {
+  render(<PortsTab />);
+  await act(async () => {});
+  push({ detected: [3000, 8080] });
+  fireEvent.click(screen.getByRole("combobox", { name: "Detected" }));
+  fireEvent.click(screen.getByRole("option", { name: "3000" }));
+  expect((screen.getByRole("button", { name: "Forward 3000" }) as HTMLButtonElement).disabled).toBe(false);
+
+  push({ detected: [8080] });
+  expect(screen.queryByRole("button", { name: "Forward 3000" })).toBeNull();
+  expect((screen.getByRole("button", { name: "Forward detected port" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 it("shows active forwards, highlights a changed local port, and opens or stops them", async () => {

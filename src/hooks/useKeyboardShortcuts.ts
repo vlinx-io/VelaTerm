@@ -73,6 +73,9 @@ export function useKeyboardShortcuts() {
     };
 
     const handler = (e: KeyboardEvent) => {
+      // File-manager plugin navigation and editing shortcuts belong to its focused surface.
+      if (new URLSearchParams(window.location.search).get("plugin") === "explorer" && (e.metaKey || e.ctrlKey)
+        && ["t", "w", "l", "f"].includes(e.key.toLowerCase())) return;
       // ── Fixed shortcut 1: Cmd+1–9 selects the nth tab ──
       const tabIdx = digitIndex(e);
       // Cmd/Ctrl+Alt+digit is left to editors, where the document editor maps it to heading levels.
@@ -165,8 +168,8 @@ export function useKeyboardShortcuts() {
           requestCloseDocTab(activeTabId);
           return;
         }
-        // Browser and task tabs close directly: a browser tab has no unsaved state (unmounting destroys the
-        // child WebView), a task tab only shows what the agent reports, and a New Session tab has created nothing yet.
+        // Browser, task, and New Session tabs close directly: a browser tab has no unsaved state (unmounting destroys
+        // the child WebView), a task tab only shows what the agent reports, and a New Session tab has created nothing yet.
         if (activeTabId && (browserTabs[activeTabId] || taskTabs[activeTabId] || newSessionTabs[activeTabId])) {
           e.preventDefault();
           closeTab(activeTabId);

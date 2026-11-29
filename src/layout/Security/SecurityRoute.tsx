@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Backdrop } from "../../components/Backdrop";
 import AgentSelect from "../../components/AgentSelect";
 import { LaunchField, LaunchLoadState, ModelEffortFields, useLaunchOptions } from "../../components/LaunchFields";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useT } from "../../i18n";
 import { auditCancel, auditExport, auditGet, auditList, auditOptions, auditStart, type AuditOptions, type AuditRun, type AuditSummary } from "../../ipc/security";
 import { writeTextFile } from "../../ipc/info";
@@ -205,10 +208,20 @@ function NewAudit({ projectId }: { projectId: string }) {
         </div>}
       </fieldset>
       <fieldset className="security-form-section"><legend><span>02</span>{s("scope")}</legend>
-        <div className="security-scope-options">{options.scopes.map((value) => <label key={value} className={scope === value ? "selected" : ""}><input type="radio" name="audit-scope" value={value} checked={scope === value} disabled={busy} onChange={() => setScope(value)}/>{s(value === "path" ? "pathScope" : value)}</label>)}</div>
-        {scope === "path" && <label className="security-path-field">{s("path")}<input required maxLength={4096} placeholder="src" value={path} disabled={busy} onChange={(e) => setPath(e.target.value)}/></label>}
+        <RadioGroup className="security-scope-options flex" value={scope} disabled={busy} onValueChange={setScope}>
+          {options.scopes.map((value) => {
+            const itemId = `audit-scope-${value}`;
+            return (
+              <label key={value} htmlFor={itemId} className={scope === value ? "selected" : ""}>
+                <RadioGroupItem id={itemId} value={value} disabled={busy} />
+                {s(value === "path" ? "pathScope" : value)}
+              </label>
+            );
+          })}
+        </RadioGroup>
+        {scope === "path" && <label className="security-path-field">{s("path")}<Input required maxLength={4096} placeholder="src" value={path} disabled={busy} onChange={(e) => setPath(e.target.value)}/></label>}
       </fieldset>
-      <div className="security-form-footer"><p>{s("upstreamNote")}</p><button type="submit" className="btn btn-primary" disabled={busy || !spec}>{busy ? t("common.loading") : s("start")} <span aria-hidden="true">→</span></button></div>
+      <div className="security-form-footer"><p>{s("upstreamNote")}</p><Button type="submit" variant="default" size="sm" disabled={busy || !spec}>{busy ? t("common.loading") : s("start")} <span aria-hidden="true">→</span></Button></div>
     </>}
   </form>;
 }

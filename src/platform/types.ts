@@ -15,6 +15,26 @@ export type { UnlistenFn };
 /** Runtime shell kind. `browser` means remote browser access without a desktop shell, using WS. */
 export type PlatformKind = "tauri" | "electron" | "browser";
 
+/** Integrated window title-bar chrome strategy for the current host window. */
+export type TitlebarChrome =
+  | "none"
+  | "macos"
+  | "windows-overlay"
+  | "windows-custom"
+  | "linux-csd"
+  | "linux-tiling";
+
+/** Edge/corner resize directions for borderless desktop windows. */
+export type ResizeDirection =
+  | "North"
+  | "South"
+  | "East"
+  | "West"
+  | "NorthEast"
+  | "NorthWest"
+  | "SouthEast"
+  | "SouthWest";
+
 /** Native display-host fonts plus text fonts shipped with the frontend. */
 export interface FontCatalog {
   families: string[];
@@ -53,6 +73,12 @@ export interface PlatformEnv {
   isDev: boolean;
   /** Whether the OS is macOS; used only for UI text, never key handling, which always uses metaKey||ctrlKey. */
   isMac: boolean;
+  /** Whether the OS is Windows (UI presentation only). */
+  isWindows: boolean;
+  /** Whether the OS is Linux (UI presentation only). */
+  isLinux: boolean;
+  /** Initial integrated title-bar chrome mode detected synchronously before first paint. */
+  titlebarChrome: TitlebarChrome;
 }
 
 /** Save As dialog options. */
@@ -152,6 +178,26 @@ export interface WindowCapability {
   takeServiceRestartNotice(): Promise<boolean>;
   /** Fire when a second `vela` process wakes this window; read the payload through takeOpenProjectRequest. */
   onOpenProjectRequest(cb: () => void): Promise<UnlistenFn>;
+  /** Resolve the authoritative integrated title-bar chrome mode from the host (detects Linux tiling WMs). */
+  resolveTitlebarChrome(): Promise<TitlebarChrome>;
+  /** Minimize the current desktop window; no-op in browsers. */
+  minimize(): Promise<void>;
+  /** Toggle maximize/restore on the current desktop window; no-op in browsers. */
+  toggleMaximize(): Promise<void>;
+  /** Request closing the current desktop window (honors quit confirmation hooks); no-op in browsers. */
+  close(): Promise<void>;
+  /** Report whether the current desktop window is maximized. */
+  isMaximized(): Promise<boolean>;
+  /** Report whether the current desktop window is in native fullscreen. */
+  isFullscreen(): Promise<boolean>;
+  /** Start native window drag on borderless desktop windows; no-op where unsupported. */
+  startDragging(): Promise<void>;
+  /** Start native edge/corner resize on borderless desktop windows; no-op where unsupported. */
+  startResizeDragging(direction: ResizeDirection): Promise<void>;
+  /** Subscribe to fullscreen state changes; returns an unsubscribe function. */
+  onFullscreenChanged(cb: (fullscreen: boolean) => void): Promise<UnlistenFn>;
+  /** Subscribe to maximized state changes; returns an unsubscribe function. */
+  onMaximizedChanged(cb: (maximized: boolean) => void): Promise<UnlistenFn>;
 }
 
 /** Details the shell attaches to an exit request. */

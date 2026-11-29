@@ -3,6 +3,12 @@
 
 import { useEffect, useState } from "react";
 import Icons from "../../components/Icons";
+import { Alert } from "../../components/ui/alert";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Card } from "../../components/ui/card";
+import { Checkbox } from "../../components/ui/checkbox";
+import { Input } from "../../components/ui/input";
 import { useT } from "../../i18n";
 import {
   pluginCapabilities,
@@ -115,87 +121,71 @@ export function PluginsPanel() {
     }
   };
 
-  const statusColor = (p: PluginSummary): string => {
+  const statusBadgeVariant = (p: PluginSummary) => {
     switch (p.status) {
       case "running":
-        return "var(--green)";
+        return "success" as const;
       case "starting":
-        return "var(--yellow)";
+        return "warning" as const;
       case "error":
-        return "var(--red)";
+        return "destructive" as const;
       default:
-        return "var(--text-dim)";
+        return "secondary" as const;
     }
   };
 
   return (
-    <div className="plugins-panel">
+    <div className="plugins-panel flex flex-col gap-3">
       <SectionTitle>{t("plugins.title")}</SectionTitle>
-      <p style={{ margin: 0, fontSize: 12, color: "var(--text-dim)", lineHeight: 1.5 }}>
+      <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">
         {t("plugins.subtitle")}
       </p>
 
       {canManage ? (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <button
+        <div className="flex flex-wrap gap-2">
+          <Button
             type="button"
-            className="vlx-btn vlx-btn-primary"
+            variant="default"
+            size="sm"
             disabled={busyId !== null}
             onClick={() => void pickArchive()}
           >
             {t("plugins.installArchive")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="vlx-btn"
+            variant="outline"
+            size="sm"
             disabled={busyId !== null}
             onClick={() => void pickDevDir()}
           >
             {t("plugins.linkDev")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="vlx-btn"
+            variant="outline"
+            size="sm"
             disabled={busyId !== null}
             onClick={() => void runAction("__refresh__", () => refreshPlugins())}
           >
             {t("common.refresh")}
-          </button>
+          </Button>
         </div>
       ) : (
-        <div
-          style={{
-            padding: "8px 10px",
-            borderRadius: 6,
-            border: "1px solid var(--border)",
-            background: "var(--bg-hover)",
-            fontSize: 11.5,
-            color: "var(--text-dim)",
-          }}
-        >
+        <Alert className="bg-muted/50 py-2 text-[11.5px] text-muted-foreground">
           {t("plugins.localOnlyHint")}
-        </div>
+        </Alert>
       )}
 
       {mode && (
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-            padding: 10,
-            borderRadius: 6,
-            border: "1px solid var(--border)",
-            background: "var(--bg-hover)",
-          }}
-        >
-          <span style={{ fontSize: 11.5, fontWeight: 500, color: "var(--text)" }}>
+        <Card className="gap-2 bg-muted/40 p-3">
+          <span className="text-[11.5px] font-medium text-foreground">
             {mode === "archive" ? t("plugins.archivePathPrompt") : t("plugins.devPathPrompt")}
           </span>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <input
+          <div className="flex items-center gap-1.5">
+            <Input
               type="text"
-              className="vlx-input plugins-panel-path-input"
+              className="plugins-panel-path-input h-[var(--sh-ctrl-h-sm,26px)]"
               value={pathInput}
               onChange={(e) => setPathInput(e.target.value)}
               placeholder={mode === "archive" ? "/path/to/plugin.vlxplugin" : "/path/to/plugin-dir"}
@@ -204,199 +194,118 @@ export function PluginsPanel() {
                 if (e.key === "Escape") setMode(null);
               }}
             />
-            <button
+            <Button
               type="button"
-              className="vlx-btn vlx-btn-primary"
+              variant="default"
+              size="sm"
               disabled={!pathInput.trim() || busyId !== null}
               onClick={() => void submitManualPath()}
             >
               {t("common.confirm")}
-            </button>
-            <button
-              type="button"
-              className="vlx-btn"
-              onClick={() => setMode(null)}
-            >
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setMode(null)}>
               {t("common.cancel")}
-            </button>
+            </Button>
           </div>
-        </div>
+        </Card>
       )}
 
       {error && (
-        <div
-          style={{
-            padding: "8px 10px",
-            borderRadius: 6,
-            border: "1px solid color-mix(in srgb, var(--red) 45%, transparent)",
-            background: "color-mix(in srgb, var(--red) 10%, transparent)",
-            color: "var(--red)",
-            fontSize: 11.5,
-            lineHeight: 1.45,
-            overflowWrap: "anywhere",
-          }}
-        >
+        <Alert variant="destructive" className="break-words py-2 text-[11.5px]">
           {error}
-        </div>
+        </Alert>
       )}
 
       {plugins.length === 0 ? (
-        <div
-          style={{
-            padding: "24px 16px",
-            textAlign: "center",
-            borderRadius: 8,
-            border: "1px dashed var(--border)",
-            color: "var(--text-dim)",
-            fontSize: 12,
-          }}
-        >
+        <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-[12px] text-muted-foreground">
           {t("plugins.empty")}
         </div>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="flex flex-col gap-2.5">
           {plugins.map((p) => {
             const busy = busyId === p.id;
             return (
-              <div
-                key={p.id}
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 8,
-                  padding: 12,
-                  borderRadius: 8,
-                  border: "1px solid var(--border)",
-                  background: "var(--bg-2)",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Card key={p.id} className="gap-2 p-3">
+                <div className="flex items-center gap-2">
                   <PluginIcon plugin={p} size={16} />
-                  <span style={{ fontWeight: 600, fontSize: 13, color: "var(--text)" }}>
+                  <span className="text-[13px] font-semibold text-foreground">
                     {p.name}
                   </span>
-                  <span style={{ fontSize: 11, color: "var(--text-dim)" }}>v{p.version}</span>
-                  <span
-                    style={{
-                      fontSize: 10.5,
-                      padding: "1px 6px",
-                      borderRadius: 4,
-                      border: "1px solid var(--border)",
-                      color: "var(--text-dim)",
-                    }}
-                  >
+                  <span className="font-[family-name:var(--font-mono)] text-[11px] text-muted-foreground">
+                    v{p.version}
+                  </span>
+                  <Badge variant="outline" className="text-[10.5px]">
                     {p.source === "dev" ? t("plugins.sourceDev") : t("plugins.sourceInstalled")}
-                  </span>
-                  <span
-                    style={{
-                      marginLeft: "auto",
-                      fontSize: 11,
-                      fontWeight: 500,
-                      color: statusColor(p),
-                    }}
-                  >
+                  </Badge>
+                  <Badge variant={statusBadgeVariant(p)} className="ml-auto text-[10.5px]">
                     {statusLabel(p)}
-                  </span>
+                  </Badge>
                 </div>
 
                 {p.description && (
-                  <div style={{ fontSize: 11.5, color: "var(--text-dim)", lineHeight: 1.45 }}>
+                  <div className="text-[11.5px] leading-relaxed text-muted-foreground">
                     {p.description}
                   </div>
                 )}
 
-                <div
-                  style={{
-                    fontSize: 10.5,
-                    color: "var(--text-dim)",
-                    fontFamily: "var(--font-mono)",
-                    overflowWrap: "anywhere",
-                  }}
-                >
+                <div className="break-words font-[family-name:var(--font-mono)] text-[10.5px] text-muted-foreground">
                   {p.path}
                 </div>
 
                 {(p.cli.length > 0 || p.ptySchemes.length > 0 || p.skills.length > 0) && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  <div className="flex flex-wrap gap-1.5">
                     {p.cli.map((c) => (
-                      <span
-                        key={`cli-${c}`}
-                        style={{
-                          fontSize: 10.5,
-                          padding: "1px 6px",
-                          borderRadius: 4,
-                          background: "var(--bg-2)",
-                          border: "1px solid var(--border)",
-                          color: "var(--text-dim)",
-                        }}
-                      >
+                      <Badge key={`cli-${c}`} variant="secondary" className="font-[family-name:var(--font-mono)] text-[10.5px]">
                         CLI: {c}
-                      </span>
+                      </Badge>
                     ))}
                     {p.ptySchemes.map((s) => (
-                      <span
-                        key={`pty-${s}`}
-                        style={{
-                          fontSize: 10.5,
-                          padding: "1px 6px",
-                          borderRadius: 4,
-                          background: "var(--bg-2)",
-                          border: "1px solid var(--border)",
-                          color: "var(--text-dim)",
-                        }}
-                      >
+                      <Badge key={`pty-${s}`} variant="secondary" className="font-[family-name:var(--font-mono)] text-[10.5px]">
                         PTY: {s}://
-                      </span>
+                      </Badge>
                     ))}
                     {p.skills.map((sk) => (
-                      <span
-                        key={`skill-${sk}`}
-                        style={{
-                          fontSize: 10.5,
-                          padding: "1px 6px",
-                          borderRadius: 4,
-                          background: "var(--bg-2)",
-                          border: "1px solid var(--border)",
-                          color: "var(--text-dim)",
-                        }}
-                      >
+                      <Badge key={`skill-${sk}`} variant="secondary" className="font-[family-name:var(--font-mono)] text-[10.5px]">
                         Skill: {sk}
-                      </span>
+                      </Badge>
                     ))}
                   </div>
                 )}
 
                 {p.lastError && (
-                  <div style={{ fontSize: 11, color: "var(--red)", overflowWrap: "anywhere" }}>
+                  <div className="break-words text-[11px] text-destructive">
                     {p.lastError}
                   </div>
                 )}
 
                 {canManage && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
-                    <button
+                  <div className="mt-0.5 flex items-center gap-1.5">
+                    <Button
                       type="button"
-                      className={p.enabled ? "vlx-btn" : "vlx-btn vlx-btn-primary"}
+                      variant={p.enabled ? "outline" : "default"}
+                      size="xs"
                       disabled={busy}
                       onClick={() =>
                         void runAction(p.id, () => pluginSetEnabled(p.id, !p.enabled))
                       }
                     >
                       {p.enabled ? t("plugins.disable") : t("plugins.enable")}
-                    </button>
+                    </Button>
                     {p.enabled && (
-                      <button
+                      <Button
                         type="button"
-                        className="vlx-btn"
+                        variant="outline"
+                        size="xs"
                         disabled={busy}
                         onClick={() => void runAction(p.id, () => pluginReload(p.id))}
                       >
                         <Icons.restart size={12} /> {t("plugins.reload")}
-                      </button>
+                      </Button>
                     )}
-                    <button
+                    <Button
                       type="button"
-                      className="vlx-btn plugins-panel-btn-danger"
+                      variant="destructive-outline"
+                      size="xs"
                       disabled={busy}
                       onClick={() => {
                         setConfirmUninstall(p);
@@ -404,51 +313,32 @@ export function PluginsPanel() {
                       }}
                     >
                       {t("plugins.uninstall")}
-                    </button>
+                    </Button>
                   </div>
                 )}
-              </div>
+              </Card>
             );
           })}
         </div>
       )}
 
       {confirmUninstall && (
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-            padding: 12,
-            borderRadius: 8,
-            border: "1px solid color-mix(in srgb, var(--red) 45%, transparent)",
-            background: "var(--bg-hover)",
-          }}
-        >
-          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>
+        <Alert variant="destructive" className="flex-col gap-2.5">
+          <span className="text-[12px] font-semibold text-foreground">
             {t("plugins.uninstallConfirm", confirmUninstall.name)}
           </span>
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              fontSize: 11.5,
-              color: "var(--text-dim)",
-              cursor: "pointer",
-            }}
-          >
-            <input
-              type="checkbox"
+          <label className="flex cursor-pointer select-none items-center gap-2 text-[11.5px] text-muted-foreground">
+            <Checkbox
               checked={removeData}
-              onChange={(e) => setRemoveData(e.target.checked)}
+              onCheckedChange={(checked) => setRemoveData(checked === true)}
             />
             {t("plugins.removeData")}
           </label>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
+          <div className="flex gap-1.5">
+            <Button
               type="button"
-              className="vlx-btn plugins-panel-btn-danger-solid"
+              variant="destructive"
+              size="xs"
               disabled={busyId !== null}
               onClick={async () => {
                 const target = confirmUninstall;
@@ -457,16 +347,12 @@ export function PluginsPanel() {
               }}
             >
               {t("plugins.uninstall")}
-            </button>
-            <button
-              type="button"
-              className="vlx-btn"
-              onClick={() => setConfirmUninstall(null)}
-            >
+            </Button>
+            <Button type="button" variant="outline" size="xs" onClick={() => setConfirmUninstall(null)}>
               {t("common.cancel")}
-            </button>
+            </Button>
           </div>
-        </div>
+        </Alert>
       )}
     </div>
   );

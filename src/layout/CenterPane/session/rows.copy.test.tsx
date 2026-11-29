@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { platform } from "../../../platform";
 import { MessageBubble } from "./rows";
+import { appendQuotedDraft, formatQuotedMarkdown, MessageQuoteContext } from "./useMessageCopyMenu";
 
 vi.mock("../../../platform/env", () => ({ env: { isTauri: false, isElectron: false, isWeb: true } }));
 
@@ -70,4 +71,26 @@ it("shows no menu when the message cannot be copied and nothing is selected", ()
   const { container } = render(<MessageBubble who="Claude" isUser={false} text={TEXT} copyAvailable={false} />);
   fireEvent.contextMenu(container.querySelector(".sv-msg-body")!);
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("quotes the selected Markdown into the reply composer when quote context is provided", () => {
+  const onQuote = vi.fn();
+  const { container } = render(
+    <MessageQuoteContext.Provider value={onQuote}>
+      <MessageBubble who="Antigravity" isUser={false} text={TEXT} />
+    </MessageQuoteContext.Provider>,
+  );
+  const body = container.querySelector(".sv-msg-body")!;
+  const range = document.createRange();
+  range.selectNodeContents(body);
+  window.getSelection()!.addRange(range);
+  fireEvent.contextMenu(body);
+  fireEvent.click(screen.getByText("Quote in Reply"));
+  expect(onQuote).toHaveBeenCalledWith(TEXT);
+});
+
+it("formats multi-paragraph Markdown quotes cleanly and appends onto existing drafts", () => {
+  expect(formatQuotedMarkdown("First line\n\nSecond line\n")).toBe("> First line\n>\n> Second line");
+  expect(appendQuotedDraft("", "Hello")).toBe("> Hello\n\n");
+  expect(appendQuotedDraft("Existing draft  \n", "Line 1\nLine 2")).toBe("Existing draft\n\n> Line 1\n> Line 2\n\n");
 });

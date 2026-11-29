@@ -11,6 +11,7 @@ export interface LaunchOption {
   acceptsTask: boolean;
   effortFlag: string | null;
   effortLevels: string[];
+  installed?: boolean;
 }
 
 export const launchOptions = () => invoke<LaunchOption[]>("launch_options");

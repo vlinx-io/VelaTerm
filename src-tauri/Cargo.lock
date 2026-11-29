@@ -8138,7 +8138,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "velaterm"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "aes-gcm",
  "argon2 0.5.3",
@@ -8147,6 +8147,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "brotli",
+ "chrono",
  "crypto_box",
  "dirs 6.0.0",
  "flate2",
@@ -8167,6 +8168,7 @@ dependencies = [
  "portable-pty",
  "pulldown-cmark",
  "rcgen",
+ "regex",
  "reqwest",
  "rlimit",
  "rusqlite",

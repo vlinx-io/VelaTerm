@@ -3,6 +3,8 @@
 //! which throws away the resolutions made so far — behind a confirmation.
 
 import { useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "../../../components/ui/alert";
+import { Button } from "../../../components/ui/button";
 import { useT } from "../../../i18n";
 import type { GitOperation } from "../../../types";
 
@@ -28,7 +30,7 @@ export function GitOperationBanner({
   disabled: boolean;
   onContinue: () => void;
   onAbort: () => void;
-  /** Agent of the shown session that can be asked to resolve the conflicts; null when there is none. */
+  /** Agent of the shown session that can be asked to resolve the conflicts; null when none. */
   agentLabel?: string | null;
   onAskAgent?: () => void;
 }) {
@@ -37,17 +39,18 @@ export function GitOperationBanner({
   const title = t(TITLES[operation]);
 
   return (
-    <div className="git-op" role="status">
-      <div className="git-op-title">{title}</div>
-      <div className="git-op-text">
+    <Alert variant="warning" role="status" className="git-op flex-col gap-2">
+      <AlertTitle className="git-op-title">{title}</AlertTitle>
+      <AlertDescription className="git-op-text">
         {confirmAbort ? t("git.abortConfirm") : conflicts > 0 ? t("git.operationHint", conflicts) : t("git.operationReady")}
-      </div>
-      <div className="git-op-acts">
+      </AlertDescription>
+      <div className="git-op-acts flex flex-wrap gap-1.5">
         {confirmAbort ? (
           <>
-            <button
+            <Button
               type="button"
-              className="vlx-btn git-danger-btn"
+              variant="destructive"
+              size="xs"
               disabled={disabled}
               onClick={() => {
                 setConfirmAbort(false);
@@ -55,32 +58,33 @@ export function GitOperationBanner({
               }}
             >
               {t("git.abort")}
-            </button>
-            <button type="button" className="vlx-btn" onClick={() => setConfirmAbort(false)}>
+            </Button>
+            <Button type="button" variant="outline" size="xs" onClick={() => setConfirmAbort(false)}>
               {t("common.cancel")}
-            </button>
+            </Button>
           </>
         ) : (
           <>
-            <button
+            <Button
               type="button"
-              className="vlx-btn vlx-btn-primary"
+              variant="default"
+              size="xs"
               disabled={disabled || conflicts > 0}
               onClick={onContinue}
             >
               {t("git.continue")}
-            </button>
-            <button type="button" className="vlx-btn" disabled={disabled} onClick={() => setConfirmAbort(true)}>
+            </Button>
+            <Button type="button" variant="outline" size="xs" disabled={disabled} onClick={() => setConfirmAbort(true)}>
               {t("git.abort")}
-            </button>
+            </Button>
             {agentLabel && onAskAgent && conflicts > 0 && (
-              <button type="button" className="vlx-btn" onClick={onAskAgent}>
+              <Button type="button" variant="outline" size="xs" onClick={onAskAgent}>
                 {t("git.ask.resolve", agentLabel)}
-              </button>
+              </Button>
             )}
           </>
         )}
       </div>
-    </div>
+    </Alert>
   );
 }

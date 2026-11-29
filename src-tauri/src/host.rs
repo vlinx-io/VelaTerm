@@ -307,6 +307,19 @@ impl AppCtx {
                     AppCtx::Headless(host) => host.pty.cache_status(sid, &value),
                 }
                 crate::session_state::observe_status(self, sid, &value, previous.as_ref());
+                if let Some(state_str) = value.get("state").and_then(serde_json::Value::as_str) {
+                    match self {
+                        #[cfg(feature = "gui")]
+                        AppCtx::Tauri(app) => {
+                            if let Some(plugins) = app.try_state::<PluginManager>() {
+                                plugins.notify_session_state_changed(sid, state_str);
+                            }
+                        }
+                        AppCtx::Headless(host) => {
+                            host.plugins.notify_session_state_changed(sid, state_str);
+                        }
+                    }
+                }
             }
         }
         match self {

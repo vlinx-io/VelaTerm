@@ -9,9 +9,13 @@ import { permissionLabelKey } from "../../components/AgentPermissionSelect";
 import { useSessionPermissionState, type SessionPermissionState } from "../../hooks/useSessionPermissionState";
 import { currentPermissionLabel, effectivePermission, pendingPermissionLabel, PermissionStateDetails } from "../../components/PermissionStateDetails";
 import { useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import Icons from "../../components/Icons";
-import { SELECT_PANEL } from "../../components/Select";
 import { SessionStatusBadge } from "../../components/SessionStatusBadge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import { useGitBranchInfo } from "../../hooks/useGitBranch";
 import { dateLocale, t, useT } from "../../i18n";
 import { invoke, isTauri } from "../../ipc/transport";
@@ -470,49 +474,29 @@ function BackgroundTabsSeg() {
   const openSession = useTermStore((s) => s.openSession);
   const closeLiveTab = useTermStore((s) => s.closeLiveTab);
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLSpanElement | null>(null);
-
-  // Dismiss the list when clicking outside it.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [open]);
 
   if (liveTabs.length === 0) return null;
 
   return (
-    <span
-      ref={rootRef}
-      className="seg btn"
-      style={{ position: "relative" }}
-      title={t("statusbar.bgTooltip", maxLiveTabs)}
-      onClick={() => setOpen((v) => !v)}
-    >
-      {t("statusbar.bgCount", liveTabs.length, maxLiveTabs)}
-      {open && (
-        <div
-          style={{
-            ...SELECT_PANEL,
-            top: undefined, // Opens upward: the status bar sits at the bottom of the window.
-            bottom: "100%",
-            right: 0,
-            marginBottom: 6,
-            minWidth: 280,
-            maxWidth: 400,
-            cursor: "default",
-          }}
-          onClick={(e) => e.stopPropagation()}
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <span
+          className="seg btn"
+          title={t("statusbar.bgTooltip", maxLiveTabs)}
         >
-          {/* Displayed newest first, so the most recently backgrounded session is at the top, matching
-              the instinct to switch back to what you just used. Only a copy is reversed at render time:
-              liveTabs in the store keeps its original backgrounding order so eviction (pickEvictTab) can
-              still drop the oldest idle tab first. */}
+          {t("statusbar.bgCount", liveTabs.length, maxLiveTabs)}
+        </span>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={6}
+        collisionPadding={8}
+        className="w-auto min-w-[280px] max-w-[400px] p-1"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="max-h-[260px] overflow-y-auto">
           {[...liveTabs].reverse().map((tabId) => {
             const tree = paneTrees[tabId];
             const ids = tree ? collectSessionIds(tree) : [];
@@ -522,27 +506,12 @@ function BackgroundTabsSeg() {
             const label =
               named.map((session) => session.name).join(" ⫽ ") ||
               t("tab.scratchFallback");
-            // Use the first named session as the entry point; openSession restores the entire tree.
             const switchTo = named[0]?.id;
             return (
               <div
                 key={tabId}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  padding: "5px 8px",
-                  borderRadius: 6,
-                  cursor: switchTo ? "pointer" : "default",
-                  fontSize: 12,
-                  color: "var(--text)",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "var(--bg-hover)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "transparent";
-                }}
+                className="flex items-center gap-1.5 rounded-sm px-2 py-1.5 text-[12px] text-popover-foreground transition-colors hover:bg-accent"
+                style={{ cursor: switchTo ? "pointer" : "default" }}
                 onClick={() => {
                   if (!switchTo) return;
                   setOpen(false);
@@ -550,35 +519,16 @@ function BackgroundTabsSeg() {
                 }}
               >
                 <span
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 3,
-                  }}
+                  className="flex min-w-0 flex-1 flex-col gap-0.5"
                   title={label}
                 >
                   {named.length > 0 ? (
                     named.map((session) => (
                       <span
                         key={session.id}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 10,
-                          minWidth: 0,
-                        }}
+                        className="flex min-w-0 items-center gap-2.5"
                       >
-                        <span
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
+                        <span className="min-w-0 flex-1 truncate">
                           {session.name}
                         </span>
                         <SessionStatusBadge sessionId={session.id} />
@@ -588,22 +538,25 @@ function BackgroundTabsSeg() {
                     <span>{t("tab.scratchFallback")}</span>
                   )}
                 </span>
-                <span
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   title={t("tab.killBgTab")}
-                  style={{ display: "grid", color: "var(--text-dim)", flex: "none" }}
+                  className="flex-none text-muted-foreground"
                   onClick={(e) => {
                     e.stopPropagation();
                     closeLiveTab(tabId);
                   }}
                 >
                   <Icons.x size={12} />
-                </span>
+                </Button>
               </div>
             );
           })}
         </div>
-      )}
-    </span>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -622,20 +575,6 @@ export function PermissionSeg() {
   const [open, setOpen] = useState(false);
   // Two popover stages: choose a mode, then confirm a restart if the session is running.
   const [step, setStep] = useState<"mode" | "restart">("mode");
-  const rootRef = useRef<HTMLSpanElement | null>(null);
-
-  // Clicking outside closes the popover and exits restart confirmation.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-        setStep("mode");
-      }
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [open]);
 
   // Show only for persisted agent sessions that support permission switching, not temporary drafts.
   const session = sessions.find((s) => s.id === activeSessionId);
@@ -691,163 +630,108 @@ export function PermissionSeg() {
     label: string,
     onClick: () => void,
   ) => (
-    <button type="button"
+    <button
+      type="button"
       onClick={onClick}
-      style={{
-        width: "100%", border: 0, background: "transparent", textAlign: "left",
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        padding: "6px 10px",
-        borderRadius: 6,
-        cursor: "pointer",
-        fontSize: 12,
-        color: danger ? "var(--status-asking)" : "var(--text)",
-      }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.background = "var(--bg-hover)";
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.background = "transparent";
-      }}
+      className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-accent"
+      style={{ color: danger ? "var(--status-asking)" : "var(--sh-popover-foreground)" }}
     >
-      <span style={{ width: 14, display: "inline-flex", flex: "none" }}>
-        {active ? <Icons.check size={12} /> : null}
+      <span className="inline-flex w-3.5 flex-none items-center justify-center text-primary">
+        {active ? <Check className="size-3.5" aria-hidden="true" /> : null}
       </span>
       <span>{label}</span>
     </button>
   );
 
   return (
-    <span
-      ref={rootRef}
-      className={["skip", "bypassPermissions", "full-access"].includes(effectivePermission(permissionState?.value) ?? "") ? "seg btn on" : "seg btn"}
-      style={{
-        position: "relative",
-      }}
-      title={t(catalogued ? "chat.modeTooltip" : "statusbar.permTooltip")}
-      onClick={() => {
-        if (!open) { setKeepPermission(false); setPermissionError(undefined); }
-        setOpen(v => !v);
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) {
+          setKeepPermission(false);
+          setPermissionError(undefined);
+        } else {
+          setStep("mode");
+        }
+        setOpen(next);
       }}
     >
-      <Icons.lock size={11} />
-      {currentPermissionLabel(permissionState?.value)}
-      {permissionState?.value?.pending && <span style={{ marginLeft: 6 }}>{pendingPermissionLabel(permissionState.value)}</span>}
-      {open && (
-        <div
-          style={{
-            ...SELECT_PANEL,
-            top: undefined, // Opens upward, as above.
-            bottom: "100%",
-            left: 0,
-            marginBottom: 6,
-            minWidth: 240,
-            maxWidth: 340,
-            maxHeight: undefined,
-            padding: 6,
-            cursor: "default",
-            color: "var(--text)",
-          }}
-          onClick={(e) => e.stopPropagation()}
+      <PopoverTrigger asChild>
+        <span
+          className={["skip", "bypassPermissions", "full-access"].includes(effectivePermission(permissionState?.value) ?? "") ? "seg btn on" : "seg btn"}
+          title={t(catalogued ? "chat.modeTooltip" : "statusbar.permTooltip")}
         >
-          {permissionError && <div role="alert">{permissionError}</div>}
-          <div style={{ padding: "6px 10px", marginBottom: 6 }}>
-            <PermissionStateDetails state={permissionState?.value} error={permissionState?.error} />
-          </div>
-          {step === "mode" && (
-            <>
-              <div
-                style={{
-                  fontSize: 11,
-                  color: "var(--text-dim)",
-                  padding: "2px 10px 6px",
-                }}
-              >
-                {t("statusbar.permMenuTitle")}
-              </div>
-              {catalogued ? <>
-                {permissionCatalog?.catalog?.modes.map(mode => <span key={mode}>
-                  {menuOption(permissionCatalog.catalog?.selected === mode, mode === "bypassPermissions" || mode === "full-access",
-                    t(permissionLabelKey(mode)), () => void chooseMode(mode).catch(error => setPermissionError(String(error))))}
-                </span>)}
-                {permissionCatalog?.catalog && <label style={{ display: "flex", gap: 8, padding: "6px 10px" }}>
-                  <input type="checkbox" checked={keepPermission} onChange={e => setKeepPermission(e.target.checked)} />
-                  {t("chat.keepChoice")}
-                </label>}
-                {permissionCatalog?.error && <div role="alert">{permissionCatalog.error}</div>}
-              </> : <>
-                {menuOption(!isSkip, false, t("statusbar.permOptAsk"), () => void chooseMode("default").catch(error => setPermissionError(String(error))))}
-                {menuOption(isSkip, true, t("tree.permissionSkipLabel"), () => void chooseMode("skip").catch(error => setPermissionError(String(error))))}
-              </>}
-              <div
-                style={{
-                  fontSize: 11,
-                  color: "var(--text-dim)",
-                  padding: "6px 10px 2px",
-                  lineHeight: 1.5,
-                }}
-              >
-                {!catalogued && t("statusbar.permScopeHint")}
-              </div>
-            </>
-          )}
-          {step === "restart" && (
-            <>
-              <div
-                style={{
-                  fontSize: 12,
-                  padding: "4px 10px 10px",
-                  lineHeight: 1.6,
-                }}
-              >
-                {t("statusbar.permRestartMsg")}
-              </div>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "flex-end",
-                  gap: 8,
-                  padding: "0 4px 2px",
-                }}
-              >
-                <button
-                  onClick={close}
-                  style={{
-                    fontSize: 11,
-                    padding: "4px 12px",
-                    borderRadius: 5,
-                    border: "1px solid var(--border)",
-                    background: "transparent",
-                    color: "var(--text)",
-                    cursor: "pointer",
-                  }}
-                >
-                  {t("statusbar.permRestartLater")}
-                </button>
-                <button
-                  onClick={() => void doRestart().catch(error => setPermissionError(String(error)))}
-                  style={{
-                    fontSize: 11,
-                    padding: "4px 12px",
-                    borderRadius: 5,
-                    border: "1px solid var(--accent)",
-                    background: "var(--accent)",
-                    color: "var(--text-on-accent)",
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 5,
-                  }}
-                >
-                  <Icons.restart size={12} />
-                  {t("statusbar.permRestartNow")}
-                </button>
-              </div>
-            </>
-          )}
+          <Icons.lock size={11} />
+          {currentPermissionLabel(permissionState?.value)}
+          {permissionState?.value?.pending && <span style={{ marginLeft: 6 }}>{pendingPermissionLabel(permissionState.value)}</span>}
+        </span>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="start"
+        sideOffset={6}
+        collisionPadding={8}
+        className="w-auto min-w-[240px] max-w-[340px] p-1.5"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {permissionError && <div role="alert" className="px-2 py-1 text-[11.5px] text-destructive">{permissionError}</div>}
+        <div className="mb-1.5 px-2.5 py-1.5">
+          <PermissionStateDetails state={permissionState?.value} error={permissionState?.error} />
         </div>
-      )}
-    </span>
+        {step === "mode" && (
+          <>
+            <div className="px-2.5 pb-1.5 pt-0.5 text-[11px] text-muted-foreground">
+              {t("statusbar.permMenuTitle")}
+            </div>
+            {catalogued ? <>
+              {permissionCatalog?.catalog?.modes.map(mode => <span key={mode}>
+                {menuOption(permissionCatalog.catalog?.selected === mode, mode === "bypassPermissions" || mode === "full-access",
+                  t(permissionLabelKey(mode)), () => void chooseMode(mode).catch(error => setPermissionError(String(error))))}
+              </span>)}
+              {permissionCatalog?.catalog && (
+                <>
+                  <Separator className="my-1" />
+                  <label className="flex cursor-pointer select-none items-center gap-2 px-2.5 py-1.5 text-[12px] text-muted-foreground">
+                    <Checkbox checked={keepPermission} onCheckedChange={(next) => setKeepPermission(next === true)} />
+                    <span>{t("chat.keepChoice")}</span>
+                  </label>
+                </>
+              )}
+              {permissionCatalog?.error && <div role="alert" className="px-2 py-1 text-[11.5px] text-destructive">{permissionCatalog.error}</div>}
+            </> : <>
+              {menuOption(!isSkip, false, t("statusbar.permOptAsk"), () => void chooseMode("default").catch(error => setPermissionError(String(error))))}
+              {menuOption(isSkip, true, t("tree.permissionSkipLabel"), () => void chooseMode("skip").catch(error => setPermissionError(String(error))))}
+            </>}
+            {!catalogued && (
+              <div className="px-2.5 pb-0.5 pt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                {t("statusbar.permScopeHint")}
+              </div>
+            )}
+          </>
+        )}
+        {step === "restart" && (
+          <>
+            <div className="px-2.5 pb-2.5 pt-1 text-[12px] leading-relaxed">
+              {t("statusbar.permRestartMsg")}
+            </div>
+            <div className="flex justify-end gap-2 px-1 pb-0.5">
+              <Button type="button" variant="outline" size="xs" onClick={close}>
+                {t("statusbar.permRestartLater")}
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="xs"
+                onClick={() => void doRestart().catch(error => setPermissionError(String(error)))}
+              >
+                <Icons.restart size={12} />
+                {t("statusbar.permRestartNow")}
+              </Button>
+            </div>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }

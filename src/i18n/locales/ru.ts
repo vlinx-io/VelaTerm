@@ -2,7 +2,7 @@
 //! Russian nouns use three number-dependent forms (1, 2–4, and 5+), selected by the plural() helper.
 
 import type en from "./en";
-import assist from "../assist/ru";
+import assist from "../assist/ru.ts";
 
 /** Select one of the Russian plural forms [1, 2–4, 5+] using ones and tens digit rules. */
 function plural(n: number, one: string, few: string, many: string): string {
@@ -425,10 +425,13 @@ const ru: typeof en = {
   "common.close": "Закрыть", // Close
   "chat.copyAsMarkdown": "Копировать в формате Markdown",
   "chat.copyEntireMessage": "Копировать всё сообщение",
+  "chat.quoteSelection": "Цитировать в ответе",
   "chat.imageViewOriginal": "Открыть исходное изображение",
   "chat.imageCopy": "Копировать изображение",
   "chat.imageSave": "Сохранить изображение",
   "chat.imageActionFailed": "Не удалось выполнить операцию с изображением. Повторите попытку.",
+  "chat.openWithDefaultApp": "Открыть в приложении по умолчанию",
+  "chat.openWithDefaultAppFailed": "Не удалось открыть этот файл в приложении по умолчанию.",
   "clipboard.unresponsive":
     "Приложение — источник содержимого буфера обмена не отвечает, поэтому вставка не выполнена. Повторите попытку чуть позже.",
   "service.restartedNotice":
@@ -538,6 +541,20 @@ const ru: typeof en = {
   "titlebar.hideLeft": "Скрыть боковую панель", // Hide sidebar
   "titlebar.showRight": "Показать панель информации", // Show info panel
   "titlebar.hideRight": "Скрыть панель информации", // Hide info panel
+  "titlebar.searchPlaceholder": "Поиск сессий, истории и базы знаний…",
+  "titlebar.searchTitle": (shortcut: string) => `Поиск сессий, истории и базы знаний (${shortcut})`,
+  "titlebar.remoteConnectionTitle": "Удалённое подключение", // Remote connection
+  "titlebar.remoteHostLabel": "Хост", // Host
+  "titlebar.remoteBuildLabel": "Версия", // Version
+  "titlebar.remoteMirrorLabel": "Зеркалирование", // Mirroring
+  "titlebar.remoteMirrorOn": "Активно", // Active
+  "titlebar.remoteMirrorOff": "Выключено", // Off
+  "titlebar.copyAddress": "Копировать адрес", // Copy address
+  "titlebar.addressCopied": "Скопировано", // Copied
+  "titlebar.winMinimize": "Свернуть", // Minimize
+  "titlebar.winMaximize": "Развернуть", // Maximize
+  "titlebar.winRestore": "Восстановить", // Restore
+  "titlebar.winClose": "Закрыть", // Close
 
   // ── Settings ──
   "settings.title": "Настройки", // Settings
@@ -598,6 +615,12 @@ const ru: typeof en = {
   "settings.lightTheme": "Светлая тема", // Light theme
   "settings.themeClassic": "Классическая", // Classic
   "settings.accent": "Акцент", // Accent
+  "settings.darkAccent": "Тёмный акцент", // Dark accent
+  "settings.lightAccent": "Светлый акцент", // Light accent
+  "settings.accentGreen": "Зелёный", // Green
+  "settings.accentBlue": "Синий", // Blue
+  "settings.accentAmber": "Янтарный", // Amber
+  "settings.accentViolet": "Фиолетовый", // Violet
   "settings.accentAuto": "Как тема", // Follow theme
   "settings.density": "Плотность", // Density
   "settings.densityCompact": "Плотно", // Compact
@@ -998,11 +1021,13 @@ const ru: typeof en = {
   "settings.composerChip.account": "Аккаунт",
   "settings.composerChip.codexCredits": "Сбросы лимитов Codex",
   "settings.fontDefault": "По умолчанию",
+  "settings.fontDefaultWithName": (name: string) => `${name} (по умолчанию)`,
   "settings.fontSearch": "Поиск шрифтов…",
   "settings.fontUseCustom": (query: string) => `Использовать «${query}»`,
   "settings.fontListUnavailable": "Не удалось получить список системных шрифтов. Название шрифта можно ввести вручную.",
   "settings.fontUnconfirmed": "Не удалось подтвердить доступность этого шрифта.",
   "settings.fontAuto": "Авто",
+  "settings.fontAutoWithValue": (value: string) => `${value} (авто)`,
   "settings.fontSmaller": "Меньше",
   "settings.fontLarger": "Больше",
   "settings.fontReset": "Сбросить",
@@ -1298,6 +1323,17 @@ const ru: typeof en = {
   "collection.renameTitle": "Переименовать коллекцию",
   "collection.moveTo": "Переместить в коллекцию",
   "collection.none": "Верхний уровень",
+  "collection.setWorkingDir": "Задать рабочий каталог…",
+  "collection.setWorkingDirTitle": "Рабочий каталог коллекции",
+  "collection.workingDir": "Рабочий каталог",
+  "collection.workingDirOptional": "Рабочий каталог (необязательно)",
+  "collection.workingDirPlaceholder": "Оставьте пустым, чтобы не задавать каталог",
+  "collection.workingDirDesc": "Новые сеансы в этой коллекции запускаются в этом каталоге. Дочерние коллекции без собственного каталога наследуют его.",
+  "collection.workingDirHint": "Оставьте пустым, чтобы не привязывать каталог по умолчанию. Сеансы будут запускаться в домашнем каталоге.",
+  "collection.workingDirInheritHint": (parentName, path) =>
+    `Оставьте пустым, чтобы наследовать от «${parentName}» (${path}).`,
+  "collection.inheritedFrom": (parentName) => `Наследуется от ${parentName}`,
+  "collection.clearWorkingDir": "Очистить",
   "tree.cloneProject": "Клонировать из Git", // Clone from Git
   "createProject.title": "Создать проект",
   "createProject.name": "Название проекта",
@@ -1341,6 +1377,9 @@ const ru: typeof en = {
   "tree.setStatus": "Установить статус", // Set Status
   "tree.filterStatusSection": "Статус", // Status
   "tree.filterMarkSection": "Метка", // Mark
+  "tree.sortSection": "Порядок", // Order
+  "tree.sortByActivity": "Сортировать по активности", // Sort by activity
+  "tree.sortByActivityHint": "Отображает недавно активные проекты и сессии сверху; при выключении восстанавливается ручной порядок.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Основной",
   "tree.viewUntitled": "Безымянное представление",
   "tree.viewDefaultName": (n) => `Представление ${n}`,
@@ -1391,6 +1430,7 @@ const ru: typeof en = {
   "gitbash.done": "Полный Git Bash готов.",
   "gitbash.failed": "Не удалось скачать Git Bash",
   "tree.shellSystemDefault": "Системный по умолчанию", // System default
+  "tree.shellSystemDefaultWithName": (name: string) => `${name} (по умолчанию)`,
   "form.customOption": "Другой…", // Custom…
   "tree.cwdLabel": "Рабочий каталог (пусто = корень проекта)", // Working directory (leave empty for project root)
   "tree.initCmdLabel": "Команда запуска (необязательно)", // Startup command (optional)
@@ -1534,7 +1574,7 @@ const ru: typeof en = {
   "archive.loadingTranscript": "Загрузка стенограммы…", // Loading transcript…
 
   // ── Global session-content search ──
-  "search.allPlaceholder": "Поиск по содержимому всех сессий…", // Search across all session content…
+  "search.allPlaceholder": "Поиск сессий, истории и базы знаний…",
   "search.inLocationPlaceholder": (name) => `Поиск в ${name}…`, // Search in {name}…
   "search.allLocations": "Все проекты и коллекции", // All projects & collections
   "search.filterLocation": "Фильтр по проекту или коллекции", // Filter by project or collection
@@ -1563,6 +1603,47 @@ const ru: typeof en = {
   "search.collapseGroup": "Свернуть", // Collapse
   "search.expandGroup": "Развернуть", // Expand
   "search.cappedNote": (l, total) => `${l} из ${total} доступно для перехода`, // L of total locatable
+  "search.resultCount": (n) => `${n} ${plural(n, "результат", "результата", "результатов")}`,
+  "search.scopeAll": "Все",
+  "search.scopeSessions": "Сессии",
+  "search.scopeContent": "Содержимое",
+  "search.scopeKnowledge": "Знания",
+  "search.sectionAttention": "Требуют внимания",
+  "search.sectionRecent": "Открытые и недавние",
+  "search.sectionSessions": "Сессии",
+  "search.sectionContent": "Содержимое сессий",
+  "search.sectionKnowledge": "База знаний",
+  "search.sectionNotes": "Заметки",
+  "search.sectionMemories": "Знания сессий",
+  "search.recentQueries": "Недавние запросы",
+  "search.clearRecent": "Очистить",
+  "search.clearInput": "Очистить поиск",
+  "search.viewAll": (n) => `Показать все (${n})`,
+  "search.filterAgent": "Фильтр по типу",
+  "search.allAgents": "Все типы",
+  "search.badgeOpen": "Открыта",
+  "search.badgeAttention": "Внимание",
+  "search.openInArchive": "Открыть в архиве",
+  "search.openEntry": "Открыть запись",
+  "search.openNote": "Открыть заметку",
+  "search.keyNavigate": "Навигация",
+  "search.keyOpen": "Открыть",
+  "search.keyScope": "Раздел",
+  "search.keyClose": "Закрыть",
+  "search.emptyLandingTitle": "Быстрый переход по VelaTerm",
+  "search.emptyLandingDesc":
+    "Находите сессии по имени или пути, выполняйте полнотекстовый поиск по истории и просматривайте заметки базы знаний.",
+  "search.sectionAllSessions": "Все сессии",
+  "search.emptyContentTitle": "Поиск по содержимому сессий",
+  "search.emptyContentDesc":
+    "Введите ключевые слова для полнотекстового поиска по истории диалогов и выводу терминала.",
+  "search.emptyKnowledgeTitle": "Записей и заметок пока нет",
+  "search.emptyKnowledgeDesc":
+    "Записи базы знаний сессий и локальные Markdown-заметки появятся здесь после создания.",
+  "search.emptyKnowledge":
+    "Введите запрос для поиска записей базы знаний и локальных заметок.",
+  "search.noKnowledgeResults": "Подходящие записи или заметки не найдены.",
+  "search.lineLabel": (line) => `Строка ${line}`,
 
   // ── Center pane ──
   "center.noSession": "Нет сессии", // No session
@@ -1689,6 +1770,62 @@ const ru: typeof en = {
   "agentInstall.pathHint": "Установлено вне PATH? Укажите полный путь к исполняемому файлу.", // Already installed outside PATH?
   "agentInstall.pathSave": "Использовать этот путь", // Use this path
   "agentInstall.pathBrowse": "Обзор…", // Browse…
+  "agentInstall.openTerminal": "Установить в терминале",
+  "agentInstall.cancelling": "Отмена…",
+  "agentInstall.phaseDownload": "Загрузка",
+  "agentInstall.phaseExtract": "Распаковка",
+  "agentInstall.phaseVerify": "Проверка",
+  "agentInstall.phaseRemove": "Удаление…",
+  "agentInstall.progressMb": (done: string, total: string) => `${done} / ${total} МБ`,
+  "agentInstall.progressDownloaded": (done: string) => `Загружено ${done} МБ`,
+  "agentInstall.notInstalledBadge": "Не установлен",
+  "agentInstall.statusInstalled": "Установлен",
+  "agentInstall.statusManaged": "Установлен через VelaTerm",
+  "agentInstall.statusCustom": "Особый путь",
+  "agentInstall.statusBroken": "Не удаётся запустить",
+  "agentInstall.reinstall": "Переустановить",
+  "agentInstall.removeManaged": "Удалить",
+  "agentInstall.managedReadyDesc": (label: string) =>
+    `VelaTerm загрузил и проверил ${label}. Перезапустите эту сессию, чтобы начать работу.`,
+  "agentInstall.errNetwork":
+    "Не удалось загрузить установочный пакет. Проверьте подключение к сети и повторите попытку.",
+  "agentInstall.errChecksum":
+    "Загруженный пакет не прошёл проверку целостности. Повторите попытку.",
+  "agentInstall.errCorrupt":
+    "Не удалось распаковать загруженный установочный пакет. Повторите попытку.",
+  "agentInstall.errBroken":
+    "Установка завершена, но исполняемый файл не запустился. Попробуйте переустановить агента или обратитесь к официальной документации.",
+  "agentInstall.errNodeMissing":
+    "Для установки этого агента требуются Node.js и npm. Сначала установите Node.js, затем повторите попытку.",
+  "agentInstall.errIo":
+    "Не удалось записать файлы установки на диск. Проверьте свободное место и права доступа.",
+  "agentInstall.errFailed":
+    "Не удалось завершить установку. Повторите попытку или выполните приведённую ниже команду в терминале.",
+  "agentInstall.errUnsupported":
+    "Автоматическая установка этого агента недоступна в вашей системе.",
+  "agentInstall.errBusy":
+    "Другая операция установки для этого агента ещё завершается. Подождите немного.",
+  "agentInstall.errRemoveFailed":
+    "Не удалось удалить установленные файлы. Закройте запущенные сессии и повторите попытку.",
+  "agentInstall.errInUse": (label: string) =>
+    `Перед удалением этой установки закройте запущенные сессии ${label}.`,
+  "agentInstall.errDiskFull": (mb: string) =>
+    `Недостаточно свободного места на диске (требуется не менее ${mb} МБ). Освободите место и повторите попытку.`,
+  "agentInstall.outdatedTitle": (label: string) => `Требуется обновление ${label}`,
+  "agentInstall.outdatedDesc": (label: string, current: string, minimum: string) =>
+    `Установленная версия ${label} (v${current}) ниже минимально поддерживаемой версии (v${minimum}) для режима диалога.`,
+  "agentInstall.updateNow": "Обновить сейчас",
+  "agentInstall.updateAvailable": "Обновить",
+  "agentInstall.statusOutdated": "Нужно обновление",
+  "agentInstall.catalogInstalled": (count: number) => `Установлено (${count})`,
+  "agentInstall.catalogAvailable": (count: number) => `Доступно для установки (${count})`,
+  "agentInstall.catalogRefresh": "Обновить",
+  "agentInstall.catalogRefreshing": "Обновление…",
+  "agentInstall.catalogConfigure": "Настроить",
+  "agentInstall.catalogHideConfig": "Готово",
+  "agentInstall.autoUpdateLabel": "Автоматически обновлять агенты, установленные VelaTerm",
+  "agentInstall.autoUpdateHint":
+    "Незаметно загружает новые версии в фоновом режиме при использовании агента, управляемого VelaTerm, не прерывая активные сессии.",
   "search.placeholder": "Поиск в терминале", // Search in terminal
 
   // ── Document tabs ──
@@ -1775,6 +1912,7 @@ const ru: typeof en = {
   "files.newTooltip": "Новый файл или папка", // New file or folder
   "files.openInTerminal": "Open in Terminal",
   "files.collapseAll": "Свернуть все", // Collapse All
+  "files.openInBrowser": "Открыть в файловом браузере",
   "files.revealInFinder": "Show in File Manager",
   "files.copyPath": "Copy Path",
   "files.copyRelPath": "Copy Relative Path",
@@ -2010,6 +2148,14 @@ const ru: typeof en = {
   "mobile.composePlaceholder": "Введите сообщение для терминала",
   "mobile.showTranscript": "Стенограмма",
   "mobile.showTerminal": "Терминал",
+  "mobile.newSession": "Новый сеанс",
+  "mobile.newTerminal": "Новый терминал",
+  "mobile.directInput": "Прямой ввод с клавиатуры",
+  "mobile.workspaceTools": "Рабочая область",
+  "mobile.filesTab": "Файлы",
+  "mobile.gitTab": "Git",
+  "mobile.infoTab": "Сведения",
+  "mobile.switchServer": "Подключения",
 
   // ── Mobile connection client (apps/mobile start page) ──
   "mobile.phaseConnecting": "Подключение по SSH…",
@@ -2826,6 +2972,12 @@ const ru: typeof en = {
   "sidebarSection.noChats": "Сессий чата пока нет.",
   "sidebarSection.setDefaultView": "Сделать видом по умолчанию",
   "sidebarSection.clearDefaultView": "Снять вид по умолчанию",
+  "sidebarSection.moveUp": "Переместить вверх",
+  "sidebarSection.moveDown": "Переместить вниз",
+  "sidebarSection.addDividerAbove": "Добавить разделитель выше",
+  "sidebarSection.removeDividerAbove": "Удалить разделитель выше",
+  "sidebarSection.addDividerBelow": "Добавить разделитель ниже",
+  "sidebarSection.removeDividerBelow": "Удалить разделитель ниже",
   "artifact.comment": "Комментировать", // Comment
   "artifact.commentTitle": "Выберите элементы страницы, чтобы оставить комментарии для агента", // Click elements in the page to leave comments for the agent
   "artifact.pickHint": "Нажмите на элемент страницы, чтобы прокомментировать его. Esc — завершить.", // Click an element in the page to comment on it. Press Esc to stop.
@@ -2892,6 +3044,9 @@ const ru: typeof en = {
   "archive.sessionsCount": (count: string) => `Сессий: ${count}`,
 
 
+  "gw.title": "Рабочая область Git",
+  "gw.commitTemplate": "Загрузить шаблон коммита",
+  "gw.conflicts": "Разрешить конфликты",
   ...assist,
   "plugins.title": "Плагины",
   "plugins.subtitle": "Устанавливайте, подключайте, включайте и перезагружайте внешние плагины VelaTerm. Каждый плагин работает в изолированном фоновом процессе и динамически загружает интерфейс.",
@@ -2920,6 +3075,9 @@ const ru: typeof en = {
   "ports.activeEmpty": "Нет перенаправленных портов", // No forwarded ports
   "ports.detected": "Обнаруженные", // Detected
   "ports.detectedEmpty": "Прослушиваемые порты не найдены", // No listening ports found
+  "ports.selectDetected": "Выберите порт…", // Select a port…
+  "ports.filterDetected": "Фильтр портов…", // Filter ports…
+  "ports.forwardDetected": "Перенаправить обнаруженный порт", // Forward detected port
   "ports.detectionUnavailable": "Обнаружение портов недоступно на этом хосте", // Port detection is not available on this host
   "ports.manual": "Перенаправить порт", // Forward a port
   "ports.portPlaceholder": "Удалённый порт", // Remote port
@@ -2934,6 +3092,216 @@ const ru: typeof en = {
   "ports.limit": (max) => `Для одного подключения можно перенаправить не более ${max} портов`, // At most {max} ports can be forwarded per connection
   "ports.notForwarded": (port) => `Порт ${port} не перенаправлен`, // Port {port} is not forwarded
   "statusbar.ports": (n) => `Перенаправлено портов: ${n}`, // {n} forwarded ports
+  "settings.showMobileRail": "Мобильное приложение в боковой панели", // Mobile App in sidebar
+  "settings.showMobileRailHint": "Показывать значок мобильного приложения в левой панели действий.", // Show the Mobile App shortcut in the left activity bar.
+  "mobileApp.railTitle": "Мобильное приложение", // Mobile App
+  "mobileApp.eyebrow": "VELATERM MOBILE", // VELATERM MOBILE
+  "mobileApp.headline": "Ваши сессии всегда под рукой.", // Your sessions, in your pocket.
+  "mobileApp.subtitle":
+    "Управляйте VelaTerm со смартфона: следите за агентами, проверяйте ответы, подтверждайте действия и запускайте задачи вдали от рабочего места.", // Control VelaTerm from your phone...
+  "mobileApp.availableOn": "Доступно для", // Available on
+  "mobileApp.ios": "iOS", // iOS
+  "mobileApp.android": "Android", // Android
+  "mobileApp.getStarted": "Начать", // Get started
+  "mobileApp.hideFromSidebar": "Скрыть с боковой панели", // Hide from sidebar
+  "mobileApp.back": "Назад", // Back
+  "mobileApp.setupTitle": "Подключение смартфона", // Connect your phone
+  "mobileApp.setupSubtitle":
+    "Установите мобильное приложение VelaTerm и подключите его к этому компьютеру по локальной сети, через учётную запись VelaTerm или по SSH.", // Install the VelaTerm mobile app...
+  "mobileApp.step1Badge": "Шаг 1", // Step 1
+  "mobileApp.step1Title": "Установите приложение VelaTerm", // Get the VelaTerm app
+  "mobileApp.step1Desc":
+    "Скачайте VelaTerm для iOS или Android либо отсканируйте QR-код камерой смартфона.", // Download VelaTerm for iOS or Android...
+  "mobileApp.openDownloads": "Открыть страницу загрузки", // Open download page
+  "mobileApp.scanToDownload": "Отсканируйте смартфоном", // Scan with your phone
+  "mobileApp.step2Badge": "Шаг 2", // Step 2
+  "mobileApp.step2Title": "Подключите этот компьютер", // Connect to this computer
+  "mobileApp.step2Desc": "Выберите способ подключения смартфона к сессиям на этом компьютере.", // Choose how your phone reaches your sessions on this machine.
+  "mobileApp.methodLan": "Локальная сеть и QR", // LAN & QR
+  "mobileApp.methodAccount": "Удалённый доступ по аккаунту", // Account Remote
+  "mobileApp.methodSsh": "SSH", // SSH
+  "mobileApp.lanDesktopOnly":
+    "Удалённый доступ по локальной сети запускается из настольного приложения VelaTerm. Откройте его на компьютере, чтобы запустить службу и создать QR-код для сопряжения.", // LAN remote access is started from the VelaTerm desktop app...
+  "mobileApp.accountDesktopOnly":
+    "Доступ через учётную запись настраивается в настольном приложении VelaTerm. Войдите на компьютере и выберите проекты или сессии, доступные со смартфона.", // Account Remote sharing is managed from the VelaTerm desktop app...
+  "mobileApp.sshTitle": "Подключение по SSH", // Connect over SSH
+  "mobileApp.sshDesc":
+    "Выберите SSH в мобильном приложении VelaTerm и введите адрес и учётные данные этого компьютера. Приложение откроет защищённый SSH-туннель без открытия HTTP-порта.", // In the VelaTerm mobile app, choose SSH...
+  "mobileApp.sshStep1": "Откройте мобильное приложение VelaTerm и нажмите «Новое подключение → SSH».", // Open the VelaTerm mobile app and tap New Connection -> SSH.
+  "mobileApp.sshStep2": "Введите имя хоста или IP-адрес, порт SSH и имя пользователя этого компьютера.", // Enter this computer's hostname or IP address, SSH port, and username.
+  "mobileApp.sshStep3": "Выполните вход с помощью пароля или закрытого ключа OpenSSH Ed25519.", // Authenticate with your password or an OpenSSH Ed25519 private key.
+  "mobileApp.sshStep4":
+    "Приложение безопасно перенаправит локальную службу VelaTerm через SSH и откроет рабочее пространство.", // The app forwards the local VelaTerm service securely over SSH...
+  "mobileApp.previewHost": "Этот компьютер", // This Computer
+  "mobileApp.previewSample": "Предпросмотр", // Preview
+  "mobileApp.previewFilterAll": "Все", // All
+  "mobileApp.previewFilterActive": "Активные", // Active
+  "mobileApp.previewFilterAttention": "Требуют внимания", // Attention
+  "mobileApp.previewSectionAttention": "Требуют внимания", // Needs attention
+  "mobileApp.previewSectionActive": "Активные", // Active
+  "mobileApp.previewEmptyFilter": "Подходящих сессий нет", // No matching sessions
+  "mobileApp.previewStatusWorking": "выполняется", // working
+  "mobileApp.previewStatusAsking": "ожидает ввода", // awaiting input
+  "mobileApp.previewStatusWaiting": "есть ответ", // replied
+  "mobileApp.previewStatusBackground": "работает в фоне", // running in background
+  "mobileApp.previewStatusRunning": "запущена", // running
+  "mobileApp.previewStatusIdle": "готова", // ready
+  "mobile.sessionActions": "Действия с сессией", // Session actions
+  "mobile.sessionName": "Название сессии", // Session name
+  "mobile.markRead": "Отметить как прочитанную", // Mark as read
+  "mobile.clearMark": "Убрать метку", // Clear mark
+  "mobile.pullToRefresh": "Потяните для обновления", // Pull to refresh
+  "mobile.releaseToRefresh": "Отпустите для обновления", // Release to refresh
+  "mobile.wordWrap": "Перенос строк", // Wrap lines
+  "mobile.copyPath": "Копировать путь", // Copy path
+  "mobile.quickSwitch": "Переключить сессию", // Switch session
+  "mobile.otherSessions": "Другие сессии", // Other sessions
+  "mobile.currentSession": "Текущая", // Current
+
+  "explorer.view": "Вид",
+  "explorer.new": "Создать",
+  "explorer.more": "Другие действия",
+  "explorer.editPath": "Изменить путь",
+  "explorer.running": "Выполняется",
+  "explorer.dropMove": "Переместить в",
+  "explorer.dropCopy": "Копировать в",
+  "explorer.dropUpload": "Загрузить в",
+  "explorer.unavailable": "Эта папка недоступна.",
+  "explorer.selectItem": (name: string) => `Выбрать ${name}`,
+  "explorer.title": "Файловый менеджер",
+  "explorer.trash": "Корзина VelaTerm",
+  "explorer.newTab": "Новая вкладка",
+  "explorer.operations": "Задачи с файлами",
+  "explorer.up": "Родительская папка",
+  "explorer.address": "Расположение",
+  "explorer.search": "Поиск в этой папке и вложенных папках…",
+  "explorer.favorites": "Избранное",
+  "explorer.favorite": "Добавить текущую папку",
+  "explorer.unfavorite": "Удалить из избранного",
+  "explorer.locations": "Расположения",
+  "explorer.home": "Домашняя папка",
+  "explorer.desktop": "Рабочий стол",
+  "explorer.documents": "Документы",
+  "explorer.downloads": "Загрузки",
+  "explorer.pictures": "Изображения",
+  "explorer.music": "Музыка",
+  "explorer.videos": "Видео",
+  "explorer.list": "Список",
+  "explorer.icons": "Значки",
+  "explorer.sort": "Сортировать по",
+  "explorer.name": "Имя",
+  "explorer.modified": "Изменён",
+  "explorer.size": "Размер",
+  "explorer.type": "Тип",
+  "explorer.ascending": "По возрастанию",
+  "explorer.descending": "По убыванию",
+  "explorer.link": "Символическая ссылка",
+  "explorer.folder": "Папка",
+  "explorer.file": "Файл",
+  "explorer.items": (n: number) => `${n.toLocaleString()} ${n % 10 === 1 && n % 100 !== 11 ? "элемент" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "элемента" : "элементов"}`,
+  "explorer.selected": (n: number) => `Выбрано: ${n.toLocaleString()}`,
+  "explorer.empty": "Эта папка пуста.",
+  "explorer.noResults": "Подходящих файлов нет.",
+  "explorer.skipped": "Пропущено",
+  "explorer.restore": "Восстановить",
+  "explorer.purge": "Удалить безвозвратно",
+  "explorer.moveToTrash": "Переместить в корзину",
+  "explorer.move": "Переместить",
+  "explorer.compress": "Сжать в ZIP",
+  "explorer.extract": "Распаковать архив",
+  "explorer.properties": "Свойства",
+  "explorer.created": "Создан",
+  "explorer.permissions": "Права доступа",
+  "explorer.openSystem": "Открыть в приложении по умолчанию",
+  "explorer.uploadFolder": "Загрузить папку",
+  "explorer.queued": "В очереди",
+  "explorer.completed": "Завершено",
+  "explorer.noOperations": "Задач с файлами пока нет.",
+  "explorer.conflict": "Если элемент уже существует",
+  "explorer.conflict.error": "Сообщить о конфликте",
+  "explorer.conflict.skip": "Пропустить",
+  "explorer.conflict.keepBoth": "Сохранить оба",
+  "explorer.conflict.replace": "Заменить",
+  "explorer.trashHint": "Удалённые здесь элементы сохраняются в корзине VelaTerm. Их можно восстановить в исходном расположении.",
+  "explorer.purgeHint": "Эти элементы будут удалены безвозвратно. Отменить это действие нельзя.",
+  "explorer.replaceHint": "Перед заменой существующий элемент перемещается в корзину VelaTerm. Папки заменяются целиком, без объединения.",
+  "explorer.incomplete": "Некоторые элементы не удалось прочитать или достигнут предел поиска. Уточните запрос или откройте вложенную папку.",
+  "explorer.previewLimit": "Предпросмотр медиафайлов доступен для файлов до 32 МБ. Откройте или скачайте файл для просмотра.",
+  "explorer.clipboardEmpty": "Сначала скопируйте или вырежьте файлы в файловом менеджере.",
+  "explorer.folderConflict": "Имя целевой папки уже занято файлом.",
+  "explorer.sessions": "Сессии",
+  "explorer.free": (size: string) => `Свободно: ${size}`,
+  "explorer.gitColumn": "Git",
+  "explorer.git.changed": "Содержит изменения",
+  "explorer.git.M": "Изменён",
+  "explorer.git.A": "Добавлен",
+  "explorer.git.D": "Удалён",
+  "explorer.git.R": "Переименован",
+  "explorer.git.U": "Не отслеживается",
+  "explorer.git.C": "Конфликт",
+  "explorer.ahead": (n: number) => `Впереди на ${n} ${plural(n, "коммит", "коммита", "коммитов")}`,
+  "explorer.behind": (n: number) => `Позади на ${n} ${plural(n, "коммит", "коммита", "коммитов")}`,
+  "explorer.inspector": "Инспектор",
+  "explorer.changes": "Изменения",
+  "explorer.info": "Сведения",
+  "explorer.noSelection": "Элемент не выбран",
+  "explorer.notRepository": "Этот файл не находится в репозитории Git.",
+  "explorer.binaryChanges": "В этом двоичном файле есть незафиксированные изменения.",
+  "explorer.noChanges": "Нет незафиксированных изменений",
+  "explorer.uncommitted": "Незафиксированные изменения",
+  "explorer.diffTruncated": "Показано только начало изменений.",
+  "explorer.viewOptions": "Параметры вида",
+  "explorer.clearSelection": "Снять выделение",
+  "explorer.columnsView": "Столбцы",
+  "explorer.dualPane": "Две панели",
+  "explorer.paneLayout": "Расположение панелей",
+  "explorer.closePane": "Закрыть панель",
+  "explorer.expandPane": "Развернуть панель",
+  "explorer.restorePanes": "Вернуть разделённый вид",
+  "explorer.fkey.view": "Просмотр",
+  "explorer.fkey.edit": "Изменить",
+  "explorer.fkey.switch": "Сменить панель",
+  "explorer.openInTerminal": "Открыть текущую папку в терминале",
+  "explorer.link.button": "Связать с терминалом",
+  "explorer.link.none": "Нет запущенных терминалов",
+  "explorer.link.unlink": "Отвязать терминал",
+  "explorer.link.linked": (name: string) => `Связано с ${name}`,
+  "explorer.link.follows": "Следует за папкой терминала",
+  "explorer.link.cdHere": "Перейти в терминале в эту папку",
+  "explorer.link.busy": "Терминал выполняет команду.",
+  "explorer.link.unavailable": "В этой системе нельзя определить папку этого терминала.",
+  "explorer.activity": "Активность",
+  "explorer.changes.others": "Прочие изменения",
+  "explorer.changes.count": (n: number) => `Изменено: ${n.toLocaleString()} ${plural(n, "файл", "файла", "файлов")}`,
+  "explorer.changes.openSession": "Открыть сессию",
+  "explorer.changes.discardTitle": "Отменить изменения",
+  "explorer.changes.discardHint": "Выбранные файлы вернутся к последнему зафиксированному состоянию, а новые файлы будут удалены. Это действие нельзя отменить.",
+  "explorer.changes.notRepository": "Эта папка не находится в репозитории Git.",
+  "explorer.search.names": "Имена",
+  "explorer.search.contents": "Содержимое",
+  "explorer.search.case": "С учётом регистра",
+  "explorer.search.word": "Слово целиком",
+  "explorer.search.regex": "Регулярное выражение",
+  "explorer.search.kind": "Тип",
+  "explorer.search.anyKind": "Любой тип",
+  "explorer.search.code": "Код",
+  "explorer.search.documents": "Документы",
+  "explorer.search.images": "Изображения",
+  "explorer.search.media": "Аудио и видео",
+  "explorer.search.archives": "Архивы",
+  "explorer.search.anyTime": "За всё время",
+  "explorer.search.today": "Сегодня",
+  "explorer.search.week": "За 7 дней",
+  "explorer.search.month": "За 30 дней",
+  "explorer.search.year": "За год",
+  "explorer.search.skipDeps": "Пропускать папки зависимостей",
+  "explorer.search.searching": "Поиск…",
+  "explorer.search.summary": (m: number, f: number, s: string) => `${m.toLocaleString()} ${plural(m, "совпадение", "совпадения", "совпадений")} в ${f.toLocaleString()} ${plural(f, "файле", "файлах", "файлах")} · ${s} с`,
+  "explorer.search.save": "Сохранить поиск",
+  "explorer.search.saved": "Сохранённые поиски",
+  "explorer.search.remove": "Удалить сохранённый поиск",
+  "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} ${plural(n, "совпадение", "совпадения", "совпадений")}`,
+  "explorer.search.moreFiles": (n: number) => `Не показано ещё ${n.toLocaleString()} ${plural(n, "файл", "файла", "файлов")}.`,
 };
 
 export default ru;

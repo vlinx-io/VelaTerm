@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import type { MergeView } from "@codemirror/merge";
 import type { Text } from "@codemirror/state";
 import { useT } from "../../i18n";
+import { Textarea } from "@/components/ui/textarea";
 import { attachChatInputGuard } from "../../layout/CenterPane/session/inputGuard";
 import { diffIgnoringWhitespace } from "./whitespaceDiff";
 import {
@@ -125,11 +126,11 @@ function InlineCommentForm({
           {t("changes.review.fieldLabel")} · {sideLabel} {formatLineRange(draft.startLine, draft.endLine)}
         </label>
       </div>
-      <textarea
+      <Textarea
         ref={textareaRef}
         id={inputId}
         name="comment"
-        className="vlx-input diff-comment-textarea"
+        className="diff-comment-textarea"
         rows={3}
         value={text}
         placeholder={t("changes.review.placeholder")}

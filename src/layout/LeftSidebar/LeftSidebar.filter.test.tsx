@@ -36,6 +36,8 @@ const storeState = vi.hoisted(() => ({
   statusFilter: null,
   statusFilterIds: null,
   dynamicStatusFilter: true,
+  sortByActivity: false,
+  setSortByActivity: vi.fn(),
   setStatusFilter: vi.fn(),
   appendSidebarTreeViewStatusMatches: vi.fn(),
   refreshSidebarTreeViewStatusMatches: vi.fn(),
@@ -138,9 +140,9 @@ const makeView = (id: string): SidebarTreeView => ({
   collapsedOverrides: null,
 });
 
-function readFilterCounts(container: HTMLElement): Record<string, number> {
+function readFilterCounts(): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const item of container.querySelectorAll(".filter-menu-item")) {
+  for (const item of document.querySelectorAll(".filter-menu-item")) {
     const label = item.querySelector(".lbl")?.textContent ?? "";
     const count = Number(item.querySelector(".cnt")?.textContent ?? "0");
     counts[label] = count;
@@ -225,13 +227,15 @@ describe("LeftSidebar filter menu counts", () => {
     ];
     storeState.primarySidebarTreeViewId = "main";
     storeState.activeSidebarTreeViewId = "main";
+    storeState.sortByActivity = false;
+    storeState.setSortByActivity.mockReset();
   });
 
   it("shows only Tasks counts when the Tasks view is active", () => {
     storeState.activeSidebarTreeViewId = "tasks-view";
-    const { container } = render(<LeftSidebar />);
+    render(<LeftSidebar />);
     fireEvent.click(screen.getByTitle("tree.filterStatus"));
-    const counts = readFilterCounts(container);
+    const counts = readFilterCounts();
 
     expect(counts["tree.filterWorking"]).toBe(1);
     expect(counts["tree.filterAsking"]).toBe(0);
@@ -247,9 +251,9 @@ describe("LeftSidebar filter menu counts", () => {
 
   it("shows only Projects counts when the Projects view is active", () => {
     storeState.activeSidebarTreeViewId = "main";
-    const { container } = render(<LeftSidebar />);
+    render(<LeftSidebar />);
     fireEvent.click(screen.getByTitle("tree.filterStatus"));
-    const counts = readFilterCounts(container);
+    const counts = readFilterCounts();
 
     expect(counts["tree.filterWorking"]).toBe(3); // p-work-1, p-work-2, t-live-1
     expect(counts["tree.filterAsking"]).toBe(1);
@@ -265,9 +269,9 @@ describe("LeftSidebar filter menu counts", () => {
 
   it("shows only Chat counts when the Chat view is active", () => {
     storeState.activeSidebarTreeViewId = "chat-view";
-    const { container } = render(<LeftSidebar />);
+    render(<LeftSidebar />);
     fireEvent.click(screen.getByTitle("tree.filterStatus"));
-    const counts = readFilterCounts(container);
+    const counts = readFilterCounts();
 
     expect(counts["tree.filterWorking"]).toBe(0);
     expect(counts["tree.filterAsking"]).toBe(1);
@@ -281,9 +285,9 @@ describe("LeftSidebar filter menu counts", () => {
 
   it("shows only live terminal counts when the Terminals view is active", () => {
     storeState.activeSidebarTreeViewId = "terms-view";
-    const { container } = render(<LeftSidebar />);
+    render(<LeftSidebar />);
     fireEvent.click(screen.getByTitle("tree.filterStatus"));
-    const counts = readFilterCounts(container);
+    const counts = readFilterCounts();
 
     expect(counts["tree.filterWorking"]).toBe(1); // t-live-1 has a working codex agent
     expect(counts["tree.filterAsking"]).toBe(0);
@@ -293,5 +297,46 @@ describe("LeftSidebar filter menu counts", () => {
     expect(counts["mark.bug"]).toBe(1); // t-live-1
     expect(counts["mark.pinned"]).toBe(1); // t-draft-1
     expect(counts["mark.wip"]).toBe(0);
+  });
+
+  it("places the filter trigger next to the search input and opens downward via portal", () => {
+    const innerHeightDesc = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+    try {
+      const { container } = render(<LeftSidebar />);
+      const trigger = screen.getByTitle("tree.filterStatus");
+
+      // The trigger sits beside the search input, not in the pane footer.
+      expect(trigger.closest(".sidebar-tree-search")).not.toBeNull();
+      expect(trigger.closest(".sidebar-tree-footer")).toBeNull();
+
+      vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+        x: 56,
+        y: 40,
+        left: 56,
+        top: 40,
+        right: 76,
+        bottom: 60,
+        width: 20,
+        height: 20,
+        toJSON: () => ({}),
+      });
+
+      fireEvent.click(trigger);
+
+      const menu = document.body.querySelector(".filter-menu") as HTMLElement | null;
+      expect(menu).not.toBeNull();
+      expect(container.querySelector(".filter-menu")).toBeNull();
+      const popperWrapper = menu?.closest("[data-radix-popper-content-wrapper]") as HTMLElement | null;
+      expect(popperWrapper?.style.position).toBe("fixed");
+
+      fireEvent.click(screen.getByText("tree.sortByActivity"));
+      expect(storeState.setSortByActivity).toHaveBeenCalledWith(true);
+
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(document.body.querySelector(".filter-menu")).toBeNull();
+    } finally {
+      if (innerHeightDesc) Object.defineProperty(window, "innerHeight", innerHeightDesc);
+    }
   });
 });

@@ -4,6 +4,7 @@
 import { useEffect } from "react";
 import { platform } from "../platform";
 import { getNotifyPermission, requestNotifyPermission } from "../notify";
+import { mobileNotifications } from "../mobile/nativeNotifications";
 import { useTermStore } from "../store/termStore";
 
 /**
@@ -14,6 +15,8 @@ const CLEAR_DELAY_MS = 2000;
 
 export function useNotifications(): void {
   const activeSessionId = useTermStore((s) => s.activeSessionId);
+  const mobileActiveSessionId = useTermStore((s) => s.mobileActiveSessionId);
+  const viewedSessionId = activeSessionId ?? mobileActiveSessionId;
   const notifications = useTermStore((s) => s.notifications);
   const windowFocused = useTermStore((s) => s.windowFocused);
   const setWindowFocused = useTermStore((s) => s.setWindowFocused);
@@ -65,17 +68,32 @@ export function useNotifications(): void {
   // reliable than document.hasFocus() in macOS WKWebView. open_remote_window grants core:event.
   useEffect(() => {
     if (!platform.env.hasNativeHost) {
+      const syncFocus = () => {
+        const focused = (typeof document === "undefined" || !document.hidden) && document.hasFocus();
+        setWindowFocused(focused);
+        if (focused) focusReturned();
+      };
       const onFocus = () => {
+        if (typeof document !== "undefined" && document.hidden) return;
         setWindowFocused(true);
         focusReturned();
       };
       const onBlur = () => setWindowFocused(false);
+      const onVisibility = () => {
+        if (document.hidden) setWindowFocused(false);
+        else {
+          setWindowFocused(true);
+          focusReturned();
+        }
+      };
       window.addEventListener("focus", onFocus);
       window.addEventListener("blur", onBlur);
-      setWindowFocused(document.hasFocus());
+      document.addEventListener("visibilitychange", onVisibility);
+      syncFocus();
       return () => {
         window.removeEventListener("focus", onFocus);
         window.removeEventListener("blur", onBlur);
+        document.removeEventListener("visibilitychange", onVisibility);
       };
     }
     let unlisten: (() => void) | undefined;
@@ -99,17 +117,20 @@ export function useNotifications(): void {
   // so coming back later reads it as usual.
   const unreadHold = useTermStore((s) => s.unreadHold);
   useEffect(() => {
-    if (unreadHold && unreadHold !== activeSessionId) useTermStore.setState({ unreadHold: null });
-  }, [unreadHold, activeSessionId]);
+    if (unreadHold && unreadHold !== viewedSessionId) useTermStore.setState({ unreadHold: null });
+  }, [unreadHold, viewedSessionId]);
 
   // Clear the active session's marker after it remains focused and visible for the delay.
   useEffect(() => {
-    if (!windowFocused || !activeSessionId) return;
-    if (!(activeSessionId in notifications)) return;
-    if (unreadHold === activeSessionId) return;
-    const t = setTimeout(() => clearNotification(activeSessionId), CLEAR_DELAY_MS);
+    if (!windowFocused || !viewedSessionId) return;
+    if (!(viewedSessionId in notifications)) return;
+    if (unreadHold === viewedSessionId) return;
+    const t = setTimeout(() => {
+      clearNotification(viewedSessionId);
+      void mobileNotifications()?.dismiss?.(viewedSessionId).catch(() => {});
+    }, CLEAR_DELAY_MS);
     return () => clearTimeout(t);
-  }, [windowFocused, activeSessionId, notifications, clearNotification, unreadHold]);
+  }, [windowFocused, viewedSessionId, notifications, clearNotification, unreadHold]);
 
   // Per-window pending count equals unread sessions plus pending spawn confirmations. Desktop
   // hosts show it on each window's title and sum across open windows for the Dock badge; plain

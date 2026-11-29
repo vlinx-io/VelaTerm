@@ -18,11 +18,17 @@ import {
   collectionsFirst,
   effectiveStatus,
   isVirtualProject,
+  projectRoot,
+  resolveCollectionPath,
   type Group,
   type NodeKind,
   type Project,
   type Session,
 } from "../../types";
+import { isProjectsSidebarMode, usePlugins } from "../../plugins/host";
+import { clearPluginSearchParams, pluginNavigate, pluginUrl, readPluginRoute, usePluginLocation } from "../../plugins/navigation";
+import { listDir, type DirEntry } from "../../ipc/info";
+import { fileIcon } from "../RightPanel/fileIcons";
 import { MARK_LABEL_KEYS, type NodeMark, normalizeMark } from "../../marks";
 import { SessionKindIcon } from "../sessionViewers/sessionMeta";
 import { SESSION_DRAG_MIME, SESSION_MULTI_DRAG_MIME } from "../CenterPane/paneDrop";
@@ -34,12 +40,14 @@ import { useGitBranch, useLinkedWorktrees } from "../../hooks/useGitBranch";
 import { stripControlChars, useCtrlCharGuard } from "../../hooks/textInputGuards";
 import { setProjectCollection } from "../../store/projectCollections";
 import { arrangeProjectsInCollections, sectionEntries } from "./projectCollectionLayout";
+import { compareByActivity, isDropZoneAllowed, orderTreeByActivity } from "./activityOrder";
 import {
   LIVE_AGENTS,
   LIVE_TERMINALS,
   liveAgentIds,
   liveTerminalIds,
   type LiveSection,
+  pluginIdFromSection,
   projectDisplayName,
   sectionCollection,
   sectionStartsExpanded,
@@ -81,6 +89,9 @@ interface DragPayload {
   ids?: string[];
 }
 
+/** What expanding a folder-backed project reveals: session groups/sessions, directory files, or nothing. */
+export type ProjectChildMode = "sessions" | "files" | "none";
+
 /** Tree interaction callbacks supplied by LeftSidebar for menus, inline rename, and hover creation. */
 export interface TreeHandlers {
   /** Isolated search/filter projection rendered by this tree instance. */
@@ -91,6 +102,8 @@ export interface TreeHandlers {
   active?: boolean;
   /** Section of the pane group this tree belongs to; absent means Projects. */
   section?: RailSection;
+  /** Controls whether expanding a project shows sessions (Projects view), files (Rebased/Explorer/Audit), or stays leaf. */
+  childMode?: ProjectChildMode;
   onContext: (node: TreeNodeRef, x: number, y: number) => void;
   /** Current context-menu target, highlighted temporarily without changing persistent selection. */
   contextId: string | null;
@@ -149,7 +162,69 @@ type TreeRow =
       parentSessionId: string | null;
       depth: number;
       expanded: boolean;
+    }
+  | {
+      /** Lazily loaded directory or file inside a project when `childMode === "files"`. */
+      kind: "fileEntry";
+      id: string;
+      projectId: string;
+      projectRoot: string;
+      path: string;
+      relPath: string;
+      name: string;
+      isDir: boolean;
+      isHidden: boolean;
+      dimmed: boolean;
+      gitBadge: string | null;
+      depth: number;
+      expanded: boolean;
+    }
+  | {
+      /** Inline loading or retryable error placeholder under an expanding folder in `childMode === "files"`. */
+      kind: "fileStatus";
+      id: string;
+      dirPath: string;
+      depth: number;
+      error?: string;
     };
+
+const DIMMED_FILE_DIRS = new Set([
+  "node_modules",
+  "dist",
+  "dist-electron",
+  "dist-server",
+  "target",
+  "build",
+  "out",
+  ".next",
+  ".nuxt",
+  "vendor",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".gradle",
+  ".cache",
+  "coverage",
+]);
+
+function normalizeFilePath(p?: string | null): string {
+  if (!p) return "";
+  return p.replace(/[\\/]+$/, "");
+}
+
+function joinChildPath(parent: string, name: string): string {
+  const clean = normalizeFilePath(parent);
+  const sep = clean.includes("\\") && !clean.includes("/") ? "\\" : "/";
+  return `${clean}${sep}${name}`;
+}
+
+function relativeFilePath(root: string, absPath: string): string {
+  const normRoot = normalizeFilePath(root);
+  if (absPath.startsWith(normRoot + "/") || absPath.startsWith(normRoot + "\\")) {
+    return absPath.slice(normRoot.length + 1).replace(/\\/g, "/");
+  }
+  return absPath;
+}
 
 /** A group or session at one sibling level, before worktree gathering. */
 type TreeItem = { kind: "group"; group: Group } | { kind: "session"; session: Session };
@@ -386,12 +461,118 @@ export function ProjectTree(h: TreeHandlers) {
     section = "projects",
   } = h;
 
-  const storeProjects = useTermStore((s) => s.projects);
-  const projects = useMemo(() => collectionsFirst(storeProjects), [storeProjects]);
+  const rawProjects = useTermStore((s) => s.projects);
+  const rawGroups = useTermStore((s) => s.groups);
+  const rawSessions = useTermStore((s) => s.sessions);
+  const sortByActivity = useTermStore((s) => s.sortByActivity);
+  // Subscribe to the live activity map only while the mode is on, so recording activity costs no rerender
+  // in the manual order.
+  const sessionActivity = useTermStore((s) => (s.sortByActivity ? s.sessionActivity : null));
+  // With the mode off the store arrays keep their manual order exactly as delivered. In either order collections
+  // stay above folder-backed projects, each kind keeping the order computed here.
+  const { projects, groups, sessions } = useMemo(() => {
+    const tree =
+      sortByActivity && sessionActivity
+        ? orderTreeByActivity(rawProjects, rawGroups, rawSessions, sessionActivity)
+        : { projects: rawProjects, groups: rawGroups, sessions: rawSessions };
+    return { ...tree, projects: collectionsFirst(tree.projects) };
+  }, [sortByActivity, sessionActivity, rawProjects, rawGroups, rawSessions]);
   // Every pane lists its group's section, picked in the activity bar; the tree shows only the section's contents,
   // without the section's own row. A backend without the fixed collections keeps the old single tree.
   const fixedLayout = useMemo(() => projects.some((p) => p.id === SYSTEM_PROJECTS), [projects]);
-  const sectionRoot = !fixedLayout ? null : sectionCollection(section);
+  const pluginsList = usePlugins();
+  const pluginId = pluginIdFromSection(section);
+  const pluginSidebarMode = fixedLayout && pluginId
+    ? pluginsList.find((p) => p.id === pluginId && p.enabled)?.ui?.rail?.sidebarMode ?? null
+    : null;
+  const effectiveChildMode: ProjectChildMode =
+    h.childMode ??
+    (pluginSidebarMode === "project-files"
+      ? "files"
+      : pluginSidebarMode === "projects"
+        ? "none"
+        : "sessions");
+  const filesMode = effectiveChildMode === "files";
+  const projectsOnly = fixedLayout && (Boolean(pluginId && isProjectsSidebarMode(pluginSidebarMode)) || effectiveChildMode !== "sessions");
+  const pluginLocation = usePluginLocation();
+  const openDocTab = useTermStore((s) => s.openDocTab);
+  const activePluginGitCwd = useMemo(() => {
+    if (!projectsOnly || !pluginId) return "";
+    const activeRoute = readPluginRoute(pluginLocation);
+    if (!activeRoute || activeRoute.pluginId !== pluginId) return "";
+    const sp = new URLSearchParams(pluginLocation);
+    return sp.get("git") || (pluginId === "explorer" ? sp.get("explorerPath") || "" : "");
+  }, [projectsOnly, pluginId, pluginLocation]);
+  const activePluginPathFilter = useMemo(() => {
+    if (!filesMode || !pluginId) return "";
+    const sp = new URLSearchParams(pluginLocation);
+    if (pluginId === "rebased") return sp.get("gitHistoryPath") || "";
+    if (pluginId === "vlx-audit") return sp.get("auditPath") || "";
+    if (pluginId === "explorer") return sp.get("explorerPath") || "";
+    return "";
+  }, [filesMode, pluginId, pluginLocation]);
+  const [fileExpanded, setFileExpanded] = useState<Record<string, boolean>>({});
+  const [dirCache, setDirCache] = useState<Record<string, DirEntry[]>>({});
+  const [dirLoading, setDirLoading] = useState<Record<string, boolean>>({});
+  const [dirError, setDirError] = useState<Record<string, string>>({});
+  const [selectedFilePath, setSelectedFilePath] = useState<string>("");
+
+  const loadFileDir = useCallback(async (dirPath: string) => {
+    const key = normalizeFilePath(dirPath);
+    if (!key) return;
+    setDirLoading((prev) => ({ ...prev, [key]: true }));
+    setDirError((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    try {
+      const entries = await listDir(key);
+      const cleaned = entries.filter((e) => e.name !== ".git" && e.name !== ".DS_Store");
+      setDirCache((prev) => ({ ...prev, [key]: cleaned }));
+    } catch (err) {
+      setDirError((prev) => ({
+        ...prev,
+        [key]: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setDirLoading((prev) => ({ ...prev, [key]: false }));
+    }
+  }, []);
+
+  const toggleFileDir = useCallback(
+    (dirPath: string) => {
+      const key = normalizeFilePath(dirPath);
+      if (!key) return;
+      setFileExpanded((prev) => {
+        const nextOpen = !prev[key];
+        if (nextOpen && !dirCache[key] && !dirLoading[key]) {
+          void loadFileDir(key);
+        }
+        return { ...prev, [key]: nextOpen };
+      });
+    },
+    [dirCache, dirLoading, loadFileDir],
+  );
+
+  // In files mode, automatically expand the active project root once so its top-level files are visible right away.
+  useEffect(() => {
+    if (!filesMode || !activePluginGitCwd) return;
+    const normActive = normalizeFilePath(activePluginGitCwd);
+    const matchedProj = projects.find((p) => {
+      if (isVirtualProject(p)) return false;
+      const r = normalizeFilePath(projectRoot(p));
+      return r && (normActive === r || normActive.startsWith(r + "/") || normActive.startsWith(r + "\\"));
+    });
+    const rootKey = matchedProj ? normalizeFilePath(projectRoot(matchedProj)) : "";
+    if (!rootKey) return;
+    setFileExpanded((prev) => (rootKey in prev ? prev : { ...prev, [rootKey]: true }));
+    if (!dirCache[rootKey] && !dirLoading[rootKey] && !dirError[rootKey]) {
+      void loadFileDir(rootKey);
+    }
+  }, [filesMode, activePluginGitCwd, projects, dirCache, dirLoading, dirError, loadFileDir]);
+  const sectionRoot = !fixedLayout ? null : projectsOnly ? SYSTEM_PROJECTS : sectionCollection(section);
   const liveSection = fixedLayout && section === "terminals";
   const treeLoaded = useTermStore((s) => s.treeLoaded);
   // Delay the loading row so a fast load stays blank instead of flashing a spinner for one frame.
@@ -407,8 +588,6 @@ export function ProjectTree(h: TreeHandlers) {
   // Format the user override or default Open Project shortcut for the empty-state hint.
   const openProjectCombo =
     useTermStore((s) => s.shortcutOverrides.openProject) || DEFAULT_BINDINGS.openProject;
-  const groups = useTermStore((s) => s.groups);
-  const sessions = useTermStore((s) => s.sessions);
   const ephemeralSessions = useTermStore((s) => s.ephemeralSessions);
   // Runtime lists subscribe to a string of IDs, so agent state changes that keep the same members do not
   // rebuild the tree. Agents carry the detected kind, which their icon shows.
@@ -484,7 +663,7 @@ export function ProjectTree(h: TreeHandlers) {
   };
 
   const filter = treeFilter.trim().toLowerCase();
-  const statusFiltering = statusFilter !== null;
+  const statusFiltering = !projectsOnly && statusFilter !== null;
   const markFiltering = markFilter !== null;
   const filtering = filter.length > 0 || statusFiltering || markFiltering;
 
@@ -512,13 +691,25 @@ export function ProjectTree(h: TreeHandlers) {
     const prev = nameHitsRef.current;
     const ids = new Set(prev.filter === filter ? prev.ids : []);
     if (filter) {
-      for (const n of [...projects, ...groups, ...sessions]) {
-        if (n.name.toLowerCase().includes(filter)) ids.add(n.id);
+      if (projectsOnly) {
+        for (const p of projects) {
+          if (
+            p.name.toLowerCase().includes(filter) ||
+            (p.rootPath && p.rootPath.toLowerCase().includes(filter)) ||
+            (p.workingDir && p.workingDir.toLowerCase().includes(filter))
+          ) {
+            ids.add(p.id);
+          }
+        }
+      } else {
+        for (const n of [...projects, ...groups, ...sessions]) {
+          if (n.name.toLowerCase().includes(filter)) ids.add(n.id);
+        }
       }
     }
     nameHitsRef.current = { filter, ids };
     return ids;
-  }, [filter, projects, groups, sessions]);
+  }, [filter, projectsOnly, projects, groups, sessions]);
   const nameMatch = (id: string) => filter.length > 0 && nameHitIds.has(id);
 
   // Collections, projects and groups that appear while the filter conditions stay the same were just created (or
@@ -606,6 +797,32 @@ export function ProjectTree(h: TreeHandlers) {
         visProjects: null as Set<string> | null,
       };
     }
+    if (projectsOnly) {
+      const visP = new Set<string>();
+      const selfMatch = (p: Project) => nameMatch(p.id) || markHit(p.mark);
+      for (const p of projects) {
+        if (selfMatch(p) || freshIds.has(p.id)) visP.add(p.id);
+      }
+      const revealChildren = (id: string, seen = new Set<string>()) => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        for (const child of projects.filter((p) => p.collectionId === id)) {
+          visP.add(child.id);
+          revealChildren(child.id, seen);
+        }
+      };
+      for (const p of projects) if (isVirtualProject(p) && selfMatch(p)) revealChildren(p.id);
+      for (const id of [...visP]) {
+        let parent = projects.find((p) => p.id === id)?.collectionId;
+        const seen = new Set<string>();
+        while (parent && !seen.has(parent)) {
+          seen.add(parent);
+          visP.add(parent);
+          parent = projects.find((p) => p.id === parent)?.collectionId;
+        }
+      }
+      return { visGroups: new Set<string>(), visProjects: visP };
+    }
     const sessionMatch = (s: Session) =>
       (!filter || nameMatch(s.id)) && attributeMatch(s);
     // A group/project qualifies on its own when its name matches the search text or it carries the filtered marker.
@@ -679,7 +896,7 @@ export function ProjectTree(h: TreeHandlers) {
     return { visGroups: visG, visProjects: visP };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    filtering, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter, freshIds, groups, sessions, projects,
+    filtering, projectsOnly, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter, freshIds, groups, sessions, projects,
   ]);
 
   // Running terminals and the agents started in them. Each row is the session itself; an agent row shows the
@@ -687,14 +904,18 @@ export function ProjectTree(h: TreeHandlers) {
   const liveLists = useMemo(() => {
     const [terminalPart, agentPart] = liveKey.split("|");
     const find = (id: string) => sessionsById.get(id) ?? ephemeralSessions[id];
-    const terminals = terminalPart ? terminalPart.split(",").flatMap((id) => find(id) ?? []) : [];
-    const agents = agentPart ? agentPart.split(",").flatMap((entry) => {
+    const order = (list: Session[]) =>
+      sortByActivity && sessionActivity
+        ? [...list].sort((a, b) => compareByActivity(a, b, sessionActivity[a.id], sessionActivity[b.id]))
+        : list;
+    const terminals = order(terminalPart ? terminalPart.split(",").flatMap((id) => find(id) ?? []) : []);
+    const agents = order(agentPart ? agentPart.split(",").flatMap((entry) => {
       const [id, kind] = entry.split("=");
       const session = find(id);
       return session ? [{ ...session, kind: kind as Session["kind"] }] : [];
-    }) : [];
+    }) : []);
     return { agents, terminals };
-  }, [liveKey, sessionsById, ephemeralSessions]);
+  }, [liveKey, sessionsById, ephemeralSessions, sortByActivity, sessionActivity]);
 
   const projectEntries = useMemo(() => {
     if (liveSection) return [];
@@ -818,18 +1039,20 @@ export function ProjectTree(h: TreeHandlers) {
       const p = entry.project;
       // The section's own collection has no row; its contents start at the top level.
       if (entry.indent < 0) {
-        walk(p.id, null, false, projectContainerHit(p));
+        if (!projectsOnly) walk(p.id, null, false, projectContainerHit(p));
         continue;
       }
       out.push({ id: p.id, kind: "project" });
-      const expanded = filtering ? true : !nodeCollapsed(p.id, p.collapsed);
-      if (expanded) walk(p.id, null, false, projectContainerHit(p));
+      if (!projectsOnly) {
+        const expanded = filtering ? true : !nodeCollapsed(p.id, p.collapsed);
+        if (expanded) walk(p.id, null, false, projectContainerHit(p));
+      }
     }
     for (const p of otherProjects) out.push({ id: p.id, kind: "project" });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
+    projectsOnly, projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
     visGroups, visProjects, collapsedOverrides, projectEntries, worktreeCollapsed, otherProjects,
   ]);
 
@@ -918,16 +1141,77 @@ export function ProjectTree(h: TreeHandlers) {
       }
       return out;
     }
+    const walkFileEntries = (
+      projectId: string,
+      rootPath: string,
+      dirPath: string,
+      depth: number,
+    ) => {
+      const key = normalizeFilePath(dirPath);
+      const entries = dirCache[key];
+      if (!entries) {
+        if (dirLoading[key] || dirError[key]) {
+          out.push({
+            kind: "fileStatus",
+            id: `file-status:${key}`,
+            dirPath: key,
+            depth,
+            error: dirError[key],
+          });
+        }
+        return;
+      }
+      for (const entry of entries) {
+        if (filter && !entry.isDir && !entry.name.toLowerCase().includes(filter)) continue;
+        const fullPath = joinChildPath(key, entry.name);
+        const normFull = normalizeFilePath(fullPath);
+        const childExpanded = entry.isDir ? Boolean(fileExpanded[normFull]) : false;
+        const dimmed = entry.isDir && (entry.isHidden || DIMMED_FILE_DIRS.has(entry.name));
+        out.push({
+          kind: "fileEntry",
+          id: `file:${normFull}`,
+          projectId,
+          projectRoot: rootPath,
+          path: fullPath,
+          relPath: relativeFilePath(rootPath, fullPath),
+          name: entry.name,
+          isDir: entry.isDir,
+          isHidden: entry.isHidden,
+          dimmed,
+          gitBadge: entry.gitBadge,
+          depth,
+          expanded: childExpanded,
+        });
+        if (entry.isDir && childExpanded) {
+          walkFileEntries(projectId, rootPath, fullPath, depth + 1);
+        }
+      }
+    };
+
     for (const entry of projectEntries) {
       const p = entry.project;
       // The section's own collection has no row; its contents start at the top level.
       if (entry.indent < 0) {
-        walkChildren(p.id, null, false, 0, projectContainerHit(p));
+        if (!projectsOnly) walkChildren(p.id, null, false, 0, projectContainerHit(p));
         continue;
       }
-      const expanded = filtering ? true : !nodeCollapsed(p.id, p.collapsed);
+      const virtual = isVirtualProject(p);
+      const pRoot = projectRoot(p);
+      const normRoot = normalizeFilePath(pRoot);
+      const expanded =
+        filesMode && !virtual
+          ? Boolean(normRoot && fileExpanded[normRoot])
+          : projectsOnly && !virtual
+            ? false
+            : filtering
+              ? true
+              : !nodeCollapsed(p.id, p.collapsed);
       out.push({ kind: "project", id: p.id, project: p, expanded, indent: entry.indent });
-      if (expanded) walkChildren(p.id, null, false, 1 + entry.indent, projectContainerHit(p));
+      if (filesMode && !virtual && expanded && pRoot) {
+        walkFileEntries(p.id, pRoot, pRoot, 1 + entry.indent);
+      } else if (!projectsOnly && expanded) {
+        walkChildren(p.id, null, false, 1 + entry.indent, projectContainerHit(p));
+      }
     }
     if (otherProjects.length > 0) {
       out.push({ kind: "section", id: "section:other-projects" });
@@ -938,7 +1222,7 @@ export function ProjectTree(h: TreeHandlers) {
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
+    projectsOnly, filesMode, fileExpanded, dirCache, dirLoading, dirError, projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
     visGroups, visProjects, filtering, collapsedOverrides, projectEntries, worktreeCollapsed, liveLists, liveSection, otherProjects,
   ]);
 
@@ -1076,7 +1360,10 @@ export function ProjectTree(h: TreeHandlers) {
   }, [revealSessionId, active]);
   useEffect(() => {
     const id = revealPendingRef.current;
-    if (!id) return;
+    if (!id || projectsOnly) {
+      revealPendingRef.current = null;
+      return;
+    }
     // Do not reveal pinned temporary/draft sessions; creation would pull the viewport to the top, and existing ones are visible.
     if (id in ephemeralSessions) {
       revealPendingRef.current = null;
@@ -1157,6 +1444,35 @@ export function ProjectTree(h: TreeHandlers) {
   // cannot drift apart; only the modifier gestures below stay mouse-only.
   const activateNode = (node: SelNode, isSession: boolean, newTab: boolean) => {
     selectSingle(node);
+    if (projectsOnly && node.kind === "project") {
+      const proj = projects.find((p) => p.id === node.id);
+      setInspectTarget(node);
+      if (proj && isVirtualProject(proj)) {
+        if (!filtering) toggleNodeCollapsed("project", node.id, proj.collapsed);
+        return;
+      }
+      const root = projectRoot(proj);
+      if (root && pluginId) {
+        const normRoot = normalizeFilePath(root);
+        const normActive = normalizeFilePath(activePluginGitCwd);
+        const href =
+          pluginId === "explorer"
+            ? pluginUrl(pluginId, "files", { explorer: "files", explorerPath: root, git: root })
+            : pluginUrl(pluginId, undefined, { git: root });
+        if (href !== window.location.href) pluginNavigate(href);
+        if (filesMode) {
+          if (normRoot === normActive) {
+            toggleFileDir(root);
+          } else {
+            setFileExpanded((prev) => ({ ...prev, [normRoot]: true }));
+            if (!dirCache[normRoot] && !dirLoading[normRoot]) {
+              void loadFileDir(root);
+            }
+          }
+        }
+      }
+      return;
+    }
     if (isSession) {
       // Selecting a session clears project/group inspection so the right pane follows the active session again.
       setInspectTarget(null);
@@ -1217,8 +1533,10 @@ export function ProjectTree(h: TreeHandlers) {
         switch (r.kind) {
           case "section":
             return { depth: 0, expandable: false, expanded: false, focusable: false };
-          case "project":
-            return { depth: r.indent, expandable: true, expanded: r.expanded };
+          case "project": {
+            const expandable = !projectsOnly || filesMode || isVirtualProject(r.project);
+            return { depth: r.indent, expandable, expanded: expandable ? r.expanded : false };
+          }
           case "group":
           case "worktree":
             return { depth: r.depth, expandable: true, expanded: r.expanded };
@@ -1228,9 +1546,13 @@ export function ProjectTree(h: TreeHandlers) {
             return { depth: 0, expandable: true, expanded: r.expanded };
           case "liveSession":
             return { depth: 1, expandable: false, expanded: false };
+          case "fileEntry":
+            return { depth: r.depth, expandable: r.isDir, expanded: r.expanded };
+          case "fileStatus":
+            return { depth: r.depth, expandable: false, expanded: false, focusable: false };
         }
       }),
-    [rows],
+    [rows, projectsOnly, filesMode],
   );
 
   const rowDomId = (id: string) => `vlx-row-${view.id}-${id}`;
@@ -1262,10 +1584,14 @@ export function ProjectTree(h: TreeHandlers) {
       return;
     }
     const row = rows[action.index];
-    if (row.kind === "section") return;
+    if (row.kind === "section" || row.kind === "fileStatus") return;
     if (action.kind === "toggle") {
       if (row.kind === "live") {
         if (!filter) setWtNodeCollapsed(row.id, row.expanded);
+        return;
+      }
+      if (row.kind === "fileEntry") {
+        if (row.isDir) toggleFileDir(row.path);
         return;
       }
       // Filtering force-expands every row, so there is nothing to collapse while a filter is on --
@@ -1274,7 +1600,27 @@ export function ProjectTree(h: TreeHandlers) {
       if (row.kind === "worktree") setWtNodeCollapsed(row.id, row.expanded);
       else if (row.kind === "session") toggleSessionCollapsed(row.id);
       else if (row.kind === "group") toggleNodeCollapsed("group", row.id, row.group.collapsed);
-      else if (row.kind === "project") toggleNodeCollapsed("project", row.id, row.project.collapsed);
+      else if (row.kind === "project") {
+        if (filesMode && !isVirtualProject(row.project)) {
+          const r = projectRoot(row.project);
+          if (r) toggleFileDir(r);
+        } else if (!projectsOnly || isVirtualProject(row.project)) {
+          toggleNodeCollapsed("project", row.id, row.project.collapsed);
+        }
+      }
+      return;
+    }
+    if (row.kind === "fileEntry") {
+      if (row.isDir) {
+        toggleFileDir(row.path);
+        if (pluginId === "explorer") {
+          pluginNavigate(pluginUrl("explorer", "files", { explorer: "files", explorerPath: row.path, git: row.projectRoot }));
+        }
+      } else {
+        setSelectedFilePath(row.path);
+        clearPluginSearchParams();
+        openDocTab(row.path);
+      }
       return;
     }
     if (row.kind === "live") {
@@ -1426,10 +1772,19 @@ export function ProjectTree(h: TreeHandlers) {
     // A dragged project is handled by the project row itself: a collection takes it in, another project
     // orders it before or after.
     if (hasProjectDrag(e.dataTransfer.types)) return;
+    const zone = calcZone(e, hasCenter);
+    if (!isDropZoneAllowed(zone, sortByActivity)) {
+      // Edge zones reorder siblings, which the activity order would hide. Without preventDefault the browser
+      // refuses the drop and shows it, so a reorder never appears to silently do nothing. Center drops that
+      // move a node into a group, project or under a session stay allowed.
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "none";
+      setDragOver((prev) => (prev?.id === id ? null : prev));
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = "move";
-    const zone = calcZone(e, hasCenter);
     setDragOver((prev) =>
       prev?.id === id && prev.zone === zone ? prev : { id, zone },
     );
@@ -1439,6 +1794,12 @@ export function ProjectTree(h: TreeHandlers) {
   const allowProjectRowDrag = (e: React.DragEvent, id: string) => {
     if (!hasProjectDrag(e.dataTransfer.types)) return;
     const zone = calcZone(e, true);
+    if (!isDropZoneAllowed(zone, sortByActivity)) {
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "none";
+      setDragOver((prev) => (prev?.id === id ? null : prev));
+      return;
+    }
     // Ordering happens only among projects of the same kind; a collection takes any project in.
     const dragged = draggedProject.current;
     if (zone !== "center" && dragged && (dragged === id || !sameProjectKind(dragged, id))) return;
@@ -1514,6 +1875,7 @@ export function ProjectTree(h: TreeHandlers) {
     setDragOver(null);
     const p = readPayload(e);
     if (!p) return;
+    if (projectsOnly && p.kind !== "project") return;
 
     if (p.kind === "project") {
       // The halves order the project among its own kind; the center moves it into the row's collection,
@@ -1562,6 +1924,7 @@ export function ProjectTree(h: TreeHandlers) {
     setDragOver(null);
     const p = readPayload(e);
     if (!p) return;
+    if (projectsOnly && p.kind !== "project") return;
 
     // Batch drop nests under the target at center or joins its level at an edge. Exclude the target and any session
     // whose descendant is the target to prevent self-moves or cycles.
@@ -1763,6 +2126,17 @@ export function ProjectTree(h: TreeHandlers) {
         const p = row.project;
         const renaming = renamingId === p.id;
         const fixed = systemSection(p.id);
+        const virtual = isVirtualProject(p);
+        const colPath = virtual && !fixed ? resolveCollectionPath(projects, p) : null;
+        const iconTitle = fixed
+          ? systemHint(t, fixed)
+          : virtual
+            ? colPath
+              ? colPath.inherited
+                ? `${colPath.path} (${t("collection.inheritedFrom", colPath.source.name)})`
+                : colPath.path
+              : t("collection.tag")
+            : p.rootPath;
         const name = projectDisplayName(t, p);
         const ref: TreeNodeRef = {
           kind: "project",
@@ -1771,11 +2145,16 @@ export function ProjectTree(h: TreeHandlers) {
           projectId: p.id,
           groupId: null,
         };
+        const isSelectedRow = projectsOnly
+          ? (activePluginGitCwd
+              ? !virtual && normalizeFilePath(projectRoot(p)) === normalizeFilePath(activePluginGitCwd)
+              : selectedIds.has(p.id))
+          : selectedIds.has(p.id);
         return (
           <div
             className={
-              "row project" + (isVirtualProject(p) ? " collection" : "") + (fixed ? " system" : "") +
-              (selectedIds.has(p.id) ? " sel" : "") +
+              "row project" + (virtual ? " collection" : "") + (fixed ? " system" : "") +
+              (isSelectedRow ? " sel" : "") +
               (contextId === p.id ? " context" : "")
             }
             style={{ paddingLeft: 6 + row.indent * 13, ...dragStyle(p.id) }}
@@ -1786,7 +2165,11 @@ export function ProjectTree(h: TreeHandlers) {
               setDragOver(null);
             }}
             onDragOver={(e) =>
-              hasProjectDrag(e.dataTransfer.types) ? allowProjectRowDrag(e, p.id) : allowDrop(e, p.id, true)
+              hasProjectDrag(e.dataTransfer.types)
+                ? allowProjectRowDrag(e, p.id)
+                : projectsOnly
+                  ? undefined
+                  : allowDrop(e, p.id, true)
             }
             onDragLeave={() => setDragOver((d) => (d?.id === p.id ? null : d))}
             onDrop={dropOnProject(p)}
@@ -1794,23 +2177,32 @@ export function ProjectTree(h: TreeHandlers) {
             onClick={(e) => handleClick({ id: p.id, kind: "project" }, e, false)}
             onContextMenu={ctx(ref)}
           >
-            <span
-              className="tw"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (!filtering) toggleNodeCollapsed("project", p.id, p.collapsed);
-              }}
-            >
-              <Chevron open={row.expanded} />
-            </span>
+            {projectsOnly && !filesMode && !virtual ? (
+              <span className="tw leaf" />
+            ) : (
+              <span
+                className="tw"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (filesMode && !virtual) {
+                    const r = projectRoot(p);
+                    if (r) toggleFileDir(r);
+                  } else if (!filtering) {
+                    toggleNodeCollapsed("project", p.id, p.collapsed);
+                  }
+                }}
+              >
+                <Chevron open={row.expanded} />
+              </span>
+            )}
             {/* A collection has no folder behind it, so it carries its own icon and hover label. */}
             <span
               className="ic"
               style={{ color: "var(--text-dim)" }}
-              title={fixed ? systemHint(t, fixed) : isVirtualProject(p) ? t("collection.tag") : p.rootPath}
+              title={iconTitle}
             >
               {fixed ? <SystemCollectionIcon section={fixed} />
-                : isVirtualProject(p) ? <Icons.collection size={15} /> : <Icons.project size={15} />}
+                : virtual ? <Icons.collection size={15} /> : <Icons.project size={15} />}
             </span>
             {renaming ? (
               renameInput
@@ -1820,7 +2212,9 @@ export function ProjectTree(h: TreeHandlers) {
                 <span className="nm">{name}</span>
               </>
             )}
-            {metaButtons(ref, true, isVirtualProject(p) && p.id !== SYSTEM_TASKS && p.id !== SYSTEM_CHAT)}
+            {projectsOnly
+              ? (virtual ? metaButtons(ref, false, true) : null)
+              : metaButtons(ref, true, virtual && p.id !== SYSTEM_TASKS && p.id !== SYSTEM_CHAT)}
           </div>
         );
       }
@@ -1976,6 +2370,117 @@ export function ProjectTree(h: TreeHandlers) {
           </div>
         );
       }
+      case "fileStatus": {
+        return (
+          <div
+            className="row file-status"
+            style={{ paddingLeft: 18 + row.depth * 13 }}
+            onClick={() => {
+              if (row.error) void loadFileDir(row.dirPath);
+            }}
+          >
+            <span className="nm" style={row.error ? { color: "var(--red)" } : undefined}>
+              {row.error || t("common.loading")}
+            </span>
+          </div>
+        );
+      }
+      case "fileEntry": {
+        const iconSpec = fileIcon(row.name, row.isDir, row.expanded);
+        const IconComp = Icons[iconSpec.icon as keyof typeof Icons] ?? (row.isDir ? Icons.folder : Icons.file);
+        const isFilteredPath =
+          Boolean(activePluginPathFilter) &&
+          (pluginId === "explorer"
+            ? normalizeFilePath(activePluginPathFilter) === normalizeFilePath(row.path)
+            : activePluginPathFilter === row.relPath &&
+              normalizeFilePath(activePluginGitCwd) === normalizeFilePath(row.projectRoot));
+        const isSel = selectedFilePath === row.path || isFilteredPath;
+        const canFilterHistory = pluginId === "rebased" || pluginId === "vlx-audit";
+        return (
+          <div
+            className={
+              "row file-entry" +
+              (isSel ? " sel" : "") +
+              (row.dimmed ? " dimmed" : "")
+            }
+            style={{ paddingLeft: 6 + row.depth * 13 }}
+            title={row.path}
+            onMouseDown={preventModifierSelect}
+            onClick={() => {
+              setSelectedFilePath(row.path);
+              if (row.isDir) {
+                toggleFileDir(row.path);
+                if (pluginId === "explorer") {
+                  pluginNavigate(
+                    pluginUrl("explorer", "files", {
+                      explorer: "files",
+                      explorerPath: row.path,
+                      git: row.projectRoot,
+                    }),
+                  );
+                }
+              } else {
+                clearPluginSearchParams();
+                openDocTab(row.path);
+              }
+            }}
+          >
+            {row.isDir ? (
+              <span
+                className="tw"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleFileDir(row.path);
+                }}
+              >
+                <Chevron open={row.expanded} />
+              </span>
+            ) : (
+              <span className="tw leaf" />
+            )}
+            <span className="ic" style={{ color: iconSpec.color }}>
+              <IconComp size={14} />
+            </span>
+            <span className="nm">{row.name}</span>
+            {row.gitBadge && (
+              <span className={`file-git-badge st-${row.gitBadge.toLowerCase()}`}>
+                {row.gitBadge}
+              </span>
+            )}
+            {canFilterHistory && (
+              <span className="meta">
+                <span
+                  className={"add" + (isFilteredPath ? " on" : "")}
+                  title={t("git.committed")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (pluginId === "rebased") {
+                      pluginNavigate(
+                        pluginUrl("rebased", undefined, {
+                          git: row.projectRoot,
+                          gitView: "log",
+                          gitHistoryPath: isFilteredPath ? null : row.relPath,
+                          gitCommit: null,
+                          gitFile: null,
+                        }),
+                      );
+                    } else if (pluginId === "vlx-audit") {
+                      pluginNavigate(
+                        pluginUrl("vlx-audit", "log", {
+                          git: row.projectRoot,
+                          auditPath: isFilteredPath ? null : row.relPath,
+                        }),
+                      );
+                    }
+                  }}
+                >
+                  <Icons.clock size={12} />
+                </span>
+              </span>
+            )}
+          </div>
+        );
+      }
       case "session": {
         // Session rows, including temporary terminals and split children, use memoized SessionRow with isolated
         // high-frequency subscriptions and stable callbacks.
@@ -2069,7 +2574,7 @@ export function ProjectTree(h: TreeHandlers) {
 
   // Show the three project entry points plus collection creation when there are no projects; draft terminals
   // appear only in center tabs.
-  if (fixedLayout ? section === "projects" && !filtering && rows.length === 0 : projects.length === 0) {
+  if (fixedLayout ? (section === "projects" || projectsOnly) && !filtering && rows.length === 0 : projects.length === 0) {
     return (
       <div
         style={{
@@ -2173,6 +2678,11 @@ export function ProjectTree(h: TreeHandlers) {
             const row = rows[vi.index];
             const nav = navRows[vi.index];
             const focusable = nav.focusable !== false;
+            const ariaSelected =
+              focusable &&
+              (projectsOnly && row.kind === "project" && activePluginGitCwd
+                ? !isVirtualProject(row.project) && projectRoot(row.project) === activePluginGitCwd
+                : selectedIds.has(row.id));
             return (
               <div
                 key={vi.key}
@@ -2184,7 +2694,7 @@ export function ProjectTree(h: TreeHandlers) {
                 role={focusable ? "treeitem" : "presentation"}
                 aria-level={focusable ? nav.depth + 1 : undefined}
                 aria-expanded={focusable && nav.expandable ? nav.expanded : undefined}
-                aria-selected={focusable ? selectedIds.has(row.id) : undefined}
+                aria-selected={focusable ? ariaSelected : undefined}
                 data-cursor={focusable && row.id === cursorId ? "true" : undefined}
                 // A click puts the keyboard cursor on its row, so Enter after it acts on what was clicked
                 // rather than on wherever the arrows last left off. Capture phase, because the chevron

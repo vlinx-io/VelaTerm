@@ -1,10 +1,5 @@
-//! The shared dropdown for fixed single-choice and multiple-choice controls in the app: a trigger button plus a
-//! popup list of options. Before this existed the same button-and-popup markup had been copied into a
-//! dozen files, and the copies had drifted apart in height, font size, panel background, shadow, and
-//! hover colour, so two dropdowns sitting in the same dialog no longer looked alike.
-//!
-//! A native `<select>` is not used because WKWebView renders one as a light beveled system control
-//! that ignores the theme, which is why the hand-rolled version appeared in the first place.
+//! Shared dropdown for fixed single-choice and multiple-choice controls, composed from shadcn/ui
+//! primitives (`Popover`, `Button`, `Input`, `Checkbox`, `Badge`, `Separator`).
 //!
 //! Scope: values chosen from a fixed list, committed on click. Multi-select keeps the menu open.
 //! Long lists can opt into a filter box at the top of the popup (`searchable`); typing narrows the rows
@@ -12,12 +7,17 @@
 //! value outside `options` (a font family the OS enumeration missed) passes `customEntry`, which turns
 //! the typed filter text into a row of its own instead of a separate "Custom…" mode.
 //! Controls that also accept free text (the model field) or that carry submenus
-//! (right-click menus, which belong to ContextMenu)
-//! are not this component's job.
+//! (right-click menus, which belong to ContextMenu) are not this component's job.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import Icons from "./Icons";
+import { Check, ChevronDown, Search } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Input } from "./ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Separator } from "./ui/separator";
 
 export type SelectOption<T extends string> = {
   value: T;
@@ -49,8 +49,7 @@ function selectFontSize(size: number) {
 
 export type SelectSize = keyof typeof SIZES;
 
-/** Popup panel look, exported so the model combo box (an editable field with the same list hanging
- * off it) stays visually identical without duplicating the values. */
+/** Popup panel look, exported for specialized composer/status-bar popups that share the same surface. */
 export const SELECT_PANEL: React.CSSProperties = {
   position: "absolute",
   top: "calc(100% + 4px)",
@@ -58,10 +57,10 @@ export const SELECT_PANEL: React.CSSProperties = {
   maxHeight: 260,
   overflowY: "auto",
   padding: 4,
-  background: "var(--bg-elevated)",
-  border: "1px solid var(--border-strong)",
-  borderRadius: 8,
-  boxShadow: "var(--shadow)",
+  background: "var(--sh-popover)",
+  border: "1px solid var(--sh-border)",
+  borderRadius: "calc(var(--sh-radius) + 2px)",
+  boxShadow: "var(--sh-shadow-md)",
 };
 
 /** One row of that list. `selected` is the committed value, `active` the keyboard or hover highlight. */
@@ -76,17 +75,18 @@ export function selectRowStyle(
     alignItems: "center",
     gap: 6,
     padding: SIZES[size].rowPadding,
-    borderRadius: 6,
+    borderRadius: "calc(var(--sh-radius) - 1px)",
     cursor: "pointer",
     fontFamily: mono ? "var(--font-mono)" : "inherit",
     fontSize: selectFontSize(SIZES[size].fontSize),
-    color: selected ? "var(--accent)" : "var(--text-primary)",
-    background: selected ? "var(--accent-soft)" : active ? "var(--bg-hover)" : "transparent",
+    fontWeight: selected ? 500 : undefined,
+    color: selected ? "var(--accent)" : "var(--sh-popover-foreground)",
+    background: selected ? "var(--accent-soft)" : active ? "var(--sh-accent)" : "transparent",
   };
 }
 
 /** Anchors a portaled popup to its trigger and keeps it inside the viewport, flipping above when the
- * space below is tighter. Shared by `Select` and `Combo`, whose panels must sit in the same place. */
+ * space below is tighter. Retained for specialized callers that cannot use Radix Popover directly. */
 export function useMenuPosition(
   anchorRef: React.RefObject<HTMLElement | null>,
   listRef: React.RefObject<HTMLElement | null>,
@@ -164,7 +164,7 @@ type SelectProps<T extends string> = ({
   ariaLabel?: string;
   /** Fixed caption sharing the trigger's box, divided by a rule (the remote panel's "Address" field). */
   leading?: string;
-  /** Render long lists outside clipping/scrolling parents, anchored to the trigger. */
+  /** Retained for caller compatibility; Popover always portals to body via Radix Portal. */
   menuPortal?: boolean;
   /** Commands listed under the options, divided by a rule (the New Session project list's "Import Project").
    * They are reached with the arrow keys like options; choosing one closes the popup and runs it. */
@@ -193,9 +193,27 @@ export type SelectCustomEntry = {
 export type SelectAction = { id: string; label: string; icon?: React.ReactNode; onSelect: () => void };
 
 export default function Select<T extends string>(props: SelectProps<T>) {
-  const { value, options, width = 160, menuWidth, size = "md", mono = false, align = "left",
-    placeholder, disabled, title, ariaLabel, leading, menuPortal = false, summary, actions = [],
-    footer, searchable = false, searchPlaceholder, noMatchLabel, customEntry } = props;
+  const {
+    value,
+    options,
+    width = 160,
+    menuWidth,
+    size = "md",
+    mono = false,
+    align = "left",
+    placeholder,
+    disabled,
+    title,
+    ariaLabel,
+    leading,
+    summary,
+    actions = [],
+    footer,
+    searchable = false,
+    searchPlaceholder,
+    noMatchLabel,
+    customEntry,
+  } = props;
   const multiple = props.multiple === true;
   const keepLabel = !props.multiple ? props.keepLabel : undefined;
   const onKeep = !props.multiple ? props.onKeep : undefined;
@@ -206,36 +224,39 @@ export default function Select<T extends string>(props: SelectProps<T>) {
   const needle = needles.join(" ");
   // Rows on screen. Keyboard indices refer to this list, not to `options`.
   const shown = needles.length
-    ? options.filter(o => {
+    ? options.filter((o) => {
         const row = `${o.label} ${o.hint ?? ""} ${o.description ?? ""} ${o.value}`.toLocaleLowerCase();
-        return needles.every(n => row.includes(n));
+        return needles.every((n) => row.includes(n));
       })
     : options;
   // The typed text becomes its own row when it is not already an exact option, so a family missing from
   // the enumeration can still be chosen without a separate editing mode.
-  const customShown = !!customEntry && !!trimmedQuery && (!customEntry.when || customEntry.when(trimmedQuery)) && !shown.some(o =>
-    o.label.toLocaleLowerCase() === trimmedQuery.toLocaleLowerCase() ||
-    o.value.toLocaleLowerCase() === trimmedQuery.toLocaleLowerCase());
+  const customShown =
+    !!customEntry &&
+    !!trimmedQuery &&
+    (!customEntry.when || customEntry.when(trimmedQuery)) &&
+    !shown.some(
+      (o) =>
+        o.label.toLocaleLowerCase() === trimmedQuery.toLocaleLowerCase() ||
+        o.value.toLocaleLowerCase() === trimmedQuery.toLocaleLowerCase(),
+    );
   const customIndex = shown.length;
   // Option rows come first, then the custom row, then the actions.
   const actionOffset = shown.length + (customShown ? 1 : 0);
   const total = actionOffset + actions.length;
-  const hasScrollBox = actions.length > 0 || searchable || !!footer || !!keepLabel;
 
   const s = SIZES[size];
   const [open, setOpen] = useState(false);
   // Keyboard focus is tracked separately from the committed value: arrow keys move the highlight and
-  // only Enter commits, which is how a native select behaves.
+  // only Enter commits, which is how a standard select behaves.
   const [active, setActive] = useState(-1);
   const listRef = useRef<HTMLDivElement | null>(null);
-  // With actions the options scroll in their own box so the actions stay pinned under them.
   const optionsRef = useRef<HTMLDivElement | null>(null);
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const listId = useId();
-  const menuPosition = useMenuPosition(btnRef, listRef, open, menuPortal, menuWidth, align);
 
-  const isOn = (o: SelectOption<T>) => props.multiple ? props.value.includes(o.value) : o.value === props.value;
+  const isOn = (o: SelectOption<T>) => (props.multiple ? props.value.includes(o.value) : o.value === props.value);
   const current = props.multiple ? undefined : options.find(isOn);
   const selected = shown.findIndex(isOn);
 
@@ -245,6 +266,7 @@ export default function Select<T extends string>(props: SelectProps<T>) {
     if (open && (!wasOpen.current || !multiple)) setActive(selected);
     wasOpen.current = open;
   }, [open, selected, multiple]);
+
   // A new filter highlights its first match, or the custom row when nothing matches, so Enter picks
   // what the user sees at the top.
   const lastNeedle = useRef(needle);
@@ -252,11 +274,11 @@ export default function Select<T extends string>(props: SelectProps<T>) {
     if (lastNeedle.current === needle) return;
     lastNeedle.current = needle;
     if (needle) {
-      const first = shown.findIndex(o => !o.disabled);
+      const first = shown.findIndex((o) => !o.disabled);
       setActive(first >= 0 ? first : customShown ? customIndex : -1);
-    }
-    else setActive(selected);
+    } else setActive(selected);
   }, [needle, shown, selected, customShown, customIndex]);
+
   useEffect(() => {
     if (!open) setQuery("");
     else {
@@ -264,20 +286,22 @@ export default function Select<T extends string>(props: SelectProps<T>) {
       if (searchable) searchRef.current?.focus();
     }
   }, [open, searchable]);
-  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
 
   // Keep the highlighted row in view while arrowing through a list taller than the panel.
   useLayoutEffect(() => {
     if (!open || active < 0) return;
     const row = listRef.current?.querySelector<HTMLElement>(`[data-select-index="${active}"]`);
-    const list = hasScrollBox ? optionsRef.current : listRef.current;
+    const list = optionsRef.current;
     if (!row || !list) return;
-    // Scroll the list only. scrollIntoView also moves surrounding settings panes under the pointer.
     if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
     else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
       list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
     }
-  }, [open, active, hasScrollBox]);
+  }, [open, active]);
 
   const commit = (i: number) => {
     if (disabled || !btnRef.current?.isConnected) return;
@@ -298,7 +322,11 @@ export default function Select<T extends string>(props: SelectProps<T>) {
     const opt = shown[i];
     if (!opt || opt.disabled) return;
     if (props.multiple) {
-      props.onChange(props.value.includes(opt.value) ? props.value.filter(value => value !== opt.value) : [...props.value, opt.value]);
+      props.onChange(
+        props.value.includes(opt.value)
+          ? props.value.filter((v) => v !== opt.value)
+          : [...props.value, opt.value],
+      );
     } else {
       props.onChange(opt.value);
       if (keep) onKeep?.(opt.value);
@@ -319,8 +347,10 @@ export default function Select<T extends string>(props: SelectProps<T>) {
     // Inside the filter box, Cmd/Ctrl+A, Home and End edit the text instead of the selection.
     if (open && props.multiple && !searchable && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
       e.preventDefault();
-      const all = options.filter(o => !o.disabled).every(o => props.value.includes(o.value));
-      props.onChange(options.filter(o => o.disabled ? props.value.includes(o.value) : !all).map(o => o.value));
+      const all = options.filter((o) => !o.disabled).every((o) => props.value.includes(o.value));
+      props.onChange(
+        options.filter((o) => (o.disabled ? props.value.includes(o.value) : !all)).map((o) => o.value),
+      );
       return;
     }
     if (e.key === "Escape") {
@@ -332,7 +362,10 @@ export default function Select<T extends string>(props: SelectProps<T>) {
       return;
     }
     if (e.key === "Tab") {
-      if (open && searchable) { e.preventDefault(); btnRef.current?.focus(); }
+      if (open && searchable) {
+        e.preventDefault();
+        btnRef.current?.focus();
+      }
       setOpen(false);
       return;
     }
@@ -366,43 +399,27 @@ export default function Select<T extends string>(props: SelectProps<T>) {
     }
   };
 
-  const renderMenu = (menu: React.ReactNode) => menuPortal ? createPortal(menu, document.body) : menu;
+  const triggerText =
+    summary ??
+    (multiple
+      ? options
+          .filter((o) => (value as T[]).includes(o.value))
+          .map((o) => o.label)
+          .join(", ") || placeholder
+      : current?.label ?? placeholder ?? value);
 
-  return (
-    <div
-      style={{
-        position: "relative",
-        width,
-        flex: width === "100%" ? 1 : undefined,
-        minWidth: 0,
-        // With a caption the border moves to this wrapper, so caption and button read as one control.
-        display: leading ? "flex" : undefined,
-        alignItems: leading ? "center" : undefined,
-        boxSizing: leading ? "border-box" : undefined,
-        background: leading ? "var(--bg-app)" : undefined,
-        border: leading ? `1px solid ${open ? "var(--accent)" : "var(--border)"}` : undefined,
-        borderRadius: leading ? 6 : undefined,
-      }}
-    >
-      {leading && (
-        <span
-          style={{
-            flex: "none",
-            padding: s.padding,
-            lineHeight: 1.25,
-            fontSize: selectFontSize(s.fontSize),
-            color: "var(--text-muted)",
-            whiteSpace: "nowrap",
-            borderRight: "1px solid var(--border)",
-          }}
-        >
-          {leading}
-        </span>
-      )}
-      <button
+  const hasValue = multiple ? (value as T[]).length > 0 || !!summary : !!current;
+
+  const triggerButton = (
+    <PopoverTrigger asChild>
+      <Button
         ref={btnRef}
         type="button"
+        variant={leading ? "ghost" : "outline"}
+        size={size === "sm" ? "sm" : "default"}
         role="combobox"
+        data-slot="select-trigger"
+        data-size={size === "sm" ? "sm" : "default"}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
@@ -410,86 +427,113 @@ export default function Select<T extends string>(props: SelectProps<T>) {
         aria-label={ariaLabel}
         title={title}
         disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
         onKeyDown={onKeyDown}
+        className={cn(
+          "w-full min-w-0 justify-between gap-1.5 font-normal",
+          size === "sm" ? "px-2" : "px-2.5",
+          !hasValue && "text-muted-foreground",
+          mono && "font-[family-name:var(--font-mono)]",
+          open && !leading && "border-primary ring-[3px] ring-ring/40",
+          leading && "h-full flex-1 rounded-none border-0 shadow-none hover:bg-transparent focus-visible:ring-0",
+        )}
+        style={{ fontSize: selectFontSize(s.fontSize) }}
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left">
+          {!multiple && current?.icon}
+          <span className="truncate">{triggerText}</span>
+        </span>
+        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </Button>
+    </PopoverTrigger>
+  );
+
+  const popupStyle: React.CSSProperties = {
+    width: menuWidth ?? "var(--radix-popover-trigger-width)",
+    minWidth: menuWidth ? undefined : "max(var(--radix-popover-trigger-width), 8rem)",
+    maxWidth: "calc(100vw - 16px)",
+  };
+
+  return (
+    <Popover open={open} onOpenChange={(next) => !disabled && setOpen(next)}>
+      <div
+        className={cn(
+          "relative min-w-0",
+          leading &&
+            cn(
+              "flex items-center overflow-hidden rounded-md border border-input bg-card shadow-xs transition-[border-color,box-shadow]",
+              size === "sm" ? "h-[var(--sh-ctrl-h-sm,26px)]" : "h-[var(--sh-ctrl-h,30px)]",
+              open && "border-primary ring-[3px] ring-ring/40",
+            ),
+        )}
         style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          width: "100%",
-          minHeight: leading ? s.height - 2 : s.height,
-          padding: s.padding,
-          background: leading ? "transparent" : "var(--bg-app)",
-          color: current ? "var(--text-primary)" : "var(--text-muted)",
-          border: leading ? "none" : `1px solid ${open ? "var(--accent)" : "var(--border)"}`,
-          borderRadius: leading ? 0 : 6,
-          flex: leading ? 1 : undefined,
-          minWidth: 0,
-          outline: "none",
-          fontFamily: mono ? "var(--font-mono)" : "inherit",
-          fontSize: selectFontSize(s.fontSize),
-          lineHeight: 1.25,
-          cursor: disabled ? "default" : "pointer",
-          opacity: disabled ? 0.6 : 1,
+          width,
+          flex: width === "100%" ? 1 : undefined,
         }}
       >
-        {!multiple && current?.icon}
-        <span
-          style={{
-            flex: 1,
-            textAlign: "left",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {summary ?? (multiple ? options.filter(o => (value as T[]).includes(o.value)).map(o => o.label).join(", ") || placeholder : current?.label ?? placeholder ?? value)}
-        </span>
-        <Icons.chevD size={12} style={{ color: "var(--text-muted)", flex: "none" }} />
-      </button>
+        {leading && (
+          <>
+            <span
+              className="flex-none whitespace-nowrap px-2.5 text-muted-foreground"
+              style={{ fontSize: selectFontSize(s.fontSize) }}
+            >
+              {leading}
+            </span>
+            <Separator orientation="vertical" />
+          </>
+        )}
+        {triggerButton}
+      </div>
 
-      {open && renderMenu(
-        <>
-          {/* Transparent backdrop closes the popup on any outside click. mousedown rather than click so
-              the popup is gone before the click lands on whatever is underneath; onClick also cancels
-              default/bubbling because React portals inside a wrapping <label> would otherwise forward
-              label activation to the trigger button and reopen the popup. */}
-          <div
-            style={{ position: "fixed", inset: 0, zIndex: 1240 }}
-            onMouseDown={(e) => { e.preventDefault(); setOpen(false); }}
-            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(false); }}
-          />
-          <div
-            ref={listRef}
-            id={multiple ? undefined : listId}
-            role={multiple ? undefined : "listbox"}
-            aria-label={multiple ? undefined : ariaLabel}
-            // The filter box and footer controls need mousedown to focus inputs or press buttons.
-            onMouseDown={e => {
-              const target = e.target as HTMLElement | null;
-              if (target !== searchRef.current && !target?.closest(".vlx-select-keep, .vlx-select-footer")) e.preventDefault();
-            }}
-            // A wrapping <label> would otherwise forward a row click on to the trigger button as a
-            // second activation, reopening the popup the moment a choice closed it. Label activation
-            // is a default action, so only preventDefault cancels it; stopPropagation alone does not.
-            // Inner checkboxes and footer buttons opt out of preventDefault so they still activate.
-            onClick={(e) => {
-              e.stopPropagation();
-              const target = e.target as HTMLElement | null;
-              if (!target?.closest(".vlx-select-keep, .vlx-select-footer")) e.preventDefault();
-            }}
-            style={{
-              ...SELECT_PANEL,
-              left: align === "left" ? 0 : undefined,
-              right: align === "right" ? 0 : undefined,
-              width: menuWidth ?? "100%",
-              minWidth: "100%",
-              ...(menuPortal ? menuPosition : {}),
-              ...(hasScrollBox ? { display: "flex", flexDirection: "column", overflowY: "hidden" } : {}),
-            }}
-          >
-            {searchable && <div role="presentation" style={{ flex: "none", padding: "0 0 4px", marginBottom: 4, borderBottom: "1px solid var(--border)" }}>
-              <input
+      <PopoverContent
+        ref={listRef}
+        id={multiple ? undefined : listId}
+        role={multiple ? undefined : "listbox"}
+        aria-label={multiple ? undefined : ariaLabel}
+        align={align === "right" ? "end" : "start"}
+        sideOffset={4}
+        collisionPadding={8}
+        data-slot="select-content"
+        style={popupStyle}
+        className={cn(
+          "flex max-h-[min(360px,calc(100vh-16px))] flex-col overflow-hidden",
+          size === "sm" ? "p-1" : "p-1.5",
+        )}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          if (searchable) searchRef.current?.focus();
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+        }}
+        onEscapeKeyDown={(e) => {
+          e.stopPropagation();
+          setOpen(false);
+          btnRef.current?.focus();
+        }}
+        onMouseDown={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (
+            target !== searchRef.current &&
+            !target?.closest(".vlx-select-keep, .vlx-select-footer, [data-slot='checkbox']")
+          ) {
+            e.preventDefault();
+          }
+        }}
+        onClick={(e) => {
+          // A wrapping <label> would otherwise forward a portaled row click on to the trigger button
+          // as a second activation, reopening the popup right after closing.
+          e.stopPropagation();
+          const target = e.target as HTMLElement | null;
+          if (!target?.closest(".vlx-select-keep, .vlx-select-footer, [data-slot='checkbox'], button, input")) {
+            e.preventDefault();
+          }
+        }}
+      >
+        {searchable && (
+          <div role="presentation" className="mb-1 flex items-center border-b border-border pb-1">
+            <div className="relative flex w-full items-center">
+              <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" aria-hidden="true" />
+              <Input
                 ref={searchRef}
                 type="text"
                 value={query}
@@ -501,206 +545,244 @@ export default function Select<T extends string>(props: SelectProps<T>) {
                 autoCorrect="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                onChange={e => setQuery(e.target.value)}
+                onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={onKeyDown}
-                style={{
-                  display: "block",
-                  width: "100%",
-                  boxSizing: "border-box",
-                  height: s.height - 4,
-                  padding: s.padding,
-                  background: "var(--bg-app)",
-                  color: "var(--text-primary)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 6,
-                  outline: "none",
-                  fontFamily: mono ? "var(--font-mono)" : "inherit",
-                  fontSize: selectFontSize(s.fontSize),
-                }}
+                className={cn(
+                  size === "sm" && "h-7",
+                  "pl-7 pr-2 shadow-none",
+                  mono && "font-[family-name:var(--font-mono)]",
+                )}
+                style={{ fontSize: selectFontSize(s.fontSize) }}
               />
-            </div>}
-            {props.multiple && (props.selectAllLabel || props.clearLabel) && <div role="presentation" style={{ display: "flex", gap: 8, padding: "4px 4px 8px", borderBottom: "1px solid var(--border)", marginBottom: 4 }}>
-              {props.selectAllLabel && <button type="button" className="vlx-btn" onClick={() => props.onChange(options.filter(o => !o.disabled || props.value.includes(o.value)).map(o => o.value))}>{props.selectAllLabel}</button>}
-              {props.clearLabel && <button type="button" className="vlx-btn" onClick={() => props.onChange(options.filter(o => o.disabled && props.value.includes(o.value)).map(o => o.value))}>{props.clearLabel}</button>}
-            </div>}
-            <div ref={optionsRef} id={multiple ? listId : undefined} role={multiple ? "listbox" : undefined} aria-label={multiple ? ariaLabel : undefined} aria-multiselectable={multiple || undefined}
-              style={hasScrollBox ? { position: "relative", flex: "1 1 auto", minHeight: 0, overflowY: "auto" } : undefined}>
-            {needle && !shown.length && noMatchLabel && !customShown && (
-              <div role="presentation" style={{ padding: s.rowPadding, fontSize: selectFontSize(s.fontSize), color: "var(--text-muted)" }}>{noMatchLabel}</div>
+            </div>
+          </div>
+        )}
+
+        {props.multiple && (props.selectAllLabel || props.clearLabel) && (
+          <div role="presentation" className="mb-1 flex gap-1.5 border-b border-border px-1 pb-1.5 pt-0.5">
+            {props.selectAllLabel && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() =>
+                  props.onChange(
+                    options
+                      .filter((o) => !o.disabled || props.value.includes(o.value))
+                      .map((o) => o.value),
+                  )
+                }
+              >
+                {props.selectAllLabel}
+              </Button>
             )}
-            {shown.map((opt, i) => {
-              const on = isOn(opt);
-              const hot = i === active;
-              const tagEl = opt.tag ? (
-                <span
-                  style={{
-                    flexShrink: 0,
-                    padding: "1px 5px",
-                    border: "1px solid var(--border)",
-                    borderRadius: 4,
-                    color: "var(--text-muted)",
-                    fontSize: selectFontSize(10),
-                    lineHeight: 1.4,
-                  }}
-                >
-                  {opt.tag}
-                </span>
-              ) : null;
-              const mainRow = (
-                <>
-                  {multiple && <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "none", width: 16, height: 16, border: `1px solid ${on ? "var(--accent)" : "var(--border-strong)"}`, borderRadius: 3, background: on ? "var(--accent)" : "transparent", color: "var(--text-on-accent)", boxSizing: "border-box" }}>{on && <Icons.check size={12} />}</span>}
-                  {opt.description && opt.icon ? (
-                    <span style={{ flex: "none", display: "inline-flex", alignItems: "center", justifyContent: "center", width: 18 }}>
-                      {opt.icon}
-                    </span>
-                  ) : opt.icon}
-                  <span
-                    style={{
-                      flex: 1,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {opt.label}
+            {props.clearLabel && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() =>
+                  props.onChange(
+                    options
+                      .filter((o) => o.disabled && props.value.includes(o.value))
+                      .map((o) => o.value),
+                  )
+                }
+              >
+                {props.clearLabel}
+              </Button>
+            )}
+          </div>
+        )}
+
+        <div
+          ref={optionsRef}
+          id={multiple ? listId : undefined}
+          role={multiple ? "listbox" : undefined}
+          aria-label={multiple ? ariaLabel : undefined}
+          aria-multiselectable={multiple || undefined}
+          className={cn(
+            "relative flex-1 overflow-y-auto overscroll-contain",
+            size === "sm" ? "max-h-[260px]" : "max-h-[280px]",
+          )}
+        >
+          {needle && !shown.length && noMatchLabel && !customShown && (
+            <div
+              role="presentation"
+              className="px-2 py-2 text-center text-muted-foreground"
+              style={{ fontSize: selectFontSize(s.fontSize) }}
+            >
+              {noMatchLabel}
+            </div>
+          )}
+
+          {shown.map((opt, i) => {
+            const on = isOn(opt);
+            const hot = i === active && !opt.disabled;
+            const indentLeft = opt.indent && !needle ? 8 + Math.min(opt.indent, 5) * 12 : undefined;
+            const mainRow = (
+              <>
+                {multiple && (
+                  <Checkbox
+                    checked={on}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    className="pointer-events-none"
+                  />
+                )}
+                {opt.description && opt.icon ? (
+                  <span className="inline-flex w-[18px] flex-none items-center justify-center">
+                    {opt.icon}
                   </span>
-                  {tagEl}
-                  {opt.hint && (
-                    <span
-                      style={{
-                        flex: "none",
-                        color: "var(--text-muted)",
-                        fontSize: selectFontSize(s.fontSize - 1),
-                      }}
-                    >
-                      {opt.hint}
-                    </span>
-                  )}
-                </>
-              );
-              return (
+                ) : (
+                  opt.icon
+                )}
+                <span className="flex-1 truncate">{opt.label}</span>
+                {opt.tag && (
+                  <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px] font-normal">
+                    {opt.tag}
+                  </Badge>
+                )}
+                {opt.hint && (
+                  <span
+                    className="flex-none text-muted-foreground"
+                    style={{ fontSize: selectFontSize(s.fontSize - 1) }}
+                  >
+                    {opt.hint}
+                  </span>
+                )}
+                {!multiple && on && <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" />}
+              </>
+            );
+            return (
+              <div key={opt.value || `_${i}`}>
+                {opt.separatorBefore && <Separator className="my-1" />}
                 <div
-                  key={opt.value || `_${i}`}
                   role="option"
                   id={`${listId}-${i}`}
+                  data-slot="select-item"
                   data-select-index={i}
                   aria-selected={on}
                   aria-disabled={opt.disabled || undefined}
                   onClick={() => commit(i)}
                   onMouseEnter={() => !opt.disabled && setActive(i)}
+                  className={cn(
+                    "flex select-none items-center gap-1.5 rounded-sm transition-colors",
+                    size === "sm" ? "px-2 py-1" : "px-2 py-1.5",
+                    mono && "font-[family-name:var(--font-mono)]",
+                    opt.description && "flex-col items-stretch gap-0.5",
+                    opt.disabled ? "cursor-default opacity-45" : "cursor-pointer",
+                    on
+                      ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                      : hot
+                        ? "bg-accent text-accent-foreground"
+                        : "text-popover-foreground",
+                  )}
                   style={{
-                    ...selectRowStyle(on, hot && !opt.disabled, size, mono),
-                    ...(opt.indent && !needle
-                      ? { padding: `${size === "sm" ? 5 : 6}px 8px ${size === "sm" ? 5 : 6}px ${8 + Math.min(opt.indent, 5) * 12}px` }
-                      : {}),
-                    ...(opt.description ? { flexDirection: "column", alignItems: "stretch", gap: 2 } : {}),
-                    borderTop: opt.separatorBefore ? "1px solid var(--border)" : undefined,
-                    marginTop: opt.separatorBefore ? 4 : undefined,
-                    cursor: opt.disabled ? "default" : "pointer",
-                    opacity: opt.disabled ? 0.45 : 1,
+                    fontSize: selectFontSize(s.fontSize),
+                    paddingLeft: indentLeft,
                   }}
                 >
                   {opt.description ? (
                     <>
-                      <span style={{ display: "flex", alignItems: "center", gap: 6, width: "100%" }}>
-                        {mainRow}
-                      </span>
+                      <span className="flex w-full items-center gap-1.5">{mainRow}</span>
                       <span
+                        className="break-words leading-snug text-muted-foreground"
                         style={{
-                          color: "var(--text-muted)",
                           fontSize: selectFontSize(s.fontSize - 1.5),
-                          lineHeight: 1.4,
-                          overflowWrap: "anywhere",
                           paddingLeft: (opt.icon ? 24 : 0) + (multiple ? 22 : 0),
                         }}
                       >
                         {opt.description}
                       </span>
                     </>
-                  ) : mainRow}
+                  ) : (
+                    mainRow
+                  )}
                 </div>
-              );
-            })}
-            {customShown && (
+              </div>
+            );
+          })}
+
+          {customShown && (
+            <>
+              <Separator className="my-1" />
               <div
                 role="option"
                 id={`${listId}-${customIndex}`}
+                data-slot="select-item"
                 data-select-index={customIndex}
                 aria-selected={false}
                 onClick={() => commit(customIndex)}
                 onMouseEnter={() => setActive(customIndex)}
-                style={{
-                  ...selectRowStyle(false, active === customIndex, size, mono),
-                  borderTop: "1px solid var(--border)",
-                  marginTop: 4,
-                  color: "var(--text-secondary)",
-                }}
+                className={cn(
+                  "flex cursor-pointer select-none items-center gap-1.5 rounded-sm text-muted-foreground transition-colors",
+                  size === "sm" ? "px-2 py-1" : "px-2 py-1.5",
+                  mono && "font-[family-name:var(--font-mono)]",
+                  active === customIndex && "bg-accent text-accent-foreground",
+                )}
+                style={{ fontSize: selectFontSize(s.fontSize) }}
               >
-                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {customEntry!.label(trimmedQuery)}
-                </span>
+                <span className="flex-1 truncate">{customEntry!.label(trimmedQuery)}</span>
               </div>
-            )}
-            </div>
-            {actions.length > 0 && <div role="group" style={{ flex: "none", marginTop: 4, paddingTop: 4, borderTop: "1px solid var(--border)" }}>
-              {actions.map((action, k) => {
-                const i = actionOffset + k;
-                return (
-                  <div
-                    key={action.id}
-                    role="option"
-                    id={`${listId}-${i}`}
-                    data-select-index={i}
-                    aria-selected={false}
-                    onClick={() => commit(i)}
-                    onMouseEnter={() => setActive(i)}
-                    style={{ ...selectRowStyle(false, i === active, size), color: "var(--text-secondary)" }}
-                  >
-                    {action.icon}
-                    <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{action.label}</span>
-                  </div>
-                );
-              })}
-            </div>}
-            {footer && (
-              <div className="vlx-select-footer" style={{ flex: "none", marginTop: 4, paddingTop: 4, borderTop: "1px solid var(--border)" }}>
-                {footer}
-              </div>
-            )}
-            {keepLabel && (
-              <label
-                className="vlx-select-keep"
-                onClick={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                style={{
-                  flex: "none",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  marginTop: 4,
-                  padding: "6px 8px",
-                  borderTop: "1px solid var(--border)",
-                  color: "var(--text-muted)",
-                  fontSize: selectFontSize(s.fontSize - 1),
-                  cursor: "pointer",
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={keep}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setKeep(checked);
-                    if (checked && !props.multiple) onKeep?.(props.value);
-                  }}
-                  style={{ margin: 0, accentColor: "var(--accent)" }}
-                />
-                {keepLabel}
-              </label>
-            )}
+            </>
+          )}
+        </div>
+
+        {actions.length > 0 && (
+          <div role="group" className="mt-1 flex-none border-t border-border pt-1">
+            {actions.map((action, k) => {
+              const i = actionOffset + k;
+              return (
+                <div
+                  key={action.id}
+                  role="option"
+                  id={`${listId}-${i}`}
+                  data-slot="select-item"
+                  data-select-index={i}
+                  aria-selected={false}
+                  onClick={() => commit(i)}
+                  onMouseEnter={() => setActive(i)}
+                  className={cn(
+                    "flex cursor-pointer select-none items-center gap-1.5 rounded-sm text-muted-foreground transition-colors",
+                    size === "sm" ? "px-2 py-1" : "px-2 py-1.5",
+                    i === active && "bg-accent text-accent-foreground",
+                  )}
+                  style={{ fontSize: selectFontSize(s.fontSize) }}
+                >
+                  {action.icon}
+                  <span className="flex-1 truncate">{action.label}</span>
+                </div>
+              );
+            })}
           </div>
-        </>
-      )}
-    </div>
+        )}
+
+        {footer && (
+          <div className="vlx-select-footer mt-1 flex-none border-t border-border pt-1">
+            {footer}
+          </div>
+        )}
+
+        {keepLabel && (
+          <label
+            className="vlx-select-keep mt-1 flex flex-none cursor-pointer select-none items-center gap-2 border-t border-border px-2 py-1.5 text-muted-foreground"
+            style={{ fontSize: selectFontSize(s.fontSize - 1) }}
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <Checkbox
+              checked={keep}
+              onCheckedChange={(next) => {
+                const checked = next === true;
+                setKeep(checked);
+                if (checked && !props.multiple) onKeep?.(props.value);
+              }}
+            />
+            <span>{keepLabel}</span>
+          </label>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }

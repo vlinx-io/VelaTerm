@@ -93,7 +93,7 @@ fn statuses(plan: &Value) -> Vec<String> {
 fn every_area_supplies_its_state() {
     let fixture = Fixture::new();
     let ids = contexts(&fixture.app, None).iter().map(|(d, _)| d.id).collect::<Vec<_>>();
-    assert_eq!(ids, ["projects", "files", "knowledge", "settings"]);
+    assert_eq!(ids, ["projects", "files", "git", "knowledge", "settings"]);
     let listed = catalog(&fixture.app, Some("settings")).unwrap();
     assert_eq!(listed["domains"].as_array().unwrap().len(), 1);
     assert!(catalog(&fixture.app, Some("databases")).is_err());
@@ -561,4 +561,122 @@ fn kill_process_stops_running_pty_and_reports_killed_sessions() {
     assert_eq!(immediate["actions"][0]["status"], "done");
     assert!(!fixture.app.pty().is_running(&sessions[1]));
     assert_eq!(changed_events.lock().unwrap().last().unwrap()["killedSessions"], json!([sessions[1]]));
+}
+
+#[test]
+fn bind_orchestration_validates_binds_extends_and_supports_antigravity_first_class() {
+    let _state_guard = crate::session_state::test_lock();
+    let fixture = Fixture::new();
+    let (project, agy_plan, agy_exec1, agy_exec2, claude_exec, tui_session, term_session) = {
+        let conn = fixture.app.db().conn.lock().unwrap();
+        let project = repo::create_virtual_project(&conn, "Orchestration").unwrap().id;
+        let create_chat = |name: &str, kind: SessionKind| {
+            let s = repo::create_session(&conn, &project, None, name, kind, None, Some("/tmp"), None, None, None).unwrap();
+            conn.execute("UPDATE sessions SET engine = 'chat' WHERE id = ?1", [&s.id]).unwrap();
+            s.id
+        };
+        let agy_plan = create_chat("Agy Planner", SessionKind::Antigravity);
+        let agy_exec1 = create_chat("Agy Exec 1", SessionKind::Antigravity);
+        let agy_exec2 = create_chat("Agy Exec 2", SessionKind::Antigravity);
+        let claude_exec = create_chat("Claude Exec", SessionKind::Claude);
+        let tui_session = repo::create_session(&conn, &project, None, "TUI Codex", SessionKind::Codex, None, Some("/tmp"), None, None, None).unwrap().id;
+        let term_session = repo::create_session(&conn, &project, None, "Shell", SessionKind::Terminal, None, Some("/tmp"), None, None, None).unwrap().id;
+        (project, agy_plan, agy_exec1, agy_exec2, claude_exec, tui_session, term_session)
+    };
+
+    // Validation rejects TUI/terminal sessions, self as executor, and invalid worktree modes.
+    let refused = submit(
+        &fixture.app,
+        &agy_plan,
+        "Invalid binds",
+        &json!([
+            {"kind": "bindOrchestration", "plannerId": tui_session, "executorIds": [agy_exec1]},
+            {"kind": "bindOrchestration", "plannerId": agy_plan, "executorIds": [term_session]},
+            {"kind": "bindOrchestration", "plannerId": "self", "executorIds": [agy_plan]},
+            {"kind": "bindOrchestration", "plannerId": agy_plan, "executorIds": [], "worktreeMode": "shared"},
+        ]),
+        false,
+    ).unwrap();
+    assert_eq!(reasons(&refused), ["wrongKind", "wrongKind", "invalid", "invalid"]);
+
+    // Planner binds itself (omitted plannerId -> caller) with 0 executors via `--yes` (`no_confirm`).
+    // Because the caller is the planner and `autoRun` is true, binding succeeds without queuing a redundant self-notification.
+    let initial = submit(
+        &fixture.app,
+        &agy_plan,
+        "Set current session as orchestration planner",
+        &json!([{"kind": "bindOrchestration", "executorIds": [], "reviewEnabled": false}]),
+        true,
+    ).unwrap();
+    assert_eq!(initial["accepted"], true);
+    assert_eq!(initial["settled"], true);
+    assert_eq!(initial["actions"][0]["status"], "done");
+    assert_eq!(initial["actions"][0]["workflowState"], "planning");
+    assert_eq!(initial["actions"][0]["delivery"], "recorded");
+    let root_workflow_id = initial["actions"][0]["workflowId"].as_str().unwrap().to_string();
+
+    // Extending an extendable planner workflow via confirmation card (Mode B) binds multiple executors,
+    // reparents them under the planner, and chains cleanly with `sort` on the planner in one request.
+    let extend_plan = submit(
+        &fixture.app,
+        &agy_plan,
+        "Add two execution sessions and sort",
+        &json!([
+            {"kind": "bindOrchestration", "plannerId": "self", "executorIds": [agy_exec2, agy_exec1], "reparentExecutors": true, "notifyPlanner": false},
+            {"kind": "sort", "parentSessionId": agy_plan, "by": "name"},
+        ]),
+        false,
+    ).unwrap();
+    assert_eq!(extend_plan["accepted"], true);
+    let stored = fixture.command("assist_get", json!({"id": extend_plan["id"]})).unwrap();
+    assert_eq!(stored["actions"][0]["mode"], "extend");
+    assert_eq!(stored["actions"][0]["plannerName"], "Agy Planner");
+    assert_eq!(stored["actions"][0]["executorNames"], json!(["Agy Exec 2", "Agy Exec 1"]));
+
+    let executed = fixture.run_all(&stored, &[0, 1]);
+    assert_eq!(statuses(&executed), ["done", "done"]);
+    let out = outcome(&fixture.app, stored["id"].as_str().unwrap()).unwrap();
+    assert_eq!(out["actions"][0]["workflowId"], root_workflow_id);
+    assert_eq!(out["actions"][0]["tasks"].as_array().unwrap().len(), 2);
+
+    // Reparenting moved both executors under the planner, and workflow_wait was synced for both.
+    let tree = fixture.tree();
+    let e1 = tree.sessions.iter().find(|s| s.id == agy_exec1).unwrap();
+    let e2 = tree.sessions.iter().find(|s| s.id == agy_exec2).unwrap();
+    assert_eq!(e1.parent_session_id.as_deref(), Some(agy_plan.as_str()));
+    assert_eq!(e2.parent_session_id.as_deref(), Some(agy_plan.as_str()));
+    assert!(e1.sort_order < e2.sort_order, "chained sort ordered Agy Exec 1 before Agy Exec 2");
+    let states = crate::session_state::snapshot();
+    assert_eq!(states[&agy_exec1].workflow_wait.as_deref(), Some("parent"));
+    assert_eq!(states[&agy_exec2].workflow_wait.as_deref(), Some("parent"));
+
+    // An executor already bound to an active workflow is rejected with `conflict`.
+    let conflict = submit(
+        &fixture.app,
+        &claude_exec,
+        "Conflict bind",
+        &json!([{"kind": "bindOrchestration", "plannerId": claude_exec, "executorIds": [agy_exec1]}]),
+        true,
+    ).unwrap();
+    assert_eq!(reasons(&conflict), ["conflict"]);
+
+    // Another session binding a different planner notifies that planner via the live chat peer.
+    let other_plan = {
+        let conn = fixture.app.db().conn.lock().unwrap();
+        let s = repo::create_session(&conn, &project, None, "Other Planner", SessionKind::Claude, None, Some("/tmp"), None, None, None).unwrap();
+        conn.execute("UPDATE sessions SET engine = 'chat' WHERE id = ?1", [&s.id]).unwrap();
+        s.id
+    };
+    crate::agent::chat::engine::attach_inert_peer(&fixture.app, &other_plan);
+    let cross = submit(
+        &fixture.app,
+        &agy_plan,
+        "Bind another planner",
+        &json!([{"kind": "bindOrchestration", "plannerId": other_plan, "executorIds": [claude_exec]}]),
+        true,
+    ).unwrap();
+    assert_eq!(cross["settled"], true);
+    assert_eq!(cross["actions"][0]["status"], "done");
+    assert_eq!(cross["actions"][0]["delivery"], "sent");
+    crate::agent::chat::engine::stop_all_test_peers(&fixture.app);
 }

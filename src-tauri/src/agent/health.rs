@@ -79,7 +79,7 @@ pub(crate) fn run_version(bin: &str, limit: Duration) -> Outcome {
 
 /// Agents whose `--version` was seen to exit cleanly when installed (2026-11-07). For the others a failing
 /// exit may only mean the flag is unknown, so it proves nothing.
-fn version_exits_cleanly(kind: SessionKind) -> bool {
+pub(crate) fn version_exits_cleanly(kind: SessionKind) -> bool {
     matches!(kind,
         SessionKind::Claude | SessionKind::Codex | SessionKind::Opencode | SessionKind::Copilot
         | SessionKind::Cursor | SessionKind::Antigravity | SessionKind::Pi | SessionKind::Omp
@@ -165,6 +165,11 @@ fn in_flight() -> &'static Mutex<HashSet<String>> {
 /// the cache is keyed on: a package's launcher often stays the same while the code behind it is replaced.
 pub fn forget(bin: &str) {
     cache().lock().unwrap().remove(bin);
+}
+
+/// Clear all cached health verdicts so a manual environment refresh re-probes every discovered binary.
+pub fn forget_all() {
+    cache().lock().unwrap().clear();
 }
 
 #[cfg(test)]

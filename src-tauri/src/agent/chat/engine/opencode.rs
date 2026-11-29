@@ -242,13 +242,23 @@ pub(super) fn bootstrap(
             Ok(agents) => announce_agents(&app, &session_id, &proc, &agents, session.get("agent")),
             Err(e) => crate::diagnostic_warn!("chat: OpenCode agents unavailable: {e}"),
         }
+        let local_skills = crate::agent::chat::skills::discover_local_skills(proc.kind, proc.cwd.as_deref());
         match server.get("/command") {
             Ok(commands) => {
-                let catalogue = wire::parse_commands(&commands);
+                let catalogue = crate::agent::chat::skills::merge_commands(
+                    wire::parse_commands(&commands),
+                    local_skills,
+                );
                 *proc.commands.lock().unwrap() = catalogue.clone();
                 emit(&app, &session_id, json!({"type":"commands","commands":catalogue}));
             }
-            Err(e) => crate::diagnostic_warn!("chat: OpenCode commands unavailable: {e}"),
+            Err(e) => {
+                crate::diagnostic_warn!("chat: OpenCode commands unavailable: {e}");
+                if !local_skills.is_empty() {
+                    *proc.commands.lock().unwrap() = local_skills.clone();
+                    emit(&app, &session_id, json!({"type":"commands","commands":local_skills}));
+                }
+            }
         }
         if proc.opencode.lock().unwrap().default_model.is_none() {
             if let Ok(providers) = server.get("/provider") {

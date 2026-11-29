@@ -47,6 +47,7 @@ impl PluginProcess {
         plugin_root: &Path,
         plugin_data_dir: &Path,
         manifest: &PluginManifest,
+        host_token: &str,
         on_exit: OnProcessExit,
     ) -> Result<Arc<Self>, String> {
         let backend = manifest
@@ -86,8 +87,14 @@ impl PluginProcess {
             cmd.env("VLX_LEGACY_DB_PATH", data_dir.join("vlx-term.db"));
             cmd.env("VLX_HOST_DATA_DIR", data_dir);
         }
-        cmd.env("VLX_HOOK_PORT", app.hooks().port.to_string());
-        cmd.env("VLX_HOOK_TOKEN", &app.hooks().token);
+        let hook_port = app.hooks().port;
+        let hook_token = &app.hooks().token;
+        cmd.env("VLX_HOOK_PORT", hook_port.to_string());
+        cmd.env("VLX_HOOK_TOKEN", hook_token);
+        cmd.env("VLX_TERM_HOST_URL", format!("http://127.0.0.1:{hook_port}"));
+        cmd.env("VLX_TOKEN", hook_token);
+        cmd.env("VLX_AUTH", hook_token);
+        cmd.env("VLX_PLUGIN_HOST_TOKEN", host_token);
 
         #[cfg(unix)]
         {

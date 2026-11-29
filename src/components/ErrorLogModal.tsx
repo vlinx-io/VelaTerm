@@ -6,7 +6,8 @@
 //! Open with Cmd+Option+E on macOS or Ctrl+Alt+E on Windows/Linux. Controlled by errorLogOpen in the store
 //! and mounted at the App root like other modals.
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
+import { Check } from "lucide-react";
 import { useT } from "../i18n";
 import {
   clearRequestErrors,
@@ -15,7 +16,15 @@ import {
   type RequestErrorEntry,
 } from "../ipc/reqLog";
 import { useTermStore } from "../store/termStore";
-import { Backdrop } from "./Backdrop";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
+import { Table, TableBody, TableCell, TableRow } from "./ui/table";
 
 /** Convert a millisecond timestamp to local HH:mm:ss. */
 function fmtTime(ts: number): string {
@@ -23,17 +32,6 @@ function fmtTime(ts: number): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
-
-const btnStyle: CSSProperties = {
-  padding: "5px 12px",
-  fontSize: 12,
-  borderRadius: 6,
-  border: "1px solid var(--border)",
-  background: "transparent",
-  color: "var(--text-primary)",
-  cursor: "pointer",
-  whiteSpace: "nowrap",
-};
 
 export function ErrorLogModal() {
   const t = useT();
@@ -49,8 +47,6 @@ export function ErrorLogModal() {
     const off = onRequestError(() => setEntries(getRequestErrors()));
     return off;
   }, [open]);
-
-  if (!open) return null;
 
   const copyAll = () => {
     const text = entries
@@ -73,100 +69,53 @@ export function ErrorLogModal() {
   const hasEntries = entries.length > 0;
 
   return (
-    <Backdrop onClose={() => setOpen(false)} zIndex={10000}>
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: 640,
-          maxWidth: "92vw",
-          maxHeight: "80vh",
-          display: "flex",
-          flexDirection: "column",
-          background: "var(--bg-app)",
-          border: "1px solid var(--border)",
-          borderRadius: 10,
-          color: "var(--text-primary)",
-          boxShadow: "0 12px 40px rgba(0,0,0,0.4)",
-          overflow: "hidden",
-        }}
-      >
-        {/* Header: title, count and action buttons. */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            padding: "12px 16px",
-            borderBottom: "1px solid var(--border)",
-          }}
-        >
-          <span style={{ fontSize: 14, fontWeight: 600 }}>{t("errlog.title")}</span>
-          <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
-            {entries.length}
-          </span>
-          <div style={{ flex: 1 }} />
-          <button
-            onClick={copyAll}
-            disabled={!hasEntries}
-            style={{ ...btnStyle, opacity: hasEntries ? 1 : 0.4 }}
-          >
-            {copied ? "✓" : t("errlog.copyAll")}
-          </button>
-          <button
-            onClick={clear}
-            disabled={!hasEntries}
-            style={{ ...btnStyle, opacity: hasEntries ? 1 : 0.4 }}
-          >
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="flex max-h-[80vh] max-w-[min(660px,92vw)] flex-col gap-0 overflow-hidden p-0" showCloseButton={false}>
+        <DialogHeader className="flex-row items-center gap-2.5 border-b border-border px-4 py-3">
+          <DialogTitle className="flex items-center gap-2">
+            <span>{t("errlog.title")}</span>
+            <Badge variant="secondary" className="font-[family-name:var(--font-mono)]">
+              {entries.length}
+            </Badge>
+          </DialogTitle>
+          <div className="flex-1" />
+          <Button type="button" variant="outline" size="sm" onClick={copyAll} disabled={!hasEntries}>
+            {copied ? <Check className="size-3.5" /> : t("errlog.copyAll")}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={clear} disabled={!hasEntries}>
             {t("errlog.clear")}
-          </button>
-          <button onClick={() => setOpen(false)} style={btnStyle}>
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
             {t("errlog.close")}
-          </button>
-        </div>
+          </Button>
+        </DialogHeader>
 
-        {/* List, newest first, with a short message when empty. */}
-        <div style={{ overflow: "auto", padding: hasEntries ? "4px 0" : 0 }}>
+        <div className="overflow-auto">
           {!hasEntries ? (
-            <div
-              style={{
-                padding: "44px 18px",
-                textAlign: "center",
-                fontSize: 12.5,
-                color: "var(--text-dim)",
-              }}
-            >
+            <div className="px-4 py-11 text-center text-[12.5px] text-muted-foreground">
               {t("errlog.empty")}
             </div>
           ) : (
-            entries.map((e, i) => (
-              <div
-                key={`${e.ts}-${i}`}
-                style={{
-                  display: "flex",
-                  gap: 10,
-                  padding: "6px 16px",
-                  fontSize: 12,
-                  fontFamily: "var(--font-mono, ui-monospace, monospace)",
-                  borderBottom: "1px solid rgba(128,128,128,0.12)",
-                  alignItems: "baseline",
-                }}
-              >
-                <span style={{ color: "var(--text-dim)", whiteSpace: "nowrap" }}>
-                  {fmtTime(e.ts)}
-                </span>
-                <span style={{ color: "var(--accent)", whiteSpace: "nowrap" }}>
-                  {e.cmd}
-                </span>
-                <span
-                  style={{ color: "var(--danger, #e5484d)", wordBreak: "break-word" }}
-                >
-                  {e.message}
-                </span>
-              </div>
-            ))
+            <Table className="font-[family-name:var(--font-mono)] text-[12px]">
+              <TableBody>
+                {entries.map((e, i) => (
+                  <TableRow key={`${e.ts}-${i}`}>
+                    <TableCell className="whitespace-nowrap py-1.5 text-muted-foreground">
+                      {fmtTime(e.ts)}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap py-1.5 text-primary">
+                      {e.cmd}
+                    </TableCell>
+                    <TableCell className="break-words py-1.5 text-destructive">
+                      {e.message}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </div>
-      </div>
-    </Backdrop>
+      </DialogContent>
+    </Dialog>
   );
 }

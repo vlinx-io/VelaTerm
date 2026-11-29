@@ -3,15 +3,14 @@
 //! settings page renders the selected category. Shared Seg, Field, and SectionTitle live in settingsParts.
 
 import { useEffect, useState } from "react";
-import { normalizeArgDashes } from "../../args";
 import AgentSelect from "../../components/AgentSelect";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   LaunchLoadState,
   ModelEffortFields,
   useLaunchOptions,
 } from "../../components/LaunchFields";
-import { AgentPermissionSelect } from "../../components/AgentPermissionSelect";
-import { savePermissionDefault } from "../../hooks/useAgentPermissions";
 import { useT, type I18nKey } from "../../i18n";
 import {
   DEFAULT_BINDINGS,
@@ -40,10 +39,10 @@ import {
 } from "../../screenshot/accelerator";
 import { env } from "../../platform";
 import { useTermStore } from "../../store/termStore";
-import { defaultEngineFor } from "../../store/settings";
-import { hasTerminalInterface, supportsChatEngine, type SessionKind } from "../../types";
+import type { SessionKind } from "../../types";
 import { Field, Seg, SectionTitle } from "./settingsParts";
 import { AgentPresetsSection } from "./AgentPresetsSection";
+import { AgentRuntimeCatalogSection, type AgentMeta } from "./AgentRuntimeCatalogSection";
 
 /** i18n label keys for actions with configurable shortcuts. */
 const SC_LABEL: Record<ShortcutAction, I18nKey> = {
@@ -260,12 +259,7 @@ export function ShortcutsPanel() {
  * Flag descriptions must match backend `inject::permission_flag`. `permVia` identifies the control
  * mechanism: `flag` for most agents, `env` for OpenCode, or `none` for Pi, whose tools run directly.
  * Add future agents here and both the dropdown and configuration area will follow automatically. */
-const AGENT_DEFAULT_KINDS: {
-  kind: SessionKind;
-  label: string;
-  yolo: string;
-  permVia: "flag" | "env" | "none" | "inverse" | "answer";
-}[] = [
+const AGENT_DEFAULT_KINDS: AgentMeta[] = [
   { kind: "claude", label: "Claude", yolo: "--dangerously-skip-permissions", permVia: "flag" },
   { kind: "codex", label: "Codex", yolo: "--dangerously-bypass-approvals-and-sandbox", permVia: "flag" },
   { kind: "opencode", label: "OpenCode", yolo: "", permVia: "env" },
@@ -292,116 +286,6 @@ const AGENT_DEFAULT_KINDS: {
   { kind: "zcode", label: "ZCode", yolo: "", permVia: "answer" },
   { kind: "deepseek", label: "DeepSeek", yolo: "", permVia: "answer" },
 ];
-
-/** Multiline default-arguments field with a label above a full-width textarea. Edits remain local until
- * blur to avoid writing localStorage on every keystroke. Each line may contain one or more flags; the
- * backend flattens them at launch. Enter adds a line, while Escape reverts without closing the modal. */
-function AgentArgsBlock({
-  label,
-  value,
-  onCommit,
-}: {
-  label: string;
-  value: string;
-  onCommit: (v: string) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-  // Resynchronize the draft when the stored value changes, such as after switching agents.
-  useEffect(() => setDraft(value), [value]);
-  return (
-    <div style={{ padding: "10px 0", borderBottom: "1px solid var(--border)" }}>
-      <div style={{ color: "var(--text-dim)", fontSize: 12.5, marginBottom: 6 }}>{label}</div>
-      <textarea
-        value={draft}
-        rows={4}
-        placeholder={"--model opus\n--add-dir ./src"}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => onCommit(normalizeArgDashes(draft))}
-        onKeyDown={(e) => {
-          // Escape reverts; stop propagation so it does not close Settings. Enter remains a newline.
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            setDraft(value);
-          }
-        }}
-        style={{
-          width: "100%",
-          minHeight: 76,
-          padding: "8px 10px",
-          background: "var(--bg-active)",
-          color: "var(--text)",
-          border: "1px solid var(--border)",
-          borderRadius: 6,
-          fontSize: 12,
-          fontFamily: "var(--font-mono, monospace)",
-          lineHeight: 1.5,
-          outline: "none",
-          resize: "vertical",
-          boxSizing: "border-box",
-        }}
-      />
-    </div>
-  );
-}
-
-/** Single-line absolute executable path, global per agent type (see `AgentDefaultConfig.path`). Edits
- * remain local until blur or Enter; Escape reverts without closing the modal. Empty preserves PATH
- * lookup by command name, while a value makes the backend spawn that exact path. This supports
- * installations outside PATH, and successful one-click installation fills it automatically. */
-function AgentPathBlock({
-  label,
-  hint,
-  placeholder,
-  value,
-  onCommit,
-}: {
-  label: string;
-  hint: string;
-  placeholder: string;
-  value: string;
-  onCommit: (v: string) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-  // Resynchronize the draft after agent changes or automatic updates from the installer card.
-  useEffect(() => setDraft(value), [value]);
-  return (
-    <div style={{ padding: "10px 0", borderBottom: "1px solid var(--border)" }}>
-      <div style={{ color: "var(--text-dim)", fontSize: 12.5, marginBottom: 6 }}>{label}</div>
-      <input
-        type="text"
-        value={draft}
-        placeholder={placeholder}
-        spellCheck={false}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => onCommit(draft.trim())}
-        onKeyDown={(e) => {
-          // Escape reverts without closing Settings; Enter commits through the blur handler.
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            setDraft(value);
-          } else if (e.key === "Enter") {
-            e.currentTarget.blur();
-          }
-        }}
-        style={{
-          width: "100%",
-          padding: "7px 10px",
-          background: "var(--bg-active)",
-          color: "var(--text)",
-          border: "1px solid var(--border)",
-          borderRadius: 6,
-          fontSize: 12,
-          fontFamily: "var(--font-mono, monospace)",
-          outline: "none",
-          boxSizing: "border-box",
-        }}
-      />
-      <div style={{ marginTop: 6, fontSize: 11, lineHeight: 1.5, color: "var(--text-dim)" }}>
-        {hint}
-      </div>
-    </div>
-  );
-}
 
 /** Controls how another session's conversation is supplied when answering a reference question. */
 export function ReferenceContextPanel() {
@@ -478,125 +362,16 @@ export function ReferenceContextPanel() {
   );
 }
 
-/** Agents category. Select an agent, then configure its executable path, default launch arguments,
- * and default permission mode in `store.agentDefaults`. New sessions use these when no explicit value
- * is supplied. Per-session values override defaults, except executable paths, which are always global. */
+/** Agents category: dual-group Installed / Available catalog with inline install, update, remove,
+ * environment refresh, auto-update toggle, expandable per-agent defaults, and saved presets. */
 export function AgentsPanel() {
   const t = useT();
-  const agentDefaults = useTermStore((s) => s.agentDefaults);
-  const setAgentDefault = useTermStore((s) => s.setAgentDefault);
-  const [selKind, setSelKind] = useState<SessionKind>("claude");
-  const meta = AGENT_DEFAULT_KINDS.find((a) => a.kind === selKind);
-  const supportsYolo =
-    !!meta?.yolo || meta?.permVia === "env" || meta?.permVia === "inverse" || meta?.permVia === "answer";
-  const cfg = agentDefaults[selKind] ?? {};
-  const skip = ["skip", "bypassPermissions", "full-access"].includes(cfg.permissionMode ?? "");
-  const isEnvPerm = meta?.permVia === "env";
-
   return (
-    <>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <SectionTitle>{t("settings.catAgents")}</SectionTitle>
-
-      <SectionTitle>{t("settings.agentDefaultsTitle")}</SectionTitle>
-
-      <Field label={t("resume.agentType")}>
-        <AgentSelect value={selKind} onChange={kind => { if (kind) setSelKind(kind); }} width={200} align="right"
-          options={AGENT_DEFAULT_KINDS.map(agent => ({ id: agent.kind, label: agent.label }))} />
-      </Field>
-
-      {/* The key includes selKind so switching agents rebuilds the input, resetting the draft to the new agent's current value. */}
-      <AgentPathBlock
-        key={`path-${selKind}`}
-        label={t("settings.agentPathLabel")}
-        hint={t("settings.agentPathHint")}
-        placeholder={t("settings.agentPathPlaceholder")}
-        value={cfg.path ?? ""}
-        onCommit={(v) => setAgentDefault(selKind, { path: v })}
-      />
-
-      <AgentArgsBlock
-        key={selKind}
-        label={t("tree.agentArgsLabel")}
-        value={cfg.args ?? ""}
-        onCommit={(v) => setAgentDefault(selKind, { args: v })}
-      />
-
-      <Field label={t("info.permission")}>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: "var(--space-4, 16px)" }}>
-          <div style={{ flex: "1 1 160px", minWidth: 0, color: "var(--text-dim)", fontSize: 12, lineHeight: 1.5 }}>{t("permission.defaultHint")}</div>
-          <div style={{ flex: "none", maxWidth: "100%" }}>
-            {["claude", "codex", "opencode", "antigravity"].includes(selKind) ? (
-              <AgentPermissionSelect key={selKind} kind={selKind} value={cfg.permissionMode}
-                onChange={mode => savePermissionDefault(selKind, mode)} />
-            ) : supportsYolo ? (
-              <Seg<"default" | "skip">
-                value={skip ? "skip" : "default"}
-                options={[
-                  ["default", t("settings.permDefault")],
-                  ["skip", t("settings.permYolo")],
-                ]}
-                onChange={(v) => setAgentDefault(selKind, { permissionMode: v })}
-              />
-            ) : (
-              // With neither a flag nor environment injection, show disabled guidance instead of a toggle.
-              <span
-                style={{
-                  display: "block",
-                  fontSize: 11,
-                  lineHeight: 1.45,
-                  color: "var(--text-dim)",
-                  maxWidth: 260,
-                  textAlign: "right",
-                }}
-              >
-                {meta?.permVia === "none"
-                  ? t("tree.permissionUnsupportedPi")
-                  : t("tree.permissionUnsupported")}
-              </span>
-            )}
-          </div>
-        </div>
-      </Field>
-
-      {/* Choosing YOLO shows a notice: flag-based agents display the exact CLI flag, env-based ones explain that it is injected through configuration. */}
-      {supportsYolo && skip && meta && meta.permVia !== "inverse" && (
-        <div
-          style={{ marginTop: 10, fontSize: 11, lineHeight: 1.5, color: "var(--text-dim)" }}
-        >
-          {isEnvPerm
-            ? t("settings.permViaEnvHint")
-            : meta.permVia === "answer"
-              ? t("settings.permViaAnswerHint")
-              : t("settings.yoloHint", meta.yolo)}
-        </div>
-      )}
-
-      {/* Only agents the chat engine can drive have two views; everything else always runs its own terminal. */}
-      {supportsChatEngine(selKind) && hasTerminalInterface(selKind) && (
-        <>
-          <Field label={t("settings.agentDefaultView")}>
-            <Seg<"chat" | "tui">
-              value={cfg.engine ?? defaultEngineFor(selKind, agentDefaults)}
-              options={[
-                ["chat", t("session.showConversation")],
-                ["tui", t("session.showTerminal")],
-              ]}
-              onChange={(v) => setAgentDefault(selKind, { engine: v })}
-            />
-          </Field>
-          <div style={{ marginTop: 6, fontSize: 11, lineHeight: 1.5, color: "var(--text-dim)" }}>
-            {t("settings.agentDefaultViewHint")}
-          </div>
-        </>
-      )}
-
-      <div
-        style={{ marginTop: 12, fontSize: 11, lineHeight: 1.5, color: "var(--text-dim)" }}
-      >
-        {t("settings.agentArgsHint")}
-      </div>
+      <AgentRuntimeCatalogSection agents={AGENT_DEFAULT_KINDS} />
       <AgentPresetsSection />
-    </>
+    </div>
   );
 }
 
@@ -662,11 +437,6 @@ export function GiteaIntegrationPanel() {
     }
   };
 
-  const inputStyle: React.CSSProperties = {
-    width: 240,
-    boxSizing: "border-box",
-  };
-
   return (
     <>
       <SectionTitle>{t("gitea.title")}</SectionTitle>
@@ -674,42 +444,42 @@ export function GiteaIntegrationPanel() {
         {t("gitea.desc")}
       </div>
       <Field label={t("gitea.baseUrl")}>
-        <input
-          className="vlx-input"
+        <Input
           type="text"
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
           placeholder="https://git.example.com"
           disabled={busy}
-          style={inputStyle}
+          className="w-[260px]"
         />
       </Field>
       <Field label={t("gitea.token")}>
-        <input
-          className="vlx-input"
+        <Input
           type="password"
           value={token}
           onChange={(e) => setToken(e.target.value)}
           placeholder={status?.hasToken ? t("gitea.tokenSet") : t("gitea.tokenPlaceholder")}
           disabled={busy}
-          style={inputStyle}
+          className="w-[260px]"
         />
       </Field>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10 }}>
-        <button
-          className="vlx-btn"
+        <Button
+          variant="outline"
+          size="sm"
           disabled={busy || !baseUrl.trim()}
           onClick={() => void test()}
         >
           {t("gitea.test")}
-        </button>
-        <button
-          className="vlx-btn vlx-btn-primary"
+        </Button>
+        <Button
+          variant="default"
+          size="sm"
           disabled={busy || !baseUrl.trim()}
           onClick={() => void save()}
         >
           {t("common.save")}
-        </button>
+        </Button>
       </div>
       {msg && (
         <div

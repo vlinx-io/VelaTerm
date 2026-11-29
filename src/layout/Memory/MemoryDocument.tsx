@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ContextMenu } from "../../components/ContextMenu";
 import Icons from "../../components/Icons";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useT } from "../../i18n";
 import { useTermStore } from "../../store/termStore";
 import { memoryDelete, memoryGet, memoryOptions, memoryRestore, memorySave, memorySource, type MemoryDetail, type MemoryEntry, type MemoryEdit } from "../../ipc/memory";
@@ -193,13 +196,13 @@ function EditorForm({ id, data }: { id?: string; data: MemoryDetail | { catalog:
     <div className="memory-row"><h2>{t(id ? "common.edit" : "memory.new")}</h2><span className="memory-spacer" /><MemoryLink className="btn" route={id ? `entry/${id}` : "library"}>{t("common.cancel")}</MemoryLink><button className="btn btn-primary" type="submit" disabled={busy}>{t(busy ? "common.loading" : "common.save")}</button></div>
     {failure && <p className="memory-error" role="alert">{failure}</p>}
     {pending && <div className="memory-confirm" role="alertdialog" aria-label={t("memory.unsaved")}><p>{t("memory.unsaved")}</p><div className="memory-row"><button type="button" className="btn" onClick={() => setPending(null)}>{t("common.cancel")}</button><button type="button" className="btn" onClick={() => memoryNavigate(pending.url, pending.replace, true)}>{t("common.confirm")}</button></div></div>}
-    <label>{t("memory.titleField")}<input className="input" autoFocus required maxLength={200} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
-    <label>{t("memory.summary")}<textarea className="input" rows={2} maxLength={2000} value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} /></label>
-    <label>{t("memory.tags")}<input className="input" value={tags} onChange={(e) => setTags(e.target.value)} /></label>
+    <label>{t("memory.titleField")}<Input className="input" autoFocus required maxLength={200} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
+    <label>{t("memory.summary")}<Textarea className="input" rows={2} maxLength={2000} value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} /></label>
+    <label>{t("memory.tags")}<Input className="input" value={tags} onChange={(e) => setTags(e.target.value)} /></label>
     <div className="memory-row"><span>{t("memory.content")}</span><span className="memory-spacer" /><button type="button" className="btn" onClick={() => setPreview(!preview)}>{t(preview ? "common.edit" : "panel.preview")}</button></div>
-    {preview ? <MemoryMarkdown content={form.content} /> : <textarea className="input memory-content-input" aria-label={t("memory.content")} required value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} />}
+    {preview ? <MemoryMarkdown content={form.content} /> : <Textarea className="input memory-content-input" aria-label={t("memory.content")} required value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} />}
     <fieldset><legend>{t("memory.related")}</legend><div className="memory-related-options">{data.catalog.filter((e) => e.id !== id).map((entry) => <label key={entry.id}>
-      <input type="checkbox" checked={form.related.includes(entry.id)} onChange={(e) => setForm({ ...form, related: e.target.checked ? [...form.related, entry.id] : form.related.filter((value) => value !== entry.id) })} />{entry.title}
+      <Checkbox checked={form.related.includes(entry.id)} onCheckedChange={(next) => setForm({ ...form, related: next === true ? [...form.related, entry.id] : form.related.filter((value) => value !== entry.id) })} />{entry.title}
     </label>)}</div></fieldset>
   </form>;
 }

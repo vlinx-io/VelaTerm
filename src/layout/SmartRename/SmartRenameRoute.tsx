@@ -5,6 +5,7 @@ import { Field, FieldStack } from "../../components/Field";
 import { FormModal } from "../../components/FormModal";
 import Icons from "../../components/Icons";
 import { LaunchLoadState, ModelEffortFields } from "../../components/LaunchFields";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useT, type I18nKey } from "../../i18n";
 import {
   cancelSessionTitle,
@@ -521,13 +522,12 @@ function BatchRenameDialog({ route }: { route: Route }) {
                     const checked = checkedIds.has(item.id);
                     return (
                       <div key={item.id} className="smart-rename-row" role="listitem">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           className="smart-rename-row-check"
                           checked={checked}
                           disabled={busy || st.state === "done"}
                           aria-label={item.name}
-                          onChange={() => toggleOne(item.id)}
+                          onCheckedChange={() => toggleOne(item.id)}
                         />
                         <span className="smart-rename-row-icon" aria-hidden="true">
                           {kindIconEl(item.kind, 13)}

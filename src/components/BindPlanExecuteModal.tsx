@@ -29,6 +29,9 @@ import {
   useLaunchOptions,
 } from "./LaunchFields";
 import Select, { type SelectOption } from "./Select";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Textarea } from "./ui/textarea";
 import {
   bindPlanExecuteUrl,
   navigateBindPlanExecute,
@@ -511,11 +514,10 @@ export function BindPlanExecuteModal() {
               {hasReparentableExecutors && (
                 <label className="launch-panel launch-split-option">
                   <span className="launch-inline">
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       disabled={submitting}
                       checked={reparentExecutors}
-                      onChange={(e) => setReparentExecutors(e.target.checked)}
+                      onCheckedChange={(next) => setReparentExecutors(next === true)}
                     />
                     <strong>{t("bindPlanExecute.reparentLabel")}</strong>
                   </span>
@@ -537,14 +539,13 @@ export function BindPlanExecuteModal() {
                         <>
                           <label className="launch-panel launch-split-option">
                             <span className="launch-inline">
-                              <input
-                                type="checkbox"
+                              <Checkbox
                                 disabled={submitting}
                                 checked={Boolean(config.splitTasks)}
-                                onChange={(e) =>
+                                onCheckedChange={(next) =>
                                   setConfig((prev) => ({
                                     ...prev,
-                                    splitTasks: e.target.checked,
+                                    splitTasks: next === true,
                                   }))
                                 }
                               />
@@ -614,13 +615,12 @@ export function BindPlanExecuteModal() {
 
                       <label className="launch-panel launch-split-option">
                         <span className="launch-inline">
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             disabled={submitting}
                             checked={config.reviewEnabled === true}
                             aria-label={t("launch.reviewEnabled")}
-                            onChange={(e) => {
-                              const enabled = e.target.checked;
+                            onCheckedChange={(next) => {
+                              const enabled = next === true;
                               setConfig((prev) => ({
                                 ...prev,
                                 reviewEnabled: enabled,
@@ -706,8 +706,8 @@ export function BindPlanExecuteModal() {
                 label={t("bindPlanExecute.promptLabel")}
                 hint={t("bindPlanExecute.promptHint")}
               >
-                <textarea
-                  className="vlx-input launch-task"
+                <Textarea
+                  className="launch-task"
                   rows={4}
                   onPaste={submitting ? undefined : taskImages.onPaste}
                   disabled={submitting}
@@ -757,17 +757,19 @@ export function BindPlanExecuteModal() {
         <footer className="launch-footer">
           <span className="launch-hint">{t("bindPlanExecute.footerHint")}</span>
           <div className="launch-actions">
-            <button
+            <Button
               type="button"
-              className="vlx-btn"
+              variant="outline"
+              size="sm"
               disabled={submitting}
               onClick={close}
             >
               {t("common.cancel")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="vlx-btn vlx-btn-primary"
+              variant="default"
+              size="sm"
               disabled={!canSubmit}
               onClick={() => void submit()}
             >
@@ -778,7 +780,7 @@ export function BindPlanExecuteModal() {
                     ? "bindPlanExecute.submitExtend"
                     : "bindPlanExecute.submit",
               )}
-            </button>
+            </Button>
           </div>
         </footer>
       </section>

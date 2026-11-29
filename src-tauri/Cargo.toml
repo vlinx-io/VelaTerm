@@ -1,6 +1,6 @@
 [package]
 name = "velaterm"
-version = "0.3.7"
+version = "0.3.8"
 description = "VelaTerm multi-session terminal manager"
 authors = ["vlinx"]
 edition = "2021"
@@ -121,6 +121,8 @@ uuid = { workspace = true }
 zstd = "0.13"
 # Server audit-log timestamps use local `yyyy-MM-dd HH:mm:ss` date and time.
 time = { workspace = true }
+# RFC 3339 timestamps and retention cutoffs for Git workbench tasks, shelves, and auto-fetch.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Lightweight loopback HTTP service receiving official agent hooks and Codex notify callbacks.
 tiny_http = { workspace = true }
 
@@ -170,8 +172,10 @@ dirs = "6"
 crypto_box = { version = "0.9", features = ["std"] }
 # Base64 for E2EE text frames; binary PTY frames remain raw.
 base64 = "0.22"
-# Bounded historical image thumbnails share the existing image version, without unrelated codecs.
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# File-manager search (name and content queries with optional regex mode).
+regex = "1"
+# Bounded historical and file-manager image thumbnails share the existing image version, without unrelated codecs.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
 # Cross-platform process-tree CPU/memory sampling uses sysinfo native APIs rather than external ps. Enable
 # only `system`, pin the version for reproducibility, and omit unrelated disk/network/component/user features.
 sysinfo = { version = "=0.33.1", default-features = false, features = ["system"] }
@@ -222,6 +226,7 @@ webview2-com = "0.39"
 # Enable Win32 modules used to repair taskbar icons and disable accelerators, sharing the windows dependency.
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_System_JobObjects",
     "Win32_System_Threading",
     "Win32_System_Environment",
     "Win32_Security",

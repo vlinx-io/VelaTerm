@@ -41,7 +41,7 @@ import { findLeaf } from "./CenterPane/paneTree";
 import { defaultEngineFor, effectivePermissionMode } from "../store/settings";
 import {
   isVirtualProject,
-  projectRoot,
+  resolveProjectPath,
   supportsPlanExecute,
   type NodeKind,
   type Session,
@@ -58,6 +58,9 @@ import { lockGroupNavigation, navigateNewGroup, useNewGroupRoute } from "./LeftS
 import { kindIconEl } from "./sessionViewers/sessionMeta";
 import { importSessionsUrl, openImportSessions } from "./ImportSessions";
 import { memoryNavigate, memoryUrl } from "./Memory/navigation";
+import { isPluginEnabled, translatePluginKeySafe } from "../plugins/enabledRegistry";
+import { pluginNavigate, pluginUrl } from "../plugins/navigation";
+import { rebasedPluginUrl, REBASED_PLUGIN_ID } from "../plugins/rebasedLink";
 import { kindLabel, supportsAgentArgs } from "./sessionMenuShared";
 import { projectDisplayName } from "./LeftSidebar/systemCollections";
 import {
@@ -450,7 +453,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     return (
       parent?.cwd ||
       worktreeGroup(st.groups, groupId)?.worktreePath ||
-      projectRoot(st.projects.find((p) => p.id === projectId)) ||
+      resolveProjectPath(st.projects, st.projects.find((p) => p.id === projectId)) ||
       null
     );
   };
@@ -630,7 +633,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       ? st.sessions.find((s) => s.id === parentSessionId)
       : null;
     const project = st.projects.find((p) => p.id === projectId);
-    const repoRoot = parent?.cwd || project?.rootPath || null;
+    const repoRoot = parent?.cwd || resolveProjectPath(st.projects, project) || null;
     if (!repoRoot) throw new Error(t("worktree.noRepoRoot"));
     // Worktree directory and branch use a dedicated worktree name independent of the session name.
     const wt = await createWorktree(repoRoot, payload.worktreeName);
@@ -695,13 +698,16 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     parentSessionId: string | null,
   ): MenuItem => {
     const target = { projectId, groupId, sessionId: parentSessionId };
+    const defaultShell = shells.find((sh) => sh.isDefault);
     return shells.length
       ? {
           label: t("tree.newTerminalSession"),
           icon: kindIconEl("terminal"),
           submenu: [
             {
-              label: t("tree.shellSystemDefault"),
+              label: defaultShell
+                ? t("tree.shellSystemDefaultWithName", defaultShell.label)
+                : t("tree.shellSystemDefault"),
               onClick: () => void newScratchTab({ shell: null, target }),
             },
             ...shells.map((sh) => ({
@@ -952,6 +958,15 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
         label: t("tree.gitMenu"),
         icon: <Icons.branch size={14} />,
         submenu: [
+          ...(isPluginEnabled(REBASED_PLUGIN_ID)
+            ? [
+                {
+                  label: t("gw.title"),
+                  href: rebasedPluginUrl(repoDir),
+                  onClick: () => pluginNavigate(rebasedPluginUrl(repoDir)),
+                },
+              ]
+            : []),
           { label: t("tree.viewChanges"), onClick: () => openChanges(repoDir) },
           { label: t("tree.merge"), onClick: () => openMerge(mergeTargetId) },
           ...(worktreePath
@@ -1187,6 +1202,26 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
               onClick: () => memoryNavigate(memoryUrl(`compile/${node.id}`)),
             },
           ]
+        : []),
+      // When the Bots plugin is enabled, allow handing any session/worktree over to a Bot.
+      ...(sessionRec && isPluginEnabled("bots")
+        ? (() => {
+            const handHref = pluginUrl("bots", `handover?sessionId=${encodeURIComponent(node.id)}`);
+            const translated = translatePluginKeySafe("bots", "bots.handToBot");
+            const label = translated === "bots.handToBot" ? "Hand to Bot…" : translated;
+            return [
+              {
+                label,
+                icon: <Icons.bot size={14} />,
+                href: handHref,
+                onClick: (event: React.MouseEvent) => {
+                  if (event?.metaKey || event?.ctrlKey || event?.shiftKey || event?.altKey) return;
+                  event?.preventDefault?.();
+                  pluginNavigate(handHref);
+                },
+              } as MenuItem,
+            ];
+          })()
         : []),
       // Show the Git submenu for any session whose working directory is a repository, not just worktrees.
       ...buildGitItems({
@@ -1731,7 +1766,9 @@ const sessionFields = (
   isAgent: boolean,
   canPermission: boolean,
   kind: SessionKind,
-): FieldDef[] => [
+): FieldDef[] => {
+  const defaultShell = shells.find((s) => s.isDefault);
+  return [
   { key: "name", label: t("tree.sessionName"), required: true, autoFocus: true },
   {
     key: "shell",
@@ -1740,7 +1777,12 @@ const sessionFields = (
     // Detected shells render a dropdown plus custom entry; no detection retains the legacy plain text input.
     select: shells.length
       ? [
-          { value: "", label: t("tree.shellSystemDefault") },
+          {
+            value: "",
+            label: defaultShell
+              ? t("tree.shellSystemDefaultWithName", defaultShell.label)
+              : t("tree.shellSystemDefault"),
+          },
           ...shells.map((s) => ({ value: s.path, label: s.label })),
         ]
       : undefined,
@@ -1777,4 +1819,5 @@ const sessionFields = (
         },
       ]
     : []),
-];
+  ];
+};

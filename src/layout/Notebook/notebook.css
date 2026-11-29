@@ -113,8 +113,8 @@
 .nb-workspace { grid-template-columns:minmax(0,1fr); }
 .col-right .nb-sidebar { flex:1; margin:12px; display:flex; min-height:0; }
 .col-right .memory-directory { flex:1; max-height:none; border:0; background:transparent; font:12px/1.6 var(--font-ui); }
-.col-right .insp-tabs { height:auto; min-height:36px; gap:2px; overflow-x:auto; }
-.col-right .insp-tab { flex:0 0 30px; justify-content:center; padding:0 6px; min-height:26px; text-decoration:none; }
+.col-right .insp-tabs { height:auto; min-height:36px; align-items:center; gap:2px; overflow-x:auto; }
+.col-right .insp-tab { flex:0 0 30px; justify-content:center; padding:0 6px; min-height:26px; margin:0; text-decoration:none; }
 .col-right .insp-tab>span { max-width:100px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .col-right .insp-body:has(.nb-sidebar) { overflow:hidden; }
 

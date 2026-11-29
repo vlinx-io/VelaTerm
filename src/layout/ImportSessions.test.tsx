@@ -67,7 +67,7 @@ describe("导入会话选择与反馈", () => {
     render(<ImportSessionsRoute />);
     const alpha = await screen.findByRole("checkbox", { name: "Codex: Alpha" });
     fireEvent.click(alpha);
-    expect((screen.getByRole("checkbox", { name: "Select All" }) as HTMLInputElement).indeterminate).toBe(true);
+    expect(screen.getByRole("checkbox", { name: "Select All" }).getAttribute("aria-checked")).toBe("mixed");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Beta" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "Select All" }));
     expect(screen.getByText("2 selected")).toBeTruthy();
@@ -97,7 +97,7 @@ describe("导入会话选择与反馈", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select All" }));
     expect(screen.getByText("2 selected")).toBeTruthy();
-    expect((screen.getByRole("checkbox", { name: "Codex: Previous" }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole("checkbox", { name: "Codex: Previous" }).getAttribute("aria-checked")).toBe("false");
     expect(location.search).toBe("?importSessions=project");
   });
   it("按智能体筛选只显示该类型，筛选写入地址，可与搜索一起清除", async () => {

@@ -313,11 +313,141 @@ pub fn extension_is_dialog(method: &str) -> bool {
     matches!(method, "select" | "confirm" | "input" | "editor")
 }
 
+/// Whether an extension dialog is an affirmative/negative approval prompt (which `bypassPermissions`
+/// may auto-approve) rather than a multi-choice question or free-text prompt that requires user input.
+pub fn extension_is_approval(request: &Value) -> bool {
+    let method = request.get("method").and_then(Value::as_str).unwrap_or("");
+    match method {
+        "confirm" => true,
+        "select" => is_binary_approval_select(request),
+        _ => false,
+    }
+}
+
+fn is_binary_approval_select(request: &Value) -> bool {
+    let Some(options) = request.get("options").and_then(Value::as_array) else {
+        return true;
+    };
+    if options.is_empty() {
+        return true;
+    }
+    let labels: Vec<&str> = options.iter().filter_map(Value::as_str).collect();
+    if labels.is_empty() || labels.len() > 3 {
+        return false;
+    }
+    let has_approve = labels.iter().any(|l| {
+        let low = l.trim().to_ascii_lowercase();
+        matches!(low.as_str(), "approve" | "allow" | "yes" | "ok" | "accept" | "always allow" | "allow always")
+            || low.starts_with("allow ")
+            || low.starts_with("approve ")
+    });
+    let has_deny = labels.iter().any(|l| {
+        let low = l.trim().to_ascii_lowercase();
+        matches!(low.as_str(), "deny" | "reject" | "no" | "cancel" | "block")
+            || low.starts_with("deny ")
+            || low.starts_with("reject ")
+    });
+    has_approve && has_deny
+}
+
+/// Stable map key for an extension dialog id, which may be a JSON string or number.
+pub fn extension_request_id_key(request: &Value) -> Option<String> {
+    match request.get("id") {
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn extension_request_id_value(request: &Value) -> Value {
+    match request.get("id") {
+        Some(v @ (Value::String(_) | Value::Number(_))) => v.clone(),
+        _ => json!(""),
+    }
+}
+
+fn extension_prompt_text(request: &Value, fallback: &str) -> String {
+    let title = request.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let message = request.get("message").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    match (title, message) {
+        (Some(t), Some(m)) if t != m => format!("{t}\n\n{m}"),
+        (Some(t), _) => t.to_string(),
+        (None, Some(m)) => m.to_string(),
+        (None, None) => fallback.to_string(),
+    }
+}
+
 /// Build the permission-card payload for an extension dialog.
 pub fn extension_payload(variant: PiVariant, request: &Value) -> Value {
-    let id = request.get("id").and_then(Value::as_str).unwrap_or("");
+    let id = extension_request_id_key(request).unwrap_or_default();
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     let title = request.get("title").and_then(Value::as_str).unwrap_or("");
+
+    // Multi-option `select` and free-text `input` / `editor` dialogs render as `AskUserQuestion` so the
+    // person can pick any choice or type text instead of only clicking Allow/Deny.
+    if method == "select" && !is_binary_approval_select(request) {
+        let raw_opts: Vec<&str> = request
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let options: Vec<Value> = raw_opts.iter().map(|opt| json!({"label": *opt})).collect();
+        let q_text = extension_prompt_text(request, "Select an option");
+        return json!({
+            "id": id,
+            "tool_name": "AskUserQuestion",
+            "display_name": variant.as_str(),
+            "description": q_text,
+            "input": {
+                "questions": [{
+                    "header": "Select",
+                    "question": q_text,
+                    "multiSelect": false,
+                    "allowOther": false,
+                    "options": options,
+                    "_optionValues": raw_opts,
+                }],
+            },
+            "_piKind": method,
+            "_piRequestId": id,
+            "_piOptions": request.get("options").cloned().unwrap_or(Value::Null),
+        });
+    }
+    if matches!(method, "input" | "editor") {
+        let fallback = request
+            .get("placeholder")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Enter a value");
+        let q_text = extension_prompt_text(request, fallback);
+        let mut q = json!({
+            "header": "Input",
+            "question": q_text,
+            "multiSelect": false,
+            "allowOther": true,
+            "options": [],
+        });
+        if let Some(placeholder) = request.get("placeholder").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            q["placeholder"] = json!(placeholder);
+        }
+        if let Some(prefill) = request.get("prefill").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            q["defaultValue"] = json!(prefill);
+        }
+        return json!({
+            "id": id,
+            "tool_name": "AskUserQuestion",
+            "display_name": variant.as_str(),
+            "description": q_text,
+            "input": {
+                "questions": [q],
+            },
+            "_piKind": method,
+            "_piRequestId": id,
+            "_piOptions": Value::Null,
+        });
+    }
+
     let mut input = json!({"prompt": title});
     match method {
         "select" => {
@@ -328,14 +458,6 @@ pub fn extension_payload(variant: PiVariant, request: &Value) -> Value {
         "confirm" => {
             if let Some(message) = request.get("message") {
                 input["message"] = message.clone();
-            }
-        }
-        "input" | "editor" => {
-            if let Some(placeholder) = request.get("placeholder") {
-                input["placeholder"] = placeholder.clone();
-            }
-            if let Some(prefill) = request.get("prefill") {
-                input["prefill"] = prefill.clone();
             }
         }
         _ => {}
@@ -351,10 +473,24 @@ pub fn extension_payload(variant: PiVariant, request: &Value) -> Value {
     })
 }
 
-/// The answer to an extension dialog. `select` returns the chosen option, `confirm` a boolean, and the text
-/// methods a value. `allow` picks the affirmative answer; a deny cancels.
+/// The answer to an extension dialog without structured user input.
 pub fn extension_response(request: &Value, allow: bool) -> Value {
-    let id = request.get("id").and_then(Value::as_str).unwrap_or("");
+    extension_response_with_input(request, allow, None)
+}
+
+/// Cancel an extension dialog cleanly (used when a turn is aborted, finishes, or times out).
+pub fn extension_cancel_response(request: &Value) -> Value {
+    json!({"type":"extension_ui_response","id":extension_request_id_value(request),"cancelled":true})
+}
+
+/// The answer to an extension dialog. `select` returns the chosen option, `confirm` a boolean, and
+/// `input` / `editor` return the submitted text (or `cancelled: true` when dismissed).
+pub fn extension_response_with_input(
+    request: &Value,
+    allow: bool,
+    updated_input: Option<&Value>,
+) -> Value {
+    let id = extension_request_id_value(request);
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     match method {
         "select" => {
@@ -363,20 +499,98 @@ pub fn extension_response(request: &Value, allow: bool) -> Value {
                 .and_then(Value::as_array)
                 .map(|entries| entries.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
+            if !allow && !is_binary_approval_select(request) {
+                return json!({"type":"extension_ui_response","id":id,"cancelled":true});
+            }
+            if allow {
+                if let Some(chosen) = extract_extension_answer(request, updated_input, &options) {
+                    return json!({"type":"extension_ui_response","id":id,"value":chosen});
+                }
+            }
             let value = if allow {
                 options.first().copied().unwrap_or("Approve")
             } else {
                 options
                     .iter()
-                    .find(|option| option.eq_ignore_ascii_case("deny"))
+                    .find(|option| {
+                        let low = option.trim().to_ascii_lowercase();
+                        matches!(low.as_str(), "deny" | "reject" | "no" | "cancel")
+                            || low.starts_with("deny ")
+                            || low.starts_with("reject ")
+                    })
                     .copied()
                     .unwrap_or("Deny")
             };
             json!({"type":"extension_ui_response","id":id,"value":value})
         }
         "confirm" => json!({"type":"extension_ui_response","id":id,"confirmed":allow}),
+        "input" | "editor" => {
+            if !allow {
+                return json!({"type":"extension_ui_response","id":id,"cancelled":true});
+            }
+            if let Some(text) = extract_extension_answer(request, updated_input, &[]) {
+                return json!({"type":"extension_ui_response","id":id,"value":text});
+            }
+            if let Some(prefill) = request.get("prefill").and_then(Value::as_str) {
+                return json!({"type":"extension_ui_response","id":id,"value":prefill});
+            }
+            json!({"type":"extension_ui_response","id":id,"cancelled":true})
+        }
         _ => json!({"type":"extension_ui_response","id":id,"cancelled":true}),
     }
+}
+
+fn extract_extension_answer(
+    request: &Value,
+    updated_input: Option<&Value>,
+    options: &[&str],
+) -> Option<String> {
+    let ui = updated_input?;
+    if let Some(idx) = ui
+        .get("_selectedIndices")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("0"))
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_u64)
+    {
+        if let Some(opt) = options.get(idx as usize) {
+            return Some((*opt).to_string());
+        }
+    }
+    if let Some(other) = ui
+        .get("_otherTexts")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("0"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(other.to_string());
+    }
+    if let Some(first) = ui
+        .get("_answerList")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(first.to_string());
+    }
+    if let Some(answers) = ui.get("answers").and_then(Value::as_object) {
+        let title = request.get("title").and_then(Value::as_str).unwrap_or("").trim();
+        if let Some(ans) = answers
+            .get(title)
+            .or_else(|| (answers.len() == 1).then(|| answers.values().next()).flatten())
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(ans.to_string());
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -516,5 +730,61 @@ mod tests {
             json!({"description":"Missing"}),
         ]);
         assert_eq!(commands, vec![json!({"name":"skill:vapp","description":"Operate the app","invocation":"/"})]);
+    }
+
+    #[test]
+    fn multi_choice_select_and_input_dialogs_round_trip_user_answers() {
+        let multi_select = json!({
+            "type": "extension_ui_request",
+            "id": "sel-1",
+            "method": "select",
+            "title": "Choose environment",
+            "options": ["Staging", "Production", "Canary"],
+        });
+        assert!(!extension_is_approval(&multi_select));
+        let card = extension_payload(PiVariant::Omp, &multi_select);
+        assert_eq!(card["tool_name"], "AskUserQuestion");
+        let picked = extension_response_with_input(
+            &multi_select,
+            true,
+            Some(&json!({"_selectedIndices": {"0": [2]}})),
+        );
+        assert_eq!(picked, json!({"type": "extension_ui_response", "id": "sel-1", "value": "Canary"}));
+        let cancelled = extension_response_with_input(&multi_select, false, None);
+        assert_eq!(cancelled, json!({"type": "extension_ui_response", "id": "sel-1", "cancelled": true}));
+
+        let text_input = json!({
+            "type": "extension_ui_request",
+            "id": "in-1",
+            "method": "input",
+            "title": "Release tag",
+            "placeholder": "v1.0.0",
+        });
+        assert!(!extension_is_approval(&text_input));
+        let in_card = extension_payload(PiVariant::Omp, &text_input);
+        assert_eq!(in_card["tool_name"], "AskUserQuestion");
+        assert_eq!(in_card["input"]["questions"][0]["allowOther"], true);
+        let typed = extension_response_with_input(
+            &text_input,
+            true,
+            Some(&json!({"_otherTexts": {"0": "v2.4.0"}})),
+        );
+        assert_eq!(typed, json!({"type": "extension_ui_response", "id": "in-1", "value": "v2.4.0"}));
+
+        let numeric_dialog = json!({
+            "type": "extension_ui_request",
+            "id": 42,
+            "method": "editor",
+            "title": "Commit message",
+            "message": "Summarize your changes"
+        });
+        assert_eq!(extension_request_id_key(&numeric_dialog).as_deref(), Some("42"));
+        let num_card = extension_payload(PiVariant::Omp, &numeric_dialog);
+        assert_eq!(num_card["id"], "42");
+        assert_eq!(num_card["description"], "Commit message\n\nSummarize your changes");
+        assert_eq!(
+            extension_cancel_response(&numeric_dialog),
+            json!({"type": "extension_ui_response", "id": 42, "cancelled": true})
+        );
     }
 }

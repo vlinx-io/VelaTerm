@@ -67,6 +67,36 @@ describe("artifact panel beside a conversation", () => {
     expect(vi.mocked(invoke).mock.calls.find(([command]) => command === "artifact_grant")?.[1]).toMatchObject({ path: PAGE, net: false });
   });
 
+  it("keeps the close button in the panel title row separate from preview controls and version chips", async () => {
+    const versions = Array.from({ length: 11 }, (_, i) => ({ version: i + 1, mtimeMs: 1_700_000_000_000 + i * 60_000 }));
+    vi.mocked(invoke).mockImplementation((command) => {
+      if (command === "chat_snapshot") return Promise.resolve({
+        submissionReceipts: true, running: true, model: "m", mode: "default", rows: [], queue: [], permissions: [], commands: [], configKeys: [],
+      }) as Promise<never>;
+      if (command === "chat_models") return Promise.resolve([{ id: "m", label: "M", description: "", effortLevels: ["high"] }]) as Promise<never>;
+      if (command === "artifact_grant") return Promise.resolve({ grantId: "g1", entry: "index.html", root: "/p/site" }) as Promise<never>;
+      if (command === "artifact_versions" || command === "artifact_snapshot") return Promise.resolve(versions) as Promise<never>;
+      if (command === "fs_watch") return Promise.resolve({ root: "/p/site", supported: true }) as Promise<never>;
+      return Promise.resolve(undefined) as Promise<never>;
+    });
+    await mountPane();
+    await act(async () => { openBesideSession("s", PAGE); });
+    const head = await waitFor(() => {
+      const el = document.querySelector(".artifact-dock-head");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    const toolbar = document.querySelector(".artifact-dock-toolbar");
+    expect(toolbar).toBeTruthy();
+    const closeBtn = screen.getByLabelText("Close preview");
+    expect(head.contains(closeBtn)).toBe(true);
+    expect(head.querySelector(".artifact-dock-title")?.textContent).toBe("index.html");
+    expect(head.querySelector(".artifact-versions")).toBeNull();
+    expect(toolbar!.querySelector(".artifact-versions")).toBeTruthy();
+    await act(async () => closeBtn.click());
+    await waitFor(() => expect(document.querySelector(".artifact-dock")).toBeNull());
+  });
+
   it("opens other files beside it in the document view, and closing the panel drops the document", async () => {
     await mountPane();
     let taken = false;

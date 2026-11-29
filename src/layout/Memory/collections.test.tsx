@@ -144,10 +144,13 @@ it("expands the knowledge tree down to a selected nested session", async () => {
 
 it("shows a nested session with its parent in the breadcrumb", async () => {
   window.history.replaceState(null, "", "/?memory=collection/s2&memoryCollectionProject=p&memoryCollectionTab=conversation");
-  render(<MemoryCollections sessionId="s2" />);
+  const { container } = render(<MemoryCollections sessionId="s2" />);
   expect(await screen.findByText("content:s2")).toBeTruthy();
-  const crumb = screen.getByRole("navigation").querySelector("a[href*='collection%2Fs1'], a[href*='collection/s1']");
+  const nav = screen.getByRole("navigation");
+  const crumb = nav.querySelector("a[href*='collection%2Fs1'], a[href*='collection/s1']");
   expect(crumb?.textContent).toBe("Archived one");
+  expect(nav.querySelector("h1.kbx-bar-title")?.textContent).toBe("Child task");
+  expect(container.querySelector(".kbx-head")).toBeNull();
   expect(screen.queryByRole("button", { name: "Restore to normal session" })).toBeNull();
 });
 

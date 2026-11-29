@@ -271,14 +271,16 @@ describe("composer inline chips", () => {
 describe("default sidebar view preference", () => {
   beforeEach(() => localStorage.clear());
 
-  it("opens Projects when nothing was chosen and keeps a saved section", () => {
+  it("opens Projects when nothing was chosen and keeps any saved activity-bar view", () => {
     expect(loadSettings().defaultSidebarSection).toBeNull();
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ defaultSidebarSection: "tasks" }));
-    expect(loadSettings().defaultSidebarSection).toBe("tasks");
+    for (const section of ["tasks", "archive", "knowledge", "plugin:explorer", "plugin:colab", "plugin:rebased"] as const) {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ defaultSidebarSection: section }));
+      expect(loadSettings().defaultSidebarSection).toBe(section);
+    }
   });
 
-  it.each([["archive"], ["knowledge"], ["plugin:colab"], ["agents"], ["unknown"], [7], [null]])(
-    "rejects %s because only a section with its own pane group can be opened by default",
+  it.each([["agents"], ["mobile"], ["git"], ["unknown"], [7], [null]])(
+    "rejects %s because it is not a launchable activity-bar view",
     (candidate) => {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify({ defaultSidebarSection: candidate }));
       expect(loadSettings().defaultSidebarSection).toBeNull();
@@ -290,8 +292,36 @@ describe("default sidebar view preference", () => {
     try {
       useTermStore.getState().setDefaultSidebarSection("chat");
       expect(loadSettings().defaultSidebarSection).toBe("chat");
+      useTermStore.getState().setDefaultSidebarSection("plugin:rebased");
+      expect(loadSettings().defaultSidebarSection).toBe("plugin:rebased");
       useTermStore.getState().setDefaultSidebarSection(null);
       expect(loadSettings().defaultSidebarSection).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("sidebar rail layout preference", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("defaults to null, sanitizes malformed entries, and round-trips through store hydration", () => {
+    expect(loadSettings().sidebarRailLayout).toBeNull();
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ sidebarRailLayout: ["---", "plugin:rebased", "---", "---", "plugin:explorer", "plugin:rebased", "invalid", "---"] }),
+    );
+    expect(loadSettings().sidebarRailLayout).toEqual(["plugin:rebased", "---", "plugin:explorer"]);
+
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    try {
+      useTermStore.getState().setSidebarRailLayout(["plugin:explorer", "---", "plugin:rebased"]);
+      expect(loadSettings().sidebarRailLayout).toEqual(["plugin:explorer", "---", "plugin:rebased"]);
+      useTermStore.setState({ sidebarRailLayout: null });
+      useTermStore.getState().hydrateSettingsFromCache();
+      expect(useTermStore.getState().sidebarRailLayout).toEqual(["plugin:explorer", "---", "plugin:rebased"]);
+      useTermStore.getState().setSidebarRailLayout(null);
+      expect(loadSettings().sidebarRailLayout).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -346,6 +376,57 @@ describe("settings dialog section", () => {
   });
 });
 
+describe("independent dark and light accent preferences", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("defaults dark mode to green and light mode to blue", () => {
+    const s = loadSettings();
+    expect(s.darkAccent).toBe("green");
+    expect(s.lightAccent).toBe("blue");
+  });
+
+  it("migrates a legacy fixed accent to both modes while keeping auto as green/blue", () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ accent: "amber" }));
+    expect(loadSettings()).toMatchObject({ darkAccent: "amber", lightAccent: "amber" });
+
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ accent: "auto" }));
+    expect(loadSettings()).toMatchObject({ darkAccent: "green", lightAccent: "blue" });
+  });
+
+  it("sanitizes invalid accent values independently per mode", () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ darkAccent: "nope", lightAccent: "violet" }));
+    expect(loadSettings()).toMatchObject({ darkAccent: "green", lightAccent: "violet" });
+  });
+
+  it("applies darkAccent and lightAccent independently when toggling themes", () => {
+    const prev = useTermStore.getState();
+    try {
+      useTermStore.getState().setDarkAccent("green");
+      useTermStore.getState().setLightAccent("violet");
+
+      useTermStore.getState().setTheme("dark");
+      expect(document.documentElement.dataset.accent).toBe("green");
+
+      useTermStore.getState().setTheme("light");
+      expect(document.documentElement.dataset.accent).toBe("violet");
+
+      // Changing darkAccent while in light mode must not alter the active light accent.
+      useTermStore.getState().setDarkAccent("amber");
+      expect(document.documentElement.dataset.accent).toBe("violet");
+
+      useTermStore.getState().setTheme("dark");
+      expect(document.documentElement.dataset.accent).toBe("amber");
+    } finally {
+      useTermStore.setState({
+        theme: prev.theme,
+        darkAccent: prev.darkAccent,
+        lightAccent: prev.lightAccent,
+        accent: prev.accent,
+      });
+    }
+  });
+});
+
 describe("conversation image size limit preference", () => {
   beforeEach(() => localStorage.clear());
 
@@ -372,6 +453,36 @@ describe("conversation image size limit preference", () => {
       expect(useTermStore.getState().chatImageMaxMb).toBe(4);
     } finally {
       useTermStore.setState({ chatImageMaxMb: prev });
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("sortByActivity", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("is off by default and only an explicit boolean true switches it on", () => {
+    expect(loadSettings().sortByActivity).toBe(false);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ sortByActivity: "true" }));
+    expect(loadSettings().sortByActivity).toBe(false);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ sortByActivity: 1 }));
+    expect(loadSettings().sortByActivity).toBe(false);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ sortByActivity: true }));
+    expect(loadSettings().sortByActivity).toBe(true);
+  });
+
+  it("round-trips through the store setter and the cache hydration", () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    try {
+      useTermStore.getState().setSortByActivity(true);
+      // Proves the field is part of the explicit persist list, not just of the state.
+      expect(loadSettings().sortByActivity).toBe(true);
+      useTermStore.setState({ sortByActivity: false });
+      useTermStore.getState().hydrateSettingsFromCache();
+      expect(useTermStore.getState().sortByActivity).toBe(true);
+      useTermStore.getState().setSortByActivity(false);
+      expect(loadSettings().sortByActivity).toBe(false);
+    } finally {
       vi.unstubAllGlobals();
     }
   });

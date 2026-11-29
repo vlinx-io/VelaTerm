@@ -297,7 +297,7 @@ async fn handle_socket(
         crate::host::SETTINGS_CHANGED,
         crate::session_state::STATE_EVENT,
     ];
-    let full_events: [&str; 23] = [
+    let full_events: [&str; 24] = [
         "spawn://request",
         "spawn://resolved",
         "plan-execute://proposal",
@@ -328,6 +328,7 @@ async fn handle_socket(
         crate::agent::usage_store::USAGE_EVENT,
         crate::agent::remote_model_catalog::EVENT,
         crate::agent::antigravity_models::EVENT,
+        crate::agent::managed::CHANGED_EVENT,
         "translation://settings",
         "translation://defaults",
     ];

@@ -1,3 +1,19 @@
+## v0.3.8 — 2026-11-29
+
+- 🎨 Làm mới giao diện máy tính với hệ thống thành phần gọn gàng hơn, thanh tiêu đề tích hợp kèm ô tìm kiếm căn giữa, tùy chọn màu nhấn riêng biệt cho chế độ sáng và tối trong Cài đặt ▸ Giao diện, cùng độ tương phản được cải thiện trên cả hai chủ đề.
+- 🔎 Nâng cấp tìm kiếm toàn cục (`Cmd/Ctrl+Shift+F`) thành lớp phủ lệnh Spotlight hợp nhất hoạt động ngay cả khi thu gọn thanh bên, hỗ trợ chuyển phiên tức thì, lọc theo dự án/bộ sưu tập và agent, hiển thị nổi bật phiên chờ xử lý và gần đây, duyệt tri thức mới cập nhật cùng xem trước trực tiếp song song.
+- 📦 Bổ sung cài đặt được quản lý tích hợp cho 10 AI agent với xác minh checksum, tự động thiết lập runtime Node riêng, kiểm tra dung lượng đĩa và phiên bản, thanh tiến trình cài đặt trực tiếp từ hội thoại trống cùng danh mục tổng quan trong Cài đặt ▸ Agent.
+- 💬 Mở rộng chế độ xem hội thoại với tích hợp Cline, thẻ công cụ có cấu trúc, vòng hiển thị mức dùng ngữ cảnh và hộp thoại tương tác cho Pi và OMP, tự động phát hiện kỹ năng `SKILL.md` cục bộ xuyên suốt các agent, trích dẫn tin nhắn một chạm, theo dõi tác vụ nền và subagent của Grok, chế độ nhanh cùng mô hình tham số hóa của Cursor và đồng bộ quyền gốc của Kimi.
+- 📱 Thêm không gian Ứng dụng di động trên thanh hoạt động với bản xem trước trực tiếp, mã QR tải xuống và hướng dẫn ghép nối, cùng bản cập nhật lớn cho ứng dụng di động mang đến điều hướng trực tiếp từ thông báo, cử chỉ và nút quay lại gốc, bảng thao tác phiên, trình chuyển nhanh, trình xem tệp toàn màn hình, quản lý phiên lưu trữ, kéo để làm mới và phản hồi xúc giác gốc.
+- 🧩 Mở rộng hệ thống plugin ngoài (Trình quản lý tệp và Rebased Git Workbench nay chạy dưới dạng plugin mô-đun), hiển thị cố định Cài đặt ▸ Plugin, thêm chế độ thanh bên cây tệp dự án tải lười cho plugin, đồng thời hỗ trợ kéo thả sắp xếp lại và tùy chỉnh đường phân cách trên thanh hoạt động.
+- 🗂️ Các bộ sưu tập nay có thể gắn thư mục làm việc tùy chọn để các bộ sưu tập lồng nhau, phiên mới, phiên sinh ra, luồng điều phối và worktree tự động kế thừa.
+- 📑 Bổ sung tùy chọn Sắp xếp theo mức độ hoạt động ở thanh bên, cuộn ngang mượt mà trên thanh tab bằng con lăn chuột kèm thanh trượt nổi, và huy hiệu đếm chờ xử lý trên biểu tượng Terminal của thanh hoạt động.
+- 🔌 Tính năng phát hiện cổng từ xa qua SSH nay hỗ trợ thêm máy chủ macOS và Windows bên cạnh Linux, còn bảng Cổng cho phép chọn cổng phát hiện được từ danh sách thả xuống có tìm kiếm để chuyển tiếp chỉ bằng một cú nhấp.
+- 📂 Thêm tùy chọn Mở bằng ứng dụng mặc định cho liên kết tệp và bảng Tệp trên máy tính, hiển thị rõ giá trị mặc định và giá trị tự động đang áp dụng cho phông chữ, kích thước, ngôn ngữ và shell trong Cài đặt, đồng thời tinh chỉnh bước thu phóng giao diện theo mức 5%.
+- 🧭 Thêm lệnh `vapp session orchestrate` giúp agent gắn các hội thoại hiện có vào luồng điều phối, đồng thời tinh chỉnh thông báo để tin nhắn trực tiếp từ người dùng trong phiên con vẫn báo chờ xử lý trong khi các bước bàn giao thông thường giữ yên tĩnh.
+- ⚡ Cải thiện phân trang lịch sử hội thoại giúp các lượt thu gọn dài không bị cắt đoạn và khung nhìn ngắn tự động nạp thêm mượt mà, giữ nguyên điều hướng phím mũi tên trong bản nháp xuống dòng, đồng bộ cỡ chữ của Phiên mới và bảng phải theo kích thước giao diện, đồng thời giữ các nút điều khiển Artifact luôn hiển thị trên bảng hẹp.
+- 🛡️ Khắc phục lỗi tranh chấp lời nhắc khi khởi động và treo do lỗi xác thực ở Antigravity, bổ sung bảo vệ tương thích cho macOS 12, và cho phép ô chia đôi không chỉ định shell tự động quay về shell mặc định đã cấu hình.
+
 ## v0.3.7 — 2026-11-26
 
 - 🧩 Giờ đây bạn có thể liên kết các phiên hội thoại sẵn có thành quy trình điều phối với vai trò phiên chỉ huy và phiên thực thi — hoặc bổ sung phiên thực thi vào quy trình đang hoạt động — kèm tùy chọn gom nhánh trên cây thanh bên và thống nhất thuật ngữ Điều phối.

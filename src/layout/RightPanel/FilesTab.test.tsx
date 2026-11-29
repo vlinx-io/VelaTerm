@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   watch: vi.fn(),
   createFile: vi.fn(),
   deletePath: vi.fn(),
+  openPath: vi.fn(),
   copyText: vi.fn(),
   clipboardFileState: vi.fn(),
   clipboardWriteFiles: vi.fn(),
@@ -51,6 +52,14 @@ vi.mock("../../platform", async (importOriginal) => {
   return {
     ...actual,
     env: mocks.envState,
+    platform: {
+      ...actual.platform,
+      env: mocks.envState,
+      opener: {
+        ...actual.platform.opener,
+        openPath: mocks.openPath,
+      },
+    },
   };
 });
 vi.mock("../../ipc/events", () => ({
@@ -83,6 +92,7 @@ beforeEach(() => {
   mocks.search.mockResolvedValue({ entries: [], truncated: false });
   mocks.createFile.mockResolvedValue(undefined);
   mocks.deletePath.mockResolvedValue(undefined);
+  mocks.openPath.mockResolvedValue(undefined);
   mocks.copyText.mockResolvedValue(undefined);
   mocks.clipboardFileState.mockResolvedValue({ supported: false, hasFiles: false, mode: null, sequence: 0 });
   mocks.clipboardWriteFiles.mockResolvedValue(1);
@@ -617,5 +627,53 @@ describe("Files missing root fallback", () => {
 
     expect(onMissingRoot).not.toHaveBeenCalled();
     expect(view.container.querySelector(".files-err")?.textContent).toContain("Permission denied");
+  });
+});
+
+describe("Files open with default app", () => {
+  it("shows Open with default app for files on desktop and invokes openPath", async () => {
+    Object.assign(mocks.envState, { isBrowser: false, isTauri: true, isElectron: false });
+    mocks.list.mockResolvedValue([
+      { name: "src", isDir: true, isHidden: false, gitBadge: null },
+      { name: "speech.docx", isDir: false, isHidden: false, gitBadge: null },
+    ]);
+    render(<FilesTab rootPath="/repo" rootName="Repo" />);
+    await act(async () => {});
+
+    await act(async () => {
+      fireEvent.contextMenu(screen.getByText("speech.docx"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "chat.openWithDefaultApp" }));
+    });
+    expect(mocks.openPath).toHaveBeenCalledWith("/repo/speech.docx");
+
+    // Directories do not show Open with default app.
+    await act(async () => {
+      fireEvent.contextMenu(screen.getByText("src"));
+    });
+    expect(screen.queryByRole("menuitem", { name: "chat.openWithDefaultApp" })).toBeNull();
+  });
+
+  it("hides Open with default app in browser mode and reports open failures cleanly on desktop", async () => {
+    mocks.list.mockResolvedValue([{ name: "speech.docx", isDir: false, isHidden: false, gitBadge: null }]);
+    const { rerender, container } = render(<FilesTab rootPath="/repo" rootName="Repo" />);
+    await act(async () => {});
+
+    await act(async () => {
+      fireEvent.contextMenu(screen.getByText("speech.docx"));
+    });
+    expect(screen.queryByRole("menuitem", { name: "chat.openWithDefaultApp" })).toBeNull();
+
+    Object.assign(mocks.envState, { isBrowser: false, isTauri: false, isElectron: true });
+    mocks.openPath.mockRejectedValueOnce(new Error("EACCES raw internal error"));
+    rerender(<FilesTab rootPath="/repo" rootName="Repo" />);
+    await act(async () => {
+      fireEvent.contextMenu(screen.getByText("speech.docx"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "chat.openWithDefaultApp" }));
+    });
+    expect(container.querySelector(".files-err")?.textContent).toBe("chat.openWithDefaultAppFailed");
   });
 });

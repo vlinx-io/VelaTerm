@@ -5,7 +5,11 @@ import { safeError } from "../../ipc/diagnosticSafety";
 //! also includes the UI locale selector, persisted as vlx-lang (see src/i18n).
 
 import { useEffect, useState } from "react";
+import { Check, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Backdrop } from "../../components/Backdrop";
+import { Button } from "../../components/ui/button";
+import { Card } from "../../components/ui/card";
 import { CompletionModeField } from "./CompletionModeField";
 import { ServerRegionField } from "./ServerRegionField";
 import { FontSelect, useFontCatalog } from "./FontSelect";
@@ -24,6 +28,7 @@ function themeOptions<T extends string>(themes: Record<string, { label: string }
   ];
 }
 import {
+  detectSystemLocale,
   getLangChoice,
   LOCALE_NAMES,
   LOCALES,
@@ -49,16 +54,20 @@ import {
 } from "../../store/settings";
 import { useTermStore, type TermRenderer } from "../../store/termStore";
 import {
+  ACCENT_NAMES,
   DEFAULT_CHAT_TRACKING,
   DEFAULT_CONVERSATION_FONT_SIZE,
+  DEFAULT_MONO_FONT_NAME,
   DEFAULT_TERMINAL_FONT_SIZE,
   DEFAULT_TERMINAL_LINE_HEIGHT,
+  DEFAULT_UI_FONT_NAME,
+  DEFAULT_UI_FONT_SIZE,
   MAX_CHAT_TRACKING,
   MIN_CHAT_TRACKING,
   SETTINGS_TABS,
 } from "../../theme";
 import type {
-  AccentChoice,
+  AccentName,
   DarkStyle,
   LightStyle,
   Density,
@@ -85,32 +94,28 @@ import {
 import { TranslationSettingsSection } from "../../translation/SettingsSection";
 import { followTranslationLink, navigateTranslation, translationUrl, useTranslationRoute } from "../../translation/navigation";
 
-/** Accent palette; auto follows the light/dark theme. */
-const ACCENT_HEX: Record<string, string> = {
-  green: "var(--accent-green-swatch)",
-  blue: "#5b9dff",
-  amber: "#f5b14c",
-  violet: "#b08bff",
+/** Accent swatch previews matched to each color scheme's rendered palette. */
+const ACCENT_SWATCH: Record<"dark" | "light", Record<AccentName, { bg: string; fg: string }>> = {
+  dark: {
+    green: { bg: "#10b981", fg: "#052e1c" },
+    blue: { bg: "oklch(0.7 0.15 250)", fg: "#ffffff" },
+    amber: { bg: "#f59e0b", fg: "#1c1304" },
+    violet: { bg: "#8b5cf6", fg: "#ffffff" },
+  },
+  light: {
+    green: { bg: "#059669", fg: "#ffffff" },
+    blue: { bg: "oklch(0.7 0.15 250)", fg: "#ffffff" },
+    amber: { bg: "#d97706", fg: "#ffffff" },
+    violet: { bg: "#7c3aed", fg: "#ffffff" },
+  },
 };
-const ACCENTS: AccentChoice[] = ["auto", "green", "blue", "amber", "violet"];
 
-/** Shared style for the font-size stepper's minus/plus buttons. */
-
-
-const STEP_BTN: React.CSSProperties = {
-  width: 24,
-  height: 26,
-  display: "grid",
-  placeItems: "center",
-  background: "var(--bg-active)",
-  color: "var(--text)",
-  border: "1px solid var(--border)",
-  borderRadius: 5,
-  fontSize: 14,
-  lineHeight: 1,
-  cursor: "pointer",
-  flex: "none",
-};
+const ACCENT_LABEL_KEY = {
+  green: "settings.accentGreen",
+  blue: "settings.accentBlue",
+  amber: "settings.accentAmber",
+  violet: "settings.accentViolet",
+} as const;
 
 /** Choices for the background-tab limit dropdown. */
 const MAX_LIVE_TABS_CHOICES = [8, 16, 32, 64, 128, 256, 512];
@@ -119,9 +124,10 @@ const MAX_LIVE_TABS_CHOICES = [8, 16, 32, 64, 128, 256, 512];
 function LangSelect() {
   const t = useT();
   const choice = getLangChoice();
+  const systemLangName = LOCALE_NAMES[detectSystemLocale()];
 
   const options: SelectOption<LangChoice>[] = [
-    { value: "auto", label: t("settings.langAuto") },
+    { value: "auto", label: t("settings.fontAutoWithValue", systemLangName) },
     ...LOCALES.map((loc) => ({ value: loc as LangChoice, label: LOCALE_NAMES[loc] })),
   ];
 
@@ -134,8 +140,8 @@ function LangSelect() {
       }}
       options={options}
       size="sm"
-      width={160}
-      menuWidth={172}
+      width={220}
+      menuWidth={232}
       align="right"
       ariaLabel={t("settings.language")}
     />
@@ -162,8 +168,14 @@ function ShellSelect() {
 
   if (!shells.length) return null;
 
+  const systemDefault = shells.find((s) => s.isDefault);
   const options = [
-    { value: "", label: t("tree.shellSystemDefault") },
+    {
+      value: "",
+      label: systemDefault
+        ? t("tree.shellSystemDefaultWithName", systemDefault.label)
+        : t("tree.shellSystemDefault"),
+    },
     ...shells.map((s) => ({ value: s.path, label: s.label })),
   ];
 
@@ -174,8 +186,8 @@ function ShellSelect() {
         onChange={setDefaultShell}
         options={options}
         size="sm"
-        width={160}
-        menuWidth={172}
+        width={220}
+        menuWidth={232}
         align="right"
         ariaLabel={t("settings.defaultShell")}
       />
@@ -236,11 +248,11 @@ function ComposerChipsSection() {
         const on = at >= 0;
         return (
           <Field key={id} label={name}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <button style={STEP_BTN} disabled={!on || at === 0} aria-label={t("settings.composerChipUp", name)}
-                onClick={() => move(id, -1)}>↑</button>
-              <button style={STEP_BTN} disabled={!on || at === inline.length - 1} aria-label={t("settings.composerChipDown", name)}
-                onClick={() => move(id, 1)}>↓</button>
+            <div className="flex items-center gap-1.5">
+              <Button type="button" variant="outline" size="icon-sm" disabled={!on || at === 0} aria-label={t("settings.composerChipUp", name)}
+                onClick={() => move(id, -1)}>↑</Button>
+              <Button type="button" variant="outline" size="icon-sm" disabled={!on || at === inline.length - 1} aria-label={t("settings.composerChipDown", name)}
+                onClick={() => move(id, 1)}>↓</Button>
               <Seg<"on" | "off">
                 value={on ? "on" : "off"}
                 options={[
@@ -263,7 +275,7 @@ function FontSizeStepper({
   min,
   max,
   defaultValue,
-  autoLabel,
+  auto,
   autoVar = "--ui-fs",
   stepSize = 0.5,
   unit = "px",
@@ -274,7 +286,8 @@ function FontSizeStepper({
   min: number;
   max: number;
   defaultValue: number;
-  autoLabel?: string;
+  /** When true, null follows the automatic default and displays the resolved value alongside the auto label. */
+  auto?: boolean;
   /** CSS variable on documentElement holding the value currently in effect while the setting is automatic. */
   autoVar?: string;
   stepSize?: number;
@@ -282,43 +295,40 @@ function FontSizeStepper({
   label?: string;
 }) {
   const t = useT();
-  const display = value == null ? (autoLabel ?? String(defaultValue)) : `${value}${unit}`;
+  const resolveAuto = () => {
+    if (!auto) return defaultValue;
+    const computed = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(autoVar));
+    return Number.isFinite(computed) ? computed : defaultValue;
+  };
+  const effectiveDefault = resolveAuto();
+  const display = value == null
+    ? (auto ? t("settings.fontAutoWithValue", `${effectiveDefault}${unit}`) : `${defaultValue}${unit}`)
+    : `${value}${unit}`;
   const step = (d: number) => {
     // Stepping out of automatic starts from what is on screen rather than jumping to the fallback.
-    const autoSize = autoLabel != null
-      ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue(autoVar))
-      : NaN;
-    const base = value ?? (Number.isFinite(autoSize) ? autoSize : defaultValue);
+    const base = value ?? resolveAuto();
     onChange(Math.max(min, Math.min(max, Math.round((base + d * stepSize) * 10) / 10)));
   };
   // Automatic values reset to null; terminal size resets to its explicit default.
-  const reset = () => onChange(autoLabel != null ? null : defaultValue);
+  const reset = () => onChange(auto ? null : defaultValue);
   return (
-    <div role={label ? "group" : undefined} aria-label={label} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-      <button style={STEP_BTN} onClick={() => step(-1)} title={t("settings.fontSmaller")}>
+    <div role={label ? "group" : undefined} aria-label={label} className="flex items-center gap-1">
+      <Button type="button" variant="outline" size="icon-sm" onClick={() => step(-1)} title={t("settings.fontSmaller")}>
         −
-      </button>
-      <button
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
         onClick={reset}
         title={t("settings.fontReset")}
-        style={{
-          minWidth: 52,
-          height: 26,
-          padding: "0 6px",
-          background: "var(--bg-active)",
-          color: "var(--text)",
-          border: "1px solid var(--border)",
-          borderRadius: 5,
-          fontSize: 11.5,
-          cursor: "pointer",
-          fontVariantNumeric: "tabular-nums",
-        }}
+        className="min-w-[52px] whitespace-nowrap tabular-nums"
       >
         {display}
-      </button>
-      <button style={STEP_BTN} onClick={() => step(1)} title={t("settings.fontLarger")}>
+      </Button>
+      <Button type="button" variant="outline" size="icon-sm" onClick={() => step(1)} title={t("settings.fontLarger")}>
         +
-      </button>
+      </Button>
     </div>
   );
 }
@@ -330,23 +340,14 @@ const PREVIEW_CODE = "const total = items.reduce((sum, x) => sum + x, 0); // 0O 
  * views, so every change above shows here at once without a separate code path. */
 function TypographyPreview({ variant }: { variant: "ui" | "chat" }) {
   const t = useT();
-  const box: React.CSSProperties = {
-    margin: "12px 0 0",
-    padding: "10px 12px",
-    border: "1px solid var(--border)",
-    borderRadius: 8,
-    background: variant === "chat" ? "var(--bg-term)" : "var(--bg-0)",
-    color: "var(--text)",
-    overflow: "hidden",
-  };
   const caption = (
-    <div style={{ fontFamily: "var(--font-ui)", fontSize: 10.5, color: "var(--text-dim)", marginBottom: 6 }}>
+    <div className="mb-1.5 font-[family-name:var(--font-ui)] text-[10.5px] text-muted-foreground">
       {t("settings.fontPreview")}
     </div>
   );
   if (variant === "ui") {
     return (
-      <div role="group" aria-label={t("settings.fontPreview")} style={box}>
+      <Card role="group" aria-label={t("settings.fontPreview")} className="mt-3 overflow-hidden bg-background px-3 py-2.5">
         {caption}
         <div style={{ fontFamily: "var(--font-ui)", fontSize: "var(--ui-fs)", lineHeight: 1.5 }}>
           {t("settings.fontPreviewText")}
@@ -354,19 +355,19 @@ function TypographyPreview({ variant }: { variant: "ui" | "chat" }) {
         <div style={{ fontFamily: "var(--font-mono)", fontSize: "calc(var(--ui-fs) - 1px)", lineHeight: 1.5, color: "var(--text-dim)", whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
           {PREVIEW_CODE}
         </div>
-      </div>
+      </Card>
     );
   }
   return (
-    <div role="group" aria-label={t("settings.fontPreview")} style={box}>
+    <Card role="group" aria-label={t("settings.fontPreview")} className="mt-3 overflow-hidden px-3 py-2.5" style={{ background: "var(--bg-term)" }}>
       {caption}
       <div style={{ fontFamily: "var(--chat-font)", fontSize: "var(--chat-fs)", lineHeight: "var(--chat-line-height)", letterSpacing: "var(--chat-tracking)" }}>
         {t("settings.fontPreviewChat")}
       </div>
-      <pre style={{ margin: "8px 0 0", padding: "6px 8px", borderRadius: 6, background: "var(--bg-active)", fontFamily: "var(--chat-code-font)", fontSize: "calc(var(--ui-fs) - 1px)", lineHeight: "var(--chat-line-height)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+      <pre className="mt-2 rounded-md bg-muted px-2 py-1.5 whitespace-pre-wrap break-words" style={{ fontFamily: "var(--chat-code-font)", fontSize: "calc(var(--ui-fs) - 1px)", lineHeight: "var(--chat-line-height)" }}>
         {PREVIEW_CODE}
       </pre>
-    </div>
+    </Card>
   );
 }
 
@@ -374,47 +375,47 @@ function TypographyPreview({ variant }: { variant: "ui" | "chat" }) {
 function FontResetRow({ onReset }: { onReset: () => void }) {
   const t = useT();
   return (
-    <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}>
-      <button type="button" className="vlx-btn" onClick={onReset}>
+    <div className="mt-2.5 flex justify-end">
+      <Button type="button" variant="outline" size="sm" onClick={onReset}>
         {t("settings.fontResetGroup")}
-      </button>
+      </Button>
     </div>
   );
 }
 
-/** Accent-color palette. */
+/** Accent-color swatch picker for an individual color scheme (dark or light). */
 function AccentPicker({
-  accent,
-  setAccent,
+  mode,
+  value,
+  onChange,
 }: {
-  accent: AccentChoice;
-  setAccent: (a: AccentChoice) => void;
+  mode: "dark" | "light";
+  value: AccentName;
+  onChange: (a: AccentName) => void;
 }) {
   const t = useT();
+  const swatches = ACCENT_SWATCH[mode];
   return (
-    <div style={{ display: "flex", gap: 6 }}>
-      {ACCENTS.map((a) => {
-        const on = accent === a;
+    <div className="flex items-center gap-2">
+      {ACCENT_NAMES.map((a) => {
+        const on = value === a;
+        const label = t(ACCENT_LABEL_KEY[a]);
+        const swatch = swatches[a];
         return (
           <button
             key={a}
-            title={a === "auto" ? t("settings.accentAuto") : a}
-            onClick={() => setAccent(a)}
-            style={{
-              width: 22,
-              height: 22,
-              borderRadius: 5,
-              display: "grid",
-              placeItems: "center",
-              border: on ? "2px solid var(--accent)" : "1px solid var(--border)",
-              background: a === "auto" ? "var(--bg-active)" : ACCENT_HEX[a],
-              color: "var(--bg-0)",
-              fontSize: 9,
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
+            type="button"
+            title={label}
+            aria-label={label}
+            aria-pressed={on}
+            onClick={() => onChange(a)}
+            style={{ background: swatch.bg, color: swatch.fg }}
+            className={cn(
+              "grid size-[22px] cursor-pointer place-items-center rounded-[5px] border border-black/10 transition-[transform,box-shadow] outline-none hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background dark:border-white/15",
+              on && "ring-2 ring-foreground/80 ring-offset-2 ring-offset-background",
+            )}
           >
-            {a === "auto" ? <span style={{ color: "var(--text-dim)" }}>A</span> : null}
+            {on ? <Check className="size-3" strokeWidth={2.75} /> : null}
           </button>
         );
       })}
@@ -446,7 +447,10 @@ function categoryOf(value: string | null): Cat | null {
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const fonts = useFontCatalog();
   const t = useT();
-  const accent = useTermStore((s) => s.accent);
+  const darkAccent = useTermStore((s) => s.darkAccent);
+  const setDarkAccent = useTermStore((s) => s.setDarkAccent);
+  const lightAccent = useTermStore((s) => s.lightAccent);
+  const setLightAccent = useTermStore((s) => s.setLightAccent);
   const density = useTermStore((s) => s.density);
   const paneStyle = useTermStore((s) => s.paneStyle);
   const dividerStyle = useTermStore((s) => s.dividerStyle);
@@ -455,11 +459,12 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const lightStyle = useTermStore((s) => s.lightStyle);
   const setLightStyle = useTermStore((s) => s.setLightStyle);
   const navLayout = useTermStore((s) => s.navLayout);
-  const setAccent = useTermStore((s) => s.setAccent);
+  const showMobileRail = useTermStore((s) => s.showMobileRail);
   const setDensity = useTermStore((s) => s.setDensity);
   const setPaneStyle = useTermStore((s) => s.setPaneStyle);
   const setDividerStyle = useTermStore((s) => s.setDividerStyle);
   const setNavLayout = useTermStore((s) => s.setNavLayout);
+  const setShowMobileRail = useTermStore((s) => s.setShowMobileRail);
   const singleTabMode = useTermStore((s) => s.singleTabMode);
   const setSingleTabMode = useTermStore((s) => s.setSingleTabMode);
   const spawnConfirm = useTermStore((s) => s.spawnConfirm);
@@ -476,6 +481,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const setInputLatencyThresholdMs = useTermStore((s) => s.setInputLatencyThresholdMs);
   const dynamicStatusFilter = useTermStore((s) => s.dynamicStatusFilter);
   const setDynamicStatusFilter = useTermStore((s) => s.setDynamicStatusFilter);
+  const sortByActivity = useTermStore((s) => s.sortByActivity);
+  const setSortByActivity = useTermStore((s) => s.setSortByActivity);
   const recordSessions = useTermStore((s) => s.recordSessions);
   const setRecordSessions = useTermStore((s) => s.setRecordSessions);
   const maxLiveTabs = useTermStore((s) => s.maxLiveTabs);
@@ -517,18 +524,17 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const legacyTranslation = route.get("settings") === "conversation" && route.get("settingsSection") === "translation";
   const requestedCategory = legacyTranslation ? "translation" : categoryOf(route.get("settings"));
   const showTranslation = route.get("settingsTranslation") === "1" || requestedCategory === "translation";
-  const showPlugins = PLUGINS_ENABLED && (route.get("settingsPlugins") === "1" || requestedCategory === "plugins");
+  const showPlugins = PLUGINS_ENABLED;
   // The section lives in local state so switching panels does not go through settings persistence; the
   // store only seeds it on open and records each change, so Settings reopens where it was left.
-  // Translation and plugins are not recorded: they are listed only when the route asks for them, so
-  // reopening normally would show a panel with no entry in the list.
+  // Translation is not recorded because it is listed only when the route asks for it.
   const savedTab = useTermStore((s) => s.settingsTab);
   const setSettingsTab = useTermStore((s) => s.setSettingsTab);
   const initialCat: Cat = requestedCategory ?? (CATS.has(savedTab) && (savedTab !== "plugins" || showPlugins) ? savedTab : "appearance");
   const [cat, setCatLocal] = useState<Cat>(initialCat);
   const setCat = (v: Cat) => {
     setCatLocal(v);
-    if (v !== "plugins" && (SETTINGS_TABS as readonly string[]).includes(v)) setSettingsTab(v as SettingsTab);
+    if ((SETTINGS_TABS as readonly string[]).includes(v)) setSettingsTab(v as SettingsTab);
   };
   useEffect(() => { if (requestedCategory) setCat(requestedCategory as Cat); }, [requestedCategory]);
   useEffect(() => { if (legacyTranslation) navigateTranslation(translationUrl({ settings: "translation", settingsSection: null }), true); }, [legacyTranslation]);
@@ -566,104 +572,41 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         onKeyDown={(e) => {
           if (e.key === "Escape") onClose();
         }}
-        style={{
-          width: 720,
-          maxWidth: "92vw",
-          height: 560,
-          maxHeight: "86vh",
-          display: "flex",
-          flexDirection: "column",
-          background: "var(--bg-2)",
-          border: "1px solid var(--border-strong)",
-          borderRadius: "var(--r-md)",
-          boxShadow: "var(--shadow)",
-          overflow: "hidden",
-        }}
+        className="flex h-[min(580px,86vh)] w-[min(740px,92vw)] flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-[var(--sh-shadow-md)] outline-none"
       >
         {/* Header */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "13px 16px",
-            borderBottom: "1px solid var(--border)",
-            flex: "none",
-          }}
-        >
-          <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text)" }}>
+        <div className="flex flex-none items-center justify-between border-b border-border px-4 py-3">
+          <span className="text-[14px] font-semibold tracking-tight text-foreground">
             {t("settings.title")}
           </span>
-          <button
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
             onClick={onClose}
             title={t("common.close")}
-            style={{
-              width: 26,
-              height: 26,
-              display: "grid",
-              placeItems: "center",
-              background: "transparent",
-              color: "var(--text-dim)",
-              border: "none",
-              borderRadius: 6,
-              fontSize: 15,
-              lineHeight: 1,
-              cursor: "pointer",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = "var(--bg-active)";
-              e.currentTarget.style.color = "var(--text)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = "transparent";
-              e.currentTarget.style.color = "var(--text-dim)";
-            }}
+            aria-label={t("common.close")}
           >
-            ✕
-          </button>
+            <X className="size-4" />
+          </Button>
         </div>
 
         {/* Main area: category navigation and content. */}
-        <div className="settings-modal-body" style={{ flex: 1, display: "flex", minHeight: 0 }}>
-          <div className="settings-modal-nav"
-            style={{
-              width: 158,
-              flex: "none",
-              borderRight: "1px solid var(--border)",
-              padding: 8,
-              overflowY: "auto",
-            }}
-          >
+        <div className="settings-modal-body flex min-h-0 flex-1">
+          <div className="settings-modal-nav flex w-[160px] flex-none flex-col gap-0.5 overflow-y-auto border-r border-border bg-[var(--bg-1)] p-2">
             {cats.filter(c => (c.key !== "translation" || showTranslation) && (c.key !== "plugins" || showPlugins)).map((c) => {
               const on = c.key === cat;
               return (
                 <a
                   key={c.key}
-                  href={translationUrl({ settings: c.key, settingsSection: null, settingsTranslation: showTranslation ? "1" : null, settingsPlugins: showPlugins ? "1" : null, translationService: null })}
+                  href={translationUrl({ settings: c.key, settingsSection: null, settingsTranslation: showTranslation ? "1" : null, settingsPlugins: null, translationService: null })}
                   onClick={(event) => { followTranslationLink(event); if (event.defaultPrevented) setCat(c.key); }}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    width: "100%",
-                    padding: "8px 10px",
-                    marginBottom: 2,
-                    borderRadius: 6,
-                    border: "none",
-                    textAlign: "left",
-                    fontSize: 12.5,
-                    cursor: "pointer",
-                    background: on ? "var(--accent-soft)" : "transparent",
-                    color: on ? "var(--accent)" : "var(--text)",
-                    fontWeight: on ? 600 : 500,
-                    textDecoration: "none",
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!on)
-                      e.currentTarget.style.background = "var(--bg-3, rgba(128,128,128,0.10))";
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!on) e.currentTarget.style.background = "transparent";
-                  }}
+                  className={cn(
+                    "relative flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[12.5px] no-underline transition-colors",
+                    on
+                      ? "bg-[var(--accent-soft)] font-semibold text-foreground before:absolute before:bottom-1.5 before:left-0 before:top-1.5 before:w-[2px] before:rounded-none before:bg-[var(--accent)]"
+                      : "font-medium text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
                 >
                   {c.label}
                 </a>
@@ -671,21 +614,10 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             })}
           </div>
 
-          <div style={{ flex: 1, overflowY: "auto", padding: "14px 22px 22px" }}>
+          <div className="flex-1 overflow-y-auto px-5 pb-6 pt-3.5">
             {cat === "appearance" && (
               <>
                 <SectionTitle>{t("settings.appearance")}</SectionTitle>
-                <Field label={t("settings.darkTheme")}>
-                  <Select<DarkStyle>
-                    value={darkStyle}
-                    onChange={setDarkStyle}
-                    options={themeOptions(DARK_THEMES, t("settings.themeClassic"))}
-                    size="sm"
-                    width={180}
-                    menuWidth={196}
-                    align="right"
-                  />
-                </Field>
                 <Field label={t("settings.lightTheme")}>
                   <Select<LightStyle>
                     value={lightStyle}
@@ -697,8 +629,22 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                     align="right"
                   />
                 </Field>
-                <Field label={t("settings.accent")}>
-                  <AccentPicker accent={accent} setAccent={setAccent} />
+                <Field label={t("settings.lightAccent")}>
+                  <AccentPicker mode="light" value={lightAccent} onChange={setLightAccent} />
+                </Field>
+                <Field label={t("settings.darkTheme")}>
+                  <Select<DarkStyle>
+                    value={darkStyle}
+                    onChange={setDarkStyle}
+                    options={themeOptions(DARK_THEMES, t("settings.themeClassic"))}
+                    size="sm"
+                    width={180}
+                    menuWidth={196}
+                    align="right"
+                  />
+                </Field>
+                <Field label={t("settings.darkAccent")}>
+                  <AccentPicker mode="dark" value={darkAccent} onChange={setDarkAccent} />
                 </Field>
                 <Field label={t("settings.density")}>
                   <Seg<Density>
@@ -741,16 +687,38 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                     onChange={setNavLayout}
                   />
                 </Field>
+                <Field label={t("settings.showMobileRail")} hint={t("settings.showMobileRailHint")}>
+                  <Seg<"on" | "off">
+                    value={showMobileRail ? "on" : "off"}
+                    options={[
+                      ["on", t("common.on")],
+                      ["off", t("common.off")],
+                    ]}
+                    onChange={(v) => setShowMobileRail(v === "on")}
+                  />
+                </Field>
                 <div style={{ marginTop: 20 }}>
                   <SectionTitle>{t("settings.uiTypography")}</SectionTitle>
                   <p style={{ color: "var(--text-dim)", fontSize: 12, lineHeight: 1.5, margin: "0 0 12px" }}>
                     {t("settings.uiTypographyHint")}
                   </p>
                   <Field label={t("settings.uiFont")}>
-                    <FontSelect fonts={fonts} value={uiFontFamily} onChange={setUiFontFamily} label={t("settings.uiFont")} />
+                    <FontSelect
+                      fonts={fonts}
+                      value={uiFontFamily}
+                      onChange={setUiFontFamily}
+                      label={t("settings.uiFont")}
+                      defaultFont={DEFAULT_UI_FONT_NAME}
+                    />
                   </Field>
                   <Field label={t("settings.uiMonoFont")}>
-                    <FontSelect fonts={fonts} value={uiMonoFontFamily} onChange={setUiMonoFontFamily} label={t("settings.uiMonoFont")} />
+                    <FontSelect
+                      fonts={fonts}
+                      value={uiMonoFontFamily}
+                      onChange={setUiMonoFontFamily}
+                      label={t("settings.uiMonoFont")}
+                      defaultFont={DEFAULT_MONO_FONT_NAME}
+                    />
                   </Field>
                   <Field label={t("settings.uiFontSize")}>
                     <FontSizeStepper
@@ -759,8 +727,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                       onChange={setUiFontSize}
                       min={10}
                       max={20}
-                      defaultValue={13}
-                      autoLabel={t("settings.fontAuto")}
+                      defaultValue={DEFAULT_UI_FONT_SIZE[density]}
+                      auto
                     />
                   </Field>
                   <TypographyPreview variant="ui" />
@@ -776,7 +744,13 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <CompletionModeField />
                 <ShellSelect />
                 <Field label={t("settings.termFont")}>
-                  <FontSelect fonts={fonts} value={termFontFamily} onChange={setTermFontFamily} label={t("settings.termFont")} />
+                  <FontSelect
+                    fonts={fonts}
+                    value={termFontFamily}
+                    onChange={setTermFontFamily}
+                    label={t("settings.termFont")}
+                    defaultFont={DEFAULT_MONO_FONT_NAME}
+                  />
                 </Field>
                 <Field label={t("settings.termFontSize")}>
                   <FontSizeStepper
@@ -805,10 +779,22 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                   {t("settings.chatTypographyHint")}
                 </p>
                 <Field label={t("settings.chatFont")}>
-                  <FontSelect fonts={fonts} value={chatFontFamily} onChange={setChatFontFamily} label={t("settings.chatFont")} />
+                  <FontSelect
+                    fonts={fonts}
+                    value={chatFontFamily}
+                    onChange={setChatFontFamily}
+                    label={t("settings.chatFont")}
+                    defaultFont={uiFontFamily ?? DEFAULT_UI_FONT_NAME}
+                  />
                 </Field>
                 <Field label={t("settings.chatCodeFont")}>
-                  <FontSelect fonts={fonts} value={chatCodeFontFamily} onChange={setChatCodeFontFamily} label={t("settings.chatCodeFont")} />
+                  <FontSelect
+                    fonts={fonts}
+                    value={chatCodeFontFamily}
+                    onChange={setChatCodeFontFamily}
+                    label={t("settings.chatCodeFont")}
+                    defaultFont={uiMonoFontFamily ?? DEFAULT_MONO_FONT_NAME}
+                  />
                 </Field>
                 <Field label={t("settings.chatFontSize")}>
                   <FontSizeStepper value={chatFontSize} label={t("settings.chatFontSize")}
@@ -821,9 +807,17 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                     min={1} max={2} defaultValue={DEFAULT_TERMINAL_LINE_HEIGHT} stepSize={0.1} unit="×" />
                 </Field>
                 <Field label={t("settings.chatLetterSpacing")}>
-                  <FontSizeStepper value={chatLetterSpacing} label={t("settings.chatLetterSpacing")}
-                    onChange={setChatLetterSpacing} autoLabel={t("settings.fontAuto")} autoVar="--chat-tracking"
-                    min={MIN_CHAT_TRACKING} max={MAX_CHAT_TRACKING} defaultValue={DEFAULT_CHAT_TRACKING} stepSize={0.1} />
+                  <FontSizeStepper
+                    value={chatLetterSpacing}
+                    label={t("settings.chatLetterSpacing")}
+                    onChange={setChatLetterSpacing}
+                    auto
+                    autoVar="--chat-tracking"
+                    min={MIN_CHAT_TRACKING}
+                    max={MAX_CHAT_TRACKING}
+                    defaultValue={chatFontFamily || uiFontFamily ? 0 : DEFAULT_CHAT_TRACKING}
+                    stepSize={0.1}
+                  />
                 </Field>
                 <TypographyPreview variant="chat" />
                 <FontResetRow onReset={resetChatTypography} />
@@ -941,6 +935,16 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                       onChange={(v) => setDynamicStatusFilter(v === "on")}
                     />
                   </Field>
+                  <Field label={t("tree.sortByActivity")} hint={t("tree.sortByActivityHint")}>
+                    <Seg<"on" | "off">
+                      value={sortByActivity ? "on" : "off"}
+                      options={[
+                        ["on", t("common.on")],
+                        ["off", t("common.off")],
+                      ]}
+                      onChange={(v) => setSortByActivity(v === "on")}
+                    />
+                  </Field>
                   {singleTabMode && (
                     <Field label={t("settings.maxLiveTabs")} hint={t("settings.maxLiveTabsHint")}>
                       <Seg<string>
@@ -1047,18 +1051,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                         gap: 6,
                       }}
                     >
-                      <button
+                      <Button
+                        type="button"
+                        variant={cliStatus?.installed ? "outline" : "default"}
+                        size="sm"
                         disabled={cliBusy || cliStatus === null}
-                        style={{
-                          padding: "4px 14px",
-                          fontSize: 11.5,
-                          borderRadius: 5,
-                          border: "1px solid var(--accent)",
-                          background: cliStatus?.installed ? "var(--bg-active)" : "var(--accent)",
-                          color: cliStatus?.installed ? "var(--text)" : "var(--text-on-accent)",
-                          cursor: cliBusy ? "wait" : "pointer",
-                          opacity: cliStatus === null ? 0.55 : 1,
-                        }}
                         onClick={async () => {
                           setCliBusy(true);
                           setCliError(null);
@@ -1082,7 +1079,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                         {cliStatus?.installed
                           ? t("settings.cliUninstall")
                           : t("settings.cliInstall")}
-                      </button>
+                      </Button>
                       <span
                         style={{
                           maxWidth: 430,
@@ -1114,18 +1111,10 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                         gap: 6,
                       }}
                     >
-                      <button
-                        style={{
-                          padding: "4px 14px",
-                          fontSize: 11.5,
-                          borderRadius: 5,
-                          border: skillOn
-                            ? "1px solid var(--border)"
-                            : "1px solid var(--accent)",
-                          background: skillOn ? "var(--bg-active)" : "var(--accent)",
-                          color: skillOn ? "var(--text-dim)" : "var(--text-on-accent)",
-                          cursor: "pointer",
-                        }}
+                      <Button
+                        type="button"
+                        variant={skillOn ? "outline" : "default"}
+                        size="sm"
                         onClick={async () => {
                           try {
                             await installVelaSkills();
@@ -1136,7 +1125,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                         }}
                       >
                         {skillOn ? t("settings.skillInstalled") : t("settings.skillInstall")}
-                      </button>
+                      </Button>
                       <span
                         style={{
                           maxWidth: 430,

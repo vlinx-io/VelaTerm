@@ -1,7 +1,7 @@
 //! Traditional Chinese dictionary. Each entry includes its English source in a trailing review comment; en.ts enforces the complete key set.
 
 import type en from "./en";
-import assist from "../assist/zh-TW";
+import assist from "../assist/zh-TW.ts";
 
 const zhTW: typeof en = {
   "panel.turnStats": "本輪統計",
@@ -415,10 +415,13 @@ const zhTW: typeof en = {
   "common.close": "關閉", // Close
   "chat.copyAsMarkdown": "複製為 Markdown",
   "chat.copyEntireMessage": "複製整則訊息",
+  "chat.quoteSelection": "引用至回覆",
   "chat.imageViewOriginal": "檢視原圖",
   "chat.imageCopy": "複製圖片",
   "chat.imageSave": "儲存圖片",
   "chat.imageActionFailed": "圖片操作失敗，請重試。",
+  "chat.openWithDefaultApp": "以系統預設應用程式開啟",
+  "chat.openWithDefaultAppFailed": "無法以系統預設應用程式開啟此檔案。",
   "clipboard.unresponsive":
     "剪貼簿內容的來源應用程式沒有回應，本次未貼上。請稍後再試。",
   "service.restartedNotice":
@@ -526,6 +529,20 @@ const zhTW: typeof en = {
   "titlebar.hideLeft": "隱藏左欄", // Hide sidebar
   "titlebar.showRight": "顯示資訊面板", // Show info panel
   "titlebar.hideRight": "隱藏資訊面板", // Hide info panel
+  "titlebar.searchPlaceholder": "搜尋會話、內容與知識庫…",
+  "titlebar.searchTitle": (shortcut: string) => `搜尋會話、內容與知識庫（${shortcut}）`,
+  "titlebar.remoteConnectionTitle": "遠端連線", // Remote connection
+  "titlebar.remoteHostLabel": "主機", // Host
+  "titlebar.remoteBuildLabel": "版本", // Version
+  "titlebar.remoteMirrorLabel": "介面鏡像", // Mirroring
+  "titlebar.remoteMirrorOn": "已啟用", // Active
+  "titlebar.remoteMirrorOff": "未啟用", // Off
+  "titlebar.copyAddress": "複製位址", // Copy address
+  "titlebar.addressCopied": "已複製", // Copied
+  "titlebar.winMinimize": "最小化", // Minimize
+  "titlebar.winMaximize": "最大化", // Maximize
+  "titlebar.winRestore": "還原", // Restore
+  "titlebar.winClose": "關閉", // Close
 
   // ── Settings ──
   "settings.title": "設定", // Settings
@@ -585,6 +602,12 @@ const zhTW: typeof en = {
   "settings.lightTheme": "淺色主題", // Light theme
   "settings.themeClassic": "經典", // Classic
   "settings.accent": "強調色", // Accent
+  "settings.darkAccent": "深色強調色", // Dark accent
+  "settings.lightAccent": "淺色強調色", // Light accent
+  "settings.accentGreen": "綠色", // Green
+  "settings.accentBlue": "藍色", // Blue
+  "settings.accentAmber": "琥珀色", // Amber
+  "settings.accentViolet": "紫色", // Violet
   "settings.accentAuto": "跟隨明暗", // Follow theme
   "settings.density": "密度", // Density
   "settings.densityCompact": "緊湊", // Compact
@@ -980,11 +1003,13 @@ const zhTW: typeof en = {
   "settings.composerChip.account": "帳戶",
   "settings.composerChip.codexCredits": "Codex 額度重設券",
   "settings.fontDefault": "預設", // Default
+  "settings.fontDefaultWithName": (name: string) => `${name}（預設）`,
   "settings.fontSearch": "搜尋字型…",
   "settings.fontUseCustom": (query: string) => `使用「${query}」`,
   "settings.fontListUnavailable": "無法取得系統字型清單，可手動輸入字型名稱。",
   "settings.fontUnconfirmed": "無法確認此字型是否可用。",
   "settings.fontAuto": "自動", // Auto
+  "settings.fontAutoWithValue": (value: string) => `${value}（自動）`,
   "settings.fontSmaller": "縮小", // Smaller
   "settings.fontLarger": "放大", // Larger
   "settings.fontReset": "重設", // Reset
@@ -1270,6 +1295,17 @@ const zhTW: typeof en = {
   "collection.renameTitle": "重新命名集合",
   "collection.moveTo": "移至集合",
   "collection.none": "最上層",
+  "collection.setWorkingDir": "設定工作目錄…",
+  "collection.setWorkingDirTitle": "集合工作目錄",
+  "collection.workingDir": "工作目錄",
+  "collection.workingDirOptional": "工作目錄（選填）",
+  "collection.workingDirPlaceholder": "留空則不綁定目錄",
+  "collection.workingDirDesc": "在此集合下新建的會話都會以此路徑作為工作目錄；未綁定目錄的子集合會自動向上繼承。",
+  "collection.workingDirHint": "留空則不綁定目錄，新建會話將預設從家目錄啟動。",
+  "collection.workingDirInheritHint": (parentName, path) =>
+    `留空將繼承「${parentName}」的路徑（${path}）。`,
+  "collection.inheritedFrom": (parentName) => `繼承自 ${parentName}`,
+  "collection.clearWorkingDir": "清除",
   "tree.cloneProject": "從 Git 複製", // Clone from Git
   "createProject.title": "建立專案",
   "createProject.name": "專案名稱",
@@ -1313,6 +1349,9 @@ const zhTW: typeof en = {
   "tree.setStatus": "設定狀態", // Set Status
   "tree.filterStatusSection": "狀態", // Status
   "tree.filterMarkSection": "標記", // Mark
+  "tree.sortSection": "排序", // Order
+  "tree.sortByActivity": "按活躍度排序", // Sort by activity
+  "tree.sortByActivityHint": "將最近活躍的專案和會話置於頂端；關閉後恢復手動順序。", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "主分身",
   "tree.viewUntitled": "未命名分身",
   "tree.viewDefaultName": (n) => `分身 ${n}`,
@@ -1361,6 +1400,7 @@ const zhTW: typeof en = {
   "gitbash.done": "完整 Git Bash 已就緒。",
   "gitbash.failed": "下載 Git Bash 失敗",
   "tree.shellSystemDefault": "系統預設", // System default
+  "tree.shellSystemDefaultWithName": (name: string) => `${name}（預設）`,
   "form.customOption": "自訂…", // Custom…
   "tree.cwdLabel": "工作目錄（留空用專案根）", // Working directory (leave empty for project root)
   "tree.initCmdLabel": "啟動命令（可選）", // Startup command (optional)
@@ -1496,7 +1536,7 @@ const zhTW: typeof en = {
   "archive.loadingTranscript": "載入對話記錄…", // Loading transcript…
 
   // ── Global session-content search ──
-  "search.allPlaceholder": "搜尋所有會話內容…", // Search across all session content…
+  "search.allPlaceholder": "搜尋會話、內容與知識庫…",
   "search.inLocationPlaceholder": (name) => `在 ${name} 中搜尋…`, // Search in {name}…
   "search.allLocations": "所有專案與集合", // All projects & collections
   "search.filterLocation": "依專案或集合篩選", // Filter by project or collection
@@ -1520,6 +1560,44 @@ const zhTW: typeof en = {
   "search.collapseGroup": "收合", // Collapse
   "search.expandGroup": "展開", // Expand
   "search.cappedNote": (l, total) => `可定位 ${l} / 共命中 ${total}`, // L of total locatable
+  "search.resultCount": (n) => `${n} 筆結果`,
+  "search.scopeAll": "全部",
+  "search.scopeSessions": "會話",
+  "search.scopeContent": "內容",
+  "search.scopeKnowledge": "知識庫",
+  "search.sectionAttention": "需要關注",
+  "search.sectionRecent": "已開啟與最近",
+  "search.sectionSessions": "會話",
+  "search.sectionContent": "會話內容",
+  "search.sectionKnowledge": "知識庫",
+  "search.sectionNotes": "筆記",
+  "search.sectionMemories": "會話知識",
+  "search.recentQueries": "最近搜尋",
+  "search.clearRecent": "清除",
+  "search.clearInput": "清除搜尋",
+  "search.viewAll": (n) => `檢視全部 ${n} 項`,
+  "search.filterAgent": "依類型篩選",
+  "search.allAgents": "全部類型",
+  "search.badgeOpen": "已開啟",
+  "search.badgeAttention": "待處理",
+  "search.openInArchive": "在封存中檢視",
+  "search.openEntry": "開啟條目",
+  "search.openNote": "開啟筆記",
+  "search.keyNavigate": "切換",
+  "search.keyOpen": "開啟",
+  "search.keyScope": "切換範圍",
+  "search.keyClose": "關閉",
+  "search.emptyLandingTitle": "快速前往工作區任意位置",
+  "search.emptyLandingDesc":
+    "依名稱或路徑直達會話，全文搜尋對話與終端機歷程，或查找知識庫條目與本機筆記。",
+  "search.sectionAllSessions": "全部會話",
+  "search.emptyContentTitle": "搜尋會話內容",
+  "search.emptyContentDesc": "輸入關鍵字，全文搜尋對話記錄與終端機輸出。",
+  "search.emptyKnowledgeTitle": "尚無知識條目或筆記",
+  "search.emptyKnowledgeDesc": "建立會話知識條目或本機 Markdown 筆記後，會顯示於此。",
+  "search.emptyKnowledge": "輸入關鍵字，搜尋會話知識條目與本機筆記。",
+  "search.noKnowledgeResults": "找不到符合的知識條目或筆記。",
+  "search.lineLabel": (line) => `第 ${line} 行`,
 
   // ── Center pane (tabs, empty state, and background keep-alive) ──
   "center.noSession": "暫無會話", // No session
@@ -1642,6 +1720,59 @@ const zhTW: typeof en = {
   "agentInstall.pathHint": "已經安裝在 PATH 之外？填寫可執行檔的完整路徑。", // Already installed outside PATH?
   "agentInstall.pathSave": "使用這個路徑", // Use this path
   "agentInstall.pathBrowse": "瀏覽…", // Browse…
+  "agentInstall.openTerminal": "在終端機中安裝",
+  "agentInstall.cancelling": "正在取消…",
+  "agentInstall.phaseDownload": "下載",
+  "agentInstall.phaseExtract": "解壓縮",
+  "agentInstall.phaseVerify": "驗證",
+  "agentInstall.phaseRemove": "正在移除…",
+  "agentInstall.progressMb": (done: string, total: string) => `${done} / ${total} MB`,
+  "agentInstall.progressDownloaded": (done: string) => `已下載 ${done} MB`,
+  "agentInstall.notInstalledBadge": "尚未安裝",
+  "agentInstall.statusInstalled": "已安裝",
+  "agentInstall.statusManaged": "已由 VelaTerm 安裝",
+  "agentInstall.statusCustom": "自訂路徑",
+  "agentInstall.statusBroken": "無法啟動",
+  "agentInstall.reinstall": "重新安裝",
+  "agentInstall.removeManaged": "移除",
+  "agentInstall.managedReadyDesc": (label: string) =>
+    `VelaTerm 已完成 ${label} 的下載與驗證。重新啟動本會話即可開始使用。`,
+  "agentInstall.errNetwork":
+    "無法下載安裝套件，請檢查網路連線後再試一次。",
+  "agentInstall.errChecksum": "安裝套件完整性驗證未通過，請再試一次。",
+  "agentInstall.errCorrupt": "安裝套件無法解壓縮，請再試一次。",
+  "agentInstall.errBroken":
+    "安裝已完成，但執行檔無法啟動。請嘗試重新安裝或參閱官方文件。",
+  "agentInstall.errNodeMissing":
+    "安裝此智慧體需要先安裝 Node.js 與 npm，請安裝後再試一次。",
+  "agentInstall.errIo":
+    "無法將安裝檔案寫入磁碟，請檢查可用空間與權限。",
+  "agentInstall.errFailed":
+    "安裝未能完成，請再試一次或在終端機中執行下方指令。",
+  "agentInstall.errUnsupported": "目前系統不支援自動安裝此智慧體。",
+  "agentInstall.errBusy":
+    "此智慧體的另一項安裝作業尚未結束，請稍候再試。",
+  "agentInstall.errRemoveFailed":
+    "無法移除已安裝的檔案，請關閉執行中的會話後再試一次。",
+  "agentInstall.errInUse": (label: string) =>
+    `請先關閉正在執行的 ${label} 會話，再移除此安裝版本。`,
+  "agentInstall.errDiskFull": (mb: string) =>
+    `磁碟可用空間不足（至少需要 ${mb} MB）。請釋放空間後重試。`,
+  "agentInstall.outdatedTitle": (label: string) => `${label} 版本過舊，需要更新`,
+  "agentInstall.outdatedDesc": (label: string, current: string, minimum: string) =>
+    `目前已安裝的 ${label}（v${current}）低於會話視圖所需的最低相容版本（v${minimum}）。`,
+  "agentInstall.updateNow": "立即更新",
+  "agentInstall.updateAvailable": "更新",
+  "agentInstall.statusOutdated": "需要更新",
+  "agentInstall.catalogInstalled": (count: number) => `已安裝（${count}）`,
+  "agentInstall.catalogAvailable": (count: number) => `可安裝（${count}）`,
+  "agentInstall.catalogRefresh": "重新整理",
+  "agentInstall.catalogRefreshing": "正在重新整理…",
+  "agentInstall.catalogConfigure": "設定",
+  "agentInstall.catalogHideConfig": "完成",
+  "agentInstall.autoUpdateLabel": "自動更新由 VelaTerm 安裝的智慧體",
+  "agentInstall.autoUpdateHint":
+    "在使用由 VelaTerm 託管的智慧體時於背景靜默下載新版本，不會中斷目前正在執行的會話。",
   "search.placeholder": "在終端機中搜尋", // Search in terminal
 
   // ── Document tabs ──
@@ -1722,6 +1853,7 @@ const zhTW: typeof en = {
   "files.newTooltip": "新增檔案或資料夾", // New file or folder
   "files.openInTerminal": "在終端機中開啟", // Open in Terminal
   "files.collapseAll": "全部收合", // Collapse All
+  "files.openInBrowser": "在檔案瀏覽器中開啟",
   "files.revealInFinder": "在檔案管理器中顯示", // Show in File Manager
   "files.copyPath": "複製路徑", // Copy Path
   "files.copyRelPath": "複製相對路徑", // Copy Relative Path
@@ -1944,6 +2076,14 @@ const zhTW: typeof en = {
   "mobile.composePlaceholder": "輸入要送出到終端機的內容",
   "mobile.showTranscript": "記錄",
   "mobile.showTerminal": "終端機",
+  "mobile.newSession": "新增工作階段",
+  "mobile.newTerminal": "新增終端機",
+  "mobile.directInput": "直接鍵盤輸入",
+  "mobile.workspaceTools": "工作區",
+  "mobile.filesTab": "檔案",
+  "mobile.gitTab": "版本控制",
+  "mobile.infoTab": "詳細資訊",
+  "mobile.switchServer": "連線清單",
 
   // ── Mobile connection client (apps/mobile start page) ──
   "mobile.phaseConnecting": "正在透過 SSH 連線…", // Connecting over SSH…
@@ -2751,6 +2891,12 @@ const zhTW: typeof en = {
   "sidebarSection.noChats": "目前還沒有聊天會話。",
   "sidebarSection.setDefaultView": "設為預設檢視",
   "sidebarSection.clearDefaultView": "取消預設檢視",
+  "sidebarSection.moveUp": "向上移動",
+  "sidebarSection.moveDown": "向下移動",
+  "sidebarSection.addDividerAbove": "在上方新增分隔線",
+  "sidebarSection.removeDividerAbove": "移除上方分隔線",
+  "sidebarSection.addDividerBelow": "在下方新增分隔線",
+  "sidebarSection.removeDividerBelow": "移除下方分隔線",
   "artifact.comment": "評論", // Comment
   "artifact.commentTitle": "點選頁面元素，給智慧體留下評論", // Click elements in the page to leave comments for the agent
   "artifact.pickHint": "點選頁面中的元素來評論，按 Esc 結束。", // Click an element in the page to comment on it. Press Esc to stop.
@@ -2817,6 +2963,9 @@ const zhTW: typeof en = {
   "archive.sessionsCount": (count: string) => `${count} 個會話`,
 
 
+  "gw.title": "Git 工作台",
+  "gw.commitTemplate": "載入提交範本",
+  "gw.conflicts": "解決衝突",
   ...assist,
   "plugins.title": "外掛",
   "plugins.subtitle": "安裝、連結、啟用或重新載入外部 VelaTerm 外掛。每個外掛皆在獨立的後端程序執行，並動態載入介面。",
@@ -2845,6 +2994,9 @@ const zhTW: typeof en = {
   "ports.activeEmpty": "沒有已轉送的連接埠", // No forwarded ports
   "ports.detected": "已偵測", // Detected
   "ports.detectedEmpty": "找不到正在監聽的連接埠", // No listening ports found
+  "ports.selectDetected": "選擇連接埠…", // Select a port…
+  "ports.filterDetected": "篩選連接埠…", // Filter ports…
+  "ports.forwardDetected": "轉送偵測到的連接埠", // Forward detected port
   "ports.detectionUnavailable": "此主機不支援連接埠偵測", // Port detection is not available on this host
   "ports.manual": "轉送連接埠", // Forward a port
   "ports.portPlaceholder": "遠端連接埠", // Remote port
@@ -2859,6 +3011,214 @@ const zhTW: typeof en = {
   "ports.limit": (max) => `每個連線最多可轉送 ${max} 個連接埠`, // At most {max} ports can be forwarded per connection
   "ports.notForwarded": (port) => `連接埠 ${port} 尚未轉送`, // Port {port} is not forwarded
   "statusbar.ports": (n) => `已轉送 ${n} 個連接埠`, // {n} forwarded ports
+  "settings.showMobileRail": "側邊欄顯示手機 App", // Mobile App in sidebar
+  "settings.showMobileRailHint": "在最左側活動列顯示手機 App 入口。", // Show the Mobile App shortcut in the left activity bar.
+  "mobileApp.railTitle": "手機 App", // Mobile App
+  "mobileApp.eyebrow": "VELATERM 行動版", // VELATERM MOBILE
+  "mobileApp.headline": "把你的工作區裝進口袋。", // Your sessions, in your pocket.
+  "mobileApp.subtitle":
+    "在手機上隨時掌握 VelaTerm：檢視代理程式進度、審閱回覆、核准操作，離開電腦也能發起新任務。", // Control VelaTerm from your phone...
+  "mobileApp.availableOn": "支援平台", // Available on
+  "mobileApp.ios": "iOS", // iOS
+  "mobileApp.android": "Android", // Android
+  "mobileApp.getStarted": "開始連線", // Get started
+  "mobileApp.hideFromSidebar": "從側邊欄隱藏", // Hide from sidebar
+  "mobileApp.back": "返回", // Back
+  "mobileApp.setupTitle": "連線手機 App", // Connect your phone
+  "mobileApp.setupSubtitle":
+    "安裝 VelaTerm 手機 App 後，透過區域網路掃碼、VelaTerm 帳號遠端或 SSH 連線至這台電腦。", // Install the VelaTerm mobile app...
+  "mobileApp.step1Badge": "步驟 1", // Step 1
+  "mobileApp.step1Title": "取得 VelaTerm 手機 App", // Get the VelaTerm app
+  "mobileApp.step1Desc": "下載 iOS 或 Android 用戶端，或直接使用手機相機掃描下方 QR Code。", // Download VelaTerm for iOS or Android...
+  "mobileApp.openDownloads": "開啟下載頁面", // Open download page
+  "mobileApp.scanToDownload": "以手機掃碼下載", // Scan with your phone
+  "mobileApp.step2Badge": "步驟 2", // Step 2
+  "mobileApp.step2Title": "連線至這台電腦", // Connect to this computer
+  "mobileApp.step2Desc": "選擇手機存取本機會話的連線方式。", // Choose how your phone reaches your sessions on this machine.
+  "mobileApp.methodLan": "區域網路掃碼", // LAN & QR
+  "mobileApp.methodAccount": "帳號遠端", // Account Remote
+  "mobileApp.methodSsh": "SSH 連線", // SSH
+  "mobileApp.lanDesktopOnly":
+    "區域網路遠端存取需要在 VelaTerm 桌面版啟動。請在電腦上開啟桌面版，啟動服務並產生配對 QR Code。", // LAN remote access is started from the VelaTerm desktop app...
+  "mobileApp.accountDesktopOnly":
+    "帳號遠端共享需要在 VelaTerm 桌面版管理。請在電腦上登入帳號，並選擇開放給手機存取的專案或會話。", // Account Remote sharing is managed from the VelaTerm desktop app...
+  "mobileApp.sshTitle": "透過 SSH 連線", // Connect over SSH
+  "mobileApp.sshDesc":
+    "在 VelaTerm 手機 App 中選擇 SSH，輸入本機位址與登入憑證。App 會建立加密 SSH 通道直連本機服務，無須開放 HTTP 連接埠。", // In the VelaTerm mobile app, choose SSH...
+  "mobileApp.sshStep1": "開啟 VelaTerm 手機 App，點選「新增連線 → SSH」。", // Open the VelaTerm mobile app and tap New Connection -> SSH.
+  "mobileApp.sshStep2": "輸入這台電腦的主機名稱或 IP 位址、SSH 連接埠與使用者名稱。", // Enter this computer's hostname or IP address, SSH port, and username.
+  "mobileApp.sshStep3": "使用密碼或 OpenSSH Ed25519 私鑰完成驗證。", // Authenticate with your password or an OpenSSH Ed25519 private key.
+  "mobileApp.sshStep4": "App 會透過 SSH 安全轉送本機 VelaTerm 服務，並直接開啟你的工作區。", // The app forwards the local VelaTerm service securely over SSH...
+  "mobileApp.previewHost": "本機電腦", // This Computer
+  "mobileApp.previewSample": "範例預覽", // Preview
+  "mobileApp.previewFilterAll": "全部", // All
+  "mobileApp.previewFilterActive": "進行中", // Active
+  "mobileApp.previewFilterAttention": "待處理", // Attention
+  "mobileApp.previewSectionAttention": "待處理", // Needs attention
+  "mobileApp.previewSectionActive": "進行中的會話", // Active
+  "mobileApp.previewEmptyFilter": "沒有符合條件的會話", // No matching sessions
+  "mobileApp.previewStatusWorking": "處理中", // working
+  "mobileApp.previewStatusAsking": "等待確認", // awaiting input
+  "mobileApp.previewStatusWaiting": "已回覆", // replied
+  "mobileApp.previewStatusBackground": "背景執行中", // running in background
+  "mobileApp.previewStatusRunning": "執行中", // running
+  "mobileApp.previewStatusIdle": "就緒", // ready
+  "mobile.sessionActions": "會話操作", // Session actions
+  "mobile.sessionName": "會話名稱", // Session name
+  "mobile.markRead": "標為已讀", // Mark as read
+  "mobile.clearMark": "清除標記", // Clear mark
+  "mobile.pullToRefresh": "下拉重新整理", // Pull to refresh
+  "mobile.releaseToRefresh": "放開立即重新整理", // Release to refresh
+  "mobile.wordWrap": "自動換行", // Wrap lines
+  "mobile.copyPath": "複製路徑", // Copy path
+  "mobile.quickSwitch": "切換會話", // Switch session
+  "mobile.otherSessions": "其他會話", // Other sessions
+  "mobile.currentSession": "目前", // Current
+
+  "explorer.view": "檢視",
+  "explorer.new": "新增",
+  "explorer.more": "更多操作",
+  "explorer.editPath": "編輯路徑",
+  "explorer.running": "處理中",
+  "explorer.dropMove": "移動至",
+  "explorer.dropCopy": "複製至",
+  "explorer.dropUpload": "上傳至",
+  "explorer.unavailable": "無法存取此資料夾。",
+  "explorer.selectItem": (name: string) => `選取 ${name}`,
+  "explorer.title": "檔案管理員",
+  "explorer.trash": "VelaTerm 資源回收筒",
+  "explorer.newTab": "新增分頁",
+  "explorer.operations": "檔案任務",
+  "explorer.up": "上一層資料夾",
+  "explorer.address": "位置",
+  "explorer.search": "搜尋此資料夾及其子資料夾…",
+  "explorer.favorites": "我的最愛",
+  "explorer.favorite": "加入目前資料夾",
+  "explorer.unfavorite": "從我的最愛移除",
+  "explorer.locations": "位置",
+  "explorer.home": "個人資料夾",
+  "explorer.desktop": "桌面",
+  "explorer.documents": "文件",
+  "explorer.downloads": "下載",
+  "explorer.pictures": "圖片",
+  "explorer.music": "音樂",
+  "explorer.videos": "影片",
+  "explorer.list": "清單檢視",
+  "explorer.icons": "圖示檢視",
+  "explorer.sort": "排序依據",
+  "explorer.name": "名稱",
+  "explorer.modified": "修改時間",
+  "explorer.size": "大小",
+  "explorer.type": "類型",
+  "explorer.ascending": "遞增",
+  "explorer.descending": "遞減",
+  "explorer.link": "符號連結",
+  "explorer.folder": "資料夾",
+  "explorer.file": "檔案",
+  "explorer.items": (n: number) => `${n.toLocaleString()} 個項目`,
+  "explorer.selected": (n: number) => `已選取 ${n.toLocaleString()} 個項目`,
+  "explorer.empty": "此資料夾是空的。",
+  "explorer.noResults": "沒有符合的檔案。",
+  "explorer.skipped": "已略過",
+  "explorer.restore": "還原",
+  "explorer.purge": "永久刪除",
+  "explorer.moveToTrash": "移至資源回收筒",
+  "explorer.move": "移動",
+  "explorer.compress": "壓縮為 ZIP",
+  "explorer.extract": "解壓縮封存檔",
+  "explorer.properties": "內容",
+  "explorer.created": "建立時間",
+  "explorer.permissions": "權限",
+  "explorer.openSystem": "使用預設應用程式開啟",
+  "explorer.uploadFolder": "上傳資料夾",
+  "explorer.queued": "排程中",
+  "explorer.completed": "已完成",
+  "explorer.noOperations": "尚無檔案任務。",
+  "explorer.conflict": "目標已存在時",
+  "explorer.conflict.error": "回報衝突",
+  "explorer.conflict.skip": "略過",
+  "explorer.conflict.keepBoth": "保留兩者",
+  "explorer.conflict.replace": "取代",
+  "explorer.trashHint": "在此刪除的項目會保留在 VelaTerm 資源回收筒中，可還原至原始位置。",
+  "explorer.purgeHint": "這些項目將永久刪除，且無法復原。",
+  "explorer.replaceHint": "取代前會先將現有項目移至 VelaTerm 資源回收筒。資料夾會整個取代，不會合併。",
+  "explorer.incomplete": "部分項目無法讀取，或已達搜尋上限。請縮小搜尋範圍或開啟子資料夾。",
+  "explorer.previewLimit": "媒體預覽支援最大 32 MB 的檔案。請開啟或下載檔案以查看完整內容。",
+  "explorer.clipboardEmpty": "請先在檔案管理員中複製或剪下檔案。",
+  "explorer.folderConflict": "目標資料夾的名稱已由檔案使用。",
+  "explorer.sessions": "會話",
+  "explorer.free": (size: string) => `可用 ${size}`,
+  "explorer.gitColumn": "Git",
+  "explorer.git.changed": "包含變更",
+  "explorer.git.M": "已修改",
+  "explorer.git.A": "已新增",
+  "explorer.git.D": "已刪除",
+  "explorer.git.R": "已重新命名",
+  "explorer.git.U": "未追蹤",
+  "explorer.git.C": "有衝突",
+  "explorer.ahead": (n: number) => `領先 ${n} 個提交`,
+  "explorer.behind": (n: number) => `落後 ${n} 個提交`,
+  "explorer.inspector": "檢查器",
+  "explorer.changes": "變更",
+  "explorer.info": "資訊",
+  "explorer.noSelection": "未選取項目",
+  "explorer.notRepository": "此檔案不在 Git 儲存庫中。",
+  "explorer.binaryChanges": "此二進位檔案有未提交的變更。",
+  "explorer.noChanges": "沒有未提交的變更",
+  "explorer.uncommitted": "未提交的變更",
+  "explorer.diffTruncated": "僅顯示變更的開頭部分。",
+  "explorer.viewOptions": "檢視選項",
+  "explorer.clearSelection": "取消選取",
+  "explorer.columnsView": "分欄檢視",
+  "explorer.dualPane": "雙欄檢視",
+  "explorer.paneLayout": "分欄配置",
+  "explorer.closePane": "關閉此欄",
+  "explorer.expandPane": "放大此欄",
+  "explorer.restorePanes": "還原分割檢視",
+  "explorer.fkey.view": "預覽",
+  "explorer.fkey.edit": "編輯",
+  "explorer.fkey.switch": "切換欄",
+  "explorer.openInTerminal": "在終端機中開啟目前資料夾",
+  "explorer.link.button": "連結終端機",
+  "explorer.link.none": "沒有正在執行的終端機",
+  "explorer.link.unlink": "取消連結終端機",
+  "explorer.link.linked": (name: string) => `已連結 ${name}`,
+  "explorer.link.follows": "跟隨終端機所在資料夾",
+  "explorer.link.cdHere": "終端機切換到此資料夾",
+  "explorer.link.busy": "終端機正在執行命令。",
+  "explorer.link.unavailable": "在此系統上無法讀取該終端機所在的資料夾。",
+  "explorer.activity": "動態",
+  "explorer.changes.others": "其他變更",
+  "explorer.changes.count": (n: number) => `${n.toLocaleString()} 個檔案有變更`,
+  "explorer.changes.openSession": "開啟會話",
+  "explorer.changes.discardTitle": "捨棄變更",
+  "explorer.changes.discardHint": "所選檔案將還原為上次提交的狀態，新檔案會被刪除。此操作無法復原。",
+  "explorer.changes.notRepository": "此資料夾不在 Git 儲存庫中。",
+  "explorer.search.names": "名稱",
+  "explorer.search.contents": "內容",
+  "explorer.search.case": "區分大小寫",
+  "explorer.search.word": "全字拼寫須相符",
+  "explorer.search.regex": "使用規則運算式",
+  "explorer.search.kind": "類型",
+  "explorer.search.anyKind": "任何類型",
+  "explorer.search.code": "程式碼",
+  "explorer.search.documents": "文件",
+  "explorer.search.images": "圖片",
+  "explorer.search.media": "音訊和視訊",
+  "explorer.search.archives": "壓縮檔",
+  "explorer.search.anyTime": "任何時間",
+  "explorer.search.today": "今天",
+  "explorer.search.week": "過去 7 天",
+  "explorer.search.month": "過去 30 天",
+  "explorer.search.year": "過去一年",
+  "explorer.search.skipDeps": "略過相依套件資料夾",
+  "explorer.search.searching": "正在搜尋…",
+  "explorer.search.summary": (m: number, f: number, s: string) => `${f.toLocaleString()} 個檔案中有 ${m.toLocaleString()} 處相符 · ${s} 秒`,
+  "explorer.search.save": "儲存搜尋",
+  "explorer.search.saved": "已儲存的搜尋",
+  "explorer.search.remove": "移除已儲存的搜尋",
+  "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} 處相符`,
+  "explorer.search.moreFiles": (n: number) => `另有 ${n.toLocaleString()} 個檔案未顯示。`,
 };
 
 export default zhTW;

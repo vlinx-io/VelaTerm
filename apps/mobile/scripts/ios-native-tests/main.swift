@@ -308,5 +308,43 @@ do {
     check(gate.presented == [tls] && gate.openCount == 0, "case18: an expired joiner does not reopen the prompt")
 }
 
+// Case 19: NotificationSessionRouting preserves explicit session targets on fresh connect and updates on reconnect.
+do {
+    let explicit = URL(string: "http://127.0.0.1:24101/?session=notif-2")!
+    let previous = URL(string: "http://127.0.0.1:23999/?session=old-1&sessionView=history&mobilePanel=git#anchor")!
+    let fresh = NotificationSessionRouting.resolveLoadURL(
+        explicit,
+        previousURL: previous,
+        preserveCurrentPath: false,
+        pendingNotificationSession: nil
+    )
+    check(fresh.absoluteString == "http://127.0.0.1:24101/?session=notif-2", "case19: fresh connect never clobbers notification session with old tunnel URL")
+
+    let resumed = NotificationSessionRouting.resolveLoadURL(
+        URL(string: "http://127.0.0.1:24102/")!,
+        previousURL: previous,
+        preserveCurrentPath: true,
+        pendingNotificationSession: nil
+    )
+    check(resumed.absoluteString == "http://127.0.0.1:24102/?session=old-1&sessionView=history&mobilePanel=git#anchor", "case19: normal resume preserves active session view on new tunnel port")
+
+    let resumedWithTap = NotificationSessionRouting.resolveLoadURL(
+        URL(string: "http://127.0.0.1:24102/")!,
+        previousURL: previous,
+        preserveCurrentPath: true,
+        pendingNotificationSession: "notif-3"
+    )
+    check(resumedWithTap.absoluteString == "http://127.0.0.1:24102/?session=notif-3#anchor", "case19: notification tap during resume switches session and clears transient subviews")
+
+    let grantId = "11111111-2222-3333-4444-555555555555"
+    let accountURL = URL(string: "https://velaterm.com/r/\(grantId)/?session=s1")!
+    check(NotificationSessionRouting.matchesConnection(targetId: "account_\(grantId)", activeId: "account", webURL: accountURL), "case19: matches active account grant connection")
+    check(!NotificationSessionRouting.matchesConnection(targetId: "account_99999999-2222-3333-4444-555555555555", activeId: "account", webURL: accountURL), "case19: distinguishes different account grant")
+    check(NotificationSessionRouting.matchesConnection(targetId: "ssh-prod", activeId: "ssh-prod", webURL: explicit), "case19: matches active direct connection")
+    check(!NotificationSessionRouting.matchesConnection(targetId: "ssh-staging", activeId: "ssh-prod", webURL: explicit), "case19: distinguishes different direct connection")
+    check(NotificationSessionRouting.activeSessionId(for: accountURL) == "s1", "case19: extracts active session id from URL")
+    check(NotificationSessionRouting.activeSessionId(for: URL(string: "http://127.0.0.1:24101/?view=mobile")!) == nil, "case19: returns nil when no session query is present")
+}
+
 print(failures == 0 ? "All TrustPromptCoordinator cases passed" : "\(failures) TrustPromptCoordinator case(s) failed")
 exit(failures == 0 ? 0 : 1)

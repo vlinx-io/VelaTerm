@@ -28,6 +28,8 @@ vi.mock("../../store/termStore", () => ({
   useTermStore: (selector: (state: object) => unknown) =>
     selector({
       accent: "auto",
+      darkAccent: "green",
+      lightAccent: "blue",
       density: "regular",
       paneStyle: "flush",
       dividerStyle: "subtle",
@@ -43,6 +45,7 @@ vi.mock("../../store/termStore", () => ({
       inputLatencyLog: latency.on,
       inputLatencyThresholdMs: 50,
       dynamicStatusFilter: true,
+      sortByActivity: false,
       recordSessions: false,
       maxLiveTabs: 32,
       usageRefreshSec: 300,
@@ -55,6 +58,8 @@ vi.mock("../../store/termStore", () => ({
       imagePasteMode: "upload",
       setImagePasteMode: setMode,
       setAccent: vi.fn(),
+      setDarkAccent: vi.fn(),
+      setLightAccent: vi.fn(),
       setDensity: vi.fn(),
       setPaneStyle: vi.fn(),
       setDividerStyle: vi.fn(),
@@ -68,6 +73,7 @@ vi.mock("../../store/termStore", () => ({
       setInputLatencyLog,
       setInputLatencyThresholdMs,
       setDynamicStatusFilter,
+      setSortByActivity: vi.fn(),
       setRecordSessions: vi.fn(),
       setMaxLiveTabs: vi.fn(),
       setUsageRefreshSec: vi.fn(),

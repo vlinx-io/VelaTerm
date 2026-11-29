@@ -1,7 +1,7 @@
 //! Simplified Chinese dictionary based on the original UI copy; en.ts enforces the complete key set.
 
 import type en from "./en";
-import assist from "../assist/zh-CN";
+import assist from "../assist/zh-CN.ts";
 
 const zhCN: typeof en = {
   "panel.turnStats": "本轮统计",
@@ -415,10 +415,13 @@ const zhCN: typeof en = {
   "common.close": "关闭",
   "chat.copyAsMarkdown": "复制为 Markdown",
   "chat.copyEntireMessage": "复制整条消息",
+  "chat.quoteSelection": "引用到回复",
   "chat.imageViewOriginal": "查看原图",
   "chat.imageCopy": "复制图片",
   "chat.imageSave": "保存图片",
   "chat.imageActionFailed": "图片操作失败，请重试。",
+  "chat.openWithDefaultApp": "使用系统默认程序打开",
+  "chat.openWithDefaultAppFailed": "无法使用系统默认程序打开此文件。",
   "clipboard.unresponsive":
     "剪贴板内容的来源应用没有响应，本次未粘贴。请稍后重试。",
   "service.restartedNotice":
@@ -525,6 +528,20 @@ const zhCN: typeof en = {
   "titlebar.hideLeft": "隐藏左栏",
   "titlebar.showRight": "显示信息面板",
   "titlebar.hideRight": "隐藏信息面板",
+  "titlebar.searchPlaceholder": "搜索会话、内容与知识库…",
+  "titlebar.searchTitle": (shortcut: string) => `搜索会话、内容与知识库（${shortcut}）`,
+  "titlebar.remoteConnectionTitle": "远程连接",
+  "titlebar.remoteHostLabel": "主机",
+  "titlebar.remoteBuildLabel": "版本",
+  "titlebar.remoteMirrorLabel": "界面镜像",
+  "titlebar.remoteMirrorOn": "已开启",
+  "titlebar.remoteMirrorOff": "未开启",
+  "titlebar.copyAddress": "复制地址",
+  "titlebar.addressCopied": "已复制",
+  "titlebar.winMinimize": "最小化",
+  "titlebar.winMaximize": "最大化",
+  "titlebar.winRestore": "还原",
+  "titlebar.winClose": "关闭",
 
   // ── Settings ──
   "settings.title": "设置",
@@ -584,6 +601,12 @@ const zhCN: typeof en = {
   "settings.lightTheme": "浅色主题",
   "settings.themeClassic": "经典",
   "settings.accent": "强调色",
+  "settings.darkAccent": "深色强调色",
+  "settings.lightAccent": "浅色强调色",
+  "settings.accentGreen": "绿色",
+  "settings.accentBlue": "蓝色",
+  "settings.accentAmber": "琥珀色",
+  "settings.accentViolet": "紫色",
   "settings.accentAuto": "跟随明暗",
   "settings.density": "密度",
   "settings.densityCompact": "紧凑",
@@ -979,11 +1002,13 @@ const zhCN: typeof en = {
   "settings.composerChip.account": "账号",
   "settings.composerChip.codexCredits": "Codex 额度重置券",
   "settings.fontDefault": "默认",
+  "settings.fontDefaultWithName": (name: string) => `${name}（默认）`,
   "settings.fontSearch": "搜索字体…",
   "settings.fontUseCustom": (query: string) => `使用“${query}”`,
   "settings.fontListUnavailable": "无法获取系统字体列表，可手动输入字体名称。",
   "settings.fontUnconfirmed": "无法确认此字体是否可用。",
   "settings.fontAuto": "自动",
+  "settings.fontAutoWithValue": (value: string) => `${value}（自动）`,
   "settings.fontSmaller": "缩小",
   "settings.fontLarger": "放大",
   "settings.fontReset": "复位",
@@ -1269,6 +1294,17 @@ const zhCN: typeof en = {
   "collection.renameTitle": "重命名集合",
   "collection.moveTo": "移动到集合",
   "collection.none": "顶层",
+  "collection.setWorkingDir": "设置工作目录…",
+  "collection.setWorkingDirTitle": "集合工作目录",
+  "collection.workingDir": "工作目录",
+  "collection.workingDirOptional": "工作目录（可选）",
+  "collection.workingDirPlaceholder": "留空则不绑定目录",
+  "collection.workingDirDesc": "在此集合下新建的会话都将以该路径作为工作目录；未绑定目录的子集合会自动向上继承。",
+  "collection.workingDirHint": "留空则不绑定目录，新建会话将默认从主目录启动。",
+  "collection.workingDirInheritHint": (parentName, path) =>
+    `留空将继承“${parentName}”的路径（${path}）。`,
+  "collection.inheritedFrom": (parentName) => `继承自 ${parentName}`,
+  "collection.clearWorkingDir": "清除",
   "tree.cloneProject": "从 Git 克隆",
   "createProject.title": "创建项目",
   "createProject.name": "项目名称",
@@ -1312,6 +1348,9 @@ const zhCN: typeof en = {
   "tree.setStatus": "设置状态",
   "tree.filterStatusSection": "状态",
   "tree.filterMarkSection": "标记",
+  "tree.sortSection": "排序",
+  "tree.sortByActivity": "按活跃度排序",
+  "tree.sortByActivityHint": "将最近活跃的项目和会话保持在顶部；关闭后恢复手动顺序。",
   "tree.viewMainName": "主分身",
   "tree.viewUntitled": "未命名分身",
   "tree.viewDefaultName": (n) => `分身 ${n}`,
@@ -1360,6 +1399,7 @@ const zhCN: typeof en = {
   "gitbash.done": "完整 Git Bash 已就绪。",
   "gitbash.failed": "下载 Git Bash 失败",
   "tree.shellSystemDefault": "系统默认",
+  "tree.shellSystemDefaultWithName": (name: string) => `${name}（默认）`,
   "form.customOption": "自定义…",
   "tree.cwdLabel": "工作目录（留空用项目根）",
   "tree.initCmdLabel": "启动命令（可选）",
@@ -1495,7 +1535,7 @@ const zhCN: typeof en = {
   "archive.loadingTranscript": "加载对话记录…",
 
   // ── Global session-content search ──
-  "search.allPlaceholder": "搜索所有会话内容…",
+  "search.allPlaceholder": "搜索会话、内容与知识库…",
   "search.inLocationPlaceholder": (name) => `在 ${name} 中搜索…`,
   "search.allLocations": "全部项目和集合",
   "search.filterLocation": "按项目或集合筛选",
@@ -1519,6 +1559,44 @@ const zhCN: typeof en = {
   "search.collapseGroup": "折叠",
   "search.expandGroup": "展开",
   "search.cappedNote": (l, total) => `可定位 ${l} / 共命中 ${total}`,
+  "search.resultCount": (n) => `${n} 条结果`,
+  "search.scopeAll": "全部",
+  "search.scopeSessions": "会话",
+  "search.scopeContent": "内容",
+  "search.scopeKnowledge": "知识库",
+  "search.sectionAttention": "需要关注",
+  "search.sectionRecent": "已打开与最近",
+  "search.sectionSessions": "会话",
+  "search.sectionContent": "会话内容",
+  "search.sectionKnowledge": "知识库",
+  "search.sectionNotes": "笔记",
+  "search.sectionMemories": "会话知识",
+  "search.recentQueries": "最近搜索",
+  "search.clearRecent": "清空",
+  "search.clearInput": "清空搜索",
+  "search.viewAll": (n) => `查看全部 ${n} 项`,
+  "search.filterAgent": "按类型筛选",
+  "search.allAgents": "全部类型",
+  "search.badgeOpen": "已打开",
+  "search.badgeAttention": "待处理",
+  "search.openInArchive": "在归档中查看",
+  "search.openEntry": "打开条目",
+  "search.openNote": "打开笔记",
+  "search.keyNavigate": "切换",
+  "search.keyOpen": "打开",
+  "search.keyScope": "切换范围",
+  "search.keyClose": "关闭",
+  "search.emptyLandingTitle": "快速直达工作区任意位置",
+  "search.emptyLandingDesc":
+    "按名称或路径直达会话，全文检索对话与终端历史，或查找知识库条目与本地笔记。",
+  "search.sectionAllSessions": "全部会话",
+  "search.emptyContentTitle": "搜索会话内容",
+  "search.emptyContentDesc": "输入关键词，全文检索对话记录与终端输出。",
+  "search.emptyKnowledgeTitle": "暂无知识条目或笔记",
+  "search.emptyKnowledgeDesc": "创建会话知识条目或本地 Markdown 笔记后，会显示在这里。",
+  "search.emptyKnowledge": "输入关键词，搜索会话知识条目与本地笔记。",
+  "search.noKnowledgeResults": "未找到匹配的知识条目或笔记。",
+  "search.lineLabel": (line) => `第 ${line} 行`,
 
   // ── Center pane (tabs, empty state, and background keep-alive) ──
   "center.noSession": "暂无会话",
@@ -1641,6 +1719,57 @@ const zhCN: typeof en = {
   "agentInstall.pathHint": "已经装在 PATH 之外？填写可执行文件的完整路径。",
   "agentInstall.pathSave": "使用该路径",
   "agentInstall.pathBrowse": "浏览…",
+  "agentInstall.openTerminal": "在终端中安装",
+  "agentInstall.cancelling": "正在取消…",
+  "agentInstall.phaseDownload": "下载",
+  "agentInstall.phaseExtract": "解压",
+  "agentInstall.phaseVerify": "校验",
+  "agentInstall.phaseRemove": "正在移除…",
+  "agentInstall.progressMb": (done: string, total: string) => `${done} / ${total} MB`,
+  "agentInstall.progressDownloaded": (done: string) => `已下载 ${done} MB`,
+  "agentInstall.notInstalledBadge": "未安装",
+  "agentInstall.statusInstalled": "已安装",
+  "agentInstall.statusManaged": "已由 VelaTerm 安装",
+  "agentInstall.statusCustom": "自定义路径",
+  "agentInstall.statusBroken": "无法启动",
+  "agentInstall.reinstall": "重新安装",
+  "agentInstall.removeManaged": "移除",
+  "agentInstall.managedReadyDesc": (label: string) =>
+    `VelaTerm 已完成 ${label} 的下载与校验。重启本会话即可开始使用。`,
+  "agentInstall.errNetwork": "无法下载安装包，请检查网络连接后重试。",
+  "agentInstall.errChecksum": "安装包完整性校验未通过，请重试。",
+  "agentInstall.errCorrupt": "安装包无法正常解压，请重试。",
+  "agentInstall.errBroken":
+    "安装已完成，但程序无法启动。请尝试重新安装或查看官方文档。",
+  "agentInstall.errNodeMissing":
+    "安装该智能体需要先安装 Node.js 和 npm，请安装后再试。",
+  "agentInstall.errIo":
+    "无法将安装文件写入磁盘，请检查磁盘空间和目录权限。",
+  "agentInstall.errFailed":
+    "安装未能完成，请重试或在终端中运行下方命令。",
+  "agentInstall.errUnsupported": "当前系统暂不支持自动安装该智能体。",
+  "agentInstall.errBusy": "该智能体的另一项安装操作尚未结束，请稍候再试。",
+  "agentInstall.errRemoveFailed":
+    "无法移除已安装的文件，请关闭运行中的会话后重试。",
+  "agentInstall.errInUse": (label: string) =>
+    `请先关闭正在运行的 ${label} 会话，再移除此安装版本。`,
+  "agentInstall.errDiskFull": (mb: string) =>
+    `磁盘可用空间不足（至少需要 ${mb} MB）。请清理空间后重试。`,
+  "agentInstall.outdatedTitle": (label: string) => `${label} 版本过旧，需要更新`,
+  "agentInstall.outdatedDesc": (label: string, current: string, minimum: string) =>
+    `当前已安装的 ${label}（v${current}）低于对话视图所需的最低兼容版本（v${minimum}）。`,
+  "agentInstall.updateNow": "立即更新",
+  "agentInstall.updateAvailable": "更新",
+  "agentInstall.statusOutdated": "需要更新",
+  "agentInstall.catalogInstalled": (count: number) => `已安装（${count}）`,
+  "agentInstall.catalogAvailable": (count: number) => `可安装（${count}）`,
+  "agentInstall.catalogRefresh": "刷新检测",
+  "agentInstall.catalogRefreshing": "正在刷新…",
+  "agentInstall.catalogConfigure": "配置",
+  "agentInstall.catalogHideConfig": "收起",
+  "agentInstall.autoUpdateLabel": "自动更新由 VelaTerm 安装的智能体",
+  "agentInstall.autoUpdateHint":
+    "在使用 VelaTerm 托管的智能体时于后台静默拉取新版本，不会中断当前正在运行的会话。",
   "search.placeholder": "在终端中搜索",
 
   // ── Document tabs ──
@@ -1721,6 +1850,7 @@ const zhCN: typeof en = {
   "files.newTooltip": "新建文件或文件夹", // New file or folder
   "files.openInTerminal": "在终端中打开", // Open in Terminal
   "files.collapseAll": "全部折叠", // Collapse All
+  "files.openInBrowser": "在文件浏览器中打开",
   "files.revealInFinder": "在文件管理器中显示", // Show in File Manager
   "files.copyPath": "复制路径", // Copy Path
   "files.copyRelPath": "复制相对路径", // Copy Relative Path
@@ -1943,6 +2073,14 @@ const zhCN: typeof en = {
   "mobile.composePlaceholder": "输入要发送到终端的内容",
   "mobile.showTranscript": "记录",
   "mobile.showTerminal": "终端",
+  "mobile.newSession": "新建会话",
+  "mobile.newTerminal": "新建终端",
+  "mobile.directInput": "直接键盘输入",
+  "mobile.workspaceTools": "工作区",
+  "mobile.filesTab": "文件",
+  "mobile.gitTab": "版本控制",
+  "mobile.infoTab": "详情",
+  "mobile.switchServer": "连接列表",
 
   // ── Mobile connection client (apps/mobile start page) ──
   "mobile.phaseConnecting": "正在通过 SSH 连接…",
@@ -2750,6 +2888,12 @@ const zhCN: typeof en = {
   "sidebarSection.noChats": "还没有聊天会话。",
   "sidebarSection.setDefaultView": "设为默认视图",
   "sidebarSection.clearDefaultView": "取消默认视图",
+  "sidebarSection.moveUp": "向上移动",
+  "sidebarSection.moveDown": "向下移动",
+  "sidebarSection.addDividerAbove": "在上方添加分割线",
+  "sidebarSection.removeDividerAbove": "移除上方分割线",
+  "sidebarSection.addDividerBelow": "在下方添加分割线",
+  "sidebarSection.removeDividerBelow": "移除下方分割线",
   "artifact.comment": "评论",
   "artifact.commentTitle": "点选页面元素，给智能体留评论",
   "artifact.pickHint": "点击页面中的元素来评论，按 Esc 退出。",
@@ -2816,6 +2960,9 @@ const zhCN: typeof en = {
   "archive.sessionsCount": (count: string) => `${count} 个会话`,
 
 
+  "gw.title": "Git 工作台",
+  "gw.commitTemplate": "载入提交模板",
+  "gw.conflicts": "解决冲突",
   ...assist,
   "plugins.title": "插件",
   "plugins.subtitle": "安装、链接、启用或重载外部 VelaTerm 插件。每个插件在独立的后端进程中运行，并动态加载其界面。",
@@ -2844,6 +2991,9 @@ const zhCN: typeof en = {
   "ports.activeEmpty": "没有已转发的端口", // No forwarded ports
   "ports.detected": "已检测", // Detected
   "ports.detectedEmpty": "未发现监听中的端口", // No listening ports found
+  "ports.selectDetected": "选择端口…", // Select a port…
+  "ports.filterDetected": "筛选端口…", // Filter ports…
+  "ports.forwardDetected": "转发检测到的端口", // Forward detected port
   "ports.detectionUnavailable": "此主机不支持端口检测", // Port detection is not available on this host
   "ports.manual": "转发端口", // Forward a port
   "ports.portPlaceholder": "远程端口", // Remote port
@@ -2858,6 +3008,214 @@ const zhCN: typeof en = {
   "ports.limit": (max) => `每个连接最多可转发 ${max} 个端口`, // At most {max} ports can be forwarded per connection
   "ports.notForwarded": (port) => `端口 ${port} 未被转发`, // Port {port} is not forwarded
   "statusbar.ports": (n) => `已转发 ${n} 个端口`, // {n} forwarded ports
+  "settings.showMobileRail": "侧边栏显示手机 App", // Mobile App in sidebar
+  "settings.showMobileRailHint": "在最左侧活动栏显示手机 App 入口。", // Show the Mobile App shortcut in the left activity bar.
+  "mobileApp.railTitle": "手机 App", // Mobile App
+  "mobileApp.eyebrow": "VELATERM 移动端", // VELATERM MOBILE
+  "mobileApp.headline": "把你的工作区装进口袋。", // Your sessions, in your pocket.
+  "mobileApp.subtitle":
+    "在手机上随时掌控 VelaTerm：查看智能体进度、审阅回复、确认操作，离开电脑也能发起新任务。", // Control VelaTerm from your phone...
+  "mobileApp.availableOn": "支持平台", // Available on
+  "mobileApp.ios": "iOS", // iOS
+  "mobileApp.android": "Android", // Android
+  "mobileApp.getStarted": "开始连接", // Get started
+  "mobileApp.hideFromSidebar": "从侧边栏隐藏", // Hide from sidebar
+  "mobileApp.back": "返回", // Back
+  "mobileApp.setupTitle": "连接手机 App", // Connect your phone
+  "mobileApp.setupSubtitle":
+    "安装 VelaTerm 手机 App 后，通过局域网扫码、VelaTerm 账号远程或 SSH 连接这台电脑。", // Install the VelaTerm mobile app...
+  "mobileApp.step1Badge": "第 1 步", // Step 1
+  "mobileApp.step1Title": "获取 VelaTerm 手机 App", // Get the VelaTerm app
+  "mobileApp.step1Desc": "下载 iOS 或 Android 客户端，或直接使用手机相机扫描下方二维码。", // Download VelaTerm for iOS or Android...
+  "mobileApp.openDownloads": "打开下载页", // Open download page
+  "mobileApp.scanToDownload": "手机扫码下载", // Scan with your phone
+  "mobileApp.step2Badge": "第 2 步", // Step 2
+  "mobileApp.step2Title": "连接这台电脑", // Connect to this computer
+  "mobileApp.step2Desc": "选择手机访问本机会话的连接方式。", // Choose how your phone reaches your sessions on this machine.
+  "mobileApp.methodLan": "局域网扫码", // LAN & QR
+  "mobileApp.methodAccount": "账号远程", // Account Remote
+  "mobileApp.methodSsh": "SSH 连接", // SSH
+  "mobileApp.lanDesktopOnly":
+    "局域网远程访问需要在 VelaTerm 桌面端启动。请在电脑上打开桌面版，启动服务并生成配对二维码。", // LAN remote access is started from the VelaTerm desktop app...
+  "mobileApp.accountDesktopOnly":
+    "账号远程共享需要在 VelaTerm 桌面端管理。请在电脑上登录账号，并选择开放给手机访问的项目或会话。", // Account Remote sharing is managed from the VelaTerm desktop app...
+  "mobileApp.sshTitle": "通过 SSH 连接", // Connect over SSH
+  "mobileApp.sshDesc":
+    "在 VelaTerm 手机 App 中选择 SSH，填写本机地址与登录凭据。App 会建立加密 SSH 隧道直连本机服务，无需暴露 HTTP 端口。", // In the VelaTerm mobile app, choose SSH...
+  "mobileApp.sshStep1": "打开 VelaTerm 手机 App，点击「新建连接 → SSH」。", // Open the VelaTerm mobile app and tap New Connection -> SSH.
+  "mobileApp.sshStep2": "填写本机主机名或 IP 地址、SSH 端口和用户名。", // Enter this computer's hostname or IP address, SSH port, and username.
+  "mobileApp.sshStep3": "使用登录密码或 OpenSSH Ed25519 私钥完成认证。", // Authenticate with your password or an OpenSSH Ed25519 private key.
+  "mobileApp.sshStep4": "App 会经由 SSH 安全转发本地 VelaTerm 服务，并直接打开你的工作区。", // The app forwards the local VelaTerm service securely over SSH...
+  "mobileApp.previewHost": "本机电脑", // This Computer
+  "mobileApp.previewSample": "示例预览", // Preview
+  "mobileApp.previewFilterAll": "全部", // All
+  "mobileApp.previewFilterActive": "活跃", // Active
+  "mobileApp.previewFilterAttention": "待处理", // Attention
+  "mobileApp.previewSectionAttention": "待处理", // Needs attention
+  "mobileApp.previewSectionActive": "活跃会话", // Active
+  "mobileApp.previewEmptyFilter": "没有符合条件的会话", // No matching sessions
+  "mobileApp.previewStatusWorking": "工作中", // working
+  "mobileApp.previewStatusAsking": "等待确认", // awaiting input
+  "mobileApp.previewStatusWaiting": "已回复", // replied
+  "mobileApp.previewStatusBackground": "后台运行中", // running in background
+  "mobileApp.previewStatusRunning": "运行中", // running
+  "mobileApp.previewStatusIdle": "就绪", // ready
+  "mobile.sessionActions": "会话操作", // Session actions
+  "mobile.sessionName": "会话名称", // Session name
+  "mobile.markRead": "标为已读", // Mark as read
+  "mobile.clearMark": "清除标记", // Clear mark
+  "mobile.pullToRefresh": "下拉刷新", // Pull to refresh
+  "mobile.releaseToRefresh": "松开立即刷新", // Release to refresh
+  "mobile.wordWrap": "自动换行", // Wrap lines
+  "mobile.copyPath": "复制路径", // Copy path
+  "mobile.quickSwitch": "切换会话", // Switch session
+  "mobile.otherSessions": "其他会话", // Other sessions
+  "mobile.currentSession": "当前", // Current
+
+  "explorer.view": "视图",
+  "explorer.new": "新建",
+  "explorer.more": "更多操作",
+  "explorer.editPath": "编辑路径",
+  "explorer.running": "正在处理",
+  "explorer.dropMove": "移动到",
+  "explorer.dropCopy": "复制到",
+  "explorer.dropUpload": "上传到",
+  "explorer.unavailable": "无法访问此文件夹。",
+  "explorer.selectItem": (name: string) => `选择 ${name}`,
+  "explorer.title": "文件管理器",
+  "explorer.trash": "VelaTerm 回收站",
+  "explorer.newTab": "新建标签页",
+  "explorer.operations": "文件任务",
+  "explorer.up": "上级目录",
+  "explorer.address": "位置",
+  "explorer.search": "搜索此文件夹及其子文件夹…",
+  "explorer.favorites": "收藏夹",
+  "explorer.favorite": "收藏当前文件夹",
+  "explorer.unfavorite": "取消收藏",
+  "explorer.locations": "位置",
+  "explorer.home": "个人目录",
+  "explorer.desktop": "桌面",
+  "explorer.documents": "文档",
+  "explorer.downloads": "下载",
+  "explorer.pictures": "图片",
+  "explorer.music": "音乐",
+  "explorer.videos": "视频",
+  "explorer.list": "列表视图",
+  "explorer.icons": "图标视图",
+  "explorer.sort": "排序依据",
+  "explorer.name": "名称",
+  "explorer.modified": "修改时间",
+  "explorer.size": "大小",
+  "explorer.type": "类型",
+  "explorer.ascending": "升序",
+  "explorer.descending": "降序",
+  "explorer.link": "符号链接",
+  "explorer.folder": "文件夹",
+  "explorer.file": "文件",
+  "explorer.items": (n: number) => `${n.toLocaleString()} 项`,
+  "explorer.selected": (n: number) => `已选择 ${n.toLocaleString()} 项`,
+  "explorer.empty": "此文件夹为空。",
+  "explorer.noResults": "没有匹配的文件。",
+  "explorer.skipped": "已跳过",
+  "explorer.restore": "恢复",
+  "explorer.purge": "永久删除",
+  "explorer.moveToTrash": "移至回收站",
+  "explorer.move": "移动",
+  "explorer.compress": "压缩为 ZIP",
+  "explorer.extract": "解压归档",
+  "explorer.properties": "属性",
+  "explorer.created": "创建时间",
+  "explorer.permissions": "权限",
+  "explorer.openSystem": "使用默认应用打开",
+  "explorer.uploadFolder": "上传文件夹",
+  "explorer.queued": "排队中",
+  "explorer.completed": "已完成",
+  "explorer.noOperations": "暂无文件任务。",
+  "explorer.conflict": "目标已存在时",
+  "explorer.conflict.error": "报告冲突",
+  "explorer.conflict.skip": "跳过",
+  "explorer.conflict.keepBoth": "保留两者",
+  "explorer.conflict.replace": "替换",
+  "explorer.trashHint": "在此删除的项目会保存在 VelaTerm 回收站中，可恢复到原位置。",
+  "explorer.purgeHint": "这些项目将被永久删除，此操作无法撤销。",
+  "explorer.replaceHint": "替换时会先将现有项目移至 VelaTerm 回收站。文件夹会整体替换，不会合并。",
+  "explorer.incomplete": "部分项目无法读取，或已达到搜索上限。请缩小搜索范围或打开子文件夹。",
+  "explorer.previewLimit": "媒体预览支持最大 32 MB 的文件。请打开或下载文件以查看完整内容。",
+  "explorer.clipboardEmpty": "请先在文件管理器中复制或剪切文件。",
+  "explorer.folderConflict": "目标文件夹的名称已被文件占用。",
+  "explorer.sessions": "会话",
+  "explorer.free": (size: string) => `可用 ${size}`,
+  "explorer.gitColumn": "Git",
+  "explorer.git.changed": "包含更改",
+  "explorer.git.M": "已修改",
+  "explorer.git.A": "已添加",
+  "explorer.git.D": "已删除",
+  "explorer.git.R": "已重命名",
+  "explorer.git.U": "未跟踪",
+  "explorer.git.C": "有冲突",
+  "explorer.ahead": (n: number) => `领先 ${n} 个提交`,
+  "explorer.behind": (n: number) => `落后 ${n} 个提交`,
+  "explorer.inspector": "检查器",
+  "explorer.changes": "更改",
+  "explorer.info": "信息",
+  "explorer.noSelection": "未选择项目",
+  "explorer.notRepository": "此文件不在 Git 仓库中。",
+  "explorer.binaryChanges": "此二进制文件有未提交的更改。",
+  "explorer.noChanges": "没有未提交的更改",
+  "explorer.uncommitted": "未提交的更改",
+  "explorer.diffTruncated": "仅显示更改的开头部分。",
+  "explorer.viewOptions": "视图选项",
+  "explorer.clearSelection": "取消选择",
+  "explorer.columnsView": "分栏视图",
+  "explorer.dualPane": "双栏视图",
+  "explorer.paneLayout": "分栏布局",
+  "explorer.closePane": "关闭此栏",
+  "explorer.expandPane": "放大此栏",
+  "explorer.restorePanes": "还原分栏",
+  "explorer.fkey.view": "预览",
+  "explorer.fkey.edit": "编辑",
+  "explorer.fkey.switch": "切换栏",
+  "explorer.openInTerminal": "在终端中打开当前目录",
+  "explorer.link.button": "关联终端",
+  "explorer.link.none": "没有正在运行的终端",
+  "explorer.link.unlink": "取消关联终端",
+  "explorer.link.linked": (name: string) => `已关联 ${name}`,
+  "explorer.link.follows": "跟随终端所在文件夹",
+  "explorer.link.cdHere": "终端切换到此文件夹",
+  "explorer.link.busy": "终端正在执行命令。",
+  "explorer.link.unavailable": "在此系统上无法读取该终端所在的文件夹。",
+  "explorer.activity": "动态",
+  "explorer.changes.others": "其他更改",
+  "explorer.changes.count": (n: number) => `${n.toLocaleString()} 个文件有更改`,
+  "explorer.changes.openSession": "打开会话",
+  "explorer.changes.discardTitle": "放弃更改",
+  "explorer.changes.discardHint": "所选文件将恢复到上次提交的状态，新文件会被删除。此操作无法撤销。",
+  "explorer.changes.notRepository": "此文件夹不在 Git 仓库中。",
+  "explorer.search.names": "名称",
+  "explorer.search.contents": "内容",
+  "explorer.search.case": "区分大小写",
+  "explorer.search.word": "全字匹配",
+  "explorer.search.regex": "使用正则表达式",
+  "explorer.search.kind": "类型",
+  "explorer.search.anyKind": "任意类型",
+  "explorer.search.code": "代码",
+  "explorer.search.documents": "文档",
+  "explorer.search.images": "图片",
+  "explorer.search.media": "音频和视频",
+  "explorer.search.archives": "压缩包",
+  "explorer.search.anyTime": "任意时间",
+  "explorer.search.today": "今天",
+  "explorer.search.week": "最近 7 天",
+  "explorer.search.month": "最近 30 天",
+  "explorer.search.year": "最近一年",
+  "explorer.search.skipDeps": "跳过依赖文件夹",
+  "explorer.search.searching": "正在搜索…",
+  "explorer.search.summary": (m: number, f: number, s: string) => `${f.toLocaleString()} 个文件中有 ${m.toLocaleString()} 处匹配 · ${s} 秒`,
+  "explorer.search.save": "保存搜索",
+  "explorer.search.saved": "已保存的搜索",
+  "explorer.search.remove": "删除已保存的搜索",
+  "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} 处匹配`,
+  "explorer.search.moreFiles": (n: number) => `另有 ${n.toLocaleString()} 个文件未显示。`,
 };
 
 export default zhCN;

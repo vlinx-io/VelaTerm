@@ -61,3 +61,15 @@ it("copies tables as tab-separated rows", () => {
   expect(content?.plainText).toBe("Name\tPort\nweb\t18733\napi\t18732");
   expect(content?.markdown).toBe("| Name | Port |\n| --- | --- |\n| web | `18733` |\n| api | 18732 |");
 });
+
+it("works when Array.prototype.toReversed is unavailable (macOS 12 WKWebView)", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, "toReversed");
+  Object.defineProperty(Array.prototype, "toReversed", { value: undefined, configurable: true, writable: true });
+  try {
+    const content = copyAll("Hello **world** and `code`.");
+    expect(content?.plainText).toBe("Hello world and code.");
+    expect(content?.markdown).toBe("Hello **world** and `code`.");
+  } finally {
+    if (descriptor) Object.defineProperty(Array.prototype, "toReversed", descriptor);
+  }
+});

@@ -179,6 +179,27 @@ pub(crate) fn refresh_command(command: &mut std::process::Command) {
     if let Some(environment) = latest_environment_in(None, command.get_current_dir()) { environment.apply_command(command); }
 }
 
+/// Re-capture the user's current login shell `PATH` (or Windows persisted `PATH`) into this process
+/// after an explicit environment refresh so newly installed external CLIs become discoverable.
+pub(crate) fn refresh_process_path() {
+    #[cfg(unix)]
+    {
+        if let Some(path) = latest_environment_in(None, None).and_then(|env| env.path()) {
+            if valid_path(&path) {
+                std::env::set_var("PATH", path);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(path) = latest_path() {
+            if !path.is_empty() {
+                std::env::set_var("PATH", path);
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 pub(crate) fn latest_path() -> Option<OsString> {
     // Executable discovery needs the persisted PATH, without starting another shell.

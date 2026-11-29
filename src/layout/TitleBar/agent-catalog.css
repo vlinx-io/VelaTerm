@@ -1,0 +1,305 @@
+/* Settings > Agents dual-group catalog layout (Installed / Available to install). */
+
+.agent-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.agent-catalog-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-active);
+}
+
+.agent-catalog-toolbar-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-catalog-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.agent-catalog-toolbar-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.agent-catalog-toolbar-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.agent-catalog-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-catalog-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-catalog-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.agent-catalog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-catalog-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-active);
+}
+
+/* Straight-line active indicator inset past border-radius (never curved or clipped). */
+.agent-catalog-row.is-expanded::before {
+  content: "";
+  position: absolute;
+  top: var(--r-md);
+  bottom: var(--r-md);
+  left: -1px;
+  width: 3px;
+  border-radius: 0;
+  background: var(--accent);
+}
+
+.agent-catalog-row-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.agent-catalog-row-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-sm);
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+}
+
+.agent-catalog-row-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.agent-catalog-row-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-catalog-row-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.agent-catalog-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--bg-0);
+  color: var(--text-dim);
+}
+
+.agent-catalog-badge.is-ok {
+  color: var(--green);
+}
+
+.agent-catalog-badge.is-managed {
+  color: var(--accent);
+}
+
+.agent-catalog-badge.is-warn {
+  color: var(--yellow);
+}
+
+.agent-catalog-badge.is-error {
+  color: var(--red);
+}
+
+.agent-catalog-version {
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-dim);
+}
+
+.agent-catalog-path-preview {
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-catalog-row-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-catalog-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.agent-catalog-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.agent-catalog-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agent-catalog-step.is-done {
+  color: var(--green);
+}
+
+.agent-catalog-step.is-active {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.agent-catalog-step-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
+}
+
+.agent-catalog-step.is-active .agent-catalog-step-dot {
+  opacity: 1;
+}
+
+.agent-catalog-progress-nums {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.agent-catalog-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-0);
+  overflow: hidden;
+}
+
+.agent-catalog-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 160ms ease;
+}
+
+.agent-catalog-bar-fill.is-indeterminate {
+  width: 38%;
+  animation: sv-agent-install-slide 1.2s ease-in-out infinite;
+}
+
+.agent-catalog-error {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--red);
+}
+
+.agent-catalog-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.agent-catalog-drawer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-catalog-drawer-label {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.agent-catalog-drawer-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.agent-catalog-drawer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-catalog-drawer-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}

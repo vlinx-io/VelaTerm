@@ -3,7 +3,7 @@ import { memoryNavigate, useMemoryLocation } from "../Memory/navigation";
 export { useMemoryLocation as useKnowledgeLocation };
 export function knowledgeUrl(projectId: string, values: Record<string, string | number | null> = {}) {
   const url = new URL(window.location.href);
-  for (const key of [...url.searchParams.keys()]) if (key.startsWith("memory") || (!projectId && key.startsWith("knowledge"))) url.searchParams.delete(key);
+  for (const key of [...url.searchParams.keys()]) if (key.startsWith("memory") || key.startsWith("explorer") || (!projectId && key.startsWith("knowledge"))) url.searchParams.delete(key);
   if (projectId) {
     if (url.searchParams.get("knowledge") !== projectId) for (const key of [...url.searchParams.keys()]) if (key.startsWith("knowledge")) url.searchParams.delete(key);
     url.searchParams.set("knowledge", projectId);

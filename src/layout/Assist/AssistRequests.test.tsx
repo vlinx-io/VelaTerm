@@ -40,6 +40,8 @@ describe("action cards", () => {
     action({ domain: "projects", kind: "rename", currentName: "a", name: "b", where: "p / a" }), action({ domain: "projects", kind: "move", nodeName: "s", to: "p / g" }),
     action({ domain: "projects", kind: "sort", by: "name", where: "p / g" }), action({ domain: "projects", kind: "sort", by: "order", where: "p" }),
     action({ domain: "projects", kind: "killProcess", nodeName: "s", where: "p / s" }),
+    action({ domain: "projects", kind: "bindOrchestration", mode: "create", plannerName: "Plan", plannerWhere: "p / Plan", executorNames: ["Exec 1"], reviewEnabled: true }),
+    action({ domain: "projects", kind: "bindOrchestration", mode: "extend", plannerName: "Plan", plannerWhere: "p / Plan", executorNames: ["Exec 2"] }),
     action({ domain: "projects", kind: "archiveSession", nodeName: "s", where: "p / s" }), action({ domain: "projects", kind: "deleteNode", nodeName: "a", where: "p / a" }),
     action({ domain: "files", kind: "openFile", path: "/f/a" }), action({ domain: "files", kind: "reveal", path: "/f/a" }),
     ...["openVault", "search", "openNote", "createNote", "createFolder", "moveNote", "deleteNote", "favorite", "importFiles", "registerVault", "createVault", "openCollections"]
@@ -64,6 +66,34 @@ describe("action cards", () => {
     expect(killCard.danger).toBe(true);
     expect(killCard.title).toBe(t("assist.projects.killProcess", "Worker"));
     expect(killCard.details).toEqual(["Course / Worker", t("assist.projects.killProcessNote")]);
+    const bindCard = describeAction(action({
+      domain: "projects", kind: "bindOrchestration", mode: "create", plannerName: "Command", plannerWhere: "Course / Command",
+      executorNames: ["Worker A", "Worker B"], reviewEnabled: true, splitTasks: false, worktreeMode: "none",
+    }), t);
+    expect(bindCard.title).toBe(t("assist.projects.bindOrchestration", "Command"));
+    expect(bindCard.details).toEqual([
+      "Course / Command",
+      `${t("assist.field.executors")}: Worker A, Worker B`,
+      `${t("assist.field.review")}: ${t("assist.on")}`,
+    ]);
+    const extendCard = describeAction(action({
+      domain: "projects", kind: "bindOrchestration", mode: "extend", plannerName: "Command", plannerWhere: "Course / Command",
+      executorNames: ["Worker C"], reviewEnabled: false,
+    }), t);
+    expect(extendCard.title).toBe(t("assist.projects.extendOrchestration", "Command"));
+    expect(extendCard.details).toEqual([
+      "Course / Command",
+      `${t("assist.field.executors")}: Worker C`,
+    ]);
+    const emptyPlanCard = describeAction(action({
+      domain: "projects", kind: "bindOrchestration", mode: "create", plannerName: "Command", plannerWhere: "Course / Command",
+      executorNames: [], reviewEnabled: false, splitTasks: true, worktreeMode: "each",
+    }), t);
+    expect(emptyPlanCard.details).toEqual([
+      "Course / Command",
+      `${t("assist.field.splitTasks")}: ${t("assist.on")}`,
+      `${t("assist.field.worktree")}: ${t("assist.value.worktreeEach")}`,
+    ]);
     expect(describeAction(action({ domain: "projects", kind: "importProject", candidates: ["/p/shop"] }), t).title).toBe(t("assist.projects.importFolder", "/p/shop"));
   });
 

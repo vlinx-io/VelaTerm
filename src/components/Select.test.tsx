@@ -26,7 +26,7 @@ describe("Select", () => {
     const trigger = screen.getByRole("combobox", { name: "font" });
     fireEvent.click(trigger);
     expect(container.querySelector('[role="listbox"]')).toBeNull();
-    expect(screen.getByRole("listbox").parentElement).toBe(document.body);
+    expect(document.body.contains(screen.getByRole("listbox"))).toBe(true);
     fireEvent.keyDown(trigger, { key: "End" });
     fireEvent.keyDown(trigger, { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith("high");
@@ -246,9 +246,9 @@ describe("Select", () => {
     expect(onRetry).toHaveBeenCalledOnce();
     expect(screen.getByRole("listbox")).toBeTruthy();
 
-    const checkbox = screen.getByRole("checkbox", { name: "Keep for new conversations" }) as HTMLInputElement;
+    const checkbox = screen.getByRole("checkbox", { name: "Keep for new conversations" });
     fireEvent.click(checkbox);
-    expect(checkbox.checked).toBe(true);
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
     expect(onKeep).toHaveBeenCalledWith("low");
     fireEvent.click(screen.getByRole("option", { name: "high" }));
     expect(onChange).toHaveBeenCalledWith("high");
@@ -256,19 +256,29 @@ describe("Select", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("stays closed when clicking the portaled backdrop inside a wrapping label", () => {
+  it("stays closed when clicking outside the portaled popover inside a wrapping label", async () => {
     function LabeledPortal() {
       const [v, setV] = useState("low");
-      return <label>Model<Select menuPortal width="100%" value={v} onChange={setV} options={OPTIONS} ariaLabel="model" /></label>;
+      return (
+        <div>
+          <button type="button">Outside</button>
+          <label>
+            Model
+            <Select menuPortal width="100%" value={v} onChange={setV} options={OPTIONS} ariaLabel="model" />
+          </label>
+        </div>
+      );
     }
     render(<LabeledPortal />);
     const trigger = screen.getByRole("combobox", { name: "model" });
     fireEvent.click(trigger);
     expect(screen.getByRole("listbox")).toBeTruthy();
-    const backdrop = document.body.querySelector('div[style*="z-index: 1240"]') as HTMLElement;
-    expect(backdrop).toBeTruthy();
-    fireEvent.mouseDown(backdrop);
-    fireEvent.click(backdrop);
+    // Radix DismissableLayer attaches its document pointerdown listener in a zero-delay timer.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const outside = screen.getByRole("button", { name: "Outside" });
+    fireEvent.pointerDown(outside);
+    fireEvent.mouseDown(outside);
+    fireEvent.click(outside);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("listbox")).toBeNull();
   });

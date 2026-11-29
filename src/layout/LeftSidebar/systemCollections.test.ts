@@ -41,11 +41,13 @@ describe("fixed collections", () => {
     );
   });
 
-  it("ends the built-in activity bar with Knowledge and parses dynamic plugin sections", () => {
+  it("ends the built-in activity bar with Archive and Knowledge and parses dynamic plugin sections", () => {
     expect(RAIL_SECTIONS.slice(-2)).toEqual(["archive", "knowledge"]);
     expect(parseRailSection("knowledge")).toBe("knowledge");
+    expect(parseRailSection("plugin:explorer")).toBe("plugin:explorer");
     expect(parseRailSection("plugin:colab")).toBe("plugin:colab");
     expect(sectionCollection("knowledge")).toBeNull();
+    expect(sectionCollection("plugin:explorer")).toBeNull();
     expect(sectionCollection("plugin:colab")).toBeNull();
   });
 
@@ -144,17 +146,27 @@ describe("fixed collections", () => {
       mk("p-viewed", "loose"),
       mk("p-work", "loose"),
       mk("p-term", "loose", "terminal"),
+      mk("p-term-idle", "loose", "terminal"),
       mk("t-ask", SYSTEM_TASKS),
       mk("t-unread", SYSTEM_TASKS),
       mk("t-archived", SYSTEM_TASKS, "claude", 12345),
       mk("c-unread", SYSTEM_CHAT),
     ];
+    const drafts: Record<string, Session> = {
+      "d-ask": mk("d-ask", "", "terminal"),
+      "d-unread": mk("d-unread", "", "terminal"),
+      "d-work": mk("d-work", "", "terminal"),
+    };
     const runtimes: Record<string, SessionRuntime> = {
       "p-ask": { status: "running", agent: "claude", agentState: "asking" },
       "p-unread": { status: "running", agent: "claude", agentState: "waiting" },
       "p-viewed": { status: "running", agent: "claude", agentState: "waiting" },
       "p-work": { status: "running", agent: "claude", agentState: "working" },
       "p-term": { status: "running", agent: "codex", agentState: "asking" },
+      "p-term-idle": { status: "idle" },
+      "d-ask": { status: "running", agent: "claude", agentState: "asking" },
+      "d-unread": { status: "running" },
+      "d-work": { status: "running", agent: "claude", agentState: "working" },
       "t-ask": { status: "running", agent: "claude", agentState: "asking" },
       "t-unread": { status: "idle" },
       "t-archived": { status: "running", agent: "claude", agentState: "asking" },
@@ -162,13 +174,16 @@ describe("fixed collections", () => {
     };
     const notifications = {
       "p-unread": 1,
+      "p-term-idle": 1,
+      "d-unread": 1,
       "t-unread": 2,
       "c-unread": 3,
       "t-archived": 4,
     };
 
-    expect(pendingCountsBySection(sessions, runtimes, notifications)).toEqual({
-      projects: 3, // p-ask, p-unread, p-term
+    expect(pendingCountsBySection(sessions, drafts, runtimes, notifications)).toEqual({
+      projects: 4, // p-ask, p-unread, p-term, p-term-idle
+      terminals: 3, // p-term, d-ask, d-unread (p-term-idle excluded because not running)
       tasks: 2, // t-ask, t-unread (t-archived excluded)
       chat: 1, // c-unread
     });

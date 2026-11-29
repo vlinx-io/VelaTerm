@@ -57,7 +57,7 @@ afterEach(() => {
 });
 
 describe("activity bar pending badges", () => {
-  it("shows pending count badges on projects, tasks, and chat while keeping only running count on terminals", async () => {
+  it("shows pending count badges on projects, terminals, tasks, and chat alongside the terminal running count", async () => {
     const runtimes: Record<string, SessionRuntime> = {
       p1: { status: "running", agent: "claude", agentState: "asking" },
       p2: { status: "running", agent: "claude", agentState: "working" },
@@ -66,6 +66,7 @@ describe("activity bar pending badges", () => {
       c1: { status: "running", agent: "claude", agentState: "waiting" },
       term1: { status: "running", agent: "claude", agentState: "asking" },
       term2: { status: "running" },
+      term3: { status: "running", agent: "codex", agentState: "asking" },
     };
     useTermStore.setState({
       sessions: [
@@ -78,6 +79,7 @@ describe("activity bar pending badges", () => {
       ],
       ephemeralSessions: {
         term2: mkSession("term2", "proj-1", "terminal"),
+        term3: mkSession("term3", "proj-1", "terminal"),
       },
       runtimes,
       notifications: {
@@ -92,15 +94,34 @@ describe("activity bar pending badges", () => {
     expect(projectsBtn.querySelector(".sidebar-rail-pending")?.textContent).toBe("2");
     expect(projectsBtn.getAttribute("title")).toBe("Projects · 2 Pending");
 
-    const terminalsBtn = screen.getByRole("button", { name: "Terminals (2)" });
-    expect(terminalsBtn.querySelector(".sidebar-rail-pending")).toBeNull();
-    expect(terminalsBtn.querySelector(".sidebar-rail-count")?.textContent).toBe("2");
+    const terminalsBtn = screen.getByRole("button", { name: "Terminals (3, 2 Pending)" });
+    expect(terminalsBtn.querySelector(".sidebar-rail-pending")?.textContent).toBe("2");
+    expect(terminalsBtn.querySelector(".sidebar-rail-count")?.textContent).toBe("3");
+    expect(terminalsBtn.getAttribute("title")).toBe("Terminals · 2 Pending");
 
     const tasksBtn = screen.getByRole("button", { name: "Tasks (2 Pending)" });
     expect(tasksBtn.querySelector(".sidebar-rail-pending")?.textContent).toBe("2");
 
     const chatBtn = screen.getByRole("button", { name: "Chats (1 Pending)" });
     expect(chatBtn.querySelector(".sidebar-rail-pending")?.textContent).toBe("1");
+  });
+
+  it("omits the terminals pending badge when running terminals have no pending sessions", async () => {
+    useTermStore.setState({
+      ephemeralSessions: {
+        term1: mkSession("term1", "proj-1", "terminal"),
+      },
+      runtimes: {
+        term1: { status: "running" },
+      },
+    });
+
+    await act(async () => render(<SidebarRail />));
+
+    const terminalsBtn = screen.getByRole("button", { name: "Terminals (1)" });
+    expect(terminalsBtn.querySelector(".sidebar-rail-pending")).toBeNull();
+    expect(terminalsBtn.querySelector(".sidebar-rail-count")?.textContent).toBe("1");
+    expect(terminalsBtn.getAttribute("title")).toBe("Terminals");
   });
 
   it("caps displayed pending counts at 99+ and omits the badge when zero", async () => {

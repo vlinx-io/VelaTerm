@@ -48,15 +48,25 @@ export const pluginIdFromSection = (section: unknown): string | null =>
   isPluginRailSection(section) ? section.slice("plugin:".length) : null;
 export const pluginRailSection = (pluginId: string): PluginRailSection => `plugin:${pluginId}`;
 
-/** A section that fills the sidebar with its own pane group, so a launch can open on it. Archive,
- * Knowledge, and plugin pages cannot be the default view. */
-export type DefaultViewSection = Exclude<BuiltinRailSection, "archive" | "knowledge">;
-export const isDefaultViewSection = (section: RailSection): section is DefaultViewSection =>
-  section !== "archive" && section !== "knowledge" && !isPluginRailSection(section);
-export const DEFAULT_VIEW_SECTIONS: DefaultViewSection[] = RAIL_SECTIONS.filter(isDefaultViewSection);
+/** A view the activity bar can open by default on a fresh launch. Any built-in view or enabled
+ * rail plugin can be chosen; Mobile App and non-rail sections stay excluded. */
+export type DefaultViewSection = RailSection;
+export const isDefaultViewSection = (section: string): section is DefaultViewSection =>
+  parseRailSection(section) !== undefined;
+export const DEFAULT_VIEW_SECTIONS: BuiltinRailSection[] = [...RAIL_SECTIONS];
 /** Validate a stored default view; anything else means no default was chosen. */
 export const parseDefaultViewSection = (candidate: unknown): DefaultViewSection | undefined =>
-  DEFAULT_VIEW_SECTIONS.find((section) => section === candidate);
+  parseRailSection(candidate);
+
+/** Sidebar pane-group section to seed synchronously at startup for a chosen default view.
+ * Plugins load asynchronously, so plugin defaults seed Projects first. */
+export const landingRailSection = (
+  section: DefaultViewSection | null,
+  _shareSurface = false,
+): RailSection => {
+  if (!section || isPluginRailSection(section)) return "projects";
+  return section;
+};
 
 /** Sections whose contents start expanded. A pane showing one ignores the collapse state shared with Projects, so
  * only what the user collapses in that pane stays collapsed. */
@@ -144,13 +154,15 @@ export function liveAgentIds(terminalIds: string[], runtimes: Record<string, Ses
 
 export interface RailPendingCounts {
   projects: number;
+  terminals: number;
   tasks: number;
   chat: number;
 }
 
-/** Pending (`asking` or unread) session counts for persisted collection sections in the activity bar. */
+/** Pending (`asking` or unread) session counts for each session section in the activity bar. */
 export function pendingCountsBySection(
   sessions: Session[],
+  drafts: Record<string, Session>,
   runtimes: Record<string, SessionRuntime>,
   notifications: Record<string, unknown>,
 ): RailPendingCounts {
@@ -165,5 +177,14 @@ export function pendingCountsBySection(
     else if (type === "chat") chat++;
     else projects++;
   }
-  return { projects, tasks, chat };
+  let terminals = 0;
+  const seenTerminals = new Set<string>();
+  for (const id of liveTerminalIds(sessions, drafts, runtimes)) {
+    if (seenTerminals.has(id)) continue;
+    seenTerminals.add(id);
+    if (matchesAgentState("asking", effectiveStatus(runtimes[id]), id in notifications)) {
+      terminals++;
+    }
+  }
+  return { projects, terminals, tasks, chat };
 }

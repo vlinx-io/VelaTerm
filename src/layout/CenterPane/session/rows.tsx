@@ -9,6 +9,8 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNo
 
 import { velaSailMarkEl } from "../../../components/brandIcons";
 import Icons from "../../../components/Icons";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { fmtTokens } from "../../../format";
 import { dateLocale, useT } from "../../../i18n";
 import { platform } from "../../../platform";
@@ -622,14 +624,14 @@ function MessageEditor({ text, images = [], disabled, onCancel, onSend }: {
       </div>)}
     </div> : null}
     {note ? <div className="sv-attach-note" role="status">{note}</div> : null}
-    <textarea aria-label={t("chat.rewind.edit")} value={editedText} disabled={disabled}
+    <Textarea aria-label={t("chat.rewind.edit")} value={editedText} disabled={disabled}
       onChange={event => setEditedText(event.target.value)} onPaste={onPaste} onContextMenu={onContextMenu} rows={5} />
     <p>{t("chat.rewind.editWarning")}</p>
     <div className="sv-rewind-actions">
-      <button type="button" className="vlx-btn" onClick={onCancel}>{t("chat.rewind.cancel")}</button>
-      <button type="button" className="vlx-btn vlx-btn-primary"
+      <Button type="button" variant="outline" size="sm" onClick={onCancel}>{t("chat.rewind.cancel")}</Button>
+      <Button type="button" variant="default" size="sm"
         disabled={!onSend || disabled || busy || attachments.length > MAX_IMAGES || (!editedText.trim() && !attachments.length)}
-        onClick={() => { if (!pending.current) onSend?.(editedText.trim(), current.current); }}>{t("chat.rewind.editSend")}</button>
+        onClick={() => { if (!pending.current) onSend?.(editedText.trim(), current.current); }}>{t("chat.rewind.editSend")}</Button>
     </div>
   </div>;
 }

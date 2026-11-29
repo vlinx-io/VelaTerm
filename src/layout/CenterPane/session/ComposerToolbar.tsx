@@ -96,12 +96,14 @@ export function ComposerToolbar({ chips, inline, actions, status, mobile }: {
   useEffect(() => {
     if (!expanded || mobile) return;
     const outside = (event: PointerEvent) => {
-      if (!box.current?.contains(event.target as Node)) setExpanded(false);
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("[data-radix-popper-content-wrapper]")) return;
+      if (!box.current?.contains(target)) setExpanded(false);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !box.current?.closest(".sv-composer")?.contains(event.target as Node)) return;
       // An open selector handles its own Escape first. A later Escape folds the settings row.
-      if (box.current.querySelector('[role="option"], .sv-popover')) return;
+      if (box.current.querySelector('[role="option"], .sv-popover, .sv-chip:not(.sv-more-toggle)[aria-expanded="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
       setExpanded(false);
@@ -129,9 +131,9 @@ export function ComposerToolbar({ chips, inline, actions, status, mobile }: {
           }}
           title={t("chat.moreOptions")} aria-label={t("chat.moreOptions")}
           aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(value => !value)}>
-          <Icons.sliders size={14} />
+          <Icons.sliders size={15} />
           <span>{t("chat.moreOptions")}</span>
-          <Icons.chevD size={12} />
+          <Icons.chevD size={13} />
         </button>}
       </div>
       <div className="sv-controls-actions">{actions}</div>

@@ -15,7 +15,7 @@ pub(super) const DOMAIN: Domain = Domain {
     guide: GUIDE,
     context,
     check: Check::Tree(validate),
-    backend: &["importProject", "createCollection", "moveToCollection", "createGroup", "rename", "move", "sort", "killProcess", "archiveSession", "deleteNode"],
+    backend: &["importProject", "createCollection", "moveToCollection", "createGroup", "rename", "move", "sort", "killProcess", "bindOrchestration", "archiveSession", "deleteNode"],
     run,
 };
 
@@ -32,6 +32,8 @@ Changes:
 - {\"kind\":\"sort\",\"groupId\":\"group\" or \"projectId\":\"project root\" or \"parentSessionId\":\"session\",\"by\":\"name\"}
   or {\"kind\":\"sort\",\"groupId\":\"...\",\"order\":[\"ids, first to last\"]}. by name orders numbers by value (2 before 10); sessions and subgroups are sorted separately; items left out of order keep their relative order after the listed ones.
 - {\"kind\":\"killProcess\",\"id\":\"session\"} ends a running session's process (terminal or chat); saved conversation history and files are kept.
+- {\"kind\":\"bindOrchestration\",\"plannerId\":\"session (omit or \\\"self\\\" for this session)\",\"executorIds\":[\"sessions\"],\"reviewEnabled\":false,\"splitTasks\":false,\"worktreeMode\":\"none or each\",\"reparentExecutors\":true,\"prompt\":\"optional task prompt\"}
+  Binds existing chat sessions into a persistent Plan/Execute orchestration workflow, or appends execution sessions to an extendable active workflow. Returns workflowId (and tasks when binding multiple executors).
 - {\"kind\":\"archiveSession\",\"id\":\"session\"}
 - {\"kind\":\"deleteNode\",\"id\":\"any item\"} removes it from the sidebar; files on disk are kept.
 Opening a form or view (the user finishes it there):
@@ -155,11 +157,108 @@ fn validate(app: &AppCtx, raw: &Value, model: &mut Model, index: usize, origin: 
             let project = model.resolve(&raw["projectId"], PLACES, "projectId")?;
             Ok(json!({"projectId": project.id, "projectName": model.label(project)}))
         }
+        "bindOrchestration" => validate_bind_orchestration(app, raw, model),
         _ => tree::validate(model, raw, index),
     }
 }
 
+fn optional_bool(raw: &Value, key: &'static str, fallback: bool) -> std::result::Result<bool, Problem> {
+    match &raw[key] {
+        Value::Null => Ok(fallback),
+        Value::Bool(value) => Ok(*value),
+        _ => Err((key, "invalid")),
+    }
+}
+
+fn validate_bind_orchestration(app: &AppCtx, raw: &Value, model: &mut Model) -> std::result::Result<Value, Problem> {
+    let planner = model.resolve(&raw["plannerId"], &[Kind::Session], "plannerId")?.clone();
+    let mut executor_ids = Vec::new();
+    let mut executor_names = Vec::new();
+    match &raw["executorIds"] {
+        Value::Null => {}
+        Value::Array(items) => {
+            for item in items {
+                let exec = model.resolve(item, &[Kind::Session], "executorIds")?;
+                if exec.id == planner.id {
+                    return Err(("executorIds", "invalid"));
+                }
+                if !executor_ids.contains(&exec.id) {
+                    executor_ids.push(exec.id.clone());
+                    executor_names.push(exec.name.clone());
+                }
+            }
+        }
+        _ => return Err(("executorIds", "invalid")),
+    }
+    let reparent_executors = optional_bool(raw, "reparentExecutors", true)?;
+    let review_enabled = optional_bool(raw, "reviewEnabled", false)?;
+    let split_tasks = optional_bool(raw, "splitTasks", false)?;
+    let notify_planner = match &raw["notifyPlanner"] {
+        Value::Null => None,
+        Value::Bool(value) => Some(*value),
+        _ => return Err(("notifyPlanner", "invalid")),
+    };
+    let worktree_mode = super::one_of(&raw["worktreeMode"], &["none", "each"], Some("none")).map_err(|r| ("worktreeMode", r))?;
+    let worktree_enum = if worktree_mode == "each" {
+        crate::agent::plan_execute::WorktreeMode::Each
+    } else {
+        crate::agent::plan_execute::WorktreeMode::None
+    };
+    let prompt = super::multiline_text(&raw["prompt"], 8000).map_err(|r| ("prompt", r))?.unwrap_or_default();
+    let mode = crate::agent::plan_execute::bind::preview_for_assist(app, &planner.id, &executor_ids, Some(worktree_enum))?;
+    let planner_where = model.label(&planner);
+    if reparent_executors && !executor_ids.is_empty() {
+        model.reparent_sessions(&planner.id, &executor_ids);
+    }
+    Ok(json!({
+        "requestId": uuid::Uuid::new_v4().to_string(),
+        "mode": mode.as_str(),
+        "plannerId": planner.id,
+        "plannerName": planner.name,
+        "plannerWhere": planner_where,
+        "executorIds": executor_ids,
+        "executorNames": executor_names,
+        "reparentExecutors": reparent_executors,
+        "reviewEnabled": review_enabled,
+        "splitTasks": split_tasks,
+        "worktreeMode": worktree_mode,
+        "prompt": prompt,
+        "notifyPlanner": notify_planner,
+    }))
+}
+
+fn run_bind_orchestration(app: &AppCtx, action: &Value, origin: CallOrigin) -> Result<Value> {
+    let planner_id = action["plannerId"].as_str().filter(|s| !s.is_empty()).ok_or("The command session no longer exists")?;
+    let request_id = action["requestId"].as_str().filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let executor_ids = action["executorIds"].as_array().cloned().unwrap_or_default();
+    let reparent_executors = action["reparentExecutors"].as_bool().unwrap_or(true);
+    let review_enabled = action["reviewEnabled"].as_bool().unwrap_or(false);
+    let split_tasks = action["splitTasks"].as_bool().unwrap_or(false);
+    let worktree_mode = action["worktreeMode"].as_str().unwrap_or("none");
+    let prompt = action["prompt"].as_str().unwrap_or_default();
+    let skip_planner_notification = match action["notifyPlanner"].as_bool() {
+        Some(notify) => !notify,
+        None => action["callerSessionId"].as_str() == Some(planner_id)
+            && (action["autoRun"] == true || app.chat().turn_in_progress(planner_id)),
+    };
+    let request = json!({
+        "requestId": request_id,
+        "plannerId": planner_id,
+        "executorIds": executor_ids,
+        "prompt": prompt,
+        "reparentExecutors": reparent_executors,
+        "skipPlannerNotification": skip_planner_notification,
+        "config": {
+            "reviewEnabled": review_enabled,
+            "splitTasks": split_tasks,
+            "worktreeMode": worktree_mode,
+        },
+    });
+    super::call(app, "plan_execute_bind", json!({"request": request}), origin)
+}
+
 fn run(app: &AppCtx, action: &Value, args: &Value, origin: CallOrigin) -> Result<Value> {
+    if action["kind"] == "bindOrchestration" { return run_bind_orchestration(app, action, origin); }
     if action["kind"] != "importProject" { return tree::run(app, action, origin); }
     let candidates = action["candidates"].as_array().cloned().unwrap_or_default();
     // A single folder needs no choice, so it can be confirmed with the changes around it.

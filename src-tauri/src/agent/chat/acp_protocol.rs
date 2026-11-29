@@ -52,6 +52,7 @@ pub fn label(kind: SessionKind) -> &'static str {
         SessionKind::Antigravity => "Antigravity",
         SessionKind::Copilot => "Copilot",
         SessionKind::Cursor => "Cursor",
+        SessionKind::Cline => "Cline",
         SessionKind::Kimi => "Kimi",
         SessionKind::Grok => "Grok",
         _ => "Agent",
@@ -71,7 +72,8 @@ pub fn launch_args(kind: SessionKind, model: Option<&str>, effort: Option<&str>,
     let mut args: Vec<String> = match kind {
         SessionKind::Antigravity => vec!["acp".into()],
         SessionKind::Copilot => vec!["--acp".into()],
-        SessionKind::Cursor => vec!["acp".into()],
+        SessionKind::Cursor => vec!["--disable-auto-update".into(), "acp".into()],
+        SessionKind::Cline => vec!["--acp".into()],
         SessionKind::Kimi => vec!["acp".into()],
         SessionKind::Grok => vec!["agent".into(), "stdio".into()],
         other => return Err(format!("The chat engine does not support {} sessions", other.as_str())),
@@ -139,28 +141,50 @@ pub fn request(id: &str, method: &str, params: Value) -> Value {
 }
 
 pub fn initialize(id: &str) -> Value {
+    initialize_for(SessionKind::Copilot, id)
+}
+
+/// Build an `initialize` request with per-agent client capability extensions.
+pub fn initialize_for(kind: SessionKind, id: &str) -> Value {
+    let mut client_capabilities = json!({
+        "fs": {"readTextFile": false, "writeTextFile": false},
+        "terminal": false,
+        "elicitation": {"form": {}},
+    });
+    if kind == SessionKind::Cursor {
+        // Ask Cursor to expose model, effort, fast, and thinking as separate options instead of a flat cartesian list.
+        client_capabilities["_meta"] = json!({"parameterizedModelPicker": true});
+    }
     request(id, "initialize", json!({
         "protocolVersion": PROTOCOL_VERSION,
-        "clientCapabilities": {
-            "fs": {"readTextFile": false, "writeTextFile": false},
-            "terminal": false,
-            "elicitation": {"form": {}},
-        },
+        "clientCapabilities": client_capabilities,
         "clientInfo": {"name": "velaterm", "title": "VelaTerm", "version": env!("CARGO_PKG_VERSION")},
     }))
 }
 
 pub fn session_new(id: &str, cwd: &str) -> Value {
-    request(id, "session/new", json!({"cwd": cwd, "mcpServers": []}))
+    session_new_with_mcp(id, cwd, &[])
+}
+
+pub fn session_new_with_mcp(id: &str, cwd: &str, mcp_servers: &[Value]) -> Value {
+    request(id, "session/new", json!({"cwd": cwd, "mcpServers": mcp_servers}))
 }
 
 pub fn session_load(id: &str, session: &str, cwd: &str) -> Value {
-    request(id, "session/load", json!({"sessionId": session, "cwd": cwd, "mcpServers": []}))
+    session_load_with_mcp(id, session, cwd, &[])
+}
+
+pub fn session_load_with_mcp(id: &str, session: &str, cwd: &str, mcp_servers: &[Value]) -> Value {
+    request(id, "session/load", json!({"sessionId": session, "cwd": cwd, "mcpServers": mcp_servers}))
 }
 
 /// Reopen a conversation without replaying it, for agents that offer `session/resume` but not `session/load`.
 pub fn session_resume(id: &str, session: &str, cwd: &str) -> Value {
-    request(id, "session/resume", json!({"sessionId": session, "cwd": cwd, "mcpServers": []}))
+    session_resume_with_mcp(id, session, cwd, &[])
+}
+
+pub fn session_resume_with_mcp(id: &str, session: &str, cwd: &str, mcp_servers: &[Value]) -> Value {
+    request(id, "session/resume", json!({"sessionId": session, "cwd": cwd, "mcpServers": mcp_servers}))
 }
 
 /// List conversations to probe whether the server is authenticated without creating a session.
@@ -319,14 +343,41 @@ pub fn antigravity_cold_model_chunk_error(text: &str) -> Option<String> {
     Some(first.to_string())
 }
 
-/// The readable part of a JSON-RPC error, preferring the detail an agent puts in `data`.
+/// The readable part of a JSON-RPC error, preferring the detail an agent puts in `data` and unwrapping
+/// nested Cloud Code Assist JSON error envelopes into plain messages.
 pub fn error_text(error: &Value) -> String {
     let data = error.get("data");
-    data.and_then(|data| data.get("message")).and_then(Value::as_str)
+    let raw = data.and_then(|data| data.get("message")).and_then(Value::as_str)
         .or_else(|| data.and_then(Value::as_str))
         .or_else(|| error.get("message").and_then(Value::as_str))
-        .unwrap_or("The agent reported an error")
-        .to_string()
+        .unwrap_or("The agent reported an error");
+    unwrap_cloud_code_error(raw).unwrap_or_else(|| raw.to_string())
+}
+
+fn unwrap_cloud_code_error(raw: &str) -> Option<String> {
+    let marker = "Cloud Code Assist API error";
+    let pos = raw.find(marker)?;
+    let tail = &raw[pos + marker.len()..];
+    let brace = tail.find('{')?;
+    let parsed: Value = serde_json::from_str(tail[brace..].trim()).ok()?;
+    let err_obj = parsed.get("error")?;
+    let message = err_obj.get("message").and_then(Value::as_str)?.trim();
+    if message.is_empty() {
+        return None;
+    }
+    let code = err_obj.get("code").and_then(Value::as_i64);
+    let status = err_obj.get("status").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let prefix = raw[..pos].trim().trim_end_matches(':').trim();
+    let core = match (status, code) {
+        (Some(status), Some(code)) if !message.contains(status) => format!("{status} (code {code}): {message}"),
+        (None, Some(code)) if !message.contains(&code.to_string()) => format!("Cloud Code API error (code {code}): {message}"),
+        _ => message.to_string(),
+    };
+    if prefix.is_empty() {
+        Some(core)
+    } else {
+        Some(format!("{prefix}: {core}"))
+    }
 }
 
 /// What a `stopReason` means for the turn: `None` for a normal end, otherwise the message to show.
@@ -371,6 +422,12 @@ pub struct Catalog {
     pub efforts: Vec<Choice>,
     pub effort: Option<String>,
     pub effort_option: Option<String>,
+    /// Cursor's parameterized `fast` config option (`true` / `false`), when offered for the active model.
+    pub fast_option: Option<String>,
+    pub fast_mode: Option<bool>,
+    /// Cursor's parameterized `thinking` config option (`true` / `false`), when offered for the active model.
+    pub thinking_option: Option<String>,
+    pub thinking_enabled: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -418,15 +475,30 @@ impl Catalog {
 
     /// Fold in a `config_option_update`, which always carries the complete set.
     pub fn absorb_options(&mut self, options: &[Value]) -> bool {
-        // A model without thinking support omits `thought_level`, so stale levels from the previous
+        // A model without thinking or fast support omits those options, so stale values from the previous
         // model must be cleared rather than left active.
         self.effort_option = None;
         self.efforts.clear();
         self.effort = None;
+        self.fast_option = None;
+        self.fast_mode = None;
+        self.thinking_option = None;
+        self.thinking_enabled = None;
         let (mut saw_mode, mut saw_model, mut saw_effort) = (false, false, false);
         for option in options {
-            if option.get("type").and_then(Value::as_str) != Some("select") { continue; }
+            let opt_type = option.get("type").and_then(Value::as_str).unwrap_or("");
             let Some(id) = option.get("id").and_then(Value::as_str) else { continue };
+            if id == "fast" && matches!(opt_type, "select" | "boolean") {
+                self.fast_option = Some(id.into());
+                self.fast_mode = parse_config_bool(option.get("currentValue"));
+                continue;
+            }
+            if id == "thinking" && matches!(opt_type, "select" | "boolean") {
+                self.thinking_option = Some(id.into());
+                self.thinking_enabled = parse_config_bool(option.get("currentValue"));
+                continue;
+            }
+            if opt_type != "select" { continue; }
             let choices = distinct(flatten_options(option.get("options")));
             let has_current_field = option.get("currentValue").is_some_and(|v| v.is_string());
             let current = non_empty_str(option.get("currentValue"));
@@ -484,6 +556,642 @@ impl Catalog {
     pub fn effort_switchable(&self) -> bool {
         self.effort_option.is_some()
     }
+
+    pub fn fast_switchable(&self) -> bool {
+        self.fast_option.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn thinking_switchable(&self) -> bool {
+        self.thinking_option.is_some()
+    }
+}
+
+fn parse_config_bool(value: Option<&Value>) -> Option<bool> {
+    match value? {
+        Value::Bool(b) => Some(*b),
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "on" | "1" | "enabled" => Some(true),
+            "false" | "off" | "0" | "disabled" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Normalized Cursor ACP model and parameter choices extracted from CLI/saved spellings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CursorSelection {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub fast_mode: Option<bool>,
+    pub thinking: Option<bool>,
+}
+
+/// Effort spellings recognized as suffixes on Cursor CLI model variants.
+const CURSOR_EFFORT_SUFFIXES: &[&str] = &[
+    "extra-high", "minimal", "medium", "xhigh", "none", "low", "high", "max",
+];
+
+/// Map a Cursor effort spelling onto the option list the active ACP model actually advertises
+/// (for instance, CLI `xhigh` -> ACP `extra-high` on GPT-5.x Codex models).
+pub fn normalize_cursor_effort(effort: &str, offered: &[Choice]) -> String {
+    let trimmed = effort.trim();
+    if offered.iter().any(|c| c.id == trimmed) {
+        return trimmed.to_string();
+    }
+    if trimmed == "xhigh" && offered.iter().any(|c| c.id == "extra-high") {
+        return "extra-high".to_string();
+    }
+    if trimmed == "extra-high" && offered.iter().any(|c| c.id == "xhigh") {
+        return "xhigh".to_string();
+    }
+    trimmed.to_string()
+}
+
+/// Normalize Cursor saved/CLI model and effort selections into ACP `configOptions` values:
+/// - `auto` maps to `default` when the ACP picker names the auto model `default`.
+/// - CLI variant suffixes (`-thinking`, `-<effort>`, `-fast`) and legacy Claude ids
+///   (`claude-4.6-opus-high-thinking`) decompose into the base ACP model plus effort/fast/thinking.
+/// - `xhigh` maps to `extra-high` when the model offers `extra-high`.
+pub fn normalize_cursor_selection(
+    model: Option<&str>,
+    effort: Option<&str>,
+    catalog: &Catalog,
+) -> CursorSelection {
+    let raw_model = model.map(str::trim).filter(|s| !s.is_empty());
+    let raw_effort = effort.map(str::trim).filter(|s| !s.is_empty());
+    let mut out = CursorSelection {
+        model: raw_model.map(str::to_string),
+        effort: raw_effort.map(|e| normalize_cursor_effort(e, &catalog.efforts)),
+        fast_mode: None,
+        thinking: None,
+    };
+
+    if let Some(m) = raw_model {
+        if m == "auto"
+            && !catalog.models.iter().any(|c| c.id == "auto")
+            && catalog.models.iter().any(|c| c.id == "default")
+        {
+            out.model = Some("default".to_string());
+        } else if !catalog.models.iter().any(|c| c.id == m) {
+            let listed: Vec<&str> = catalog.models.iter().map(|c| c.id.as_str()).collect();
+            if let Some(parsed) = decompose_cursor_model(m, &listed) {
+                out.model = Some(parsed.model);
+                if out.effort.is_none() {
+                    out.effort = parsed.effort.map(|e| normalize_cursor_effort(&e, &catalog.efforts));
+                }
+                out.fast_mode = parsed.fast_mode;
+                out.thinking = parsed.thinking;
+            }
+        }
+    }
+    if let Some(ref eff) = out.effort {
+        let normalized = normalize_cursor_effort(eff, &catalog.efforts);
+        out.effort = Some(normalized);
+    }
+    out
+}
+
+struct ParsedCursorCliModel {
+    model: String,
+    effort: Option<String>,
+    fast_mode: Option<bool>,
+    thinking: Option<bool>,
+}
+
+fn decompose_cursor_model(value: &str, listed: &[&str]) -> Option<ParsedCursorCliModel> {
+    if let Some(found) = match_cursor_cli_suffix(value, listed) {
+        return Some(found);
+    }
+    // Rewrite legacy Claude ids like `claude-4.6-opus-high-thinking` to `claude-opus-4-6-thinking-high`.
+    if let Some(rewritten) = rewrite_legacy_cursor_claude(value) {
+        return match_cursor_cli_suffix(&rewritten, listed);
+    }
+    None
+}
+
+fn match_cursor_cli_suffix(value: &str, listed: &[&str]) -> Option<ParsedCursorCliModel> {
+    let id = value.strip_prefix("cursor-").unwrap_or(value);
+    let mut best: Option<(usize, ParsedCursorCliModel)> = None;
+    for &base in listed {
+        if base.is_empty() || !id.starts_with(base) {
+            continue;
+        }
+        if best.as_ref().is_some_and(|(len, _)| base.len() <= *len) {
+            continue;
+        }
+        let mut tail = &id[base.len()..];
+        if tail.is_empty() {
+            best = Some((base.len(), ParsedCursorCliModel {
+                model: base.to_string(),
+                effort: None,
+                fast_mode: None,
+                thinking: None,
+            }));
+            continue;
+        }
+        let thinking = if let Some(rest) = tail.strip_prefix("-thinking") {
+            tail = rest;
+            true
+        } else {
+            false
+        };
+        let mut effort = None;
+        for &level in CURSOR_EFFORT_SUFFIXES {
+            let prefix = format!("-{level}");
+            if let Some(rest) = tail.strip_prefix(&prefix) {
+                if rest.is_empty() || rest == "-fast" {
+                    effort = Some(level.to_string());
+                    tail = rest;
+                    break;
+                }
+            }
+        }
+        let fast = if let Some(rest) = tail.strip_prefix("-fast") {
+            tail = rest;
+            true
+        } else {
+            false
+        };
+        if tail.is_empty() {
+            best = Some((base.len(), ParsedCursorCliModel {
+                model: base.to_string(),
+                effort,
+                fast_mode: Some(fast),
+                thinking: Some(thinking),
+            }));
+        }
+    }
+    best.map(|(_, parsed)| parsed)
+}
+
+fn rewrite_legacy_cursor_claude(value: &str) -> Option<String> {
+    let rest = value.strip_prefix("cursor-").unwrap_or(value).strip_prefix("claude-")?;
+    let (ver, after_ver) = rest.split_once('-')?;
+    if !ver.chars().next()?.is_ascii_digit() || !ver.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let (family, tail) = match after_ver.split_once('-') {
+        Some((f, t)) => (f, t),
+        None => (after_ver, ""),
+    };
+    if family.is_empty() || !family.chars().all(|c| c.is_ascii_lowercase()) {
+        return None;
+    }
+    let (mid, thinking) = match tail.strip_suffix("-thinking") {
+        Some(prefix) => (prefix, "-thinking"),
+        None if tail == "thinking" => ("", "-thinking"),
+        None => (tail, ""),
+    };
+    let effort_part = if mid.is_empty() { String::new() } else { format!("-{mid}") };
+    Some(format!("claude-{family}-{}{thinking}{effort_part}", ver.replace('.', "-")))
+}
+
+/// Map VelaTerm's shared permission vocabulary to Kimi ACP's native session mode ids.
+/// Kimi ACP swaps the descriptions: `yolo` still asks before risky commands (`auto`), whereas
+/// `auto` never prompts (`bypassPermissions`).
+pub fn kimi_acp_mode_for_permission(permission_mode: &str) -> &'static str {
+    match permission_mode.trim() {
+        "auto" => "yolo",
+        "bypassPermissions" | "skip" => "auto",
+        _ => "default",
+    }
+}
+
+/// Map Kimi ACP's native mode id back into VelaTerm's permission vocabulary.
+pub fn kimi_permission_for_acp_mode(acp_mode: &str, current_perm: &str) -> &'static str {
+    match acp_mode.trim() {
+        "default" => "default",
+        "yolo" => "auto",
+        "auto" => "bypassPermissions",
+        _ => match current_perm {
+            "auto" => "auto",
+            "bypassPermissions" | "skip" => "bypassPermissions",
+            _ => "default",
+        },
+    }
+}
+
+/// Whether Kimi's advertised ACP modes are strictly its three native permission modes so the UI
+/// drives them through the permission chip without duplicating a collaboration chip.
+pub fn is_kimi_permission_mode_list(modes: &[Choice]) -> bool {
+    !modes.is_empty()
+        && modes
+            .iter()
+            .all(|choice| matches!(choice.id.as_str(), "default" | "yolo" | "auto"))
+}
+
+// ─────────────────────────── Grok tasks & subagents ───────────────────────────
+
+/// One background command or monitor task update extracted from Grok ACP notifications or tool outputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrokBgTaskUpdate {
+    pub task_id: String,
+    pub task_type: &'static str,
+    pub status: Option<&'static str>,
+    pub description: Option<String>,
+    pub summary: Option<String>,
+    pub output_file: Option<String>,
+    pub tool_use_id: Option<String>,
+    pub known_only: bool,
+}
+
+/// One subagent lifecycle update extracted from Grok ACP notifications or tool outputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrokSubagentUpdate {
+    pub id: String,
+    pub status: Option<&'static str>,
+    pub label: Option<String>,
+    pub tokens_used: Option<u64>,
+    pub output: Option<String>,
+    pub known_only: bool,
+}
+
+fn grok_is_subagent_command(cmd: Option<&str>) -> bool {
+    cmd.is_some_and(|c| c.starts_with("[subagent:") || c.starts_with("[subagent]"))
+}
+
+fn grok_completed_task_status(task: &Value) -> &'static str {
+    if task.get("explicitly_killed").and_then(Value::as_bool) == Some(true) {
+        return "stopped";
+    }
+    let has_signal = task.get("signal").is_some_and(|v| !v.is_null());
+    let has_err = task.get("error").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+    let non_zero = task.get("exit_code").and_then(Value::as_i64).is_some_and(|c| c != 0);
+    if has_signal || has_err || non_zero {
+        "failed"
+    } else {
+        "completed"
+    }
+}
+
+fn grok_result_task_status(task: &Value) -> Option<&'static str> {
+    let raw = task.get("status").and_then(Value::as_str).unwrap_or("");
+    if task.get("explicitly_killed").and_then(Value::as_bool) == Some(true)
+        || matches!(raw, "killed" | "stopped" | "cancelled" | "canceled")
+    {
+        return Some("stopped");
+    }
+    if task.get("error").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+        || matches!(raw, "failed" | "error")
+    {
+        return Some("failed");
+    }
+    if task.get("exit_code").is_some_and(|v| !v.is_null())
+        || task.get("signal").is_some_and(|v| !v.is_null())
+        || matches!(raw, "completed" | "success" | "succeeded")
+    {
+        return Some(grok_completed_task_status(task));
+    }
+    matches!(raw, "pending" | "running").then_some("running")
+}
+
+fn grok_subagent_status(status: Option<&str>) -> Option<&'static str> {
+    match status? {
+        "completed" | "success" => Some("completed"),
+        "failed" | "error" => Some("failed"),
+        "cancelled" | "canceled" | "killed" | "stopped" => Some("stopped"),
+        "pending" | "running" => Some("running"),
+        _ => None,
+    }
+}
+
+fn grok_task_description(task: &Value) -> Option<String> {
+    ["monitor_description", "description", "display_command", "command"]
+        .iter()
+        .find_map(|k| non_empty_str(task.get(*k)))
+}
+
+fn grok_task_snapshot(task: &Value, status: Option<&'static str>, tool_use_id: Option<String>, known_only: bool) -> Option<GrokBgTaskUpdate> {
+    let task_id = non_empty_str(task.get("task_id"))?;
+    let settled = status.is_some_and(|s| !matches!(s, "running" | "pending"));
+    let summary = if settled {
+        non_empty_str(task.get("error")).or_else(|| non_empty_str(task.get("summary")))
+    } else {
+        None
+    };
+    Some(GrokBgTaskUpdate {
+        task_id,
+        task_type: "local_bash",
+        status,
+        description: grok_task_description(task),
+        summary,
+        output_file: non_empty_str(task.get("output_file")),
+        tool_use_id,
+        known_only,
+    })
+}
+
+/// Strip `<subagent_meta>...</subagent_meta>` and `<subagent_result>...</subagent_result>` machine blocks
+/// from a Grok subagent reply before showing it in the timeline or task summary.
+pub fn strip_grok_subagent_machine_blocks(text: &str) -> Option<String> {
+    let mut out = text.to_string();
+    for tag in ["subagent_meta", "subagent_result"] {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        while let Some(start) = out.find(&open) {
+            if let Some(end_rel) = out[start + open.len()..].find(&close) {
+                let end = start + open.len() + end_rel + close.len();
+                out.replace_range(start..end, "");
+            } else {
+                break;
+            }
+        }
+    }
+    let trimmed = out.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Parse Grok's top-level `[_]x.ai/task_backgrounded` and `[_]x.ai/task_completed` notifications.
+pub fn grok_background_task_notification(method: &str, params: &Value) -> Option<GrokBgTaskUpdate> {
+    let canonical = method.strip_prefix('_').unwrap_or(method);
+    if !matches!(canonical, "x.ai/task_backgrounded" | "x.ai/task_completed") {
+        return None;
+    }
+    let update = params.get("update")?;
+    match update.get("sessionUpdate").and_then(Value::as_str)? {
+        "task_backgrounded" => grok_task_snapshot(
+            update,
+            Some("running"),
+            non_empty_str(update.get("tool_call_id")),
+            false,
+        ),
+        "task_completed" => {
+            let snap = update.get("task_snapshot")?;
+            grok_task_snapshot(snap, Some(grok_completed_task_status(snap)), None, false)
+        }
+        _ => None,
+    }
+}
+
+/// Parse Grok's `subagent_spawned`, `subagent_progress`, and `subagent_finished` session updates.
+pub fn grok_subagent_notification(update: &Value) -> Option<GrokSubagentUpdate> {
+    let kind = update.get("sessionUpdate").and_then(Value::as_str)?;
+    let id = non_empty_str(update.get("subagent_id"))?;
+    match kind {
+        "subagent_spawned" => Some(GrokSubagentUpdate {
+            id,
+            status: Some("running"),
+            label: non_empty_str(update.get("description")).or_else(|| non_empty_str(update.get("subagent_type"))),
+            tokens_used: None,
+            output: None,
+            known_only: false,
+        }),
+        "subagent_progress" => Some(GrokSubagentUpdate {
+            id,
+            status: None,
+            label: None,
+            tokens_used: update.get("tokens_used").and_then(Value::as_u64).filter(|t| *t > 0),
+            output: None,
+            known_only: false,
+        }),
+        "subagent_finished" => {
+            let status = grok_subagent_status(update.get("status").and_then(Value::as_str));
+            let output = if status == Some("completed") {
+                update.get("output").and_then(Value::as_str).and_then(strip_grok_subagent_machine_blocks)
+            } else {
+                None
+            };
+            Some(GrokSubagentUpdate {
+                id,
+                status,
+                label: None,
+                tokens_used: update.get("tokens_used").and_then(Value::as_u64).filter(|t| *t > 0),
+                output,
+                known_only: false,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn grok_task_results_entries(raw_output: &Value) -> Option<(&str, Vec<&Value>)> {
+    let kind = raw_output.get("type").and_then(Value::as_str)?;
+    if !matches!(kind, "TaskOutput" | "KillTask") {
+        return None;
+    }
+    if let Some(arr) = raw_output.pointer("/MultiResult/results").and_then(Value::as_array) {
+        return Some((kind, arr.iter().collect()));
+    }
+    if let Some(single) = raw_output.get("Result").filter(|v| v.is_object()) {
+        return Some((kind, vec![single]));
+    }
+    Some((kind, Vec::new()))
+}
+
+/// Extract background shell task lifecycle updates from Grok `tool_call` / `tool_call_update` frames.
+pub fn grok_tool_background_tasks(
+    update: &Value,
+    tool_name: Option<&str>,
+    tool_input: Option<&Value>,
+) -> Vec<GrokBgTaskUpdate> {
+    let status = update.get("status").and_then(Value::as_str);
+    if let Some(raw_output) = update.get("rawOutput") {
+        if let Some((res_type, tasks)) = grok_task_results_entries(raw_output) {
+            return tasks
+                .into_iter()
+                .filter(|t| !grok_is_subagent_command(t.get("command").and_then(Value::as_str)))
+                .filter_map(|t| {
+                    if res_type == "KillTask" {
+                        if status == Some("completed") && t.get("outcome").and_then(Value::as_str) == Some("killed") {
+                            grok_task_snapshot(t, Some("stopped"), None, false)
+                        } else {
+                            None
+                        }
+                    } else {
+                        let st = grok_result_task_status(t)?;
+                        grok_task_snapshot(t, Some(st), None, false)
+                    }
+                })
+                .collect();
+        }
+        if raw_output.get("type").and_then(Value::as_str) == Some("BackgroundTaskStarted") {
+            let mut merged = tool_input.cloned().unwrap_or_else(|| json!({}));
+            if let (Some(dst), Some(src)) = (merged.as_object_mut(), raw_output.as_object()) {
+                for (k, v) in src {
+                    dst.insert(k.clone(), v.clone());
+                }
+            } else {
+                merged = raw_output.clone();
+            }
+            let tool_call_id = non_empty_str(update.get("toolCallId"));
+            return grok_task_snapshot(&merged, Some("running"), tool_call_id, false)
+                .into_iter()
+                .collect();
+        }
+    }
+    if tool_name == Some("kill_command_or_subagent") && status == Some("completed") {
+        if let Some(input) = tool_input {
+            let mut ids = Vec::new();
+            if let Some(arr) = input.get("task_ids").and_then(Value::as_array) {
+                for v in arr {
+                    if let Some(id) = non_empty_str(Some(v)) {
+                        if !ids.contains(&id) { ids.push(id); }
+                    }
+                }
+            }
+            if let Some(id) = non_empty_str(input.get("task_id")) {
+                if !ids.contains(&id) { ids.push(id); }
+            }
+            return ids
+                .into_iter()
+                .map(|task_id| GrokBgTaskUpdate {
+                    task_id,
+                    task_type: "local_bash",
+                    status: Some("stopped"),
+                    description: None,
+                    summary: None,
+                    output_file: None,
+                    tool_use_id: None,
+                    known_only: true,
+                })
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+/// Extract subagent lifecycle updates from Grok `spawn_subagent`, `TaskOutput`, `KillTask`, and
+/// `kill_command_or_subagent` tool updates.
+pub fn grok_tool_subagents(
+    update: &Value,
+    tool_name: Option<&str>,
+    tool_input: Option<&Value>,
+) -> Vec<GrokSubagentUpdate> {
+    if update.get("status").and_then(Value::as_str) != Some("completed") {
+        return Vec::new();
+    }
+    let raw_output = update.get("rawOutput");
+    if tool_name == Some("spawn_subagent") {
+        let label = tool_input.and_then(|inp| {
+            non_empty_str(inp.get("description")).or_else(|| {
+                let first = inp.get("prompt").and_then(Value::as_str)?.trim().lines().next()?.trim();
+                if first.is_empty() {
+                    None
+                } else {
+                    Some(short_title(first, "Subagent"))
+                }
+            })
+        });
+        if let Some(raw) = raw_output {
+            if raw.get("type").and_then(Value::as_str) == Some("SubagentCompleted") {
+                if let Some(id) = non_empty_str(raw.get("subagent_id")) {
+                    let output = raw.get("output").and_then(Value::as_str).and_then(strip_grok_subagent_machine_blocks);
+                    return vec![GrokSubagentUpdate {
+                        id,
+                        status: Some("completed"),
+                        label,
+                        tokens_used: None,
+                        output,
+                        known_only: false,
+                    }];
+                }
+            }
+            if raw.get("type").and_then(Value::as_str) == Some("Text") {
+                if let Some(text) = raw.get("text").and_then(Value::as_str) {
+                    for line in text.lines() {
+                        if let Some(rest) = line.trim().strip_prefix("subagent_id:") {
+                            let id = rest.trim();
+                            if !id.is_empty() {
+                                return vec![GrokSubagentUpdate {
+                                    id: id.to_string(),
+                                    status: Some("running"),
+                                    label,
+                                    tokens_used: None,
+                                    output: None,
+                                    known_only: false,
+                                }];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Vec::new();
+    }
+    if let Some(raw) = raw_output {
+        if let Some((res_type, tasks)) = grok_task_results_entries(raw) {
+            return tasks
+                .into_iter()
+                .filter(|t| grok_is_subagent_command(t.get("command").and_then(Value::as_str)))
+                .filter_map(|t| {
+                    let id = non_empty_str(t.get("task_id"))?;
+                    let status = if res_type == "KillTask" {
+                        (t.get("outcome").and_then(Value::as_str) == Some("killed")).then_some("stopped")
+                    } else {
+                        grok_subagent_status(t.get("status").and_then(Value::as_str))
+                    }?;
+                    let output = if status == "completed" {
+                        t.get("output").and_then(Value::as_str).and_then(strip_grok_subagent_machine_blocks)
+                    } else {
+                        None
+                    };
+                    Some(GrokSubagentUpdate {
+                        id,
+                        status: Some(status),
+                        label: None,
+                        tokens_used: None,
+                        output,
+                        known_only: true,
+                    })
+                })
+                .collect();
+        }
+    }
+    if tool_name == Some("kill_command_or_subagent") {
+        if let Some(input) = tool_input {
+            let mut ids = Vec::new();
+            if let Some(arr) = input.get("task_ids").and_then(Value::as_array) {
+                for v in arr {
+                    if let Some(id) = non_empty_str(Some(v)) {
+                        if !ids.contains(&id) { ids.push(id); }
+                    }
+                }
+            }
+            if let Some(id) = non_empty_str(input.get("task_id")) {
+                if !ids.contains(&id) { ids.push(id); }
+            }
+            return ids
+                .into_iter()
+                .map(|id| GrokSubagentUpdate {
+                    id,
+                    status: Some("stopped"),
+                    label: None,
+                    tokens_used: None,
+                    output: None,
+                    known_only: true,
+                })
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+/// Extract a readable failure reason from Grok's `turn_completed` or `x.ai/session/prompt_complete` frames.
+pub fn grok_turn_failure_detail(update: &Value, meta: Option<&Value>) -> Option<String> {
+    if let Some(meta) = meta {
+        if meta.get("cancellationCategory").and_then(Value::as_str) == Some("HookDenied") {
+            return non_empty_str(meta.pointer("/cancellationContext/reason"))
+                .or_else(|| Some("A lifecycle hook blocked this turn.".to_string()));
+        }
+    }
+    let stop = update
+        .get("stop_reason")
+        .or_else(|| update.get("stopReason"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let lower = stop.to_ascii_lowercase();
+    if matches!(lower.as_str(), "hookdenied" | "error" | "rate_limit") {
+        let detail = non_empty_str(update.get("agent_result"))
+            .or_else(|| non_empty_str(update.get("agentResult")));
+        return Some(detail.unwrap_or_else(|| match lower.as_str() {
+            "hookdenied" => "A lifecycle hook blocked this turn.".to_string(),
+            "rate_limit" => "Grok rate-limited this turn.".to_string(),
+            _ => "Grok ended this turn with an error.".to_string(),
+        }));
+    }
+    None
 }
 
 /// Keep the first of each id: agents may list one model twice, as Copilot does with `auto`.
@@ -528,15 +1236,47 @@ fn flatten_options(options: Option<&Value>) -> Vec<Choice> {
 
 /// Commands from `available_commands_update`, in the shape the composer completes.
 pub fn commands(update: &Value) -> Vec<Value> {
+    commands_for(SessionKind::Claude, update)
+}
+
+/// Commands from `available_commands_update`, filtered for commands that belong to host account/permission controls.
+pub fn commands_for(kind: SessionKind, update: &Value) -> Vec<Value> {
     update.get("availableCommands").and_then(Value::as_array).into_iter().flatten().filter_map(|command| {
         let name = command.get("name").and_then(Value::as_str).filter(|name| !name.is_empty())?;
+        // Antigravity `/logout` clears the shared host credential store across every session; VelaTerm's
+        // Account menu manages sign-out explicitly. Copilot's permission slash commands conflict with the
+        // session's own permission mode chip.
+        let withheld = match kind {
+            SessionKind::Antigravity => name == "logout",
+            SessionKind::Copilot => matches!(name, "allow-all" | "permissions" | "autopilot"),
+            _ => false,
+        };
+        if withheld {
+            return None;
+        }
+        let desc = command.get("description").and_then(Value::as_str).map(|d| {
+            if kind == SessionKind::Cursor {
+                strip_cursor_skill_tag(d).to_string()
+            } else {
+                d.to_string()
+            }
+        });
         Some(json!({
             "name": name,
-            "description": command.get("description").cloned().unwrap_or(Value::Null),
+            "description": desc.map(Value::String).unwrap_or(Value::Null),
             "argumentHint": command.pointer("/input/hint").cloned().unwrap_or(Value::Null),
             "invocation": "/",
         }))
     }).collect()
+}
+
+fn strip_cursor_skill_tag(desc: &str) -> &str {
+    for suffix in [" (project skill)", " (user skill)", " (builtin skill)", " (skill)"] {
+        if let Some(stripped) = desc.strip_suffix(suffix) {
+            return stripped.trim_end();
+        }
+    }
+    desc
 }
 
 // ─────────────────────────── Permissions ───────────────────────────
@@ -549,11 +1289,60 @@ fn non_empty_str(value: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Whether a `session/request_permission` is an Antigravity `interaction_*` fixed-choice question
-/// rather than a tool execution approval (so even `bypassPermissions` must ask the user).
+/// Cursor's fallback question permission option id when `cursor/ask_question` was unavailable.
+const CURSOR_QUESTION_FALLBACK_SKIP: &str = "__ask_question_skip__";
+
+/// Whether a `session/request_permission` is an interactive question (Antigravity `interaction_*` or
+/// Cursor `__ask_question_skip__` fallback) rather than a tool execution approval, so `bypassPermissions`
+/// must never auto-pick the first answer.
 pub fn is_antigravity_interaction_question(kind: SessionKind, params: &Value) -> bool {
-    kind == SessionKind::Antigravity
-        && antigravity_interaction_question_card("", params).is_some()
+    (kind == SessionKind::Antigravity && antigravity_interaction_question_card("", params).is_some())
+        || (kind == SessionKind::Cursor && cursor_fallback_question_card("", params).is_some())
+}
+
+fn cursor_fallback_question_card(request_id: &str, params: &Value) -> Option<Value> {
+    let raw_options = params.get("options").and_then(Value::as_array)?;
+    if !raw_options.iter().any(|opt| opt.get("optionId").and_then(Value::as_str) == Some(CURSOR_QUESTION_FALLBACK_SKIP)) {
+        return None;
+    }
+    let call = params.get("toolCall")?;
+    let call_id = call.get("toolCallId").and_then(Value::as_str).unwrap_or("cursor_q");
+    let question_text = call.get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find_map(|block| content_text(block.get("content")))
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| call.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+        .unwrap_or_else(|| "The agent has a question.".to_string());
+    let mut options = Vec::with_capacity(raw_options.len());
+    let mut option_values = Vec::with_capacity(raw_options.len());
+    for entry in raw_options {
+        let opt_id = entry.get("optionId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+        let opt_label = entry.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(opt_id);
+        options.push(json!({"label": opt_label}));
+        option_values.push(json!(opt_id));
+    }
+    Some(json!({
+        "id": request_id,
+        "tool_name": "AskUserQuestion",
+        "display_name": label(SessionKind::Cursor),
+        "description": question_text,
+        "input": {
+            "_acpAskQuestion": true,
+            "_acpInteractionQuestion": true,
+            "questions": [{
+                "_key": call_id,
+                "header": "Question",
+                "question": question_text,
+                "multiSelect": false,
+                "allowOther": false,
+                "allowEmpty": false,
+                "options": options,
+                "_optionValues": option_values,
+            }],
+        },
+    }))
 }
 
 fn antigravity_interaction_question_card(request_id: &str, params: &Value) -> Option<Value> {
@@ -730,10 +1519,18 @@ pub fn permission_payload(kind: SessionKind, request_id: &str, params: &Value, m
             return card;
         }
     }
+    if kind == SessionKind::Cursor {
+        if let Some(card) = cursor_fallback_question_card(request_id, params) {
+            return card;
+        }
+    }
     let call = params.get("toolCall").cloned().unwrap_or(Value::Null);
     let known = call.get("toolCallId").and_then(Value::as_str)
         .and_then(|id| mapper.and_then(|mapper| mapper.tools.get(id)).cloned());
-    let mut tool = known.unwrap_or_default();
+    let mut tool = known.unwrap_or_else(|| ToolState::with_dialect(Some(kind)));
+    if tool.dialect.is_none() {
+        tool.dialect = Some(kind);
+    }
     tool.merge(&call);
     let (name, input) = tool.card();
     let options = params.get("options").cloned().unwrap_or_else(|| json!([]));
@@ -744,7 +1541,16 @@ pub fn permission_payload(kind: SessionKind, request_id: &str, params: &Value, m
         "input": input,
         "_acpOptions": options,
     });
-    if let Some(title) = tool.title.as_deref().filter(|title| !title.is_empty()) {
+    // Kimi titles permission calls with only the bare tool name while putting `"Requesting approval to ..."`
+    // inside `toolCall.content`. Prefer that actionable prompt when present.
+    let kimi_prompt = (kind == SessionKind::Kimi).then(|| {
+        tool.content.iter().find_map(|block| content_text(block.get("content")))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }).flatten();
+    if let Some(prompt) = kimi_prompt {
+        payload["description"] = json!(prompt);
+    } else if let Some(title) = tool.title.as_deref().filter(|title| !title.is_empty()) {
         payload["description"] = json!(title);
     }
     if let Some(option) = option_of(params.get("options"), &["allow_always"]) {
@@ -820,27 +1626,45 @@ pub fn conversation_missing(error: &Value) -> bool {
 
 /// The plan Grok wants approved before it leaves plan mode.
 pub const EXIT_PLAN_MODE: &str = "_x.ai/exit_plan_mode";
+pub const EXIT_PLAN_MODE_ALT: &str = "x.ai/exit_plan_mode";
 /// Questions the model asked through its `ask_user_question` tool.
 pub const ASK_USER_QUESTION: &str = "_x.ai/ask_user_question";
+pub const ASK_USER_QUESTION_ALT: &str = "x.ai/ask_user_question";
 /// An MCP server asking for input while one of its tools runs.
 pub const MCP_ELICIT: &str = "_x.ai/mcp/elicit";
+pub const MCP_ELICIT_ALT: &str = "x.ai/mcp/elicit";
+/// Cursor's native multi-question dialog request.
+pub const CURSOR_ASK_QUESTION: &str = "cursor/ask_question";
+/// Cursor's plan completion request in Plan mode.
+pub const CURSOR_CREATE_PLAN: &str = "cursor/create_plan";
+
+pub fn is_grok_dialog_method(method: &str) -> bool {
+    matches!(
+        method,
+        EXIT_PLAN_MODE | EXIT_PLAN_MODE_ALT | ASK_USER_QUESTION | ASK_USER_QUESTION_ALT | MCP_ELICIT | MCP_ELICIT_ALT
+    )
+}
+
+pub fn is_cursor_report_method(method: &str) -> bool {
+    matches!(method, "cursor/update_todos" | "cursor/task" | "cursor/generate_image")
+}
 
 /// The card one of Grok's dialog requests shows, or `None` when the method is not one of them.
 pub fn grok_dialog(kind: SessionKind, card: &str, method: &str, params: &Value) -> Option<Value> {
     match method {
-        EXIT_PLAN_MODE => Some(json!({
+        EXIT_PLAN_MODE | EXIT_PLAN_MODE_ALT => Some(json!({
             "id": card,
             "tool_name": "ExitPlanMode",
             "display_name": label(kind),
-            "input": {"plan": params.get("planContent").and_then(Value::as_str).unwrap_or("")},
+            "input": {"plan": params.get("planContent").or_else(|| params.get("plan")).and_then(Value::as_str).unwrap_or("")},
         })),
-        ASK_USER_QUESTION => Some(json!({
+        ASK_USER_QUESTION | ASK_USER_QUESTION_ALT => Some(json!({
             "id": card,
             "tool_name": "AskUserQuestion",
             "display_name": label(kind),
             "input": {"questions": grok_questions(params)},
         })),
-        MCP_ELICIT => Some(elicitation_payload(kind, card, params)),
+        MCP_ELICIT | MCP_ELICIT_ALT => Some(elicitation_payload(kind, card, params)),
         _ => None,
     }
 }
@@ -865,20 +1689,21 @@ fn grok_questions(params: &Value) -> Vec<Value> {
 /// The answer to one of Grok's dialogs, in that method's own shape.
 ///
 /// A plan is `approved` (Grok leaves plan mode by itself) or `rejected`. Questions are `accepted` with
-/// the answers keyed by question text, or `skip_interview` when the person dismissed them. An MCP form is
-/// `accept` with its content, `decline`, or `cancel`.
+/// the answers keyed by question text (plus `annotations[question].notes` when a custom `"Other"` note
+/// was entered), or `skip_interview` when the person dismissed them. An MCP form is `accept` with its
+/// content, `decline`, or `cancel`.
 pub fn grok_dialog_answer(
     id: &Value,
     method: &str,
+    params: &Value,
     allow: bool,
     updated_input: Option<&Value>,
     message: Option<&str>,
 ) -> Value {
     response(id, match method {
-        EXIT_PLAN_MODE => json!({"outcome": if allow { "approved" } else { "rejected" }}),
-        ASK_USER_QUESTION if allow => json!({"outcome": "accepted",
-            "answers": updated_input.and_then(|input| input.get("answers")).cloned().unwrap_or_else(|| json!({}))}),
-        ASK_USER_QUESTION => json!({"outcome": "skip_interview"}),
+        EXIT_PLAN_MODE | EXIT_PLAN_MODE_ALT => json!({"outcome": if allow { "approved" } else { "rejected" }}),
+        ASK_USER_QUESTION | ASK_USER_QUESTION_ALT if allow => grok_question_answer_payload(params, updated_input),
+        ASK_USER_QUESTION | ASK_USER_QUESTION_ALT => json!({"outcome": "skip_interview"}),
         _ if !allow => json!({"outcome": if message == Some("cancel") { "cancel" } else { "decline" }}),
         // A URL elicitation asks the person to finish something in the browser and say so; there is no
         // content to send back, only the acknowledgement.
@@ -887,13 +1712,207 @@ pub fn grok_dialog_answer(
     })
 }
 
+fn grok_question_answer_payload(params: &Value, updated_input: Option<&Value>) -> Value {
+    let raw_answers = updated_input
+        .and_then(|input| input.get("answers"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let other_texts = updated_input
+        .and_then(|input| input.get("_otherTexts"))
+        .and_then(Value::as_object);
+    let questions = params.get("questions").and_then(Value::as_array);
+
+    let mut answers = serde_json::Map::new();
+    let mut annotations = serde_json::Map::new();
+
+    if let Some(questions) = questions {
+        for (idx, q) in questions.iter().enumerate() {
+            let Some(q_text) = q.get("question").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let option_labels: Vec<&str> = q.get("options")
+                .and_then(Value::as_array)
+                .map(|opts| opts.iter().filter_map(|o| o.get("label").and_then(Value::as_str)).collect())
+                .unwrap_or_default();
+            let idx_key = idx.to_string();
+            let explicit_other = other_texts
+                .and_then(|m| m.get(&idx_key).or_else(|| m.get(q_text)))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            if let Some(ans_val) = raw_answers.get(q_text) {
+                if let Some(ans_str) = ans_val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !option_labels.is_empty() && !option_labels.contains(&ans_str) {
+                        let multi = q.get("multiSelect").and_then(Value::as_bool) == Some(true);
+                        if multi {
+                            let label_vec: Vec<String> = option_labels.iter().map(|s| (*s).to_string()).collect();
+                            let (matched, custom) = match_multi_answer(ans_str, &label_vec, &label_vec);
+                            if let Some(custom) = custom {
+                                let mut combined = matched;
+                                combined.push("Other".to_string());
+                                answers.insert(q_text.to_string(), json!(combined.join(", ")));
+                                annotations.insert(q_text.to_string(), json!({"notes": custom}));
+                            } else {
+                                answers.insert(q_text.to_string(), json!(ans_str));
+                            }
+                        } else {
+                            answers.insert(q_text.to_string(), json!("Other"));
+                            annotations.insert(q_text.to_string(), json!({"notes": ans_str}));
+                        }
+                    } else {
+                        answers.insert(q_text.to_string(), json!(ans_str));
+                        if let Some(note) = explicit_other {
+                            annotations.insert(q_text.to_string(), json!({"notes": note}));
+                        }
+                    }
+                }
+            } else if let Some(note) = explicit_other {
+                if option_labels.is_empty() {
+                    answers.insert(q_text.to_string(), json!(note));
+                } else {
+                    answers.insert(q_text.to_string(), json!("Other"));
+                    annotations.insert(q_text.to_string(), json!({"notes": note}));
+                }
+            }
+        }
+    }
+    for (k, v) in raw_answers {
+        answers.entry(k).or_insert(v);
+    }
+
+    let mut result = json!({
+        "outcome": "accepted",
+        "answers": Value::Object(answers),
+    });
+    if !annotations.is_empty() {
+        result["annotations"] = Value::Object(annotations);
+    }
+    result
+}
+
 /// The answer to one of Grok's dialogs left open when its turn ended: nothing approved or answered.
 pub fn grok_cancelled_outcome(id: &Value, method: &str) -> Value {
     response(id, match method {
-        EXIT_PLAN_MODE => json!({"outcome": "rejected"}),
-        ASK_USER_QUESTION => json!({"outcome": "skip_interview"}),
+        EXIT_PLAN_MODE | EXIT_PLAN_MODE_ALT => json!({"outcome": "rejected"}),
+        ASK_USER_QUESTION | ASK_USER_QUESTION_ALT => json!({"outcome": "skip_interview"}),
         _ => json!({"outcome": "cancel"}),
     })
+}
+
+/// Build an interactive `AskUserQuestion` card from Cursor's `cursor/ask_question` RPC request.
+pub fn cursor_ask_question_card(request_id: &str, params: &Value) -> Option<Value> {
+    let raw_questions = params.get("questions")?.as_array()?;
+    if raw_questions.is_empty() {
+        return None;
+    }
+    let mut questions = Vec::with_capacity(raw_questions.len());
+    for (idx, q) in raw_questions.iter().enumerate() {
+        let q_id = q.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+        let prompt = q.get("prompt").or_else(|| q.get("question")).and_then(Value::as_str).filter(|s| !s.is_empty())?;
+        let multi = q.get("allowMultiple").or_else(|| q.get("multiSelect")).and_then(Value::as_bool) == Some(true);
+        let raw_opts = q.get("options")?.as_array()?;
+        if raw_opts.is_empty() {
+            return None;
+        }
+        let mut options = Vec::with_capacity(raw_opts.len());
+        let mut option_values = Vec::with_capacity(raw_opts.len());
+        for opt in raw_opts {
+            let opt_id = opt.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+            let opt_label = opt.get("label").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(opt_id);
+            options.push(json!({"label": opt_label}));
+            option_values.push(json!(opt_id));
+        }
+        questions.push(json!({
+            "header": format!("Q{}", idx + 1),
+            "question": prompt,
+            "multiSelect": multi,
+            "allowOther": false,
+            "allowEmpty": false,
+            "options": options,
+            "_key": q_id,
+            "_optionValues": option_values,
+        }));
+    }
+    let title = params.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    Some(json!({
+        "id": request_id,
+        "tool_name": "AskUserQuestion",
+        "display_name": label(SessionKind::Cursor),
+        "description": title.map(Value::from).unwrap_or(Value::Null),
+        "input": {
+            "_acpAskQuestion": true,
+            "questions": questions,
+        },
+    }))
+}
+
+/// Build the JSON-RPC response for Cursor's `cursor/ask_question` request.
+pub fn cursor_ask_question_outcome(
+    id: &Value,
+    request_card: &Value,
+    allow: bool,
+    updated_input: Option<&Value>,
+) -> Value {
+    if !allow {
+        return response(id, json!({"outcome": {"outcome": "cancelled"}}));
+    }
+    let Some(questions) = request_card.pointer("/input/questions").and_then(Value::as_array) else {
+        return response(id, json!({"outcome": {"outcome": "cancelled"}}));
+    };
+    let selected_indices = updated_input.and_then(|u| u.get("_selectedIndices")).and_then(Value::as_object);
+    let answers_map = updated_input.and_then(|u| u.get("answers")).and_then(Value::as_object);
+    let answer_list = updated_input.and_then(|u| u.get("_answerList")).and_then(Value::as_array);
+
+    let mut out_answers = Vec::with_capacity(questions.len());
+    for (idx, q) in questions.iter().enumerate() {
+        let Some(q_id) = q.get("_key").and_then(Value::as_str) else { continue };
+        let q_text = q.get("question").and_then(Value::as_str).unwrap_or("");
+        let opt_values: Vec<String> = q.get("_optionValues").and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        let opt_labels: Vec<String> = q.get("options").and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(|o| o.get("label").and_then(Value::as_str).map(str::to_string)).collect())
+            .unwrap_or_default();
+        let idx_key = idx.to_string();
+
+        let mut picked_ids: Vec<String> = Vec::new();
+        if let Some(indices) = selected_indices.and_then(|m| m.get(&idx_key).or_else(|| m.get(q_id))).and_then(Value::as_array) {
+            for i in indices.iter().filter_map(Value::as_u64) {
+                if let Some(opt_id) = opt_values.get(i as usize) {
+                    if !picked_ids.contains(opt_id) {
+                        picked_ids.push(opt_id.clone());
+                    }
+                }
+            }
+        } else if let Some(raw_ans) = answer_list.and_then(|a| a.get(idx)).and_then(Value::as_str)
+            .or_else(|| answers_map.and_then(|a| a.get(q_text).or_else(|| a.get(q_id))).and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let (matched, _) = match_multi_answer(raw_ans, &opt_labels, &opt_values);
+            picked_ids = matched;
+            if picked_ids.is_empty() && opt_values.iter().any(|v| v == raw_ans) {
+                picked_ids.push(raw_ans.to_string());
+            }
+        }
+        if picked_ids.is_empty() {
+            if let Some(first) = opt_values.first() {
+                picked_ids.push(first.clone());
+            }
+        }
+        out_answers.push(json!({
+            "questionId": q_id,
+            "selectedOptionIds": picked_ids,
+        }));
+    }
+    response(id, json!({
+        "outcome": {
+            "outcome": "answered",
+            "answers": out_answers,
+        }
+    }))
 }
 
 /// Convert an ACP `elicitation/create` request into a VelaTerm interactive card.
@@ -1243,7 +2262,9 @@ fn match_multi_answer(raw: &str, labels: &[String], values: &[String]) -> (Vec<S
 /// What one tool call has said about itself so far. Updates carry only the fields that changed.
 #[derive(Clone, Debug, Default)]
 struct ToolState {
+    dialect: Option<SessionKind>,
     title: Option<String>,
+    meta_tool_name: Option<String>,
     kind: Option<String>,
     status: Option<String>,
     raw_input: Option<Value>,
@@ -1253,8 +2274,20 @@ struct ToolState {
 }
 
 impl ToolState {
+    fn with_dialect(dialect: Option<SessionKind>) -> Self {
+        Self { dialect, ..Self::default() }
+    }
+
     fn merge(&mut self, update: &Value) {
         if let Some(title) = update.get("title").and_then(Value::as_str) { self.title = Some(title.into()); }
+        if let Some(meta_name) = update.get("_meta")
+            .and_then(|m| m.get("x.ai/tool"))
+            .and_then(|t| t.get("name"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            self.meta_tool_name = Some(meta_name.to_string());
+        }
         if let Some(kind) = update.get("kind").and_then(Value::as_str) { self.kind = Some(kind.into()); }
         if let Some(status) = update.get("status").and_then(Value::as_str) { self.status = Some(status.into()); }
         if let Some(input) = update.get("rawInput").filter(|input| !input.is_null()) {
@@ -1293,10 +2326,10 @@ impl ToolState {
 
     fn path(&self) -> Option<String> {
         let input = self.raw_input.as_ref();
-        input.and_then(|input| ["path", "file_path", "filePath", "file"].iter().find_map(|key| input.get(*key).and_then(Value::as_str)))
+        input.and_then(|input| ["path", "file_path", "filePath", "file", "Path", "TargetFile"].iter().find_map(|key| input.get(*key).and_then(Value::as_str)))
             .or_else(|| self.locations.first().and_then(|location| location.get("path")).and_then(Value::as_str))
             .or_else(|| self.diffs().first().and_then(|diff| diff.get("path")).and_then(Value::as_str))
-            .map(str::to_string)
+            .map(clean_file_uri)
     }
 
     fn diffs(&self) -> Vec<&Value> {
@@ -1320,10 +2353,13 @@ impl ToolState {
                 let diffs = self.diffs();
                 match diffs.as_slice() {
                     [diff] => {
-                        let file = diff.get("path").and_then(Value::as_str).map(str::to_string).or(path.clone());
+                        let file = diff.get("path").and_then(Value::as_str).map(clean_file_uri).or(path.clone());
                         if let Some(file) = &file { object.insert("file_path".into(), json!(file)); }
-                        let new_text = diff.get("newText").and_then(Value::as_str).unwrap_or("");
-                        match diff.get("oldText").and_then(Value::as_str) {
+                        let (old_text, new_text) = normalize_diff_texts(
+                            diff.get("oldText").and_then(Value::as_str),
+                            diff.get("newText").and_then(Value::as_str).unwrap_or(""),
+                        );
+                        match old_text {
                             Some(old_text) => {
                                 object.insert("old_string".into(), json!(old_text));
                                 object.insert("new_string".into(), json!(new_text));
@@ -1340,10 +2376,16 @@ impl ToolState {
                         if self.kind.as_deref() == Some("edit") { "Edit".to_string() } else { short_title(&title, "Change files") }
                     }
                     many => {
-                        let changes: Vec<Value> = many.iter().map(|diff| json!({
-                            "path": diff.get("path").cloned().unwrap_or(Value::Null),
-                            "diff": unified(diff.get("oldText").and_then(Value::as_str), diff.get("newText").and_then(Value::as_str).unwrap_or("")),
-                        })).collect();
+                        let changes: Vec<Value> = many.iter().map(|diff| {
+                            let (old_text, new_text) = normalize_diff_texts(
+                                diff.get("oldText").and_then(Value::as_str),
+                                diff.get("newText").and_then(Value::as_str).unwrap_or(""),
+                            );
+                            json!({
+                                "path": diff.get("path").and_then(Value::as_str).map(|p| Value::String(clean_file_uri(p))).unwrap_or(Value::Null),
+                                "diff": unified(old_text, new_text),
+                            })
+                        }).collect();
                         object.insert("changes".into(), json!(changes));
                         "FileChange".to_string()
                     }
@@ -1352,19 +2394,30 @@ impl ToolState {
             Some("execute") => {
                 let command = raw.get("command").and_then(command_text)
                     .or_else(|| raw.get("cmd").and_then(command_text))
+                    .or_else(|| ["CommandLine", "commandLine", "command_line"].iter().find_map(|k| raw.get(*k).and_then(command_text)))
+                    .or_else(|| raw.get("commands").and_then(Value::as_array).and_then(|cmds| {
+                        let lines: Vec<&str> = cmds.iter().filter_map(Value::as_str).filter(|s| !s.is_empty()).collect();
+                        (!lines.is_empty()).then(|| lines.join("\n"))
+                    }))
                     .unwrap_or_else(|| title.clone());
                 object.insert("command".into(), json!(command));
+                if let Some(cwd) = ["cwd", "Cwd", "WorkingDirectory", "workingDirectory", "working_dir", "workingDir"]
+                    .iter()
+                    .find_map(|k| raw.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
+                {
+                    object.entry("cwd").or_insert_with(|| json!(cwd));
+                }
                 if !title.is_empty() && !object.contains_key("description") { object.insert("description".into(), json!(title)); }
                 "Bash".to_string()
             }
             Some("search") => {
-                let pattern = ["pattern", "query", "regex", "glob"].iter().find_map(|key| raw.get(*key).and_then(Value::as_str))
+                let pattern = ["pattern", "query", "regex", "glob", "Query", "Pattern"].iter().find_map(|key| raw.get(*key).and_then(Value::as_str))
                     .map(str::to_string).unwrap_or_else(|| title.clone());
                 object.insert("pattern".into(), json!(pattern));
                 "Grep".to_string()
             }
             Some("fetch") => {
-                if let Some(url) = raw.get("url").and_then(Value::as_str) {
+                if let Some(url) = raw.get("url").or_else(|| raw.get("Url")).and_then(Value::as_str) {
                     object.insert("url".into(), json!(url));
                     "WebFetch".to_string()
                 } else {
@@ -1377,12 +2430,29 @@ impl ToolState {
                 if raw.get("questions").and_then(Value::as_array).is_some()
                     || title.eq_ignore_ascii_case("ask_question")
                     || title.eq_ignore_ascii_case("ask question")
+                    || self.meta_tool_name.as_deref() == Some("ask_user_question")
                 {
                     input = super::antigravity_protocol::normalize_ask_question_input(&input);
                     "AskUserQuestion".to_string()
+                } else if self.dialect == Some(SessionKind::Cline) && raw.get("commands").and_then(Value::as_array).is_some() {
+                    let command = raw.get("commands").and_then(Value::as_array).map(|cmds| {
+                        cmds.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
+                    }).unwrap_or_else(|| title.clone());
+                    object.insert("command".into(), json!(command));
+                    "Bash".to_string()
                 } else {
                     if let Some(path) = &path { object.entry("path").or_insert(json!(path)); }
-                    short_title(&title, "Tool")
+                    if let Some(meta_name) = self.meta_tool_name.as_deref() {
+                        short_title(meta_name, "Tool")
+                    } else if self.dialect == Some(SessionKind::Cline) {
+                        let prefix = title.split_once(": ").map(|(name, _)| name).unwrap_or(&title);
+                        if !title.is_empty() && !object.contains_key("description") {
+                            object.insert("description".into(), json!(title));
+                        }
+                        short_title(prefix, "Tool")
+                    } else {
+                        short_title(&title, "Tool")
+                    }
                 }
             }
         };
@@ -1391,32 +2461,254 @@ impl ToolState {
 
     fn status(&self) -> &'static str {
         match self.status.as_deref() {
-            Some("completed") => "completed",
+            Some("completed") => {
+                if self.output_indicates_failure() {
+                    "failed"
+                } else {
+                    "completed"
+                }
+            }
             Some("failed") => "failed",
             Some("canceled") => "canceled",
             _ => "running",
         }
     }
 
-    /// What the call produced, from its content blocks, or its raw output when it has none.
-    fn output(&self) -> Option<String> {
-        let mut parts = Vec::new();
-        for block in &self.content {
-            match block.get("type").and_then(Value::as_str) {
-                Some("content") => if let Some(text) = content_text(block.get("content")) { parts.push(text); },
-                Some("terminal") => {}
-                _ => {}
+    fn output_indicates_failure(&self) -> bool {
+        if let Some(raw) = self.raw_output.as_ref() {
+            for key in ["exitCode", "exit_code"] {
+                if let Some(code) = raw.get(key).and_then(Value::as_i64) {
+                    if code != 0 {
+                        return true;
+                    }
+                }
+            }
+            if let Some(contents) = raw.get("contents").and_then(Value::as_array) {
+                for item in contents {
+                    if item.get("type").and_then(Value::as_str) == Some("shell_exit")
+                        && item.get("exitCode").and_then(Value::as_i64).is_some_and(|c| c != 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+            if let Some((_, failed)) = parse_cline_batch_output(raw) {
+                if failed {
+                    return true;
+                }
             }
         }
-        if !parts.is_empty() { return Some(parts.join("\n")); }
+        if self.dialect == Some(SessionKind::Kimi) {
+            if let Some(text) = self.raw_output.as_ref().and_then(Value::as_str) {
+                if kimi_shell_failed(text) {
+                    return true;
+                }
+            }
+            for block in &self.content {
+                if block.get("type").and_then(Value::as_str) == Some("content") {
+                    if let Some(text) = content_text(block.get("content")) {
+                        if kimi_shell_failed(&text) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// What the call produced, from its content blocks, or its raw output when it has none.
+    fn output(&self) -> Option<String> {
+        // Kimi streams raw JSON tool arguments inside `content` text blocks while a call is pending or
+        // in_progress; skip those blocks until the call finishes.
+        let suppress_streaming_content = self.dialect == Some(SessionKind::Kimi)
+            && matches!(self.status.as_deref(), None | Some("pending" | "in_progress"));
+
+        // Cline encodes structured batch results in `rawOutput` (`{result, error, success}`), which takes
+        // priority when recognized.
+        if let Some(raw) = self.raw_output.as_ref() {
+            if let Some((batch_text, _)) = parse_cline_batch_output(raw) {
+                return (!batch_text.is_empty()).then_some(batch_text);
+            }
+        }
+
+        if !suppress_streaming_content {
+            let mut parts = Vec::new();
+            let mut saw_text_block = false;
+            for block in &self.content {
+                match block.get("type").and_then(Value::as_str) {
+                    Some("content") => if let Some(text) = content_text(block.get("content")) {
+                        saw_text_block = true;
+                        let cleaned = match self.dialect {
+                            Some(SessionKind::Copilot) => strip_copilot_shell_trailer(&text),
+                            Some(SessionKind::Kimi) => normalize_kimi_shell_output(&text),
+                            _ => Some(text),
+                        };
+                        if let Some(cleaned) = cleaned.filter(|s| !s.is_empty()) {
+                            parts.push(cleaned);
+                        }
+                    },
+                    Some("terminal") => {}
+                    _ => {}
+                }
+            }
+            if !parts.is_empty() { return Some(parts.join("\n")); }
+            if saw_text_block && matches!(self.dialect, Some(SessionKind::Kimi | SessionKind::Copilot)) {
+                // Silent Kimi success or trailer-only Copilot output normalized cleanly to empty.
+                return None;
+            }
+        }
+
         let raw = self.raw_output.as_ref()?;
-        if let Some(text) = raw.as_str() { return Some(text.to_string()); }
-        for key in ["content", "output", "stdout", "result", "text"] {
-            if let Some(text) = raw.get(key).and_then(Value::as_str) { return Some(text.to_string()); }
+        if let Some(text) = raw.as_str() {
+            if self.dialect == Some(SessionKind::Kimi) {
+                return normalize_kimi_shell_output(text);
+            }
+            if self.dialect == Some(SessionKind::Copilot) {
+                return strip_copilot_shell_trailer(text);
+            }
+            return Some(text.to_string());
+        }
+        for key in ["content", "output", "combinedOutput", "combined_output", "stdout", "result", "text"] {
+            if let Some(text) = raw.get(key).and_then(Value::as_str) {
+                if self.dialect == Some(SessionKind::Copilot) && key == "content" {
+                    return strip_copilot_shell_trailer(text);
+                }
+                if matches!(key, "stdout") {
+                    if let Some(stderr) = raw.get("stderr").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        return Some(if text.is_empty() {
+                            stderr.to_string()
+                        } else {
+                            format!("{text}\n{stderr}")
+                        });
+                    }
+                }
+                if text.is_empty() {
+                    if let Some(stderr) = raw.get("stderr").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        return Some(stderr.to_string());
+                    }
+                }
+                return Some(text.to_string());
+            }
+        }
+        if let Some(stderr) = raw.get("stderr").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            return Some(stderr.to_string());
         }
         if let Some(text) = content_text(raw.get("content")) { return Some(text); }
         (!raw.is_null()).then(|| serde_json::to_string_pretty(raw).unwrap_or_default()).filter(|text| text != "{}")
     }
+}
+
+fn clean_file_uri(path: &str) -> String {
+    path.strip_prefix("file://").unwrap_or(path).to_string()
+}
+
+/// Cursor sends newly created files as `oldText: "-- /dev/null"` with a leading `"++ b/<path>\n"` line in
+/// `newText`. Strip both so the view draws a clean `Write` card rather than an `Edit` deleting `/dev/null`.
+fn normalize_diff_texts<'a>(old_text: Option<&'a str>, new_text: &'a str) -> (Option<&'a str>, &'a str) {
+    if old_text == Some("-- /dev/null") {
+        let stripped = if let Some(rest) = new_text.strip_prefix("++ b/") {
+            rest.split_once('\n').map_or("", |(_, body)| body)
+        } else {
+            new_text
+        };
+        (None, stripped)
+    } else {
+        (old_text, new_text)
+    }
+}
+
+fn strip_copilot_shell_trailer(text: &str) -> Option<String> {
+    let trimmed = text.trim_end();
+    if let Some(open) = trimmed.rfind("<shellId:") {
+        let trailer = &trimmed[open..];
+        if trailer.ends_with('>') && trailer.contains("completed with exit code") {
+            let body = trimmed[..open].trim_end_matches('\n');
+            return (!body.is_empty()).then(|| body.to_string());
+        }
+    }
+    Some(text.to_string())
+}
+
+fn kimi_shell_failed(text: &str) -> bool {
+    let last = text.trim_end().lines().next_back().unwrap_or("").trim();
+    last.starts_with("Command failed with exit code:") && last.ends_with('.')
+}
+
+fn normalize_kimi_shell_output(text: &str) -> Option<String> {
+    if text.trim() == "Command executed successfully." {
+        return None;
+    }
+    Some(text.to_string())
+}
+
+/// Parse Cline's `{ result, error?, success? }` batch output (as array, object, or JSON-per-line text).
+fn parse_cline_batch_output(raw: &Value) -> Option<(String, bool)> {
+    let owned_entries: Vec<Value>;
+    let entries: &[Value] = match raw {
+        Value::Array(arr) if !arr.is_empty() => arr.as_slice(),
+        Value::Object(map) if map.get("result").is_some_and(Value::is_string) => {
+            owned_entries = vec![raw.clone()];
+            &owned_entries
+        }
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if !trimmed.starts_with('{') && !trimmed.starts_with('[') {
+                return None;
+            }
+            if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(trimmed) {
+                if arr.is_empty() { return None; }
+                owned_entries = arr;
+                &owned_entries
+            } else {
+                let mut parsed = Vec::new();
+                for line in trimmed.lines().filter(|l| !l.trim().is_empty()) {
+                    let item: Value = serde_json::from_str(line).ok()?;
+                    parsed.push(item);
+                }
+                if parsed.is_empty() { return None; }
+                owned_entries = parsed;
+                &owned_entries
+            }
+        }
+        _ => return None,
+    };
+
+    if !entries.iter().all(|e| e.get("result").is_some_and(Value::is_string)) {
+        return None;
+    }
+
+    let mut failed = false;
+    let mut parts = Vec::new();
+    for entry in entries {
+        if entry.get("success").and_then(Value::as_bool) == Some(false) {
+            failed = true;
+        }
+        let res = entry.get("result").and_then(Value::as_str).unwrap_or("");
+        let body = if let Some(rest) = res.strip_prefix("[Command exited with code ") {
+            if let Some((code_str, after_bracket)) = rest.split_once(']') {
+                if let Ok(code) = code_str.trim().parse::<i64>() {
+                    if code != 0 {
+                        failed = true;
+                    }
+                }
+                after_bracket.strip_prefix('\n').unwrap_or(after_bracket)
+            } else {
+                res
+            }
+        } else {
+            res
+        };
+        let chosen = if !body.is_empty() {
+            body
+        } else {
+            entry.get("error").and_then(Value::as_str).unwrap_or("")
+        };
+        if !chosen.is_empty() {
+            parts.push(chosen.to_string());
+        }
+    }
+    Some((parts.join("\n"), failed))
 }
 
 fn command_text(value: &Value) -> Option<String> {
@@ -1477,6 +2769,7 @@ enum Block { User, Assistant, Reasoning }
 /// kind, a tool call, a plan or a new prompt closes the open block, and the next chunk starts a new row.
 #[derive(Default)]
 pub struct Mapper {
+    kind: Option<SessionKind>,
     seq: u64,
     /// The streaming block: its kind, row id, text so far, and the time it began.
     open: Option<(Block, String, String, Option<i64>)>,
@@ -1497,8 +2790,15 @@ impl Mapper {
     /// A mapper for a recorded conversation, which draws the user's own messages too.
     pub fn replay() -> Self { Mapper { replaying: true, ..Mapper::default() } }
 
+    /// A replay mapper aware of a specific ACP agent's dialect normalizations.
+    pub fn replay_for(kind: SessionKind) -> Self {
+        Mapper { kind: Some(kind), replaying: true, ..Mapper::default() }
+    }
+
     /// A live mapper for one agent's conversation.
-    pub fn for_kind(_kind: SessionKind) -> Self { Mapper::default() }
+    pub fn for_kind(kind: SessionKind) -> Self {
+        Mapper { kind: Some(kind), ..Mapper::default() }
+    }
 
     /// A new prompt goes out: whatever was streaming is finished, and the next plan belongs to this turn.
     pub fn begin_turn(&mut self) {
@@ -1563,6 +2863,17 @@ impl Mapper {
         self.tools.values().any(|tool| tool.status() == "running")
     }
 
+    /// Inspect a remembered tool call's effective name and raw input (used for dialect background task tracking).
+    pub fn tool_context(&self, id: &str) -> (Option<String>, Option<Value>) {
+        match self.tools.get(id) {
+            Some(tool) => (
+                tool.meta_tool_name.clone().or_else(|| tool.title.clone()),
+                tool.raw_input.clone(),
+            ),
+            None => (None, None),
+        }
+    }
+
     /// Tool calls the agent left running when its turn ended, marked so they stop spinning.
     pub fn settle_running(&mut self, canceled: bool) -> Vec<ChatRow> {
         let mut rows = Vec::new();
@@ -1614,7 +2925,7 @@ impl Mapper {
             "tool_call" => {
                 rows.extend(self.finish());
                 let Some(id) = update.get("toolCallId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return rows };
-                let mut tool = ToolState::default();
+                let mut tool = ToolState::with_dialect(self.kind);
                 tool.merge(update);
                 // Copilot logs its intent through a tool of its own. A live turn never announces it, but
                 // `session/load` replays it; hiding it keeps both views alike, and its updates then fall
@@ -1742,7 +3053,15 @@ fn tool_row(id: &str, tool: &ToolState) -> ChatRow {
 ///
 /// Rows the stream left open are closed, and tool calls it left running belong to a process that is gone.
 pub fn history_rows(content: &str) -> Vec<ChatRow> {
-    let mut mapper = Mapper::replay();
+    history_rows_with_mapper(Mapper::replay(), content)
+}
+
+/// Dialect-aware history rows for a recorded ACP notification stream.
+pub fn history_rows_for(kind: SessionKind, content: &str) -> Vec<ChatRow> {
+    history_rows_with_mapper(Mapper::replay_for(kind), content)
+}
+
+fn history_rows_with_mapper(mut mapper: Mapper, content: &str) -> Vec<ChatRow> {
     let mut rows: Vec<ChatRow> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     let mut place = |row: ChatRow, rows: &mut Vec<ChatRow>| {
@@ -1868,7 +3187,7 @@ pub fn replay(data_dir: Option<&Path>, kind: SessionKind, native_id: &str) -> Re
     let mut rows = if kind == SessionKind::Antigravity {
         super::antigravity_protocol::history_rows(&content)
     } else {
-        history_rows(&content)
+        history_rows_for(kind, &content)
     };
     super::shell::map_replayed_rows(&mut rows);
     Ok(rows)
@@ -2215,7 +3534,8 @@ mod tests {
             ]).unwrap(),
             ["acp", "--add-dir=/w"]);
         assert!(launch_args(SessionKind::Antigravity, None, None, &["--conversation=old".into()]).is_err());
-        assert_eq!(launch_args(SessionKind::Cursor, None, None, &["--force".into()]).unwrap(), ["acp"]);
+        assert_eq!(launch_args(SessionKind::Cursor, None, None, &["--force".into()]).unwrap(), ["--disable-auto-update", "acp"]);
+        assert_eq!(launch_args(SessionKind::Cline, None, None, &["--auto-approve=true".into()]).unwrap(), ["--acp"]);
         assert_eq!(launch_args(SessionKind::Copilot, Some("gpt-5"), Some("high"), &["--allow-all-paths".into()]).unwrap(),
             ["--acp", "--model", "gpt-5", "--effort", "high", "--allow-all-paths"]);
         assert!(launch_args(SessionKind::Copilot, None, None, &["--resume=abc".into()]).is_err());
@@ -2517,5 +3837,347 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Allows every rm command in this session."));
+        assert_eq!(p_card["input"]["command"], "rm -rf build");
+    }
+
+    #[test]
+    fn dialect_normalizations_cover_antigravity_cursor_kimi_copilot_grok_and_cline() {
+        // Antigravity execute tool: CommandLine + combinedOutput + exitCode + Cloud Code error unwrap + command filter.
+        let mut agy_mapper = Mapper::for_kind(SessionKind::Antigravity);
+        let agy_rows = agy_mapper.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "agy_cmd_1",
+            "kind": "execute",
+            "title": "Run cargo check",
+            "status": "completed",
+            "rawInput": {"CommandLine": "cargo check --lib", "Cwd": "/repo"},
+            "rawOutput": {"combinedOutput": "Finished `dev` profile\n", "exitCode": 0}
+        }));
+        let ChatRow::Tool { name, input, output, is_error, status, .. } = &agy_rows[0] else { panic!() };
+        assert_eq!(name, "Bash");
+        assert_eq!(input["command"], "cargo check --lib");
+        assert_eq!(input["cwd"], "/repo");
+        assert_eq!(output.as_deref(), Some("Finished `dev` profile\n"));
+        assert!(!is_error);
+        assert_eq!(*status, "completed");
+
+        let agy_fail = agy_mapper.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "agy_cmd_2",
+            "kind": "execute",
+            "status": "completed",
+            "rawInput": {"CommandLine": "false"},
+            "rawOutput": {"combinedOutput": "", "exitCode": 1}
+        }));
+        let ChatRow::Tool { output: fail_out, is_error: fail_err, status: fail_status, .. } = &agy_fail[0] else { panic!() };
+        assert_eq!(fail_out.as_deref(), Some(""));
+        assert!(*fail_err);
+        assert_eq!(*fail_status, "failed");
+
+        assert_eq!(
+            error_text(&json!({
+                "code": -32603,
+                "message": "Cloud Code Assist API error (429): {\"error\":{\"code\":429,\"message\":\"Quota exceeded\",\"status\":\"RESOURCE_EXHAUSTED\"}}"
+            })),
+            "RESOURCE_EXHAUSTED (code 429): Quota exceeded"
+        );
+        let agy_cmds = commands_for(SessionKind::Antigravity, &json!({
+            "availableCommands": [
+                {"name": "logout", "description": "Sign out"},
+                {"name": "compact", "description": "Compact"}
+            ]
+        }));
+        assert_eq!(agy_cmds.len(), 1);
+        assert_eq!(agy_cmds[0]["name"], "compact");
+
+        // Cursor: parameterizedModelPicker capability, new-file diff normalization, and cursor/ask_question.
+        let cursor_init = initialize_for(SessionKind::Cursor, "init-c");
+        assert_eq!(
+            cursor_init.pointer("/params/clientCapabilities/_meta/parameterizedModelPicker"),
+            Some(&json!(true))
+        );
+        let mut cursor_mapper = Mapper::for_kind(SessionKind::Cursor);
+        let cursor_rows = cursor_mapper.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "cur_write",
+            "kind": "edit",
+            "status": "completed",
+            "content": [{
+                "type": "diff",
+                "path": "file:///repo/src/new_file.ts",
+                "oldText": "-- /dev/null",
+                "newText": "++ b/src/new_file.ts\nexport const x = 1;\n"
+            }]
+        }));
+        let ChatRow::Tool { name: cur_name, input: cur_in, .. } = &cursor_rows[0] else { panic!() };
+        assert_eq!(cur_name, "Write");
+        assert_eq!(cur_in["file_path"], "/repo/src/new_file.ts");
+        assert_eq!(cur_in["content"], "export const x = 1;\n");
+
+        let cursor_q_params = json!({
+            "title": "Architecture choice",
+            "questions": [{
+                "id": "q_db",
+                "prompt": "Which database?",
+                "allowMultiple": false,
+                "options": [
+                    {"id": "sqlite", "label": "SQLite"},
+                    {"id": "pg", "label": "PostgreSQL"}
+                ]
+            }]
+        });
+        let cursor_card = cursor_ask_question_card("acp-cq-1", &cursor_q_params).unwrap();
+        let cursor_ans = cursor_ask_question_outcome(
+            &json!("req-1"),
+            &cursor_card,
+            true,
+            Some(&json!({"_selectedIndices": {"0": [1]}})),
+        );
+        assert_eq!(cursor_ans["result"], json!({
+            "outcome": {
+                "outcome": "answered",
+                "answers": [{"questionId": "q_db", "selectedOptionIds": ["pg"]}]
+            }
+        }));
+
+        // Kimi: suppress streaming content while in_progress, clean exit-0 text, extract approval prompt.
+        let mut kimi_mapper = Mapper::for_kind(SessionKind::Kimi);
+        let kimi_running = kimi_mapper.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "k1",
+            "kind": "execute",
+            "status": "in_progress",
+            "content": [{"type": "content", "content": {"type": "text", "text": "{\"command\":\"ls\"}"}}]
+        }));
+        let ChatRow::Tool { output: k_run_out, .. } = &kimi_running[0] else { panic!() };
+        assert!(k_run_out.is_none());
+        let kimi_done = kimi_mapper.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "k1",
+            "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "Command executed successfully."}}]
+        }));
+        let ChatRow::Tool { output: k_done_out, is_error: k_err, .. } = &kimi_done[0] else { panic!() };
+        assert!(k_done_out.is_none());
+        assert!(!k_err);
+
+        let kimi_perm = permission_payload(SessionKind::Kimi, "kp1", &json!({
+            "toolCall": {
+                "toolCallId": "k2",
+                "title": "Shell",
+                "kind": "execute",
+                "content": [{"type": "content", "content": {"type": "text", "text": "Requesting approval to run `rm -f tmp`"}}]
+            },
+            "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]
+        }), None);
+        assert_eq!(kimi_perm["description"], "Requesting approval to run `rm -f tmp`");
+
+        // Copilot: strip shellId trailer, detect shell_exit failure, and withhold permission slash commands.
+        let mut copilot_mapper = Mapper::for_kind(SessionKind::Copilot);
+        let cop_rows = copilot_mapper.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "cp1",
+            "kind": "execute",
+            "status": "completed",
+            "rawInput": {"command": "npm test"},
+            "rawOutput": {"content": "FAIL src/a.test.ts", "contents": [{"type": "shell_exit", "exitCode": 2}]},
+            "content": [{"type": "content", "content": {"type": "text", "text": "FAIL src/a.test.ts\n<shellId: s1 completed with exit code 2>"}}]
+        }));
+        let ChatRow::Tool { output: cp_out, is_error: cp_err, .. } = &cop_rows[0] else { panic!() };
+        assert_eq!(cp_out.as_deref(), Some("FAIL src/a.test.ts"));
+        assert!(*cp_err);
+        let cop_cmds = commands_for(SessionKind::Copilot, &json!({
+            "availableCommands": [{"name": "allow-all"}, {"name": "permissions"}, {"name": "review"}]
+        }));
+        assert_eq!(cop_cmds.len(), 1);
+        assert_eq!(cop_cmds[0]["name"], "review");
+
+        // Grok: underscore-less x.ai/ask_user_question and Other annotations.
+        assert!(is_grok_dialog_method("x.ai/ask_user_question"));
+        let grok_params = json!({
+            "questions": [{
+                "question": "Pick framework",
+                "options": [{"label": "React"}, {"label": "Solid"}]
+            }]
+        });
+        let grok_ans = grok_dialog_answer(
+            &json!(11),
+            "x.ai/ask_user_question",
+            &grok_params,
+            true,
+            Some(&json!({"answers": {"Pick framework": "Svelte"}})),
+            None,
+        );
+        assert_eq!(grok_ans["result"], json!({
+            "outcome": "accepted",
+            "answers": {"Pick framework": "Other"},
+            "annotations": {"Pick framework": {"notes": "Svelte"}}
+        }));
+
+        // Cline: batch commands and JSON-per-line results with non-zero success=false detection.
+        let mut cline_mapper = Mapper::for_kind(SessionKind::Cline);
+        let cline_rows = cline_mapper.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "cl1",
+            "kind": "execute",
+            "title": "execute_command: cargo test",
+            "status": "completed",
+            "rawInput": {"commands": ["cargo check", "cargo test"]},
+            "rawOutput": "{\"result\":\"[Command exited with code 0]\\nok\",\"success\":true}\n{\"result\":\"[Command exited with code 101]\\ntest failed\",\"success\":false}"
+        }));
+        let ChatRow::Tool { name: cl_name, input: cl_in, output: cl_out, is_error: cl_err, status: cl_status, .. } = &cline_rows[0] else { panic!() };
+        assert_eq!(cl_name, "Bash");
+        assert_eq!(cl_in["command"], "cargo check\ncargo test");
+        assert_eq!(cl_out.as_deref(), Some("ok\ntest failed"));
+        assert!(*cl_err);
+        assert_eq!(*cl_status, "failed");
+
+        // Copilot trailer-only output or rawOutput.content trailer must not leak `<shellId: ...>`.
+        let cop_raw_only = copilot_mapper.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "cp2",
+            "kind": "execute",
+            "status": "completed",
+            "rawInput": {"command": "true"},
+            "rawOutput": {"content": "ok\n<shellId: s2 completed with exit code 0>"}
+        }));
+        let ChatRow::Tool { output: cp2_out, .. } = &cop_raw_only[0] else { panic!() };
+        assert_eq!(cp2_out.as_deref(), Some("ok"));
+
+        // Kimi failure in rawOutput string marks status failed even when outer status is completed.
+        let kimi_raw_fail = kimi_mapper.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "k_fail",
+            "kind": "execute",
+            "status": "completed",
+            "rawOutput": "boom\nCommand failed with exit code: 2."
+        }));
+        let ChatRow::Tool { status: kf_status, is_error: kf_err, .. } = &kimi_raw_fail[0] else { panic!() };
+        assert_eq!(*kf_status, "failed");
+        assert!(*kf_err);
+    }
+
+    #[test]
+    fn cursor_model_parameters_kimi_modes_and_grok_tasks_normalize_cleanly() {
+        // Cursor: auto -> default, xhigh -> extra-high, legacy Claude & CLI suffixes, fast & thinking options.
+        let mut catalog = Catalog::default();
+        catalog.absorb_options(&[
+            json!({
+                "type": "select", "id": "model", "category": "model", "currentValue": "default",
+                "options": [
+                    {"value": "default", "name": "Auto"},
+                    {"value": "gpt-5.3-codex", "name": "GPT-5.3 Codex"},
+                    {"value": "claude-opus-4-6", "name": "Claude Opus 4.6"}
+                ]
+            }),
+            json!({
+                "type": "select", "id": "effort", "category": "thought_level", "currentValue": "high",
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "high", "name": "High"},
+                    {"value": "extra-high", "name": "Extra High"}
+                ]
+            }),
+            json!({
+                "type": "select", "id": "fast", "category": "mode", "currentValue": "true",
+                "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "Fast"}]
+            }),
+            json!({
+                "type": "select", "id": "thinking", "category": "model_config", "currentValue": "true",
+                "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "On"}]
+            }),
+        ]);
+        assert!(catalog.fast_switchable());
+        assert_eq!(catalog.fast_mode, Some(true));
+        assert!(catalog.thinking_switchable());
+        assert_eq!(catalog.thinking_enabled, Some(true));
+        // `fast` with category `mode` must not overwrite `mode_option`.
+        assert!(catalog.mode_option.is_none());
+
+        let sel_auto = normalize_cursor_selection(Some("auto"), Some("xhigh"), &catalog);
+        assert_eq!(sel_auto.model.as_deref(), Some("default"));
+        assert_eq!(sel_auto.effort.as_deref(), Some("extra-high"));
+
+        let sel_codex = normalize_cursor_selection(Some("cursor-gpt-5.3-codex-xhigh-fast"), None, &catalog);
+        assert_eq!(sel_codex.model.as_deref(), Some("gpt-5.3-codex"));
+        assert_eq!(sel_codex.effort.as_deref(), Some("extra-high"));
+        assert_eq!(sel_codex.fast_mode, Some(true));
+
+        let sel_legacy = normalize_cursor_selection(Some("claude-4.6-opus-high-thinking"), None, &catalog);
+        assert_eq!(sel_legacy.model.as_deref(), Some("claude-opus-4-6"));
+        assert_eq!(sel_legacy.effort.as_deref(), Some("high"));
+        assert_eq!(sel_legacy.thinking, Some(true));
+
+        // Kimi three-mode ACP mapping.
+        assert_eq!(kimi_acp_mode_for_permission("default"), "default");
+        assert_eq!(kimi_acp_mode_for_permission("auto"), "yolo");
+        assert_eq!(kimi_acp_mode_for_permission("bypassPermissions"), "auto");
+        assert_eq!(kimi_permission_for_acp_mode("default", "auto"), "default");
+        assert_eq!(kimi_permission_for_acp_mode("yolo", "default"), "auto");
+        assert_eq!(kimi_permission_for_acp_mode("auto", "default"), "bypassPermissions");
+
+        // Grok background task & subagent notifications + tool outputs.
+        let bg_start = grok_background_task_notification("_x.ai/task_backgrounded", &json!({
+            "sessionId": "s1",
+            "update": {
+                "sessionUpdate": "task_backgrounded",
+                "task_id": "bg-1",
+                "command": "cargo test",
+                "description": "Run test suite",
+                "output_file": "/tmp/bg-1.log",
+                "tool_call_id": "tc-1"
+            }
+        })).unwrap();
+        assert_eq!(bg_start.task_id, "bg-1");
+        assert_eq!(bg_start.status, Some("running"));
+        assert_eq!(bg_start.description.as_deref(), Some("Run test suite"));
+        assert_eq!(bg_start.output_file.as_deref(), Some("/tmp/bg-1.log"));
+
+        let bg_done = grok_background_task_notification("x.ai/task_completed", &json!({
+            "sessionId": "s1",
+            "update": {
+                "sessionUpdate": "task_completed",
+                "task_snapshot": {
+                    "task_id": "bg-1",
+                    "exit_code": 1,
+                    "summary": "2 tests failed"
+                }
+            }
+        })).unwrap();
+        assert_eq!(bg_done.status, Some("failed"));
+        assert_eq!(bg_done.summary.as_deref(), Some("2 tests failed"));
+
+        let sa_spawn = grok_subagent_notification(&json!({
+            "sessionUpdate": "subagent_spawned",
+            "subagent_id": "sa-9",
+            "description": "Audit ACP dialects"
+        })).unwrap();
+        assert_eq!(sa_spawn.id, "sa-9");
+        assert_eq!(sa_spawn.status, Some("running"));
+        let sa_done = grok_subagent_notification(&json!({
+            "sessionUpdate": "subagent_finished",
+            "subagent_id": "sa-9",
+            "status": "completed",
+            "tokens_used": 4200,
+            "output": "<subagent_meta>{\"id\":\"sa-9\"}</subagent_meta>\nAll checks passed.\n<subagent_result>ok</subagent_result>"
+        })).unwrap();
+        assert_eq!(sa_done.status, Some("completed"));
+        assert_eq!(sa_done.tokens_used, Some(4200));
+        assert_eq!(sa_done.output.as_deref(), Some("All checks passed."));
+
+        assert_eq!(
+            grok_turn_failure_detail(
+                &json!({"stop_reason": "rate_limit", "agent_result": "Too many requests"}),
+                None
+            ).as_deref(),
+            Some("Too many requests")
+        );
+        assert_eq!(
+            grok_turn_failure_detail(
+                &json!({"stop_reason": "cancelled"}),
+                Some(&json!({"cancellationCategory": "HookDenied", "cancellationContext": {"reason": "Blocked by policy"}}))
+            ).as_deref(),
+            Some("Blocked by policy")
+        );
     }
 }

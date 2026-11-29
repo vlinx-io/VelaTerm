@@ -39,7 +39,8 @@
 .kbx-crumbs a { color: inherit; text-decoration: none; }
 .kbx-crumbs a:hover { color: var(--k-fg); }
 .kbx-crumbs b, .kbx-crumbs a.cur { color: var(--k-fg); font-weight: var(--k-strong); overflow: hidden; text-overflow: ellipsis; }
-.kbx-crumbs svg { color: var(--k-fg4); }
+.kbx-crumbs > svg { color: var(--k-fg4); }
+.kbx-crumb-session { min-width: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--k-fg2); }
 .kbx-acts { flex: none; display: flex; align-items: center; gap: 6px; }
 .kbx-head { flex: none; display: flex; align-items: flex-end; gap: 16px; padding: 16px 24px 0; }
 .kbx-head.closed { padding-bottom: 12px; border-bottom: 1px solid var(--k-line); }
@@ -50,7 +51,8 @@
 .kbx-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--k-fg3); font-size: var(--k-fs-sm); }
 .kbx-meta b { font-weight: var(--k-label); color: var(--k-fg2); }
 .kbx-meta .bad { color: var(--k-warn); }
-.kbx-tabs { flex: none; display: flex; gap: 22px; padding: 0 24px; margin-top: 12px; border-bottom: 1px solid var(--k-line); }
+.kbx-tabs { flex: none; display: flex; gap: 22px; padding: 0 24px; border-bottom: 1px solid var(--k-line); }
+.kbx-head + .kbx-tabs { margin-top: 12px; }
 .kbx-tabs a { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 0 9px; color: var(--k-fg3); font-weight: var(--k-label); text-decoration: none; }
 .kbx-tabs a:hover { color: var(--k-fg); }
 .kbx-tabs a.on { color: var(--k-fg); font-weight: var(--k-strong); }
@@ -285,7 +287,7 @@ button.kbx-tree-toggle { cursor: pointer; }
 .memory-shell .memory-editor legend { padding: 0 6px; font-weight: var(--k-label); }
 .kbx-rows-top { padding-top: 0; }
 .memory-body { min-height: 0; }
-.kbx-bar-title { margin: 0; color: var(--k-fg); font: inherit; font-weight: var(--k-strong); overflow: hidden; text-overflow: ellipsis; }
+.kbx-bar-title { margin: 0; min-width: 0; color: var(--k-fg); font: inherit; font-weight: var(--k-strong); overflow: hidden; text-overflow: ellipsis; }
 .kbx-border-top { border-top: 1px solid var(--k-line); }
 .kbx-pad { padding: 12px 24px; }
 .kbx-note-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }

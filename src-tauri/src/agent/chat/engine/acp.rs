@@ -22,7 +22,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{emit, emit_state, handle_turn_end, now_ms, start_waiting_message, verify_native_identity, ChatProcess, ChatRow};
+use super::{
+    cap_finished_tasks, emit, emit_extras, emit_state, handle_turn_end, now_ms, read_tail,
+    settle_background_state, start_waiting_message, upsert_task, verify_native_identity,
+    ChatProcess, ChatRow, SubagentInfo, TaskOutput,
+};
 use crate::agent::chat::acp_protocol::{self as wire, Catalog, Incoming, Mapper};
 use crate::agent::chat::antigravity_outcome::{HiddenTurnFailure, PromptOutcomeWatch};
 use crate::agent::chat::antigravity_protocol::{
@@ -150,8 +154,10 @@ pub(in crate::agent::chat::engine) struct Pending401Continuation {
 pub(super) enum PendingRequest {
     Permission { id: Value, params: Value },
     Elicitation { id: Value, params: Value, card_payload: Value },
-    /// One of Grok's own `_x.ai/...` dialogs, which takes its own method's answer shape.
+    /// One of Grok's own `_x.ai/...` or `x.ai/...` dialogs, which takes its own method's answer shape.
     GrokDialog { id: Value, method: String, params: Value },
+    /// Cursor's `cursor/ask_question` multi-question dialog.
+    CursorQuestion { id: Value, card_payload: Value },
     DetachedRecovery { row_id: String, tool_name: String, args: Value, card_payload: Value },
 }
 
@@ -222,10 +228,17 @@ pub(super) struct AcpState {
     startup_native: Option<String>,
     /// First user turn accepted onto the timeline while the Antigravity ACP handshake is still opening.
     pub(in crate::agent::chat::engine) startup_prompt: Option<StartupPrompt>,
+    /// Set once `fail_start` runs so a concurrent or later send never parks `startup_prompt` on a failed handshake.
+    pub(in crate::agent::chat::engine) startup_failed: bool,
+    /// Set once `finish_startup` consumes any `startup_prompt` and marks the process ready.
+    pub(in crate::agent::chat::engine) startup_finished: bool,
     /// Set when Antigravity opened before `FetchAvailableModels` populated its model list.
     awaiting_initial_models: bool,
     /// Reasoning effort waiting for a startup model switch to publish the target model's options.
     pending_effort: Option<String>,
+    /// Cursor fast/thinking config option targets decoded from CLI model variants on startup.
+    pending_fast: Option<bool>,
+    pending_thinking: Option<bool>,
     /// Active prompt payload kept so Antigravity cold-start model-not-ready errors can retry cleanly.
     active_prompt: Option<ActivePrompt>,
     /// True while a cold-start Antigravity prompt is sleeping before re-dispatching.
@@ -280,6 +293,8 @@ pub(super) struct AcpState {
     pub(in crate::agent::chat::engine) suppress_replay_401: bool,
     /// Turn continuation queued to fire immediately once a 401-restarted ACP process finishes opening.
     pub(in crate::agent::chat::engine) pending_401_continuation: Option<Pending401Continuation>,
+    /// Error detail reported by Grok's `turn_completed` notification (`HookDenied` or `Error`).
+    grok_turn_error: Option<String>,
     #[cfg(test)]
     stop_execution_nums: Vec<u64>,
 }
@@ -439,7 +454,7 @@ pub(super) fn bootstrap(app: &AppCtx, proc: &Arc<ChatProcess>, resume: Option<&s
         state.desired_mode = collaboration_mode.map(str::to_string).filter(|mode| !mode.is_empty());
     }
     let id = proc.request_id("acp_initialize");
-    let _ = proc.write(&wire::initialize(&id));
+    let _ = proc.write(&wire::initialize_for(proc.kind, &id));
 }
 
 /// The cwd in the platform's own spelling. Windows stores worktree paths as `C:/...` (Git's spelling), while an
@@ -460,11 +475,48 @@ pub(super) fn handle_line(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess
     match wire::parse_line(line) {
         Some(Incoming::Response { id, result, error }) => handle_response(app, session_id, proc, &id, result, error),
         Some(Incoming::Request { id, method, params }) => handle_request(app, session_id, proc, id, &method, params),
-        Some(Incoming::Notification { method, params }) => {
-            if method == "session/update" {
-                if let Some(update) = params.get("update") { handle_update(app, session_id, proc, update); }
+        Some(Incoming::Notification { method, params }) => match method.as_str() {
+            "session/update"
+            | "x.ai/session_notification"
+            | "_x.ai/session_notification"
+            | "x.ai/session/update"
+            | "_x.ai/session/update" => {
+                if let Some(update) = params.get("update") {
+                    handle_update_with_meta(app, session_id, proc, update, params.get("_meta"));
+                }
             }
-        }
+            "x.ai/task_backgrounded"
+            | "_x.ai/task_backgrounded"
+            | "x.ai/task_completed"
+            | "_x.ai/task_completed" => {
+                if let Some(task) = wire::grok_background_task_notification(&method, &params) {
+                    apply_grok_bg_task(app, session_id, proc, task);
+                }
+            }
+            "x.ai/session/prompt_complete" | "_x.ai/session/prompt_complete" => {
+                if let Some(detail) = wire::grok_turn_failure_detail(&params, params.get("_meta")) {
+                    proc.acp.lock().unwrap().grok_turn_error = Some(detail);
+                }
+            }
+            "x.ai/models/update" | "_x.ai/models/update" => {
+                let current_model = proc.model.lock().unwrap().clone();
+                if let Some(models) = params.get("models").or_else(|| params.get("availableModels")).and_then(Value::as_array) {
+                    let window = current_model.as_deref().and_then(|active| {
+                        models.iter().find(|m| {
+                            m.get("id").or_else(|| m.get("modelId")).and_then(Value::as_str) == Some(active)
+                        })
+                    }).and_then(|m| {
+                        m.get("maxInputTokens").or_else(|| m.get("contextWindow")).or_else(|| m.pointer("/_meta/totalContextTokens")).and_then(Value::as_u64)
+                    }).filter(|v| *v > 0);
+                    if let Some(window) = window {
+                        proc.extras.lock().unwrap().context_window = Some(window);
+                        emit_extras(app, session_id, proc);
+                    }
+                }
+                emit(app, session_id, json!({"type":"models"}));
+            }
+            _ => {}
+        },
         None => {}
     }
 }
@@ -527,8 +579,9 @@ fn handle_response(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: 
                 emit(app, session_id, json!({"type":"error","message":format!(
                     "{} could not reopen that conversation; a new one has been started. Earlier messages stay in this view.",
                     wire::label(proc.kind))}));
+                let mcp = app.chat().plugin_extra_mcp_servers(session_id);
                 let id = proc.request_id("acp_session_new");
-                if proc.write(&wire::session_new(&id, &cwd)).is_err() {
+                if proc.write(&wire::session_new_with_mcp(&id, &cwd, &mcp)).is_err() {
                     proc.acp.lock().unwrap().loading = None;
                     fail_start(app, session_id, proc, &error);
                 }
@@ -554,7 +607,12 @@ fn on_initialize(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, result
         state.auth_logout_supported = capabilities.pointer("/auth/logout").is_some_and(|v| !v.is_null());
         state.load_session = capabilities.get("loadSession").and_then(Value::as_bool).unwrap_or(false);
         state.resume_session = capabilities.pointer("/sessionCapabilities/resume").is_some_and(|resume| !resume.is_null());
-        let images = capabilities.pointer("/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false);
+        let images = if proc.kind == SessionKind::Cline {
+            // Cline 3.x drops image blocks in ACP prompts regardless of capability advertisement.
+            false
+        } else {
+            capabilities.pointer("/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false)
+        };
         state.images = images;
         state.images_known = true;
         (state.resume.clone(), state.cwd.clone(), images, state.load_session, state.resume_session)
@@ -564,11 +622,12 @@ fn on_initialize(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, result
     // because VelaTerm already restores the conversation from Antigravity's native SQLite history and
     // `session/load` replays every historical chunk over stdout with a post-replay idle wait.
     let prefer_resume = proc.kind == SessionKind::Antigravity && resume_session;
+    let mcp = app.chat().plugin_extra_mcp_servers(session_id);
     match resume {
         // Resuming replays nothing: the rows on screen came from the agent's own recording and stay.
         Some(native) if prefer_resume || (!load_session && resume_session) => {
             let id = proc.request_id("acp_session_resume");
-            let _ = proc.write(&wire::session_resume(&id, &native, &cwd));
+            let _ = proc.write(&wire::session_resume_with_mcp(&id, &native, &cwd, &mcp));
         }
         Some(native) => {
             if !load_session {
@@ -581,15 +640,15 @@ fn on_initialize(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, result
             let previous = proc.timeline.lock().unwrap().rows.clone();
             {
                 let mut state = proc.acp.lock().unwrap();
-                state.mapper = Mapper::replay();
+                state.mapper = Mapper::replay_for(proc.kind);
                 state.loading = Some(Replay { previous, ..Replay::default() });
             }
             let id = proc.request_id("acp_session_load");
-            let _ = proc.write(&wire::session_load(&id, &native, &cwd));
+            let _ = proc.write(&wire::session_load_with_mcp(&id, &native, &cwd, &mcp));
         }
         None => {
             let id = proc.request_id("acp_session_new");
-            let _ = proc.write(&wire::session_new(&id, &cwd));
+            let _ = proc.write(&wire::session_new_with_mcp(&id, &cwd, &mcp));
         }
     }
 }
@@ -612,20 +671,48 @@ fn on_open(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, result: &Val
         // Publish the replayed baseline before `session` wakes a waiting client's first submission.
         super::flush_timeline_now(app, session_id, proc);
     }
-    let (catalog_snapshot, presets, current) = {
+    let (catalog_snapshot, presets, current, cwd) = {
         let mut state = proc.acp.lock().unwrap();
         state.catalog.absorb_session(result);
         if state.journal.is_none() { state.journal = journal_path(app, proc.kind, &native); }
         let presets = presets(&state.catalog);
         let current = state.catalog.mode.clone();
-        (state.catalog.clone(), presets, current)
+        (state.catalog.clone(), presets, current, state.cwd.clone())
     };
+    if let Some(total_ctx) = result
+        .pointer("/_meta/totalContextTokens")
+        .and_then(Value::as_u64)
+        .filter(|v| *v > 0)
+    {
+        proc.extras.lock().unwrap().context_window = Some(total_ctx);
+        super::emit_extras(app, session_id, proc);
+    }
+    if proc.commands.lock().unwrap().is_empty() {
+        let local_skills = crate::agent::chat::skills::discover_local_skills(proc.kind, Some(&cwd));
+        if !local_skills.is_empty() {
+            let merged = {
+                let mut cmds = proc.commands.lock().unwrap();
+                if cmds.is_empty() {
+                    *cmds = local_skills;
+                    Some(cmds.clone())
+                } else {
+                    None
+                }
+            };
+            if let Some(commands) = merged {
+                emit(app, session_id, json!({"type":"commands","commands":commands}));
+            }
+        }
+    }
     if proc.kind == SessionKind::Antigravity {
         proc.acp.lock().unwrap().awaiting_initial_models = !catalog_snapshot.model_switchable();
         crate::agent::antigravity_models::remember_acp(app, &catalog_snapshot);
         super::antigravity_tasks::on_open(app, session_id, proc, &native);
     }
     apply_saved_selection(app, session_id, proc, &presets, current);
+    if proc.kind == SessionKind::Cursor && catalog_snapshot.fast_switchable() {
+        emit_extras(app, session_id, proc);
+    }
     let images = {
         let state = proc.acp.lock().unwrap();
         state.images_known.then_some(state.images)
@@ -675,13 +762,22 @@ pub(super) fn finish_startup(app: &AppCtx, session_id: &str, proc: &Arc<ChatProc
     };
     if let Some(cont) = pending_401 {
         if resume_after_401_restart(app, session_id, proc, cont) {
-            proc.ready.store(true, Ordering::Relaxed);
+            {
+                let mut state = proc.acp.lock().unwrap();
+                state.startup_finished = true;
+                proc.ready.store(true, Ordering::Relaxed);
+            }
             emit(app, session_id, json!({"type":"session","agentSessionId":native,"model":proc.model.lock().unwrap().clone()}));
             return;
         }
     }
-    let startup_prompt = proc.acp.lock().unwrap().startup_prompt.take();
-    let opening = !proc.ready.swap(true, Ordering::Relaxed);
+    let (startup_prompt, opening) = {
+        let mut state = proc.acp.lock().unwrap();
+        state.startup_finished = true;
+        let prompt = state.startup_prompt.take();
+        let opening = !proc.ready.swap(true, Ordering::Relaxed);
+        (prompt, opening)
+    };
     emit(app, session_id, json!({"type":"session","agentSessionId":native,"model":proc.model.lock().unwrap().clone()}));
     if let Some(prompt) = startup_prompt {
         let outcome = validate(proc, "queue", prompt.images.len())
@@ -811,11 +907,35 @@ fn apply_saved_selection(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>
         *proc.model.lock().unwrap() = selection.model;
         *proc.effort.lock().unwrap() = selection.effort;
     }
+    if proc.kind == SessionKind::Cursor {
+        let mut sel = {
+            let catalog = proc.acp.lock().unwrap().catalog.clone();
+            let model = proc.model.lock().unwrap().clone();
+            let effort = proc.effort.lock().unwrap().clone();
+            wire::normalize_cursor_selection(model.as_deref(), effort.as_deref(), &catalog)
+        };
+        if sel.model.is_some() {
+            *proc.model.lock().unwrap() = sel.model.take();
+        }
+        if sel.effort.is_some() {
+            *proc.effort.lock().unwrap() = sel.effort.take();
+        }
+        let mut state = proc.acp.lock().unwrap();
+        state.pending_fast = sel.fast_mode;
+        state.pending_thinking = sel.thinking;
+    }
+    let kimi_perm_modes = proc.kind == SessionKind::Kimi
+        && wire::is_kimi_permission_mode_list(&proc.acp.lock().unwrap().catalog.modes);
     let desired_mode = {
         let mut state = proc.acp.lock().unwrap();
         state.desired_mode.take().or_else(|| {
-            (proc.kind == SessionKind::Antigravity)
-                .then(|| acp_mode_for_permission(&proc.mode.lock().unwrap()).to_string())
+            if proc.kind == SessionKind::Antigravity {
+                Some(acp_mode_for_permission(&proc.mode.lock().unwrap()).to_string())
+            } else if kimi_perm_modes {
+                Some(wire::kimi_acp_mode_for_permission(&proc.mode.lock().unwrap()).to_string())
+            } else {
+                None
+            }
         })
     };
     let desired_mode = if proc.kind == SessionKind::Antigravity
@@ -843,7 +963,7 @@ fn apply_saved_selection(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>
         }
     }
     *proc.collaboration_mode.lock().unwrap() = selected.clone();
-    if proc.kind != SessionKind::Antigravity {
+    if proc.kind != SessionKind::Antigravity && !kimi_perm_modes {
         *proc.collaboration_modes.lock().unwrap() = presets.to_vec();
         emit(app, session_id, json!({"type":"collaborationModes","modes":presets,"mode":selected}));
     }
@@ -916,13 +1036,58 @@ fn apply_saved_model_and_effort(proc: &Arc<ChatProcess>) {
     }
     if !model_switching {
         if catalog.effort_switchable() {
-            let desired = proc.effort.lock().unwrap().clone();
+            let desired = proc.effort.lock().unwrap().clone().map(|effort| {
+                if proc.kind == SessionKind::Cursor {
+                    wire::normalize_cursor_effort(&effort, &catalog.efforts)
+                } else {
+                    effort
+                }
+            });
             match desired.filter(|effort| catalog.effort.as_deref() != Some(effort.as_str()) && catalog.efforts.iter().any(|choice| &choice.id == effort)) {
                 Some(effort) => { if set_effort_request(proc, &effort, false).is_err() { *proc.effort.lock().unwrap() = catalog.effort.clone(); } }
                 None => *proc.effort.lock().unwrap() = catalog.effort.clone(),
             }
         } else if catalog.model_switchable() {
             *proc.effort.lock().unwrap() = None;
+        }
+        apply_cursor_extra_options(proc, &catalog);
+    }
+}
+
+/// Apply Cursor's parameterized `fast` and `thinking` config options when the active model exposes them.
+fn apply_cursor_extra_options(proc: &Arc<ChatProcess>, catalog: &Catalog) {
+    if proc.kind != SessionKind::Cursor {
+        return;
+    }
+    let (desired_fast, desired_thinking) = {
+        let mut state = proc.acp.lock().unwrap();
+        let fast = state.pending_fast.take().or_else(|| {
+            let stored = proc.extras.lock().unwrap().fast_mode;
+            stored.then_some(true)
+        });
+        let thinking = state.pending_thinking.take();
+        (fast, thinking)
+    };
+    if let Some(fast_opt) = catalog.fast_option.as_deref() {
+        let target = desired_fast.unwrap_or(catalog.fast_mode.unwrap_or(false));
+        if catalog.fast_mode != Some(target) {
+            if let Ok(native) = session(proc) {
+                let value = if target { "true" } else { "false" };
+                let _ = send(proc, "acp_set_fast", false, |id| {
+                    wire::set_config_option(id, &native, fast_opt, value)
+                });
+            }
+        }
+        proc.extras.lock().unwrap().fast_mode = target;
+    }
+    if let (Some(thinking_opt), Some(target)) = (catalog.thinking_option.as_deref(), desired_thinking) {
+        if catalog.thinking_enabled != Some(target) {
+            if let Ok(native) = session(proc) {
+                let value = if target { "true" } else { "false" };
+                let _ = send(proc, "acp_set_thinking", false, |id| {
+                    wire::set_config_option(id, &native, thinking_opt, value)
+                });
+            }
         }
     }
 }
@@ -1002,7 +1167,14 @@ fn on_model_switched(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, re
         crate::agent::antigravity_models::remember_acp(app, &catalog);
     }
     if catalog.effort_switchable() {
-        let valid = desired_effort.filter(|eff| catalog.efforts.iter().any(|c| &c.id == eff));
+        let normalized_desired = desired_effort.map(|eff| {
+            if proc.kind == SessionKind::Cursor {
+                wire::normalize_cursor_effort(&eff, &catalog.efforts)
+            } else {
+                eff
+            }
+        });
+        let valid = normalized_desired.filter(|eff| catalog.efforts.iter().any(|c| &c.id == eff));
         match valid {
             Some(eff) if catalog.effort.as_deref() != Some(eff.as_str()) => {
                 if set_effort_request(proc, &eff, false).is_err() {
@@ -1014,6 +1186,13 @@ fn on_model_switched(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, re
         }
     } else {
         *proc.effort.lock().unwrap() = None;
+    }
+    if proc.kind == SessionKind::Cursor {
+        apply_cursor_extra_options(proc, &catalog);
+        if let Some(fast) = catalog.fast_mode {
+            proc.extras.lock().unwrap().fast_mode = fast;
+            emit_extras(app, session_id, proc);
+        }
     }
     emit(app, session_id, json!({"type":"models"}));
     emit(app, session_id, json!({"type":"settingsChanged","model":proc.model.lock().unwrap().clone(),
@@ -1029,6 +1208,7 @@ fn on_model_switched(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, re
 fn fail_start(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, error: &Value) {
     let (had_401_continuation, startup_prompt) = {
         let mut state = proc.acp.lock().unwrap();
+        state.startup_failed = true;
         (
             state.pending_401_continuation.take().is_some(),
             state.startup_prompt.take(),
@@ -1039,11 +1219,14 @@ fn fail_start(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, error: &V
             super::flush_timeline_now(app, session_id, proc);
         }
     }
-    if had_401_continuation || startup_prompt.is_some() {
+    let had_running_turn = {
         let mut turn = proc.turn.lock().unwrap();
+        let was = turn.running || turn.started_at.is_some();
         turn.running = false;
         turn.started_at = None;
-        drop(turn);
+        was
+    };
+    if had_401_continuation || startup_prompt.is_some() || had_running_turn {
         emit(app, session_id, json!({"type":"turnCompleted"}));
         emit_state(app, session_id, AgentState::Waiting);
     }
@@ -1077,11 +1260,22 @@ fn fail_start(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, error: &V
     super::release_process(app, session_id, proc);
 }
 
-fn handle_update(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, update: &Value) {
+fn handle_update_with_meta(
+    app: &AppCtx,
+    session_id: &str,
+    proc: &Arc<ChatProcess>,
+    update: &Value,
+    meta: Option<&Value>,
+) {
     let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
     match kind {
         "available_commands_update" => {
-            let commands = wire::commands(update);
+            let cwd = proc.acp.lock().unwrap().cwd.clone();
+            let local_skills = crate::agent::chat::skills::discover_local_skills(proc.kind, Some(&cwd));
+            let commands = crate::agent::chat::skills::merge_commands(
+                wire::commands_for(proc.kind, update),
+                local_skills,
+            );
             *proc.commands.lock().unwrap() = commands.clone();
             emit(app, session_id, json!({"type":"commands","commands":commands}));
             return;
@@ -1151,11 +1345,26 @@ fn handle_update(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, update
                 crate::agent::antigravity_models::remember_acp(app, &catalog);
             }
             if let Some(mode) = mode { adopt_mode(app, session_id, proc, &mode); }
-            if changed_modes && proc.kind != SessionKind::Antigravity {
+            if changed_modes && proc.kind != SessionKind::Antigravity
+                && !(proc.kind == SessionKind::Kimi && wire::is_kimi_permission_mode_list(&catalog.modes))
+            {
                 let next_presets = presets(&catalog);
                 *proc.collaboration_modes.lock().unwrap() = next_presets.clone();
                 emit(app, session_id, json!({"type":"collaborationModes","modes":next_presets,
                     "mode":proc.collaboration_mode.lock().unwrap().clone()}));
+            }
+            if proc.kind == SessionKind::Cursor {
+                if let Some(fast) = catalog.fast_mode {
+                    let changed = {
+                        let mut extras = proc.extras.lock().unwrap();
+                        let prev = extras.fast_mode;
+                        extras.fast_mode = fast;
+                        prev != fast
+                    };
+                    if changed {
+                        emit_extras(app, session_id, proc);
+                    }
+                }
             }
             if initial_models_arrived && !proc.acp.lock().unwrap().pending_startup_model_sync {
                 // `session/new` or `session/resume` returned before `FetchAvailableModels` finished;
@@ -1197,6 +1406,66 @@ fn handle_update(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, update
                     if size.is_some() { extras.context_window = size; }
                 }
                 super::emit_extras(app, session_id, proc);
+            }
+            return;
+        }
+        // Grok reports per-response token usage and turn/retry lifecycle events as custom `session/update` kinds.
+        "response_completed" => {
+            if let Some(usage) = update.get("usage") {
+                let used = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+                    .iter()
+                    .filter_map(|k| usage.get(*k).and_then(Value::as_u64))
+                    .fold(0u64, u64::saturating_add);
+                let window = update.get("totalContextTokens")
+                    .or_else(|| update.pointer("/_meta/totalContextTokens"))
+                    .and_then(Value::as_u64)
+                    .filter(|v| *v > 0);
+                if used > 0 || window.is_some() {
+                    {
+                        let mut extras = proc.extras.lock().unwrap();
+                        if used > 0 { extras.context_tokens = Some(used); }
+                        if window.is_some() { extras.context_window = window; }
+                    }
+                    super::emit_extras(app, session_id, proc);
+                }
+            }
+            return;
+        }
+        "turn_completed" => {
+            if let Some(detail) = wire::grok_turn_failure_detail(update, meta) {
+                proc.acp.lock().unwrap().grok_turn_error = Some(detail);
+            }
+            return;
+        }
+        "retry_state" => {
+            if update.get("type").and_then(Value::as_str) == Some("failed") {
+                if let Some(msg) = update.get("message").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    proc.acp.lock().unwrap().grok_turn_error = Some(msg.to_string());
+                }
+            } else if update.get("retrying").and_then(Value::as_bool) == Some(true)
+                || update.get("type").and_then(Value::as_str) == Some("retrying")
+            {
+                let message = update
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        let attempt = update.get("attempt").and_then(Value::as_u64).unwrap_or(1);
+                        let max = update.get("max_attempts").or_else(|| update.get("maxAttempts")).and_then(Value::as_u64).unwrap_or(3);
+                        format!("Retrying ({attempt}/{max})…")
+                    });
+                proc.timeline.lock().unwrap().upsert(ChatRow::Notice {
+                    id: "acp-grok-retry".to_string(),
+                    message,
+                });
+            }
+            return;
+        }
+        "subagent_spawned" | "subagent_progress" | "subagent_finished" => {
+            if let Some(sa) = wire::grok_subagent_notification(update) {
+                apply_grok_subagent(app, session_id, proc, sa);
             }
             return;
         }
@@ -1391,14 +1660,29 @@ fn handle_update(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, update
     if proc.kind == SessionKind::Antigravity && matches!(kind, "tool_call" | "tool_call_update") {
         super::antigravity_tasks::ensure_poller(app, session_id, proc);
     }
+    if proc.kind == SessionKind::Grok && matches!(kind, "tool_call" | "tool_call_update") {
+        let (tool_name, tool_input) = update
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .map(|id| proc.acp.lock().unwrap().mapper.tool_context(id))
+            .unwrap_or((None, None));
+        for bg in wire::grok_tool_background_tasks(update, tool_name.as_deref(), tool_input.as_ref()) {
+            apply_grok_bg_task(app, session_id, proc, bg);
+        }
+        for sa in wire::grok_tool_subagents(update, tool_name.as_deref(), tool_input.as_ref()) {
+            apply_grok_subagent(app, session_id, proc, sa);
+        }
+    }
 }
 
 /// The agent changed its own mode, or answered a change: the view's capsule follows.
 fn adopt_mode(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, mode: &str) {
+    let kimi_perm_modes = proc.kind == SessionKind::Kimi
+        && wire::is_kimi_permission_mode_list(&proc.acp.lock().unwrap().catalog.modes);
     let previous = proc.collaboration_mode.lock().unwrap().replace(mode.to_string());
     if previous.as_deref() != Some(mode) {
         let _ = crate::db::repo::set_collaboration_mode(&app.db().conn.lock().unwrap(), session_id, mode);
-        if proc.kind != SessionKind::Antigravity {
+        if proc.kind != SessionKind::Antigravity && !kimi_perm_modes {
             emit(app, session_id, json!({"type":"collaborationModeChanged","mode":mode}));
         }
     }
@@ -1413,6 +1697,15 @@ fn adopt_mode(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, mode: &st
         } else {
             permission_for_acp_mode(mode, &current_perm)
         };
+        if next_perm != current_perm {
+            *proc.mode.lock().unwrap() = next_perm.to_string();
+            let stored = if next_perm == "bypassPermissions" { "skip" } else { next_perm };
+            let _ = crate::db::repo::set_permission_mode(&app.db().conn.lock().unwrap(), session_id, stored);
+            emit(app, session_id, json!({"type":"settingsChanged","mode":next_perm,"pendingPermissionMode":Value::Null}));
+        }
+    } else if kimi_perm_modes {
+        let current_perm = proc.mode.lock().unwrap().clone();
+        let next_perm = wire::kimi_permission_for_acp_mode(mode, &current_perm);
         if next_perm != current_perm {
             *proc.mode.lock().unwrap() = next_perm.to_string();
             let stored = if next_perm == "bypassPermissions" { "skip" } else { next_perm };
@@ -1455,7 +1748,62 @@ fn handle_request(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: V
             emit(app, session_id, json!({"type":"permission","request":payload}));
             emit_state(app, session_id, AgentState::Asking);
         }
-        wire::EXIT_PLAN_MODE | wire::ASK_USER_QUESTION | wire::MCP_ELICIT => {
+        wire::CURSOR_ASK_QUESTION => {
+            let card = format!("acp-cursor-q-{}", wire::id_key(&id));
+            let Some(payload) = wire::cursor_ask_question_card(&card, &params) else {
+                let _ = proc.write(&wire::error_response(&id, -32602, "Invalid cursor/ask_question request"));
+                return;
+            };
+            proc.acp.lock().unwrap().requests.insert(
+                card.clone(),
+                PendingRequest::CursorQuestion { id, card_payload: payload.clone() },
+            );
+            proc.permissions.lock().unwrap().insert(card, payload.clone());
+            emit(app, session_id, json!({"type":"permission","request":payload}));
+            emit_state(app, session_id, AgentState::Asking);
+        }
+        wire::CURSOR_CREATE_PLAN => {
+            let plan = params.get("plan")
+                .or_else(|| params.get("overview"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("The agent finished planning.");
+            proc.timeline.lock().unwrap().upsert(ChatRow::Tool {
+                id: format!("acp-cursor-plan-{}", wire::id_key(&id)),
+                name: "ExitPlanMode".into(),
+                input: json!({"plan": plan}),
+                output: None,
+                is_error: false,
+                status: "completed",
+                subagent: None,
+                children: Vec::new(),
+            });
+            let _ = proc.write(&wire::response(&id, json!({"outcome": {"outcome": "accepted"}})));
+        }
+        method if wire::is_cursor_report_method(method) => {
+            if method == "cursor/update_todos" {
+                if let Some(entries) = params.get("todos").and_then(Value::as_array) {
+                    let todos: Vec<Value> = entries.iter().map(|entry| json!({
+                        "content": entry.get("content").or_else(|| entry.get("title")).and_then(Value::as_str).unwrap_or(""),
+                        "status": entry.get("status").and_then(Value::as_str).unwrap_or("pending"),
+                    })).collect();
+                    let turn = proc.acp.lock().unwrap().mapper.turn();
+                    proc.timeline.lock().unwrap().upsert(ChatRow::Tool {
+                        id: format!("acp-plan-{turn}"),
+                        name: "TodoWrite".into(),
+                        input: json!({"todos": todos}),
+                        output: None,
+                        is_error: false,
+                        status: "completed",
+                        subagent: None,
+                        children: Vec::new(),
+                    });
+                }
+            }
+            let _ = proc.write(&wire::response(&id, json!({})));
+        }
+        method if wire::is_grok_dialog_method(method) => {
             // These wait for the person even in bypass, as in Grok's own terminal: an error answer would
             // cancel a plan, a question, or a form the model is waiting on.
             let card = format!("acp-grok-{}", wire::id_key(&id));
@@ -1524,8 +1872,15 @@ pub(super) fn respond(
             }
             resolve(app, session_id, proc, card);
         }
-        PendingRequest::GrokDialog { id, method, .. } => {
-            proc.write(&wire::grok_dialog_answer(&id, &method, allow, updated_input, message))?;
+        PendingRequest::GrokDialog { id, method, params } => {
+            proc.write(&wire::grok_dialog_answer(&id, &method, &params, allow, updated_input, message))?;
+            resolve(app, session_id, proc, card);
+        }
+        PendingRequest::CursorQuestion { id, card_payload } => {
+            proc.write(&wire::cursor_ask_question_outcome(&id, &card_payload, allow, updated_input))?;
+            if let Some(row) = proc.acp.lock().unwrap().mapper.record_ask_question_answer(updated_input, allow) {
+                proc.timeline.lock().unwrap().upsert(row);
+            }
             resolve(app, session_id, proc, card);
         }
         PendingRequest::DetachedRecovery { row_id, tool_name, args, card_payload } => {
@@ -1707,6 +2062,9 @@ fn cancel_pending(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
             }
             PendingRequest::GrokDialog { id, method, .. } => {
                 let _ = proc.write(&wire::grok_cancelled_outcome(&id, &method));
+            }
+            PendingRequest::CursorQuestion { id, card_payload } => {
+                let _ = proc.write(&wire::cursor_ask_question_outcome(&id, &card_payload, false, None));
             }
             PendingRequest::DetachedRecovery { row_id, .. } => {
                 super::antigravity_tasks::settle_rows(proc, std::slice::from_ref(&row_id));
@@ -2101,6 +2459,7 @@ fn on_prompt_end(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: &s
             return;
         }
     }
+    let grok_turn_error = proc.acp.lock().unwrap().grok_turn_error.take();
     let failure = match &error {
         Some(error) if wire::auth_required(error) => {
             if proc.kind == SessionKind::Antigravity {
@@ -2119,6 +2478,7 @@ fn on_prompt_end(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: &s
         Some(error) => Some(wire::error_text(error)),
         None => {
             db_provider_error
+                .or(grok_turn_error)
                 .or_else(|| wire::stop_reason_error(stop_reason).map(str::to_string))
                 .or(suppressed_chunk_error)
                 .or(streamed_transient_error)
@@ -3292,6 +3652,8 @@ fn evict_or_require_auth_after_401(app: AppCtx, session_id: String, proc: Arc<Ch
         }
         if signed_in == Some(false) {
             super::auth::antigravity::require(&app, &session_id, &proc);
+        } else if proc.turn.lock().unwrap().running {
+            proc.acp.lock().unwrap().needs_error_rotate = true;
         } else {
             proc.auth_restart.store(true, Ordering::Relaxed);
             super::release_process(&app, &session_id, &proc);
@@ -3534,6 +3896,9 @@ pub(super) fn cancel(proc: &Arc<ChatProcess>) -> Result<(), String> {
             PendingRequest::GrokDialog { id, method, .. } => {
                 let _ = proc.write(&wire::grok_cancelled_outcome(&id, &method));
             }
+            PendingRequest::CursorQuestion { id, card_payload } => {
+                let _ = proc.write(&wire::cursor_ask_question_outcome(&id, &card_payload, false, None));
+            }
             PendingRequest::DetachedRecovery { row_id, .. } => {
                 super::antigravity_tasks::settle_rows(proc, std::slice::from_ref(&row_id));
             }
@@ -3657,14 +4022,288 @@ pub(super) fn sync_antigravity_permission(proc: &Arc<ChatProcess>, permission_mo
 }
 
 pub(super) fn set_model(proc: &Arc<ChatProcess>, model: &str) -> Result<(), String> {
-    if !proc.acp.lock().unwrap().catalog.model_switchable() {
+    let catalog = proc.acp.lock().unwrap().catalog.clone();
+    if !catalog.model_switchable() {
         return Err(format!("{} cannot change its model during a conversation", wire::label(proc.kind)));
+    }
+    if proc.kind == SessionKind::Cursor {
+        let sel = wire::normalize_cursor_selection(Some(model), None, &catalog);
+        let target = sel.model.as_deref().unwrap_or(model);
+        set_model_request(proc, target, true)?;
+        let updated_catalog = proc.acp.lock().unwrap().catalog.clone();
+        if let Some(eff) = sel.effort {
+            let eff = wire::normalize_cursor_effort(&eff, &updated_catalog.efforts);
+            if updated_catalog.effort_switchable() && updated_catalog.efforts.iter().any(|c| c.id == eff) {
+                let _ = set_effort_request(proc, &eff, true);
+            }
+        }
+        {
+            let mut state = proc.acp.lock().unwrap();
+            state.pending_fast = sel.fast_mode;
+            state.pending_thinking = sel.thinking;
+        }
+        apply_cursor_extra_options(proc, &updated_catalog);
+        return Ok(());
     }
     set_model_request(proc, model, true)
 }
 
 pub(super) fn set_effort(proc: &Arc<ChatProcess>, effort: &str) -> Result<(), String> {
+    if proc.kind == SessionKind::Cursor {
+        let catalog = proc.acp.lock().unwrap().catalog.clone();
+        let normalized = wire::normalize_cursor_effort(effort, &catalog.efforts);
+        return set_effort_request(proc, &normalized, true);
+    }
     set_effort_request(proc, effort, true)
+}
+
+/// Toggle Cursor's parameterized `fast` config option on a live ACP session.
+pub(super) fn set_fast_mode(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, enabled: bool) -> Result<(), String> {
+    let session_id_native = session(proc)?;
+    let option = proc
+        .acp
+        .lock()
+        .unwrap()
+        .catalog
+        .fast_option
+        .clone()
+        .ok_or_else(|| "The active model does not support fast mode".to_string())?;
+    let value = if enabled { "true" } else { "false" };
+    let result = send(proc, "acp_set_fast", true, |id| {
+        wire::set_config_option(id, &session_id_native, &option, value)
+    })?;
+    {
+        let mut state = proc.acp.lock().unwrap();
+        if let Some(options) = result.as_ref().and_then(|res| res.get("configOptions")).and_then(Value::as_array) {
+            state.catalog.absorb_options(options);
+        }
+        state.catalog.fast_mode = Some(enabled);
+    }
+    proc.extras.lock().unwrap().fast_mode = enabled;
+    emit_extras(app, session_id, proc);
+    Ok(())
+}
+
+/// Sync a Kimi permission change (`default` / `auto` / `bypassPermissions`) onto Kimi ACP's native
+/// session modes (`default` / `yolo` / `auto`) when the running Kimi binary exposes them.
+pub(super) fn sync_kimi_permission(proc: &Arc<ChatProcess>, permission_mode: &str) -> Result<(), String> {
+    let acp_mode = wire::kimi_acp_mode_for_permission(permission_mode);
+    let (modes, current) = {
+        let state = proc.acp.lock().unwrap();
+        (
+            state.catalog.modes.clone(),
+            state.pending_mode.clone().or_else(|| state.catalog.mode.clone()),
+        )
+    };
+    if modes.iter().any(|choice| choice.id == acp_mode) {
+        if current.as_deref() != Some(acp_mode) {
+            set_mode_request(proc, acp_mode, true)?;
+        }
+        *proc.collaboration_mode.lock().unwrap() = Some(acp_mode.to_string());
+    }
+    Ok(())
+}
+
+/// Apply one Grok background command/monitor task update to `extras.background_tasks` and `turn.background_tasks`.
+fn apply_grok_bg_task(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, update: wire::GrokBgTaskUpdate) {
+    let now = now_ms();
+    let (changed, finished, running_empty) = {
+        let mut extras = proc.extras.lock().unwrap();
+        if update.known_only && !extras.background_tasks.iter().any(|t| t.task_id == update.task_id) {
+            return;
+        }
+        let task = upsert_task(&mut extras.background_tasks, &update.task_id);
+        task.listed = true;
+        if task.task_type.is_empty() {
+            task.task_type = update.task_type.to_string();
+        }
+        if let Some(desc) = update.description.filter(|d| !d.is_empty()) {
+            task.description = desc;
+        }
+        if let Some(summary) = update.summary.filter(|s| !s.is_empty()) {
+            task.summary = Some(summary);
+        }
+        if let Some(output_file) = update.output_file.filter(|f| !f.is_empty()) {
+            task.output_file = Some(output_file);
+        }
+        if let Some(tool_use_id) = update.tool_use_id.filter(|id| !id.is_empty()) {
+            task.tool_use_id = Some(tool_use_id);
+        }
+        if let Some(status) = update.status {
+            task.set_status(status, now);
+            task.in_inventory = matches!(status, "running" | "pending");
+        }
+        let is_finished = task.finished();
+        cap_finished_tasks(&mut extras.background_tasks);
+        let running_empty = {
+            let mut turn = proc.turn.lock().unwrap();
+            if is_finished {
+                turn.background_tasks.remove(&update.task_id);
+            } else {
+                turn.background_tasks.insert(update.task_id.clone());
+            }
+            !turn.running && turn.background_tasks.is_empty()
+        };
+        (true, is_finished, running_empty)
+    };
+    if changed {
+        emit_extras(app, session_id, proc);
+    }
+    if finished && running_empty {
+        settle_background_state(app, session_id, proc);
+    }
+}
+
+/// Apply one Grok subagent update to both the background task bar (`extras.background_tasks`) and
+/// the conversation timeline (`ChatRow::Tool` `Task` card).
+fn apply_grok_subagent(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, update: wire::GrokSubagentUpdate) {
+    let now = now_ms();
+    let (task_desc, task_status, task_tokens, task_output, finished, running_empty) = {
+        let mut extras = proc.extras.lock().unwrap();
+        if update.known_only && !extras.background_tasks.iter().any(|t| t.task_id == update.id) {
+            return;
+        }
+        let task = upsert_task(&mut extras.background_tasks, &update.id);
+        task.listed = true;
+        task.task_type = "local_agent".to_string();
+        if let Some(label) = update.label.filter(|l| !l.is_empty()) {
+            task.description = label;
+        } else if task.description.is_empty() {
+            task.description = format!("Subagent {}", update.id);
+        }
+        if let Some(tokens) = update.tokens_used {
+            task.usage = Some(json!({"total_tokens": tokens}));
+        }
+        if let Some(output) = update.output.clone().filter(|o| !o.is_empty()) {
+            task.summary = Some(output);
+        }
+        if let Some(status) = update.status {
+            task.set_status(status, now);
+            task.in_inventory = matches!(status, "running" | "pending");
+        }
+        let desc = task.description.clone();
+        let st = task.status.clone();
+        let tokens = task.usage.as_ref().and_then(|u| u.get("total_tokens")).and_then(Value::as_u64);
+        let summary = task.summary.clone();
+        let is_finished = task.finished();
+        cap_finished_tasks(&mut extras.background_tasks);
+        let running_empty = {
+            let mut turn = proc.turn.lock().unwrap();
+            if is_finished {
+                turn.background_tasks.remove(&update.id);
+            } else {
+                turn.background_tasks.insert(update.id.clone());
+            }
+            !turn.running && turn.background_tasks.is_empty()
+        };
+        (desc, st, tokens, summary, is_finished, running_empty)
+    };
+    let row_status: &'static str = match task_status.as_str() {
+        "completed" => "completed",
+        "failed" | "error" => "failed",
+        "stopped" | "canceled" | "cancelled" | "killed" => "canceled",
+        _ => "running",
+    };
+    let row_id = format!("acp-grok-sa-{}", update.id);
+    proc.timeline.lock().unwrap().upsert(ChatRow::Tool {
+        id: row_id,
+        name: "Task".into(),
+        input: json!({"description": task_desc, "subagent_id": update.id}),
+        output: task_output,
+        is_error: row_status == "failed",
+        status: row_status,
+        subagent: Some(SubagentInfo {
+            title: Some(task_desc),
+            description: None,
+            model: None,
+            total_tokens: task_tokens,
+            tool_uses: None,
+            duration_ms: None,
+        }),
+        children: Vec::new(),
+    });
+    emit_extras(app, session_id, proc);
+    if finished && running_empty {
+        settle_background_state(app, session_id, proc);
+    }
+}
+
+/// Stop a running Grok background shell task (`_x.ai/task/kill`) or subagent (`_x.ai/subagent/cancel`).
+pub(super) fn stop_grok_task(
+    app: &AppCtx,
+    session_id: &str,
+    proc: &Arc<ChatProcess>,
+    task_id: &str,
+) -> Result<(), String> {
+    let native = session(proc)?;
+    let is_agent = proc
+        .extras
+        .lock()
+        .unwrap()
+        .background_tasks
+        .iter()
+        .find(|t| t.task_id == task_id)
+        .is_some_and(|t| t.task_type == "local_agent");
+    if is_agent {
+        let res = proc.request_and_wait("grok_subagent_cancel", |id| {
+            wire::request(id, "_x.ai/subagent/cancel", json!({"sessionId": native, "subagentId": task_id}))
+        })?;
+        let outcome_kind = res.pointer("/outcome/kind").and_then(Value::as_str).unwrap_or("");
+        let next_status = if outcome_kind == "already_finished" {
+            match res.pointer("/outcome/status").and_then(Value::as_str).unwrap_or("") {
+                "completed" | "success" => "completed",
+                "failed" | "error" => "failed",
+                _ => "stopped",
+            }
+        } else {
+            "stopped"
+        };
+        apply_grok_subagent(app, session_id, proc, wire::GrokSubagentUpdate {
+            id: task_id.to_string(),
+            status: Some(next_status),
+            label: None,
+            tokens_used: None,
+            output: None,
+            known_only: true,
+        });
+    } else {
+        let _ = proc.request_and_wait("grok_task_kill", |id| {
+            wire::request(id, "_x.ai/task/kill", json!({"sessionId": native, "taskId": task_id}))
+        })?;
+        apply_grok_bg_task(app, session_id, proc, wire::GrokBgTaskUpdate {
+            task_id: task_id.to_string(),
+            task_type: "local_bash",
+            status: Some("stopped"),
+            description: None,
+            summary: None,
+            output_file: None,
+            tool_use_id: None,
+            known_only: true,
+        });
+    }
+    Ok(())
+}
+
+/// Read the output tail (or settled summary) of a Grok background shell task for `TaskView`.
+pub(super) fn grok_task_output(proc: &Arc<ChatProcess>, task_id: &str) -> Result<TaskOutput, String> {
+    let (description, summary, output_file) = {
+        let extras = proc.extras.lock().unwrap();
+        let task = extras
+            .background_tasks
+            .iter()
+            .find(|t| t.task_id == task_id)
+            .ok_or("Background task is no longer available")?;
+        (task.description.clone(), task.summary.clone(), task.output_file.clone())
+    };
+    let (output, truncated) = match output_file.as_deref().filter(|p| !p.is_empty()).map(read_tail) {
+        Some(Ok((text, trunc))) => (Some(text), trunc),
+        _ => (summary, false),
+    };
+    Ok(TaskOutput {
+        command: (!description.is_empty()).then_some(description),
+        output,
+        truncated,
+    })
 }
 
 /// The model choices a running session offers, in the shape the composer's model picker reads.
@@ -3691,9 +4330,11 @@ fn catalog_models(catalog: &Catalog) -> Vec<Value> {
             Some(levels) => levels.iter().map(String::as_str).collect(),
             None => shared.clone(),
         };
+        let supports_fast = catalog.fast_switchable() && catalog.model.as_deref() == Some(model.id.as_str());
         json!({
             "id": model.id, "label": model.name, "description": model.description.clone().unwrap_or_default(),
             "effortLevels": efforts,
+            "supportsFastMode": supports_fast,
         })
     }).collect()
 }
@@ -6321,5 +6962,215 @@ while True:
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&empty_dir);
+    }
+
+    #[test]
+    fn cursor_acp_normalizes_auto_xhigh_and_fast_config_options() {
+        let app = ctx("acp-cursor-params");
+        let (proc, mut agent) = wired(SessionKind::Cursor);
+        *proc.model.lock().unwrap() = Some("auto".into());
+        *proc.effort.lock().unwrap() = Some("xhigh".into());
+        bootstrap(&app, &proc, None, Some("/w"), None);
+        let init = written(&mut agent);
+        assert_eq!(init.pointer("/params/clientCapabilities/_meta/parameterizedModelPicker"), Some(&json!(true)));
+        reply(&app, &proc, &init, json!({"agentCapabilities":{"loadSession":true}}));
+        let new_req = written(&mut agent);
+        reply(&app, &proc, &new_req, json!({
+            "sessionId": "cur-1",
+            "configOptions": [
+                {
+                    "type": "select", "id": "model", "category": "model", "currentValue": "gpt-5.3-codex",
+                    "options": [
+                        {"value": "default", "name": "Auto"},
+                        {"value": "gpt-5.3-codex", "name": "GPT-5.3 Codex"}
+                    ]
+                },
+                {
+                    "type": "select", "id": "effort", "category": "thought_level", "currentValue": "high",
+                    "options": [
+                        {"value": "high", "name": "High"},
+                        {"value": "extra-high", "name": "Extra High"}
+                    ]
+                },
+                {
+                    "type": "select", "id": "fast", "category": "mode", "currentValue": "false",
+                    "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "Fast"}]
+                }
+            ]
+        }));
+        let model_req = written(&mut agent);
+        assert_eq!(model_req["method"], "session/set_config_option");
+        assert_eq!(model_req["params"]["configId"], "model");
+        assert_eq!(model_req["params"]["value"], "default");
+
+        reply(&app, &proc, &model_req, json!({
+            "configOptions": [
+                {
+                    "type": "select", "id": "model", "category": "model", "currentValue": "default",
+                    "options": [
+                        {"value": "default", "name": "Auto"},
+                        {"value": "gpt-5.3-codex", "name": "GPT-5.3 Codex"}
+                    ]
+                },
+                {
+                    "type": "select", "id": "effort", "category": "thought_level", "currentValue": "high",
+                    "options": [
+                        {"value": "high", "name": "High"},
+                        {"value": "extra-high", "name": "Extra High"}
+                    ]
+                },
+                {
+                    "type": "select", "id": "fast", "category": "mode", "currentValue": "true",
+                    "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "Fast"}]
+                }
+            ]
+        }));
+        let effort_req = written(&mut agent);
+        assert_eq!(effort_req["params"]["configId"], "effort");
+        assert_eq!(effort_req["params"]["value"], "extra-high");
+        assert!(proc.extras.lock().unwrap().fast_mode);
+        let models = chat_models(&app, &proc).unwrap();
+        assert_eq!(models[0]["id"], "default");
+        assert_eq!(models[0]["supportsFastMode"], true);
+    }
+
+    #[test]
+    fn kimi_acp_syncs_three_native_permission_modes() {
+        let app = ctx("acp-kimi-modes");
+        let (proc, mut agent) = wired(SessionKind::Kimi);
+        *proc.mode.lock().unwrap() = "auto".into();
+        bootstrap(&app, &proc, None, Some("/w"), None);
+        let init = written(&mut agent);
+        reply(&app, &proc, &init, json!({"agentCapabilities":{"loadSession":true}}));
+        let new_req = written(&mut agent);
+        reply(&app, &proc, &new_req, json!({
+            "sessionId": "kimi-1",
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [
+                    {"id": "default", "name": "Default"},
+                    {"id": "yolo", "name": "Yolo"},
+                    {"id": "auto", "name": "Auto"}
+                ]
+            }
+        }));
+        // Startup maps VelaTerm `auto` -> Kimi ACP `yolo` and avoids duplicating collaboration modes.
+        let mode_req = written(&mut agent);
+        assert_eq!(mode_req["method"], "session/set_mode");
+        assert_eq!(mode_req["params"]["modeId"], "yolo");
+        assert!(proc.collaboration_modes.lock().unwrap().is_empty());
+        reply(&app, &proc, &mode_req, json!({}));
+
+        // Agent-initiated `current_mode_update` to Kimi `auto` maps back to `bypassPermissions`.
+        notify(&app, &proc, json!({"sessionUpdate": "current_mode_update", "currentModeId": "auto"}));
+        assert_eq!(proc.mode.lock().unwrap().as_str(), "bypassPermissions");
+    }
+
+    #[test]
+    fn grok_acp_tracks_background_tasks_and_subagents_in_taskbar_and_timeline() {
+        let app = ctx("acp-grok-tasks");
+        let (proc, mut agent) = wired(SessionKind::Grok);
+        bootstrap(&app, &proc, None, Some("/w"), None);
+        let init = written(&mut agent);
+        reply(&app, &proc, &init, json!({"agentCapabilities":{"loadSession":true}}));
+        let new_req = written(&mut agent);
+        reply(&app, &proc, &new_req, json!({"sessionId": "grok-1"}));
+
+        handle_line(&app, "s", &proc, &json!({
+            "jsonrpc": "2.0",
+            "method": "_x.ai/task_backgrounded",
+            "params": {
+                "sessionId": "grok-1",
+                "update": {
+                    "sessionUpdate": "task_backgrounded",
+                    "task_id": "cmd-1",
+                    "command": "cargo test --lib",
+                    "description": "Run Rust tests",
+                    "output_file": "/tmp/cmd-1.log"
+                }
+            }
+        }).to_string());
+        {
+            let extras = proc.extras.lock().unwrap();
+            assert_eq!(extras.background_tasks.len(), 1);
+            assert_eq!(extras.background_tasks[0].task_id, "cmd-1");
+            assert_eq!(extras.background_tasks[0].task_type, "local_bash");
+            assert_eq!(extras.background_tasks[0].status, "running");
+        }
+        assert!(proc.turn.lock().unwrap().background_tasks.contains("cmd-1"));
+
+        handle_line(&app, "s", &proc, &json!({
+            "jsonrpc": "2.0",
+            "method": "x.ai/session_notification",
+            "params": {
+                "sessionId": "grok-1",
+                "update": {
+                    "sessionUpdate": "subagent_spawned",
+                    "subagent_id": "sa-1",
+                    "description": "Inspect protocols"
+                }
+            }
+        }).to_string());
+        handle_line(&app, "s", &proc, &json!({
+            "jsonrpc": "2.0",
+            "method": "x.ai/session_notification",
+            "params": {
+                "sessionId": "grok-1",
+                "update": {
+                    "sessionUpdate": "subagent_progress",
+                    "subagent_id": "sa-1",
+                    "tokens_used": 1800
+                }
+            }
+        }).to_string());
+        handle_line(&app, "s", &proc, &json!({
+            "jsonrpc": "2.0",
+            "method": "x.ai/session_notification",
+            "params": {
+                "sessionId": "grok-1",
+                "update": {
+                    "sessionUpdate": "subagent_finished",
+                    "subagent_id": "sa-1",
+                    "status": "completed",
+                    "tokens_used": 2400,
+                    "output": "<subagent_meta>{}</subagent_meta>Done!"
+                }
+            }
+        }).to_string());
+        handle_line(&app, "s", &proc, &json!({
+            "jsonrpc": "2.0",
+            "method": "_x.ai/task_completed",
+            "params": {
+                "sessionId": "grok-1",
+                "update": {
+                    "sessionUpdate": "task_completed",
+                    "task_snapshot": {
+                        "task_id": "cmd-1",
+                        "exit_code": 0,
+                        "summary": "All tests passed"
+                    }
+                }
+            }
+        }).to_string());
+
+        let extras = proc.extras.lock().unwrap();
+        assert_eq!(extras.background_tasks.len(), 2);
+        let cmd_task = extras.background_tasks.iter().find(|t| t.task_id == "cmd-1").unwrap();
+        assert_eq!(cmd_task.status, "completed");
+        assert_eq!(cmd_task.summary.as_deref(), Some("All tests passed"));
+        let sa_task = extras.background_tasks.iter().find(|t| t.task_id == "sa-1").unwrap();
+        assert_eq!(sa_task.task_type, "local_agent");
+        assert_eq!(sa_task.status, "completed");
+        assert_eq!(sa_task.summary.as_deref(), Some("Done!"));
+        assert_eq!(sa_task.usage.as_ref().unwrap()["total_tokens"], 2400);
+        assert!(proc.turn.lock().unwrap().background_tasks.is_empty());
+
+        let timeline = proc.timeline.lock().unwrap();
+        let sa_row = timeline.get("acp-grok-sa-sa-1").expect("subagent timeline row");
+        let ChatRow::Tool { name, status, output, subagent, .. } = sa_row else { panic!() };
+        assert_eq!(name, "Task");
+        assert_eq!(*status, "completed");
+        assert_eq!(output.as_deref(), Some("Done!"));
+        assert_eq!(subagent.as_ref().and_then(|s| s.total_tokens), Some(2400));
     }
 }

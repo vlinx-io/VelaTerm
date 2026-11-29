@@ -5,6 +5,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import Icons from "../components/Icons";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useT } from "../i18n";
 import { listDir, previewDestination, type DestinationPreview } from "../ipc/info";
 import { isTauri } from "../ipc/transport";
@@ -157,9 +159,9 @@ export function LocationField({
 
   return (
     <div className="fp-loc">
-      <input
+      <Input
         id={id}
-        className={"vlx-input" + (invalid ? " bad" : "")}
+        className={invalid ? "bad" : undefined}
         value={value}
         disabled={disabled}
         spellCheck={false}
@@ -168,10 +170,10 @@ export function LocationField({
         aria-invalid={invalid}
         onChange={(e) => onChange(e.target.value)}
       />
-      {native ? <button type="button" className="vlx-btn" disabled={disabled} onClick={() => void browse()}>
+      {native ? <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => void browse()}>
         <Icons.folder size={13} />
         {t("location.browse")}
-      </button> : <a className="vlx-btn" aria-disabled={disabled} tabIndex={disabled ? -1 : undefined}
+      </Button> : <a className="vlx-btn" aria-disabled={disabled} tabIndex={disabled ? -1 : undefined}
         href={(() => { const url = new URL(window.location.href); url.searchParams.set("picker", "location"); return url.href; })()}
         onClick={(e) => {
           if (disabled) { e.preventDefault(); return; }

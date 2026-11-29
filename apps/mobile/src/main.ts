@@ -14,6 +14,21 @@ let scanning=false;
 const accountLogin=new AccountLogin(action=>Remote.account({action}));
 let releaseLoginView:()=>void=()=>{};
 let renderGeneration=0;
+let previousPage:ReturnType<typeof routeFromHash>['page']='list';
+let canPopToList=false;
+const hashHref=(hash:string)=>new URL(hash,location.href).href;
+function backLink(text:string,cls=''):HTMLAnchorElement {
+  const a=link(text,'#/');
+  if(cls)a.className=cls;
+  a.onclick=event=>{
+    if(event.defaultPrevented || event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)return;
+    event.preventDefault();
+    if(canPopToList && history.length>1){history.back();return}
+    history.replaceState(null,'',hashHref('#/'));
+    void render();
+  };
+  return a;
+}
 const phases:Record<string,Parameters<typeof t>[0]>={connecting:'mobile.phaseConnecting',confirming:'mobile.phaseConfirming',preparing:'mobile.phasePreparing',forwarding:'mobile.phaseForwarding',ready:'mobile.phaseReady',disconnected:'mobile.phaseDisconnected',error:'mobile.phaseError'};
 // Build time is embedded as UTC ISO text; show it in the device's locale and time zone.
 const buildTime=()=>new Intl.DateTimeFormat(getLocale(),{dateStyle:'medium',timeStyle:'short'}).format(new Date(__MOBILE_BUILD_TIME__));
@@ -64,17 +79,23 @@ function check(form:HTMLFormElement,label:string,name:string,value:boolean) {con
 async function render() {
   const generation=++renderGeneration;
   releaseLoginView();releaseLoginView=()=>{};
-  if(busy) cancelConnection();
-  app.replaceChildren();const header=el('header');const logo=el('img',undefined,'mark');logo.src=new URL('../assets/icon-ios.svg',import.meta.url).href;logo.alt='';logo.width=44;logo.height=44;logo.draggable=false;header.append(logo,el('div','VelaTerm','brand'));const accountButton=link('','#/account');accountButton.className='account-button';accountButton.innerHTML='<svg width=22 height=22 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 aria-hidden=true><circle cx=12 cy=8 r=4></circle><path d="M4 22v-2a8 8 0 0 1 16 0v2"></path></svg>';accountButton.title=t('mobile.accountAndLogin');accountButton.setAttribute('aria-label',t('mobile.accountAndLogin'));header.append(accountButton);app.append(header);
+  app.replaceChildren();const header=el('header');const logo=el('img',undefined,'mark');logo.src=new URL('../assets/icon-ios.svg',import.meta.url).href;logo.alt='';logo.width=44;logo.height=44;logo.draggable=false;header.append(logo,el('div','VelaTerm','brand'));
+  const headerActions=el('div',undefined,'header-actions');
+  const pushButton=link('','#/notifications');pushButton.className='account-button';pushButton.innerHTML='<svg width=21 height=21 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 aria-hidden=true><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>';pushButton.title=t('mobile.pushTitle');pushButton.setAttribute('aria-label',t('mobile.pushTitle'));
+  const accountButton=link('','#/account');accountButton.className='account-button';accountButton.innerHTML='<svg width=22 height=22 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 aria-hidden=true><circle cx=12 cy=8 r=4></circle><path d="M4 22v-2a8 8 0 0 1 16 0v2"></path></svg>';accountButton.title=t('mobile.accountAndLogin');accountButton.setAttribute('aria-label',t('mobile.accountAndLogin'));
+  headerActions.append(pushButton,accountButton);header.append(headerActions);app.append(header);
   const notice=el('p');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
   try {records=(await Remote.list()).connections} catch(error) {app.append(el('h1',t('mobile.connectionService')),el('p',Capacitor.isNativePlatform()?String(error):t('mobile.nativeOnly')));records=[]}
   if(generation!==renderGeneration)return;
   const footer=el('footer');footer.append(notice,el('p',t('mobile.managedRemotely'),'hint'),el('p',t('mobile.buildInfo',__MOBILE_VERSION__,buildTime()),'hint build-info'));
   const route=routeFromHash(location.hash);
+  if(route.page==='list'){canPopToList=false}
+  else if(previousPage==='list'){canPopToList=true}
+  previousPage=route.page;
   if(route.page==='notifications') {
-    app.append(link('‹ '+t('mobile.backConnections'),'#/'),el('h1',t('mobile.pushTitle')),notificationSettings(records));
+    app.append(backLink('‹ '+t('mobile.backConnections')),el('h1',t('mobile.pushTitle')),notificationSettings(records));
   } else if(route.page==='remote' || route.page==='account') {
-    app.append(link('‹ '+t('mobile.backConnections'),'#/'),el('h1',route.page==='remote'?t('mobile.myDevices'):t('mobile.account')));
+    app.append(backLink('‹ '+t('mobile.backConnections')),el('h1',route.page==='remote'?t('mobile.myDevices'):t('mobile.account')));
     const panel=el('section',undefined,'remote-account-card');app.append(panel);
     if(route.page==='account') app.append(link(t('mobile.pushTitle'),'#/notifications'));
     let linked=false;let accountKnown=false;let pending=false;
@@ -140,14 +161,16 @@ async function render() {
       card.append(open);
       if(row.hasWebPassword)card.append(el('p',t('mobile.webPasswordSaved'),'saved-secret hint'));
       const controls=el('div',undefined,'controls');controls.append(el('span',row.mode.toUpperCase(),'badge'),link(t('common.edit'),editHref(row.id!)),link(t('mobile.copyConnection'),copyHref(row.id!)),button(t('common.delete'),()=>{
-        const dialog=el('dialog');dialog.append(el('h2',t('mobile.deleteConnectionTitle')),el('p',t('mobile.deleteConnectionConfirm',row.name)),button(t('common.cancel'),()=>dialog.remove()),button(t('common.delete'),()=>{void Remote.remove({id:row.id!}).then(()=>{dialog.remove();return render()}).catch(e=>status(String(e),true))}));app.append(dialog);dialog.showModal();
+        const dialog=el('dialog');const actions=el('div',undefined,'dialog-actions');
+        actions.append(button(t('common.cancel'),()=>dialog.remove()),button(t('common.delete'),()=>{void Remote.remove({id:row.id!}).then(()=>{dialog.remove();return render()}).catch(e=>status(String(e),true))},'danger'));
+        dialog.append(el('h2',t('mobile.deleteConnectionTitle')),el('p',t('mobile.deleteConnectionConfirm',row.name)),actions);app.append(dialog);dialog.showModal();
       }));card.append(controls);app.append(card);
     }
   } else {
     const sourceId=route.copyFromId ?? route.id;
-    const row=records.find(r=>r.id===sourceId);if(sourceId && !row){app.append(el('p',t('mobile.connectionMissing')),link(t('mobile.backConnections'),'#/'));return}
+    const row=records.find(r=>r.id===sourceId);if(sourceId && !row){app.append(el('p',t('mobile.connectionMissing')),backLink(t('mobile.backConnections')));return}
     const mode=row?.mode ?? route.mode;
-    app.append(link('‹ '+t('mobile.backConnections'),'#/'),el('h1',t(route.copyFromId?'mobile.copyConnection':row?'mobile.editConnection':mode==='ssh'?'mobile.addSshHost':'mobile.addUrlConnection')));
+    app.append(backLink('‹ '+t('mobile.backConnections')),el('h1',t(route.copyFromId?'mobile.copyConnection':row?'mobile.editConnection':mode==='ssh'?'mobile.addSshHost':'mobile.addUrlConnection')));
     if(route.copyFromId)app.append(el('p',t('mobile.copyConnectionHint'),'hint'));
     const form=el('form');const nameInput=field(form,t('mobile.connectionName'),'name',row?.name);nameInput.required=true;
     if(mode==='url') {
@@ -167,7 +190,7 @@ async function render() {
         finally {scanning=false;scan.disabled=false;form.querySelectorAll<HTMLButtonElement>('button[type=submit]').forEach(b=>b.disabled=busy)}
       }
       if(route.scan) {
-        history.replaceState(null,'','#/connections/new?mode=url');
+        history.replaceState(null,'',hashHref('#/connections/new?mode=url'));
         setTimeout(()=>{if(form.isConnected)void scanURL()},0);
       }
       field(form,t('mobile.webPasswordOptional'),'webPassword','','password',t(row?'mobile.keepPassword':'mobile.webPasswordLater'));
@@ -191,15 +214,15 @@ async function render() {
       const updateService=()=>{remotePort.parentElement!.hidden=webPassword.parentElement!.hidden=service.value!=='manual';prepare.parentElement!.hidden=detail.hidden=service.value!=='auto'};service.onchange=updateService;updateService();
     }
     const saves=el('div',undefined,'save-actions');
+    const open=el('button',t('mobile.saveAndConnect'),'primary');open.type='submit';open.value='connect';saves.append(open);
     const save=el('button',t('mobile.saveConnection'));save.type='submit';saves.append(save);
-    if(mode==='url'){const open=el('button',t('mobile.saveAndConnect'),'primary');open.type='submit';open.value='connect';saves.append(open)}
-    if(route.copyFromId)saves.append(link(t('common.cancel'),'#/'));
+    const cancelLink=backLink(t('common.cancel'),'cancel-link');saves.append(cancelLink);
     form.append(saves);
     form.onsubmit=e=>{e.preventDefault();if(busy || scanning)return;const openAfter=(e.submitter as HTMLButtonElement | null)?.value==='connect';const values=new FormData(form);const data:Connection={...(!route.copyFromId && row?{id:row.id}:{}),name:String(values.get('name')??'').trim(),mode};
       if(mode==='url') data.url=String(values.get('url')).trim();
       else Object.assign(data,{host:String(values.get('host')).trim(),port:Number(values.get('port')),username:String(values.get('username')).trim(),auth:values.get('auth'),service:values.get('service'),remotePort:Number(values.get('remotePort')),prepare:values.get('prepare')==='on'});
       for(const name of ['password','privateKey','passphrase','webPassword'] as const){const value=String(values.get(name)??'');if(value || !row)data[name]=value}
-      lock(true);void Remote.save({connection:data,...(route.copyFromId?{copyFromId:route.copyFromId}:{})}).then(async result=>{lock(false);history.pushState(null,'','#/');await render();if(openAfter)await connect(result.connection.id!);else if(route.copyFromId && records.some(r=>r.id===result.connection.id && r.id===sourceId))status(t('mobile.copyConnectionReused'))}).catch(e=>{lock(false);status(String(e),true)});
+      lock(true);void Remote.save({connection:data,...(route.copyFromId?{copyFromId:route.copyFromId}:{})}).then(async result=>{lock(false);history.replaceState(null,'',hashHref('#/'));await render();if(openAfter)await connect(result.connection.id!);else if(route.copyFromId && records.some(r=>r.id===result.connection.id && r.id===sourceId))status(t('mobile.copyConnectionReused'))}).catch(e=>{lock(false);status(String(e),true)});
     };app.append(form);
   }
   if(generation===renderGeneration)app.append(footer);
@@ -217,7 +240,7 @@ if(Capacitor.isNativePlatform()) void Remote.addListener('notificationOpen',asyn
     await notificationNavigation.open(event, {
       cancelConnection: () => { connectionAttempt.cancel(); releaseConnectionLoading(); lock(false); },
       disconnect: () => Remote.disconnect(),
-      showConnections: async () => { await initialized; history.pushState(null,'','#/'); await render(); },
+      showConnections: async () => { await initialized; history.replaceState(null,'',hashHref('#/')); await render(); },
       connect: target => connect(target.id, target.sessionId),
     });
   } catch(error) {status(String(error),true)}

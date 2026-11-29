@@ -373,9 +373,14 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "agent_update_start" => to_value(crate::agent::update::start(app, &req_str(args, "sessionId")?)?),
         // Installation-path discovery performs filesystem I/O and an npm-prefix subprocess. Dispatch
         // already runs in desktop_call's blocking pool or a WebSocket worker, never the main thread.
-        "agent_locate_bin" => to_value(crate::agent::install::locate_working_bin(&req_str(
-            args, "agent",
-        )?)),
+        "agent_locate_bin" => {
+            let agent = req_str(args, "agent")?;
+            let located = crate::agent::install::locate_working_bin(&agent).or_else(|| {
+                let kind = SessionKind::from_db(&agent);
+                app.data_dir().ok().and_then(|d| crate::agent::managed::executable_path(&d, kind))
+            });
+            to_value(located)
+        }
         // One-click install: the typed command leaves a marker in the data directory once it returns, and
         // completion polling checks for it before trusting a located binary. Both are small filesystem calls.
         "agent_install_begin" => to_value(crate::agent::install::begin_install(
@@ -384,12 +389,33 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "agent_install_finished" => to_value(crate::agent::install::install_finished(
             &app.data_dir()?, &req_str(args, "token")?,
         )),
-        // An agent without a terminal interface has no shell to type its install into, so the backend runs
-        // it and returns once it exits. Downloads take minutes; this is already off the main thread.
+        // Blocking installer entry point retained for existing callers; managed-capable agents now take the
+        // checksum-verified direct download path automatically.
         "agent_install_run" => {
-            crate::agent::install::run_install(&app.data_dir()?, &req_str(args, "agent")?)?;
+            let agent = req_str(args, "agent")?;
+            crate::agent::managed::install_blocking(app, SessionKind::from_db(&agent))?;
             Ok(Value::Null)
         }
+        "agent_runtime_status" => to_value(crate::agent::managed::status(
+            app,
+            &req_str(args, "agent")?,
+            args.get("probeVersion").and_then(Value::as_bool).unwrap_or(false),
+        )?),
+        "agent_runtime_catalog" => to_value(crate::agent::managed::catalog(app)?),
+        "agent_runtime_refresh" => to_value(crate::agent::managed::refresh(app)?),
+        "agent_runtime_install" => to_value(crate::agent::managed::start_install(
+            app,
+            &req_str(args, "agent")?,
+        )?),
+        "agent_runtime_cancel" => to_value(crate::agent::managed::cancel(
+            app,
+            &req_str(args, "agent")?,
+            &req_str(args, "operationId")?,
+        )?),
+        "agent_runtime_remove" => to_value(crate::agent::managed::remove(
+            app,
+            &req_str(args, "agent")?,
+        )?),
         // Model enumeration spawns the agent CLI and waits for it, so it belongs on the same blocking
         // path as agent_locate_bin rather than on the main thread.
         "session_permission_state" => to_value(crate::agent::permission_state::read(app, &req_str(args, "sessionId")?)?),
@@ -422,7 +448,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "plan_execute_split_read" => crate::agent::plan_execute::split::read(app, &req_str(args,"runId")?),
         "plan_execute_split_confirm" => crate::agent::plan_execute::split::confirm(app, &serde_json::from_value(args.get("request").cloned().unwrap_or_default()).map_err(|e|format!("Invalid task confirmation: {e}"))?),
         "plan_execute_split_cancel" => crate::agent::plan_execute::split::cancel(app, &req_str(args,"runId")?, &req_str(args,"proposalId")?),
-        "launch_options" => to_value(crate::agent::launch_options::catalog()),
+        "launch_options" => to_value(crate::agent::launch_options::catalog_for_app(app)),
         "launch_models" => to_value(crate::agent::launch_models::list(app,
             SessionKind::from_db(&req_str(args, "kind")?),
             &serde_json::from_value(args.get("context").cloned().unwrap_or_else(|| serde_json::json!({})))
@@ -450,9 +476,18 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 core::import_project_into_collection(app, &root_path, collection_id.as_deref())?
             } else { core::import_project(app, &root_path)? })
         }
-        // Collections take a name and an optional parent, never a path, so no remote path gate applies here.
+        // Collections take a name, an optional parent, and an optional bound working directory.
         "create_virtual_project" => {
-            to_value(core::create_virtual_project(app, &req_str(args, "name")?, opt_str(args, "collectionId").as_deref())?)
+            let working_dir = opt_str(args, "workingDir");
+            if let Some(dir) = working_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                guard_remote_path(app, origin, dir)?;
+            }
+            to_value(core::create_virtual_project_with_dir(
+                app,
+                &req_str(args, "name")?,
+                opt_str(args, "collectionId").as_deref(),
+                working_dir.as_deref(),
+            )?)
         }
         "clone_project" => {
             // New clients supply operationId for progress filtering and cancellation; generate one for old clients.
@@ -594,6 +629,9 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             )?;
             Ok(Value::Null)
         }
+        // Record session activity for the sidebar's activity order. Returns whether the timestamp was written
+        // (false while a burst is being coalesced); the core broadcasts tree://changed only on a real write.
+        "touch_session_activity" => to_value(core::touch_session_activity(app, &req_str(args, "id")?)?),
         // Binds an existing group to a worktree. Sessions already inside keep their own working directory;
         // only sessions created later inherit it.
         "set_group_worktree" => {
@@ -645,6 +683,17 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "set_project_collection" => {
             core::set_project_collection(app, &req_str(args, "projectId")?, opt_str(args, "collectionId").as_deref())?;
             Ok(Value::Null)
+        }
+        "set_collection_working_dir" => {
+            let working_dir = opt_str(args, "workingDir");
+            if let Some(dir) = working_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                guard_remote_path(app, origin, dir)?;
+            }
+            to_value(core::set_collection_working_dir(
+                app,
+                &req_str(args, "projectId")?,
+                working_dir.as_deref(),
+            )?)
         }
         "set_session_archived" => {
             core::set_session_archived(app, &req_str(args, "id")?, req_bool(args, "archived")?)?;
@@ -718,6 +767,18 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "search_content_cancel"=>{crate::search::jobs::cancel(app,&req_str(args,"jobId")?)?;Ok(Value::Null)},
 
         // ── Info panel, files, and Git ──
+        // Both gate the caller's cwd and the resolved repository root. The draft runs a headless agent
+        // on the staged diff; session changes read agent recordings but return only repository paths.
+        "git_draft_message" => {
+            let cwd = req_str(args, "cwd")?;
+            guard_remote_path(app, origin, &cwd)?;
+            crate::git::assist::draft_message(app, &cwd, |path| guard_remote_path(app, origin, path))
+        }
+        "git_session_changes" => {
+            let cwd = req_str(args, "cwd")?;
+            guard_remote_path(app, origin, &cwd)?;
+            crate::git::assist::session_changes(app, &cwd, |path| guard_remote_path(app, origin, path))
+        }
         "get_git_status" => to_value(git::status(&req_str(args, "path")?)),
         "get_git_branch_info" => to_value(git::branch_info(&req_str(args, "path")?)),
         "git_changed_files" => to_value(git::changed_file_list(&req_str(args, "cwd")?)?),
@@ -2031,6 +2092,50 @@ mod tests {
     }
 
     #[test]
+    fn collection_working_dir_dispatch_and_remote_acl() {
+        let app = test_ctx();
+        let data_dir = app.data_dir().unwrap();
+        let workspace = std::env::temp_dir().join(format!("vlx-disp-col-{}", uuid::Uuid::new_v4()));
+        let parent_dir = workspace.join("parent");
+        let child_dir = workspace.join("child");
+        std::fs::create_dir_all(&parent_dir).unwrap();
+        std::fs::create_dir_all(&child_dir).unwrap();
+        let local = |cmd: &str, args: Value| dispatch(&app, cmd, &args, DESKTOP_SOURCE, CallOrigin::Local);
+        let remote = |cmd: &str, args: Value| dispatch(&app, cmd, &args, "ws-1", CallOrigin::Remote);
+
+        let parent = local("create_virtual_project", json!({"name": "Course", "workingDir": parent_dir})).unwrap();
+        let expected_parent = crate::db::repo::normalize_windows_verbatim_path(
+            parent_dir.canonicalize().unwrap().to_string_lossy().into_owned(),
+        );
+        assert_eq!(parent["workingDir"], expected_parent);
+
+        let child = local("create_virtual_project", json!({"name": "App", "collectionId": parent["id"]})).unwrap();
+        assert!(child["workingDir"].is_null());
+
+        let session = local("create_session", json!({"projectId": child["id"], "name": "Agy 1", "kind": "antigravity"})).unwrap();
+        assert_eq!(session["cwd"], expected_parent);
+
+        let updated = local("set_collection_working_dir", json!({"projectId": child["id"], "workingDir": child_dir})).unwrap();
+        let expected_child = crate::db::repo::normalize_windows_verbatim_path(
+            child_dir.canonicalize().unwrap().to_string_lossy().into_owned(),
+        );
+        assert_eq!(updated, expected_child);
+
+        let cleared = local("set_collection_working_dir", json!({"projectId": child["id"], "workingDir": null})).unwrap();
+        assert!(cleared.is_null());
+
+        // Remote callers must be blocked from pointing a collection at the app data dir.
+        let inside = data_dir.join("secret-dir");
+        std::fs::create_dir_all(&inside).unwrap();
+        assert!(remote("create_virtual_project", json!({"name": "Bad", "workingDir": inside})).is_err());
+        assert!(remote("set_collection_working_dir", json!({"projectId": child["id"], "workingDir": inside})).is_err());
+
+        drop(app);
+        let _ = std::fs::remove_dir_all(&workspace);
+        let _ = std::fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
     fn history_capability_probe_needs_no_session_or_source() {
         let app=test_ctx();let data_dir=app.data_dir().unwrap();
         let capability=dispatch(&app,"chat_capabilities",&json!({}),DESKTOP_SOURCE,CallOrigin::Local).unwrap();
@@ -2846,6 +2951,42 @@ mod tests {
         assert_eq!(err, "chat_shell_empty");
     }
 
+    /// The activity arm reaches the core from the desktop (`Local`) and from a paired remote client
+    /// (`Remote`) alike: the first call writes (`true`), an immediate second call is coalesced (`false`),
+    /// and a call without an id fails on argument extraction.
+    #[test]
+    fn touch_session_activity_arm_reaches_the_core_from_both_origins() {
+        let app = test_ctx();
+        {
+            let conn = app.db().conn.lock().unwrap();
+            conn.execute("INSERT INTO projects(id,name,root_path,created_at) VALUES ('p','test','/tmp',0)", []).unwrap();
+            conn.execute(
+                "INSERT INTO sessions(id,project_id,name,kind,created_at) VALUES ('s-local','p','A','terminal',0), ('s-remote','p','B','terminal',0)",
+                [],
+            ).unwrap();
+        }
+        for (origin, id) in [(CallOrigin::Local, "s-local"), (CallOrigin::Remote, "s-remote")] {
+            let source = if origin == CallOrigin::Local { DESKTOP_SOURCE } else { "ws-1" };
+            let first = dispatch(&app, "touch_session_activity", &json!({ "id": id }), source, origin).unwrap();
+            assert_eq!(first, Value::Bool(true), "{origin:?}: first touch writes");
+            let second = dispatch(&app, "touch_session_activity", &json!({ "id": id }), source, origin).unwrap();
+            assert_eq!(second, Value::Bool(false), "{origin:?}: a burst is coalesced");
+            let stamp: Option<i64> = app
+                .db()
+                .conn
+                .lock()
+                .unwrap()
+                .query_row("SELECT last_active_at FROM sessions WHERE id = ?1", [id], |r| r.get(0))
+                .unwrap();
+            assert!(stamp.is_some(), "{origin:?}: the stamp is persisted");
+        }
+        let err = dispatch(&app, "touch_session_activity", &json!({}), DESKTOP_SOURCE, CallOrigin::Local).unwrap_err();
+        assert_eq!(err, "Missing string parameter id");
+        if let Ok(dir) = app.data_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     /// Windows hosts refuse shell mode from every origin with the stable code the composer translates.
     #[test]
     #[cfg(windows)]
@@ -2883,6 +3024,7 @@ mod tests {
         "args, \"parentDir\")",
         "args, \"worktreePath\")",
         "args, \"rootPath\")",
+        "args, \"workingDir\")",
         // folderName is a path *component*: clone_project joins it under the (gated) parentDir and
         // rejects separators, so the gate on parentDir covers the composed target — but the key is
         // tracked here so a future arm consuming folderName without such a gate turns red.

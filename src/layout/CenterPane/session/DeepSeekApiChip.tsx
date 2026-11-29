@@ -9,6 +9,8 @@ import { useState } from "react";
 
 import Icons from "../../../components/Icons";
 import { PasswordField } from "../../../components/PasswordField";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useT } from "../../../i18n";
 import { mapBackendError } from "../../../ipc/backendError";
 import { deepseekGetStatus, deepseekSetConfig, type DeepSeekApiStatus } from "../../../ipc/commands";
@@ -61,11 +63,11 @@ export function DeepSeekApiChip() {
 
   return (
     <ChipPopover
-      glyph={<Icons.key size={14} />}
+      glyph={<Icons.key size={15} />}
       label="API"
       title={t("settings.deepseekApiTitle")}
-      width={340}
-      maxHeight={420}
+      width={400}
+      maxHeight={460}
       onOpen={load}
     >
       <form
@@ -80,8 +82,7 @@ export function DeepSeekApiChip() {
         {!editable && <p className="sv-deepseek-api-desc">{t("settings.deepseekLocalOnly")}</p>}
         <div className="sv-deepseek-api-field">
           <span>{t("settings.deepseekBaseUrl")}</span>
-          <input
-            className="vlx-input"
+          <Input
             type="url"
             value={baseUrl}
             onChange={(event) => setBaseUrl(event.target.value)}
@@ -107,18 +108,19 @@ export function DeepSeekApiChip() {
         <p className="sv-deepseek-api-hint">{t("settings.deepseekEndpointHint")}</p>
         <div className="sv-deepseek-api-actions">
           {status?.hasKey && (
-            <button
-              className="vlx-btn"
+            <Button
+              variant="outline"
+              size="sm"
               type="button"
               disabled={busy || !editable}
               onClick={() => void save(true)}
             >
               {t("settings.deepseekRemoveKey")}
-            </button>
+            </Button>
           )}
-          <button className="vlx-btn vlx-btn-primary" type="submit" disabled={busy || !editable}>
+          <Button variant="default" size="sm" type="submit" disabled={busy || !editable}>
             {t("common.save")}
-          </button>
+          </Button>
         </div>
         {msg && (
           <p

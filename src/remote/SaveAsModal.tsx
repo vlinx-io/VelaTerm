@@ -10,6 +10,8 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Backdrop } from "../components/Backdrop";
 import Icons from "../components/Icons";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useT } from "../i18n";
 import { previewDestination } from "../ipc/info";
 import { useTermStore } from "../store/termStore";
@@ -139,8 +141,7 @@ export function SaveAsModal() {
         <div className="fp-save-fields">
           <label className="fp-field">
             <span className="fp-label">{t("doc.saveAsName")}</span>
-            <input
-              className="vlx-input"
+            <Input
               value={name}
               aria-label={t("doc.saveAsName")}
               placeholder={t("doc.saveAsName")}
@@ -162,12 +163,12 @@ export function SaveAsModal() {
         <div className="fp-foot">
           <TargetPath label={selectedDir ? t("dir.selectedFolder") : t("doc.saveTo")}
             path={browser.target ? (selectedDir ? browser.target : dest.path) : ""} />
-          <button type="button" className="vlx-btn" onClick={() => !saving && finish(null)}>
+          <Button type="button" variant="outline" size="sm" onClick={() => !saving && finish(null)}>
             {t("common.cancel")}
-          </button>
-          <button type="button" className="vlx-btn vlx-btn-primary" onClick={() => void confirm()} disabled={!canSave}>
+          </Button>
+          <Button type="button" variant="default" size="sm" onClick={() => void confirm()} disabled={!canSave}>
             {saving ? t("doc.saving") : selectedDir ? t("dir.openFolder") : overwrite ? t("doc.overwrite") : t("common.save")}
-          </button>
+          </Button>
         </div>
       </div>
     </Backdrop>,

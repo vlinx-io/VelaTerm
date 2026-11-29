@@ -2,7 +2,6 @@
 .ports-row .port { flex: none; min-width: 48px; font-variant-numeric: tabular-nums; }
 .ports-row .local { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); }
 .ports-row .local.accent { color: var(--accent); }
-.ports-row .sp { flex: 1; }
 .ports-row .icon-btn { flex: none; }
 .ports-row .icon-btn:disabled { opacity: 0.5; pointer-events: none; }
 .ports-hint { color: var(--text-faint); font-size: 12px; }

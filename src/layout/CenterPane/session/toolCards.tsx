@@ -59,9 +59,11 @@ export function artifactPaths(tool: string | undefined, input: unknown, cwd?: st
   const candidates: string[] = [];
   switch (tool) {
     case "Write":
+    case "write":
     case "Edit":
+    case "edit":
     case "MultiEdit": {
-      const path = str(input, "file_path");
+      const path = str(input, "file_path") ?? str(input, "path");
       if (path) candidates.push(path);
       break;
     }
@@ -95,19 +97,28 @@ export function toolSummary(tool: string | undefined, input: unknown, cwd?: stri
   const path = str(input, "file_path") ?? str(input, "path") ?? str(input, "notebook_path");
   switch (tool) {
     case "Bash":
+    case "bash":
     case "BashOutput":
     case "shell":
       return str(input, "command") ?? str(input, "description");
     case "Read":
+    case "read":
     case "Write":
+    case "write":
     case "Edit":
+    case "edit":
     case "MultiEdit":
     case "NotebookEdit":
     case "FileChange":
       return path ? relPath(path, cwd) : undefined;
     case "Glob":
-      return str(input, "pattern");
+    case "glob":
+    case "find":
+      return str(input, "pattern") ?? (path ? relPath(path, cwd) : undefined);
+    case "ls":
+      return path ? relPath(path, cwd) : ".";
     case "Grep":
+    case "grep":
       return str(input, "pattern");
     case "WebFetch":
       return str(input, "url");
@@ -148,27 +159,51 @@ export function ToolBody({
 
   switch (tool) {
     case "Bash":
+    case "bash":
     case "shell": {
       const cmd = str(input, "command");
       if (cmd) sections.push(<CodeSection key="cmd" text={cmd} />);
       break;
     }
-    case "Edit": {
-      sections.push(
-        <Diff key="diff" before={str(input, "old_string") ?? ""} after={str(input, "new_string") ?? ""} />,
-      );
+    case "Edit":
+    case "edit": {
+      const edits = arr(input, "edits");
+      if (edits && edits.length > 0) {
+        edits.forEach((e, i) =>
+          sections.push(
+            <Diff
+              key={`d${i}`}
+              before={str(e, "old_string") ?? str(e, "oldText") ?? ""}
+              after={str(e, "new_string") ?? str(e, "newText") ?? ""}
+            />,
+          ),
+        );
+      } else {
+        sections.push(
+          <Diff
+            key="diff"
+            before={str(input, "old_string") ?? str(input, "oldText") ?? ""}
+            after={str(input, "new_string") ?? str(input, "newText") ?? ""}
+          />,
+        );
+      }
       break;
     }
     case "MultiEdit": {
       const edits = arr(input, "edits") ?? [];
       edits.forEach((e, i) =>
         sections.push(
-          <Diff key={`d${i}`} before={str(e, "old_string") ?? ""} after={str(e, "new_string") ?? ""} />,
+          <Diff
+            key={`d${i}`}
+            before={str(e, "old_string") ?? str(e, "oldText") ?? ""}
+            after={str(e, "new_string") ?? str(e, "newText") ?? ""}
+          />,
         ),
       );
       break;
     }
-    case "Write": {
+    case "Write":
+    case "write": {
       const content = str(input, "content");
       if (content) sections.push(<CodeSection key="content" text={content} />);
       break;
@@ -229,8 +264,13 @@ export function ToolBody({
       break;
     }
     case "Read":
+    case "read":
     case "Glob":
+    case "glob":
+    case "find":
+    case "ls":
     case "Grep":
+    case "grep":
     case "WebFetch":
     case "WebSearch":
       // The summary line already carries the whole request; only the result is worth showing.

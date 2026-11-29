@@ -105,6 +105,7 @@ fn handle_response(
                 .cloned()
                 .unwrap_or_default();
             proc.pi.lock().unwrap().models = models;
+            sync_context_window(app, session_id, proc);
         }
         "get_commands" | "get_available_commands" if success => {
             let commands = data
@@ -168,6 +169,12 @@ fn on_state(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, data: &Valu
     if let Some(model) = &model {
         *proc.model.lock().unwrap() = Some(model.clone());
     }
+    if let Some(window) = data.pointer("/model/contextWindow").and_then(Value::as_u64).filter(|w| *w > 0) {
+        proc.extras.lock().unwrap().context_window = Some(window);
+        super::emit_extras(app, session_id, proc);
+    } else {
+        sync_context_window(app, session_id, proc);
+    }
     let reported = data.get("thinkingLevel").and_then(Value::as_str);
     // The launch carries the model but not the reasoning level, so a level saved with the session is
     // applied here, once the agent is listening.
@@ -190,7 +197,11 @@ fn on_state(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, data: &Valu
 }
 
 fn set_commands(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, commands: Vec<Value>) {
-    let normalized = wire::to_chat_commands(&commands);
+    let local_skills = crate::agent::chat::skills::discover_local_skills(proc.kind, proc.cwd.as_deref());
+    let normalized = crate::agent::chat::skills::merge_commands(
+        wire::to_chat_commands(&commands),
+        local_skills,
+    );
     *proc.commands.lock().unwrap() = normalized.clone();
     emit(app, session_id, json!({"type":"commands","commands":normalized}));
 }
@@ -203,7 +214,7 @@ fn handle_event(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, value: 
         "agent_start" | "turn_start" => emit_state(app, session_id, AgentState::Working),
         "message_start" => start_message(proc, &value),
         "message_update" => update_message(proc, &value),
-        "message_end" => end_message(proc, &value),
+        "message_end" => end_message(app, session_id, proc, &value),
         "tool_execution_start" => tool_start(proc, &value),
         "tool_execution_update" => tool_update(proc, &value, false),
         "tool_execution_end" => tool_update(proc, &value, true),
@@ -271,6 +282,8 @@ fn reason_of(value: &Value) -> Option<String> {
 }
 
 fn finish_turn(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
+    // Clear any extension dialog left open when the turn settled or timed out on the agent side.
+    cancel_pending(app, session_id, proc, false);
     if !proc.turn.lock().unwrap().running {
         return;
     }
@@ -572,7 +585,42 @@ fn result_text(result: &Value) -> Option<String> {
     }
 }
 
-fn end_message(proc: &Arc<ChatProcess>, value: &Value) {
+fn sync_context_window(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
+    let active = proc.model.lock().unwrap().clone();
+    let Some(active) = active else { return };
+    let window = {
+        let state = proc.pi.lock().unwrap();
+        let (_, bare_id) = wire::resolve_model(&state.models, &active);
+        state.models.iter().find(|entry| {
+            let id = entry.get("id").and_then(Value::as_str).unwrap_or("");
+            id == active || id == bare_id
+        }).and_then(|entry| entry.get("contextWindow").and_then(Value::as_u64)).filter(|w| *w > 0)
+    };
+    if let Some(window) = window {
+        let changed = {
+            let mut extras = proc.extras.lock().unwrap();
+            let prev = extras.context_window;
+            extras.context_window = Some(window);
+            prev != Some(window)
+        };
+        if changed {
+            super::emit_extras(app, session_id, proc);
+        }
+    }
+}
+
+fn message_context_tokens(usage: &Value) -> Option<u64> {
+    if let Some(total) = usage.get("totalTokens").and_then(Value::as_u64).filter(|t| *t > 0) {
+        return Some(total);
+    }
+    let sum = ["input", "output", "cacheRead", "cacheWrite"]
+        .iter()
+        .filter_map(|key| usage.get(*key).and_then(Value::as_u64))
+        .fold(0u64, u64::saturating_add);
+    (sum > 0).then_some(sum)
+}
+
+fn end_message(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, value: &Value) {
     let message = value.get("message").cloned().unwrap_or(Value::Null);
     if message.get("role").and_then(Value::as_str) != Some("assistant") {
         return;
@@ -585,17 +633,40 @@ fn end_message(proc: &Arc<ChatProcess>, value: &Value) {
             base
         })
     };
-    // The completed message carries the provider's own output count, which pairs the stream with a rate.
-    proc.extras.lock().unwrap().generation.pi_end(
-        &base,
-        message.pointer("/usage/output").and_then(Value::as_u64),
-        super::now_ms(),
-    );
     if let Some(model) = message.get("model").and_then(Value::as_str) {
         if !model.is_empty() {
             *proc.model.lock().unwrap() = Some(model.to_string());
         }
     }
+    // The completed message carries the provider's own output count (for generation rate) and total
+    // token usage (for the composer's context window ring).
+    let used_tokens = message.get("usage").and_then(message_context_tokens);
+    let model_window = {
+        let active = proc.model.lock().unwrap().clone();
+        let state = proc.pi.lock().unwrap();
+        active.and_then(|active| {
+            let (_, bare_id) = wire::resolve_model(&state.models, &active);
+            state.models.iter().find(|entry| {
+                let id = entry.get("id").and_then(Value::as_str).unwrap_or("");
+                id == active || id == bare_id
+            }).and_then(|entry| entry.get("contextWindow").and_then(Value::as_u64)).filter(|w| *w > 0)
+        })
+    };
+    {
+        let mut extras = proc.extras.lock().unwrap();
+        extras.generation.pi_end(
+            &base,
+            message.pointer("/usage/output").and_then(Value::as_u64),
+            super::now_ms(),
+        );
+        if let Some(used) = used_tokens {
+            extras.context_tokens = Some(used);
+        }
+        if let Some(window) = model_window {
+            extras.context_window = Some(window);
+        }
+    }
+    super::emit_extras(app, session_id, proc);
     let Some(blocks) = message.get("content").and_then(Value::as_array) else {
         return;
     };
@@ -647,8 +718,35 @@ pub(super) fn steer(proc: &Arc<ChatProcess>, text: &str, images: &[ChatImage]) -
 }
 
 pub(super) fn abort(proc: &Arc<ChatProcess>) -> Result<(), String> {
+    // Cancel any waiting extension dialog so OMP does not block on stdin while aborting the turn.
+    let pending: Vec<Value> = proc.pi.lock().unwrap().requests.values().cloned().collect();
+    for request in &pending {
+        let _ = proc.write(&wire::extension_cancel_response(request));
+    }
     let id = proc.request_id("abort");
     proc.write(&wire::abort(&id))
+}
+
+/// Cancel and clear every waiting extension dialog when a turn finishes, aborts, or the process exits.
+pub(super) fn cancel_pending(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, send_cancel: bool) {
+    let drained: Vec<(String, Value)> = proc.pi.lock().unwrap().requests.drain().collect();
+    if drained.is_empty() {
+        return;
+    }
+    for (id, request) in &drained {
+        if send_cancel {
+            let _ = proc.write(&wire::extension_cancel_response(request));
+        }
+        proc.permissions.lock().unwrap().remove(id);
+        emit(app, session_id, json!({"type":"permissionResolved","id":id}));
+    }
+    if proc.permissions.lock().unwrap().is_empty() {
+        emit_state(
+            app,
+            session_id,
+            if proc.turn.lock().unwrap().running { AgentState::Working } else { AgentState::Waiting },
+        );
+    }
 }
 
 pub(super) fn compact(proc: &Arc<ChatProcess>) -> Result<(), String> {
@@ -684,22 +782,17 @@ fn handle_extension_ui(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, 
         return;
     }
     let bypass = proc.mode.lock().unwrap().as_str() == "bypassPermissions";
-    if bypass || variant(proc) == PiVariant::Pi {
-        // Pi has no approval step, and a bypassed OMP session is not asking either: answer so the extension
-        // does not block, choosing the affirmative option where one exists.
+    if variant(proc) == PiVariant::Pi || (bypass && wire::extension_is_approval(&request)) {
+        // Pi has no approval step, and a bypassed OMP session auto-approves tool confirmation dialogs while
+        // keeping genuine multi-option questions and free-text prompts interactive.
         let allow = variant(proc) != PiVariant::Pi || method == "select" || method == "confirm";
-        let response = if allow {
-            wire::extension_response(&request, true)
-        } else {
-            wire::extension_response(&request, false)
-        };
+        let response = wire::extension_response(&request, allow);
         let _ = proc.write(&response);
         return;
     }
-    let id = request.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-    if id.is_empty() {
+    let Some(id) = wire::extension_request_id_key(&request) else {
         return;
-    }
+    };
     let payload = wire::extension_payload(variant(proc), &request);
     proc.pi.lock().unwrap().requests.insert(id.clone(), request.clone());
     proc.permissions.lock().unwrap().insert(id.clone(), payload.clone());
@@ -714,6 +807,7 @@ pub(super) fn respond_extension_ui(
     proc: &Arc<ChatProcess>,
     request_id: &str,
     allow: bool,
+    updated_input: Option<&Value>,
 ) -> Result<(), String> {
     let request = proc
         .pi
@@ -723,7 +817,7 @@ pub(super) fn respond_extension_ui(
         .get(request_id)
         .cloned()
         .ok_or("That permission request is no longer waiting for an answer")?;
-    let response = wire::extension_response(&request, allow);
+    let response = wire::extension_response_with_input(&request, allow, updated_input);
     proc.write(&response)?;
     proc.pi.lock().unwrap().requests.remove(request_id);
     proc.permissions.lock().unwrap().remove(request_id);
@@ -739,14 +833,16 @@ pub(super) fn respond_extension_ui(
     Ok(())
 }
 
-/// Let every waiting extension dialog through, used when the session switches to bypass.
+/// Let every waiting approval dialog through, used when the session switches to bypass.
 pub(super) fn approve_pending(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
     let requests: Vec<(String, Value)> = proc
         .pi
         .lock()
         .unwrap()
         .requests
-        .iter().map(|(id,request)|(id.clone(),request.clone()))
+        .iter()
+        .filter(|(_, req)| wire::extension_is_approval(req))
+        .map(|(id, request)| (id.clone(), request.clone()))
         .collect();
     if requests.is_empty() {
         return;
@@ -757,6 +853,13 @@ pub(super) fn approve_pending(app: &AppCtx, session_id: &str, proc: &Arc<ChatPro
         proc.pi.lock().unwrap().requests.remove(id);
         proc.permissions.lock().unwrap().remove(id);
         emit(app, session_id, json!({"type":"permissionResolved","id":id}));
+    }
+    if proc.permissions.lock().unwrap().is_empty() {
+        emit_state(
+            app,
+            session_id,
+            if proc.turn.lock().unwrap().running { AgentState::Working } else { AgentState::Waiting },
+        );
     }
 }
 
@@ -778,5 +881,46 @@ mod tests {
             Some("a".to_string())
         );
         assert_eq!(result_text(&json!({"content":[]})), None);
+    }
+
+    #[test]
+    fn message_context_tokens_sums_input_output_and_cache_fields() {
+        assert_eq!(
+            message_context_tokens(&json!({"input": 1200, "output": 300, "cacheRead": 500, "cacheWrite": 100})),
+            Some(2100)
+        );
+        assert_eq!(message_context_tokens(&json!({"totalTokens": 4096, "input": 10})), Some(4096));
+        assert_eq!(message_context_tokens(&json!({})), None);
+    }
+
+    #[test]
+    fn cancel_pending_clears_open_omp_dialogs_and_notifies_process() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+
+        let app = super::super::tests::ctx("pi-cancel-pending");
+        let proc = super::super::tests::inert_process(crate::models::SessionKind::Omp);
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        *proc.stdin.lock().unwrap() = child.stdin.take();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        *proc.child.lock().unwrap() = child;
+
+        handle_extension_ui(&app, "s", &proc, json!({
+            "type": "extension_ui_request",
+            "id": 99,
+            "method": "input",
+            "title": "Enter API endpoint"
+        }));
+        assert!(proc.pi.lock().unwrap().requests.contains_key("99"));
+        assert!(proc.permissions.lock().unwrap().contains_key("99"));
+
+        cancel_pending(&app, "s", &proc, true);
+        assert!(proc.pi.lock().unwrap().requests.is_empty());
+        assert!(proc.permissions.lock().unwrap().is_empty());
+
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let sent: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(sent, json!({"type": "extension_ui_response", "id": 99, "cancelled": true}));
     }
 }

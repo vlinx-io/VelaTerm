@@ -48,9 +48,13 @@ pub fn install_recipe(agent: &str) -> Option<InstallRecipe> {
         "codex" => InstallRecipe {
             label: "Codex".into(),
             bin: "codex".into(),
-            // No standalone first-party installer. Use scoped @openai/codex; unscoped codex is unrelated.
-            command: "npm install -g @openai/codex".into(),
-            needs_node: true,
+            // Official standalone installer: PowerShell on Windows or sh on Unix, with no Node dependency.
+            command: if win {
+                "irm https://chatgpt.com/codex/install.ps1 | iex".into()
+            } else {
+                "curl -fsSL https://chatgpt.com/codex/install.sh | sh".into()
+            },
+            needs_node: false,
             docs_url: "https://developers.openai.com/codex/cli".into(),
             auth_hint: "Run `codex` and sign in with your ChatGPT account or an API key.".into(),
         },
@@ -72,12 +76,16 @@ pub fn install_recipe(agent: &str) -> Option<InstallRecipe> {
         "copilot" => InstallRecipe {
             label: "GitHub Copilot CLI".into(),
             bin: "copilot".into(),
-            // Global npm only, requiring Node 22+ and an existing Copilot subscription.
-            command: "npm install -g @github/copilot".into(),
-            needs_node: true,
+            // Unix has an official Node-free installer; Windows shell fallback uses global npm while
+            // VelaTerm's managed installer downloads the standalone GitHub release directly without Node.
+            command: if win {
+                "npm install -g @github/copilot".into()
+            } else {
+                "curl -fsSL https://gh.io/copilot-install | bash".into()
+            },
+            needs_node: win,
             docs_url: "https://docs.github.com/copilot/how-tos/set-up/install-copilot-cli".into(),
-            auth_hint: "Requires Node 22+. Run `copilot`, then `/login` with your GitHub account."
-                .into(),
+            auth_hint: "Run `copilot`, then `/login` with your GitHub account.".into(),
         },
         "cursor" => InstallRecipe {
             label: "Cursor CLI".into(),
@@ -382,77 +390,6 @@ pub fn install_finished(data_dir: &std::path::Path, token: &str) -> bool {
     finished
 }
 
-/// Longest a backgrounded install may run before it is stopped and reported as failed.
-const BACKGROUND_INSTALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
-
-/// Run the one-click install for an agent that has no terminal interface, and wait for it to return.
-///
-/// Such an agent has no session shell to type the recipe into, so it runs here instead: `/bin/sh -c` on Unix,
-/// PowerShell on Windows, both with the user's login environment so `node` and `npm` resolve as they would in
-/// a terminal. Its output goes to `<data dir>/install-logs/<agent>.log` for support, never to the caller: the
-/// view shows its own wording. Errors are fixed codes the frontend maps to text.
-pub fn run_install(data_dir: &std::path::Path, agent: &str) -> Result<(), String> {
-    let kind = crate::models::SessionKind::from_db(agent);
-    if kind.has_terminal_interface() {
-        return Err("agent_install_unsupported".into());
-    }
-    let command = install_recipe(agent).map(|r| r.command.trim().to_string()).unwrap_or_default();
-    if command.is_empty() {
-        return Err("agent_install_unsupported".into());
-    }
-    let logs = data_dir.join("install-logs");
-    std::fs::create_dir_all(&logs).map_err(|_| "agent_install_failed")?;
-    let log = std::fs::File::create(logs.join(format!("{agent}.log"))).map_err(|_| "agent_install_failed")?;
-    let err = log.try_clone().map_err(|_| "agent_install_failed")?;
-    #[cfg(windows)]
-    let mut cmd = {
-        let mut cmd = crate::host::command("powershell");
-        cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &command]);
-        cmd
-    };
-    #[cfg(not(windows))]
-    let mut cmd = {
-        let mut cmd = crate::host::command("/bin/sh");
-        cmd.arg("-c").arg(&command);
-        cmd
-    };
-    if let Some(home) = crate::host::home_dir() {
-        cmd.current_dir(home);
-    }
-    crate::login_env::refresh_command(&mut cmd);
-    cmd.stdin(std::process::Stdio::null()).stdout(log).stderr(err);
-    let mut child = cmd.spawn().map_err(|_| "agent_install_failed")?;
-    let deadline = std::time::Instant::now() + BACKGROUND_INSTALL_LIMIT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => {
-                return if installed_and_working(kind) { Ok(()) } else { Err("agent_install_failed".into()) };
-            }
-            Ok(Some(_)) => return Err("agent_install_failed".into()),
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(250)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("agent_install_failed".into());
-            }
-        }
-    }
-}
-
-/// Whether an install that just exited left an agent that can be found and starts. An installer can exit
-/// cleanly and still leave a launcher whose package never arrived.
-fn installed_and_working(kind: crate::models::SessionKind) -> bool {
-    forget_shell_discovery();
-    match super::executable::discover(kind) {
-        super::executable::LaunchBinary::Path(path) => {
-            super::version::forget(&path);
-            super::health::forget(&path);
-            super::health::check(kind, &path) != super::health::Health::Broken
-        }
-        _ => false,
-    }
-}
-
 /// The installation completion polling may report as finished: located, and able to start. Asked again after
 /// an installer exits, so what is known about the file from before the install does not count.
 pub fn locate_working_bin(agent: &str) -> Option<String> {
@@ -695,8 +632,30 @@ fn agent_layout_at(agent: &str, home: &std::path::Path) -> Option<(&'static str,
             }
             ("opencode", win)
         }
-        "codex" => ("codex", true),
-        "copilot" => ("copilot", true),
+        // Codex's official standalone installers place the binary in %LOCALAPPDATA%\Programs\OpenAI\Codex\bin
+        // on Windows or ~/.local/bin on Unix; retain npm prefix probing so existing @openai/codex installs work too.
+        "codex" => {
+            if win {
+                candidates.push(
+                    local_app_data(home)
+                        .join("Programs")
+                        .join("OpenAI")
+                        .join("Codex")
+                        .join("bin")
+                        .join("codex.exe"),
+                );
+            }
+            candidates.push(home.join(".local").join("bin").join(exe_name("codex", win)));
+            ("codex", true)
+        }
+        // Copilot's Unix installer writes ~/.local/bin/copilot for non-root users; retain npm prefix probing too.
+        "copilot" => {
+            if win {
+                candidates.push(local_app_data(home).join("copilot").join("copilot.exe"));
+            }
+            candidates.push(home.join(".local").join("bin").join(exe_name("copilot", win)));
+            ("copilot", true)
+        }
         // Cline is global npm only, so infer it from the npm prefix.
         "cline" => ("cline", true),
         // Pi has no native installer and uses global npm only.
@@ -766,6 +725,9 @@ fn agent_layout_at(agent: &str, home: &std::path::Path) -> Option<(&'static str,
                         .join("bin")
                         .join(exe_name("kiro-cli", win)),
                 );
+            }
+            if win {
+                candidates.push(local_app_data(home).join("Kiro-Cli").join("kiro-cli.exe"));
             }
             candidates.push(
                 home.join(".local")
@@ -1252,6 +1214,27 @@ mod tests {
         assert_eq!(r.bin, "omp");
         assert!(!r.needs_node, "OMP's installer downloads a binary and needs no Node");
         assert!(r.command.contains("omp.sh/install"), "the recipe should use the official installer");
+    }
+
+    #[test]
+    fn codex_and_unix_copilot_recipes_use_zero_node_native_installers() {
+        let codex = install_recipe("codex").unwrap();
+        assert!(!codex.needs_node, "Codex ships standalone native installers on every OS");
+        assert!(codex.command.contains("chatgpt.com/codex/install."));
+        let home = std::path::Path::new("/tmp/vlx-layout-home");
+        let (_, codex_candidates, codex_npm) = agent_layout_at("codex", home).unwrap();
+        assert!(codex_npm, "legacy npm installations remain discoverable");
+        assert!(!codex_candidates.is_empty(), "native Codex locations are probed first");
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert_eq!(codex_candidates[0], home.join(".local").join("bin").join("codex"));
+            let copilot = install_recipe("copilot").unwrap();
+            assert!(!copilot.needs_node);
+            assert!(copilot.command.contains("gh.io/copilot-install"));
+            let (_, copilot_candidates, copilot_npm) = agent_layout_at("copilot", home).unwrap();
+            assert!(copilot_npm);
+            assert_eq!(copilot_candidates[0], home.join(".local").join("bin").join("copilot"));
+        }
     }
 
     #[test]

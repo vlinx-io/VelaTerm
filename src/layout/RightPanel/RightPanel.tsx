@@ -9,12 +9,16 @@ import Icons from "../../components/Icons";
 import { useT } from "../../i18n";
 import { getSessionCwd } from "../../ipc/commands";
 import { useTermStore } from "../../store/termStore";
-import { projectRoot, type Group, type Project, type Session } from "../../types";
+import { projectRoot, resolveProjectPath, type Group, type Project, type Session } from "../../types";
 import { FilesTab } from "./FilesTab";
 import { GitTab } from "./git/GitTab";
 import { InfoTab } from "./InfoTab";
 import { KV, Section } from "./parts";
 import { memoryNavigate, useMemoryLocation } from "../Memory/navigation";
+import { pluginRouteHidesRightPanel, useLoadedPlugin } from "../../plugins/host";
+import { readPluginRoute, usePluginLocation } from "../../plugins/navigation";
+import { PluginRightPanelHost } from "../../plugins/PluginViews";
+import { isShareSurface } from "../../ipc/shareBase";
 import { portsSupported } from "../../remote/ports/portsClient";
 import { PortsTab } from "../../remote/ports/PortsTab";
 import type { InspectorTab } from "../../theme";
@@ -37,13 +41,13 @@ const isInspectorTab = (tab: string): tab is InspectorTab =>
 
 
 /** Show project/group basics when the selection is not a session; Files and Git use cwd directly. */
-function ScopeInfo({ project, group }: { project: Project; group?: Group }) {
+function ScopeInfo({ project, group, path }: { project: Project; group?: Group; path: string | null }) {
   return (
     <Section id="scope" title={group ? "Group" : "Project"} className="scope-section">
       {group && <KV k="group" v={group.name} />}
       <KV k="project" v={project.name} />
-      {/* Collections have no root directory, so the path row is omitted rather than shown empty. */}
-      {projectRoot(project) && <KV k="path" v={project.rootPath} accent />}
+      {/* Unbound collections have no directory, so the path row is omitted rather than shown empty. */}
+      {path && <KV k="path" v={path} accent />}
     </Section>
   );
 }
@@ -73,6 +77,16 @@ export function RightPanel() {
   const projects = useTermStore((s) => s.projects);
   const inspectTarget = useTermStore((s) => s.inspectTarget);
   const activeSessionId = useTermStore((s) => s.activeSessionId);
+  const pluginSearch = usePluginLocation();
+  const activePlugin = readPluginRoute(pluginSearch);
+  const activePluginRuntime = useLoadedPlugin(activePlugin?.pluginId ?? null);
+  const activeGitCwd =
+    activePlugin && !pluginRouteHidesRightPanel(pluginSearch)
+      ? new URLSearchParams(pluginSearch).get("git") || null
+      : null;
+  const activeGitProject = activeGitCwd
+    ? projects.find((p) => projectRoot(p) === activeGitCwd)
+    : undefined;
 
   // inspectTarget only overrides inspection for projects/groups. Any active-session change clears it
   // through termStore's activeSessionId subscription, even while this panel is unmounted, so no local
@@ -99,10 +113,11 @@ export function RightPanel() {
     return { session, project, group };
   };
 
-  // Prefer a valid project/group override; otherwise fall back to the active session.
+  // Prefer the repository currently open in Git Workbench; otherwise use a valid project/group override or active session.
+  const gitTarget = activeGitProject ? { id: activeGitProject.id, kind: "project" } : null;
   const activeTarget = activeSessionId ? { id: activeSessionId, kind: "session" } : null;
-  let resolvedFrom: { id: string; kind: string } | null = inspectTarget;
-  let { session, project, group } = resolve(inspectTarget);
+  let resolvedFrom: { id: string; kind: string } | null = gitTarget ?? inspectTarget;
+  let { session, project, group } = resolve(resolvedFrom);
   if (!session && !project) {
     resolvedFrom = activeTarget;
     ({ session, project, group } = resolve(activeTarget));
@@ -111,7 +126,7 @@ export function RightPanel() {
   // showing the recent workspace; deleted nodes naturally resolve to nothing. Store only valid results.
   if (session || project) {
     lastTargetRef.current = resolvedFrom;
-  } else {
+  } else if (!activeGitCwd) {
     ({ session, project, group } = resolve(lastTargetRef.current));
   }
   const [missingCwd, setMissingCwd] = useState<string | null>(null);
@@ -119,8 +134,8 @@ export function RightPanel() {
     setMissingCwd(null);
   }, [session?.id]);
 
-  const projectPath = projectRoot(project);
-  const rawCwd = session?.cwd || projectPath || null;
+  const projectPath = session ? projectRoot(project) : resolveProjectPath(projects, project);
+  const rawCwd = activeGitCwd || session?.cwd || projectPath || null;
   const cwd =
     rawCwd && rawCwd === missingCwd && projectPath && projectPath !== rawCwd
       ? projectPath
@@ -165,6 +180,15 @@ export function RightPanel() {
     }
   };
 
+  // When an active plugin provides its own RightPanel component (e.g. File Manager inspector), mount it here.
+  if (activePlugin && activePluginRuntime?.registration?.RightPanel && !isShareSurface) {
+    return (
+      <aside className="col col-right" style={{ width, borderLeft: "none" }}>
+        <PluginRightPanelHost pluginId={activePlugin.pluginId} />
+      </aside>
+    );
+  }
+
   // A stored or mirrored "ports" selection has no panel outside SSH remote windows.
   const activeTab: InspectorTab = isInspectorTab(inspectorTab) ? inspectorTab : "info";
   // An open knowledge entry or archived session takes over the Info tab while its page is showing.
@@ -202,7 +226,7 @@ export function RightPanel() {
           ) : session ? (
             <InfoTab key={session.id} session={session} cwd={cwd} />
           ) : project ? (
-            <ScopeInfo project={project} group={group} />
+            <ScopeInfo project={project} group={group} path={projectPath} />
           ) : (
             <div className="insp-section" style={{ color: "var(--text-faint)" }}>
               {t("panel.noSession")}

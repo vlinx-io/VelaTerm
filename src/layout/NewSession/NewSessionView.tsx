@@ -12,6 +12,10 @@ import { AgentPermissionSelect } from "../../components/AgentPermissionSelect";
 import Icons from "../../components/Icons";
 import { LaunchField, ModelEffortFields, buildEffortChips, useLaunchModels } from "../../components/LaunchFields";
 import Select from "../../components/Select";
+import { Alert } from "../../components/ui/alert";
+import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
+import { Input } from "../../components/ui/input";
 import { useTaskImages } from "../../components/useTaskImages";
 import { genId } from "../../genId";
 import { useGitBranchInfo } from "../../hooks/useGitBranch";
@@ -25,7 +29,7 @@ import { defaultEngineFor } from "../../store/settings";
 import { extOf } from "../../terminal/imageInput";
 import { useTermStore, type NewSessionTab } from "../../store/termStore";
 import {
-  hasTerminalInterface, isVirtualProject, supportsChatEngine, supportsPermissionToggle,
+  hasTerminalInterface, isVirtualProject, resolveProjectPath, supportsChatEngine, supportsPermissionToggle,
   type AgentPreset, type SessionEngine, type SessionKind,
 } from "../../types";
 import { dataUrl, type Attachment } from "../CenterPane/session/attachments";
@@ -248,10 +252,11 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
   const view: SessionEngine = sessionType === "chat" ? "chat"
     : !canChat ? "tui" : !canTui ? "chat" : engine ?? defaultEngineFor(kind, agentDefaults);
   // Task and chat sessions have no project folder, so there is nothing to branch a worktree from.
-  // A collection has no folder either.
-  const worktreeAllowed = sessionType === "project" && !isVirtualProject(project);
-  // The folder the session starts in: its parent's, else the project's. The backend applies group worktrees.
-  const cwd = parent?.cwd || project?.rootPath || null;
+  // A collection inherits a bound directory from itself or an ancestor when configured.
+  const effectiveRoot = resolveProjectPath(projects, project);
+  const worktreeAllowed = sessionType === "project" && Boolean(effectiveRoot);
+  // The folder the session starts in: its parent's, else the project's or collection's effective directory.
+  const cwd = parent?.cwd || effectiveRoot || null;
   const git = useGitBranchInfo(cwd, !hidden);
   const location = (ready ? prepared.locationNames : []).join(" / ");
   const execPath = choice?.preset?.execPath || null;
@@ -435,9 +440,9 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
         {sessionType === "project" && !pickable.length ? (
           <div className="nsv-card nsv-empty">
             <p>{t("agentPicker.noProject")}</p>
-            <button type="button" className="vlx-btn" onClick={() => void useTermStore.getState().importProject()}>
+            <Button type="button" variant="outline" onClick={() => void useTermStore.getState().importProject()}>
               {t("tree.openProject")}
-            </button>
+            </Button>
           </div>
         ) : (
           <section className="nsv-card" aria-labelledby={`${id}-title`}>
@@ -466,8 +471,11 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
                   options={choices.map((c) => ({
                     value: c.id, label: c.label, icon: agentGlyph(c, 14),
                     // Most agents have both views; the few with one say which, so the view switch is no surprise.
-                    hint: [c.recent ? t("agentPicker.recent") : "",
-                      !supportsChatEngine(c.kind) ? t("newSession.terminalOnly") : !hasTerminalInterface(c.kind) ? t("newSession.conversationOnly") : ""]
+                    hint: [
+                      !c.preset && c.installed === false ? t("agentInstall.notInstalledBadge") : "",
+                      c.recent ? t("agentPicker.recent") : "",
+                      !supportsChatEngine(c.kind) ? t("newSession.terminalOnly") : !hasTerminalInterface(c.kind) ? t("newSession.conversationOnly") : "",
+                    ]
                       .filter(Boolean).join(" · ") || undefined,
                   }))}
                   onChange={pickAgent} />
@@ -507,10 +515,12 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
                 />
               </LaunchField>}
             </div>
-            {loadError && <div className="nsv-notice" role="alert">
-              <span>{t("agentPicker.loadFailed")}</span>
-              <button type="button" className="vlx-btn" onClick={() => setRevision((r) => r + 1)}>{t("common.retry")}</button>
-            </div>}
+            {loadError && (
+              <Alert variant="destructive" className="nsv-notice items-center justify-between py-2">
+                <span>{t("agentPicker.loadFailed")}</span>
+                <Button type="button" variant="outline" size="sm" onClick={() => setRevision((r) => r + 1)}>{t("common.retry")}</Button>
+              </Alert>
+            )}
             {project && !validTarget && <p className="nsv-notice" role="status">{t("agentPicker.invalidTarget")}</p>}
           </section>
         )}
@@ -539,10 +549,10 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
           </div>}
           <div className="nsv-composer-bar">
             <span className="nsv-hint">{t("newSession.enterHint")}</span>
-            <button type="submit" className="vlx-btn vlx-btn-primary nsv-start" disabled={disabled || !choice || images.busy}>
+            <Button type="submit" variant="default" size="sm" className="nsv-start" disabled={disabled || !choice || images.busy}>
               {t(busy ? "newSession.starting" : "newSession.start")}
               {!busy && <Icons.arrowUp size={13} aria-hidden="true" />}
-            </button>
+            </Button>
           </div>
         </div>
         <div className="nsv-toolbar">
@@ -554,14 +564,14 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
           </span>}
           {worktreeAllowed && <label className={"nsv-check" + (git.isRepo ? "" : " is-disabled")}
             title={git.isRepo ? t("newSession.worktreeHint") : t("newSession.worktreeNotRepo")}>
-            <input type="checkbox" checked={worktree && git.isRepo} disabled={busy || !git.isRepo}
-              onChange={(event) => setWorktree(event.target.checked)} />
+            <Checkbox checked={worktree && git.isRepo} disabled={busy || !git.isRepo}
+              onCheckedChange={(next) => setWorktree(next === true)} />
             <Icons.branch size={13} aria-hidden="true" />
             <span>{t("spawn.worktreeLabel")}</span>
           </label>}
           {/* A disabled checkbox alone looks broken, so the reason is on screen, not only in the tooltip. */}
           {worktreeAllowed && cwd && !git.isRepo && <span className="nsv-check-note">{t("newSession.worktreeNotRepo")}</span>}
-          {worktreeAllowed && worktree && git.isRepo && <input className="vlx-input nsv-worktree-name" type="text" value={worktreeName} disabled={busy}
+          {worktreeAllowed && worktree && git.isRepo && <Input className="nsv-worktree-name" type="text" value={worktreeName} disabled={busy}
             spellCheck={false} autoComplete="off" maxLength={80}
             aria-label={t("newSession.worktreeName")} placeholder={t("newSession.worktreeName")}
             title={t("newSession.worktreeNameHint")}

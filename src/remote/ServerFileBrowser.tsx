@@ -16,6 +16,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import Icons from "../components/Icons";
 import { ContextMenu, type MenuItem } from "../components/ContextMenu";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useT } from "../i18n";
 import { createDir, listDir, previewDestination, type DirEntry } from "../ipc/info";
 import { useTermStore } from "../store/termStore";
@@ -432,7 +434,7 @@ function PathBar({ browser, inputRef, onDone }: {
       <label className="fp-label" htmlFor="server-folder-path">{t("dir.pathLabel")}</label>
       <div className="fp-path-controls">
         <div className="fp-pathwrap">
-          <input ref={inputRef} id="server-folder-path" className={"fp-path-input" + (bad ? " bad" : "")}
+          <Input ref={inputRef} id="server-folder-path" className={"fp-path-input" + (bad ? " bad" : "")}
             value={text} aria-label={t("dir.pathLabel")} aria-invalid={bad} disabled={browser.pendingAction}
             aria-describedby={browser.pathPending ? "server-folder-path-pending" : undefined}
             spellCheck={false} autoCapitalize="off" autoCorrect="off"
@@ -699,8 +701,9 @@ export function ServerBrowserView({
           {creating && (
             <div className="fp-row fp-new">
               <Icons.folder size={14} fill />
-              <input
+              <Input
                 autoFocus
+                className="h-[var(--sh-ctrl-h-sm,26px)]"
                 value={newName}
                 placeholder={t("dir.newFolderPlaceholder")}
                 spellCheck={false}
@@ -711,7 +714,7 @@ export function ServerBrowserView({
                   if (e.key === "Escape") { setCreating(false); browser.setPendingAction(false); }
                 }}
               />
-              <button type="button" className="vlx-btn" onClick={() => void submitCreate()}>{t("dir.newFolder")}</button>
+              <Button type="button" variant="outline" size="xs" onClick={() => void submitCreate()}>{t("dir.newFolder")}</Button>
               <button type="button" className="icon-btn" aria-label={t("common.cancel")}
                 onClick={() => { setCreating(false); browser.setPendingAction(false); }}><Icons.x size={15} /></button>
             </div>

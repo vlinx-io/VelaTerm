@@ -12,6 +12,7 @@ const storeState = vi.hoisted(() => ({
   setCloneModalOpen: vi.fn(),
   renameNode: vi.fn(),
   addVirtualProject: vi.fn(),
+  setCollectionWorkingDir: vi.fn(),
   openSession: vi.fn(),
   treeFilter: "",
   setTreeFilter: vi.fn(),
@@ -135,6 +136,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
   mocks.setProjectCollection.mockResolvedValue(undefined);
   storeState.addVirtualProject.mockResolvedValue(undefined);
+  storeState.setCollectionWorkingDir.mockResolvedValue(undefined);
   storeState.renameNode.mockResolvedValue(undefined);
   storeState.projects = [project("project-1", "payments-web", "/tmp/project"), project("c1", "Payments", "")];
   storeState.sessions = [];
@@ -233,4 +235,49 @@ it("archives a collection that holds sessions from its menu", () => {
   fireEvent.contextMenu(screen.getByRole("button", { name: "Payments" }));
   fireEvent.click(screen.getByRole("button", { name: "tree.archiveCollection" }));
   expect(storeState.archiveCollection).toHaveBeenCalledWith("c1");
+});
+
+it("passes an optional working directory when creating a collection", async () => {
+  render(<LeftSidebar />);
+  fireEvent.click(screen.getByRole("link", { name: "tree.newCollection" }));
+  fireEvent.change(screen.getByRole("textbox", { name: /collection.name/ }), { target: { value: "Course" } });
+  fireEvent.change(screen.getByRole("textbox", { name: /collection.workingDirOptional/ }), { target: { value: "  /tmp/course  " } });
+  expect(new URLSearchParams(window.location.search).get("collectionPath")).toBe("  /tmp/course  ");
+  fireEvent.click(screen.getByRole("button", { name: "collection.submit" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(storeState.addVirtualProject).toHaveBeenCalledWith("Course", null, "/tmp/course");
+  expect(window.location.search).toBe("");
+});
+
+it("sets and clears a collection working directory from its menu and shows parent inheritance hint", async () => {
+  storeState.projects = [
+    { ...project("c1", "Course", ""), workingDir: "/tmp/course" },
+    project("c2", "App", "", "c1"),
+  ];
+  render(<LeftSidebar />);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "App" }));
+  fireEvent.click(screen.getByRole("button", { name: "collection.setWorkingDir" }));
+  expect(screen.getByText("collection.workingDirInheritHint")).toBeTruthy();
+  const dirInput = screen.getByRole("textbox", { name: /collection.workingDir/ });
+  fireEvent.change(dirInput, { target: { value: "/tmp/course/app" } });
+  fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(storeState.setCollectionWorkingDir).toHaveBeenCalledWith("c2", "/tmp/course/app");
+});
+
+it("clears collection dialog query parameters on tauri://localhost without returning an empty string", async () => {
+  const { collectionDialogUrl } = await import("./collectionNavigation");
+  const prev = window.location.href;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: new URL("tauri://localhost?collectionDialog=path&collectionId=c1&collectionPath=%2Ftmp"),
+  });
+  try {
+    expect(collectionDialogUrl(null)).toBe("tauri://localhost");
+  } finally {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: new URL(prev),
+    });
+  }
 });

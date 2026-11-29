@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import Icons from "../../components/Icons";
+import Select from "../../components/Select";
+import { Input } from "@/components/ui/input";
 import { useT } from "../../i18n";
 import { mapBackendError } from "../../ipc/backendError";
 import { Section } from "../../layout/RightPanel/parts";
@@ -18,6 +20,7 @@ export function parsePort(text: string): number | null {
 export function PortsTab() {
   const t = useT();
   const { snapshot, unavailable, error } = usePorts();
+  const [selectedPort, setSelectedPort] = useState("");
   const [manual, setManual] = useState("");
 
   // Detection runs only while the tab is mounted.
@@ -32,6 +35,18 @@ export function PortsTab() {
   }
 
   const forwards = snapshot?.forwards ?? [];
+  const detected = snapshot?.detectionAvailable ? snapshot.detected : [];
+  const selectedDetected = selectedPort && detected.includes(Number(selectedPort)) ? selectedPort : "";
+  const detectedOptions = detected.map((port) => {
+    const label = String(port);
+    return { value: label, label };
+  });
+  const forwardDetected = () => {
+    const port = parsePort(selectedDetected);
+    if (port === null) return;
+    void requestPorts("forward", port);
+    setSelectedPort("");
+  };
   const manualPort = parsePort(manual);
   const submitManual = (event: React.FormEvent) => {
     event.preventDefault();
@@ -81,33 +96,44 @@ export function PortsTab() {
           })
         )}
       </Section>
-      <Section id="ports-detected" title={t("ports.detected")}>
+      <Section id="ports-detected" title={t("ports.detected")} tag={detected.length || undefined}>
         {snapshot && !snapshot.detectionAvailable ? (
           <div className="ports-hint">{t("ports.detectionUnavailable")}</div>
-        ) : snapshot && snapshot.detected.length === 0 ? (
+        ) : snapshot && detected.length === 0 ? (
           <div className="ports-hint">{t("ports.detectedEmpty")}</div>
-        ) : (
-          snapshot?.detected.map((port) => (
-            <div className="ports-row" key={port}>
-              <span className="port">{port}</span>
-              <span className="sp" />
-              <button
-                type="button"
-                className="icon-btn sm"
-                aria-label={`${t("ports.forward")} ${port}`}
-                title={t("ports.forward")}
-                onClick={() => void requestPorts("forward", port)}
-              >
-                <Icons.plus size={14} />
-              </button>
-            </div>
-          ))
-        )}
+        ) : detected.length > 0 ? (
+          <div className="ports-row">
+            <Select
+              value={selectedDetected}
+              onChange={setSelectedPort}
+              options={detectedOptions}
+              size="sm"
+              width="100%"
+              mono
+              menuPortal
+              searchable
+              placeholder={t("ports.selectDetected")}
+              searchPlaceholder={t("ports.filterDetected")}
+              noMatchLabel={t("tree.noMatch")}
+              ariaLabel={t("ports.detected")}
+            />
+            <button
+              type="button"
+              className="icon-btn sm"
+              aria-label={selectedDetected ? `${t("ports.forward")} ${selectedDetected}` : t("ports.forwardDetected")}
+              title={t("ports.forward")}
+              disabled={!selectedDetected}
+              onClick={forwardDetected}
+            >
+              <Icons.plus size={14} />
+            </button>
+          </div>
+        ) : null}
       </Section>
       <Section id="ports-manual" title={t("ports.manual")}>
         <form className="ports-row" onSubmit={submitManual}>
-          <input
-            className="ports-input"
+          <Input
+            className="ports-input h-[var(--sh-ctrl-h-sm,26px)]"
             inputMode="numeric"
             aria-label={t("ports.portPlaceholder")}
             placeholder={t("ports.portPlaceholder")}

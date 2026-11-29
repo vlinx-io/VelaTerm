@@ -1,7 +1,7 @@
 //! Korean dictionary. Each entry includes its English source in a trailing review comment; en.ts enforces the complete key set.
 
 import type en from "./en";
-import assist from "../assist/ko";
+import assist from "../assist/ko.ts";
 
 const ko: typeof en = {
   "panel.turnStats": "턴 통계",
@@ -415,10 +415,13 @@ const ko: typeof en = {
   "common.close": "닫기", // Close
   "chat.copyAsMarkdown": "Markdown 형식으로 복사",
   "chat.copyEntireMessage": "메시지 전체 복사",
+  "chat.quoteSelection": "답장에 인용",
   "chat.imageViewOriginal": "원본 이미지 보기",
   "chat.imageCopy": "이미지 복사",
   "chat.imageSave": "이미지 저장",
   "chat.imageActionFailed": "이미지 작업을 완료하지 못했습니다. 다시 시도해 주세요.",
+  "chat.openWithDefaultApp": "기본 앱으로 열기",
+  "chat.openWithDefaultAppFailed": "기본 앱으로 이 파일을 열 수 없습니다.",
   "clipboard.unresponsive":
     "클립보드 내용을 제공하는 앱이 응답하지 않아 붙여넣지 못했습니다. 잠시 후 다시 시도해 주세요.",
   "service.restartedNotice":
@@ -528,6 +531,20 @@ const ko: typeof en = {
   "titlebar.hideLeft": "사이드바 숨기기", // Hide sidebar
   "titlebar.showRight": "정보 패널 표시", // Show info panel
   "titlebar.hideRight": "정보 패널 숨기기", // Hide info panel
+  "titlebar.searchPlaceholder": "세션, 내용 및 지식 검색…",
+  "titlebar.searchTitle": (shortcut: string) => `세션, 내용 및 지식 검색 (${shortcut})`,
+  "titlebar.remoteConnectionTitle": "원격 연결", // Remote connection
+  "titlebar.remoteHostLabel": "호스트", // Host
+  "titlebar.remoteBuildLabel": "버전", // Version
+  "titlebar.remoteMirrorLabel": "미러링", // Mirroring
+  "titlebar.remoteMirrorOn": "활성", // Active
+  "titlebar.remoteMirrorOff": "꺼짐", // Off
+  "titlebar.copyAddress": "주소 복사", // Copy address
+  "titlebar.addressCopied": "복사됨", // Copied
+  "titlebar.winMinimize": "최소화", // Minimize
+  "titlebar.winMaximize": "최대화", // Maximize
+  "titlebar.winRestore": "이전 크기로 복원", // Restore
+  "titlebar.winClose": "닫기", // Close
 
   // ── Settings ──
   "settings.title": "설정", // Settings
@@ -588,6 +605,12 @@ const ko: typeof en = {
   "settings.lightTheme": "라이트 테마", // Light theme
   "settings.themeClassic": "클래식", // Classic
   "settings.accent": "강조색", // Accent
+  "settings.darkAccent": "다크 강조색", // Dark accent
+  "settings.lightAccent": "라이트 강조색", // Light accent
+  "settings.accentGreen": "초록", // Green
+  "settings.accentBlue": "파랑", // Blue
+  "settings.accentAmber": "호박색", // Amber
+  "settings.accentViolet": "보라", // Violet
   "settings.accentAuto": "테마 따름", // Follow theme
   "settings.density": "밀도", // Density
   "settings.densityCompact": "조밀", // Compact
@@ -988,11 +1011,13 @@ const ko: typeof en = {
   "settings.composerChip.account": "계정",
   "settings.composerChip.codexCredits": "Codex 초기화 이용권",
   "settings.fontDefault": "기본값",
+  "settings.fontDefaultWithName": (name: string) => `${name} (기본값)`,
   "settings.fontSearch": "글꼴 검색…",
   "settings.fontUseCustom": (query: string) => `${query} 사용`,
   "settings.fontListUnavailable": "시스템 글꼴 목록을 가져올 수 없습니다. 글꼴 이름을 직접 입력할 수 있습니다.",
   "settings.fontUnconfirmed": "이 글꼴을 사용할 수 있는지 확인할 수 없습니다.",
   "settings.fontAuto": "자동",
+  "settings.fontAutoWithValue": (value: string) => `${value} (자동)`,
   "settings.fontSmaller": "작게",
   "settings.fontLarger": "크게",
   "settings.fontReset": "초기화",
@@ -1282,6 +1307,17 @@ const ko: typeof en = {
   "collection.renameTitle": "컬렉션 이름 바꾸기",
   "collection.moveTo": "컬렉션으로 이동",
   "collection.none": "최상위",
+  "collection.setWorkingDir": "작업 디렉터리 설정…",
+  "collection.setWorkingDirTitle": "컬렉션 작업 디렉터리",
+  "collection.workingDir": "작업 디렉터리",
+  "collection.workingDirOptional": "작업 디렉터리(선택 사항)",
+  "collection.workingDirPlaceholder": "비워 두면 기본 디렉터리 없음",
+  "collection.workingDirDesc": "이 컬렉션에서 새로 만드는 세션은 이 디렉터리에서 시작됩니다. 자체 디렉터리가 없는 하위 컬렉션은 상위 컬렉션의 경로를 상속합니다.",
+  "collection.workingDirHint": "비워 두면 디렉터리를 연결하지 않으며, 세션은 홈 디렉터리에서 시작됩니다.",
+  "collection.workingDirInheritHint": (parentName, path) =>
+    `비워 두면 “${parentName}”(${path})의 경로를 상속합니다.`,
+  "collection.inheritedFrom": (parentName) => `${parentName}에서 상속`,
+  "collection.clearWorkingDir": "지우기",
   "tree.cloneProject": "Git에서 클론", // Clone from Git
   "createProject.title": "프로젝트 만들기",
   "createProject.name": "프로젝트 이름",
@@ -1325,6 +1361,9 @@ const ko: typeof en = {
   "tree.setStatus": "상태 설정", // Set Status
   "tree.filterStatusSection": "상태", // Status
   "tree.filterMarkSection": "표시", // Mark
+  "tree.sortSection": "정렬", // Order
+  "tree.sortByActivity": "활동순으로 정렬", // Sort by activity
+  "tree.sortByActivityHint": "최근에 활동한 프로젝트와 세션을 상단에 유지합니다. 끄면 수동 정렬 순서로 복원됩니다.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "기본",
   "tree.viewUntitled": "이름 없는 보기",
   "tree.viewDefaultName": (n) => `보기 ${n}`,
@@ -1373,6 +1412,7 @@ const ko: typeof en = {
   "gitbash.done": "전체 Git Bash가 준비되었습니다.",
   "gitbash.failed": "Git Bash 다운로드 실패",
   "tree.shellSystemDefault": "시스템 기본값", // System default
+  "tree.shellSystemDefaultWithName": (name: string) => `${name} (기본값)`,
   "form.customOption": "사용자 지정…", // Custom…
   "tree.cwdLabel": "작업 디렉터리 (비우면 프로젝트 루트)", // Working directory (leave empty for project root)
   "tree.initCmdLabel": "시작 명령 (선택)", // Startup command (optional)
@@ -1513,7 +1553,7 @@ const ko: typeof en = {
   "archive.loadingTranscript": "대화 기록 불러오는 중…", // Loading transcript…
 
   // ── Global session-content search ──
-  "search.allPlaceholder": "모든 세션 내용 검색…", // Search across all session content…
+  "search.allPlaceholder": "세션, 내용 및 지식 검색…",
   "search.inLocationPlaceholder": (name) => `${name}에서 검색…`, // Search in {name}…
   "search.allLocations": "모든 프로젝트 및 컬렉션", // All projects & collections
   "search.filterLocation": "프로젝트 또는 컬렉션으로 필터", // Filter by project or collection
@@ -1537,6 +1577,44 @@ const ko: typeof en = {
   "search.collapseGroup": "접기", // Collapse
   "search.expandGroup": "펼치기", // Expand
   "search.cappedNote": (l, total) => `${total}건 중 ${l}건 이동 가능`, // L of total locatable
+  "search.resultCount": (n) => `${n}개의 결과`,
+  "search.scopeAll": "전체",
+  "search.scopeSessions": "세션",
+  "search.scopeContent": "내용",
+  "search.scopeKnowledge": "지식",
+  "search.sectionAttention": "확인 필요",
+  "search.sectionRecent": "열림 및 최근",
+  "search.sectionSessions": "세션",
+  "search.sectionContent": "세션 내용",
+  "search.sectionKnowledge": "지식 베이스",
+  "search.sectionNotes": "노트",
+  "search.sectionMemories": "세션 지식",
+  "search.recentQueries": "최근 검색",
+  "search.clearRecent": "지우기",
+  "search.clearInput": "검색 지우기",
+  "search.viewAll": (n) => `전체 ${n}개 보기`,
+  "search.filterAgent": "유형별 필터",
+  "search.allAgents": "모든 유형",
+  "search.badgeOpen": "열림",
+  "search.badgeAttention": "확인",
+  "search.openInArchive": "보관함에서 열기",
+  "search.openEntry": "항목 열기",
+  "search.openNote": "노트 열기",
+  "search.keyNavigate": "이동",
+  "search.keyOpen": "열기",
+  "search.keyScope": "범위",
+  "search.keyClose": "닫기",
+  "search.emptyLandingTitle": "작업 공간 어디로든 빠르게 이동",
+  "search.emptyLandingDesc":
+    "이름이나 경로로 세션을 찾고, 전체 대화 및 터미널 기록을 검색하거나 지식 베이스 노트를 조회할 수 있습니다.",
+  "search.sectionAllSessions": "전체 세션",
+  "search.emptyContentTitle": "세션 내용 검색",
+  "search.emptyContentDesc": "검색어를 입력해 전체 대화 기록과 터미널 출력을 검색하세요.",
+  "search.emptyKnowledgeTitle": "지식 항목이나 노트가 아직 없습니다",
+  "search.emptyKnowledgeDesc": "세션 지식 항목이나 로컬 Markdown 노트를 만들면 여기에 표시됩니다.",
+  "search.emptyKnowledge": "세션 지식 항목과 로컬 노트를 검색하려면 검색어를 입력하세요.",
+  "search.noKnowledgeResults": "일치하는 지식 항목이나 노트가 없습니다.",
+  "search.lineLabel": (line) => `${line}번째 줄`,
 
   // ── Center pane ──
   "center.noSession": "세션 없음", // No session
@@ -1662,6 +1740,62 @@ const ko: typeof en = {
   "agentInstall.pathHint": "PATH 외의 위치에 이미 설치했다면 실행 파일의 전체 경로를 입력합니다.", // Already installed outside PATH?
   "agentInstall.pathSave": "이 경로 사용", // Use this path
   "agentInstall.pathBrowse": "찾아보기…", // Browse…
+  "agentInstall.openTerminal": "터미널에서 설치",
+  "agentInstall.cancelling": "취소 중…",
+  "agentInstall.phaseDownload": "다운로드",
+  "agentInstall.phaseExtract": "압축 해제",
+  "agentInstall.phaseVerify": "검증",
+  "agentInstall.phaseRemove": "제거 중…",
+  "agentInstall.progressMb": (done: string, total: string) => `${done} / ${total} MB`,
+  "agentInstall.progressDownloaded": (done: string) => `${done} MB 다운로드됨`,
+  "agentInstall.notInstalledBadge": "미설치",
+  "agentInstall.statusInstalled": "설치됨",
+  "agentInstall.statusManaged": "VelaTerm에서 설치됨",
+  "agentInstall.statusCustom": "사용자 지정 경로",
+  "agentInstall.statusBroken": "시작할 수 없음",
+  "agentInstall.reinstall": "다시 설치",
+  "agentInstall.removeManaged": "제거",
+  "agentInstall.managedReadyDesc": (label: string) =>
+    `VelaTerm이 ${label} 다운로드 및 검증을 완료했습니다. 이 세션을 재시작하면 바로 사용할 수 있습니다.`,
+  "agentInstall.errNetwork":
+    "설치 패키지를 다운로드하지 못했습니다. 네트워크 연결을 확인한 후 다시 시도하세요.",
+  "agentInstall.errChecksum":
+    "다운로드한 패키지의 무결성 검증에 실패했습니다. 다시 시도하세요.",
+  "agentInstall.errCorrupt":
+    "다운로드한 설치 패키지의 압축을 풀 수 없습니다. 다시 시도하세요.",
+  "agentInstall.errBroken":
+    "설치는 끝났지만 실행 파일을 시작할 수 없습니다. 다시 설치하거나 공식 문서를 확인하세요.",
+  "agentInstall.errNodeMissing":
+    "이 에이전트를 설치하려면 Node.js와 npm이 필요합니다. 먼저 Node.js를 설치한 후 다시 시도하세요.",
+  "agentInstall.errIo":
+    "설치 파일을 디스크에 기록하지 못했습니다. 남은 공간과 권한을 확인하세요.",
+  "agentInstall.errFailed":
+    "설치를 완료하지 못했습니다. 다시 시도하거나 아래 명령을 터미널에서 실행하세요.",
+  "agentInstall.errUnsupported":
+    "현재 시스템에서는 이 에이전트의 자동 설치를 지원하지 않습니다.",
+  "agentInstall.errBusy":
+    "이 에이전트의 다른 설치 작업이 아직 마무리되는 중입니다. 잠시 후 다시 시도하세요.",
+  "agentInstall.errRemoveFailed":
+    "설치된 파일을 제거하지 못했습니다. 실행 중인 세션을 닫고 다시 시도하세요.",
+  "agentInstall.errInUse": (label: string) =>
+    `이 설치본을 제거하기 전에 실행 중인 ${label} 세션을 닫으세요.`,
+  "agentInstall.errDiskFull": (mb: string) =>
+    `디스크 여유 공간이 부족합니다(최소 ${mb} MB 필요). 공간을 확보한 뒤 다시 시도하세요.`,
+  "agentInstall.outdatedTitle": (label: string) => `${label} 업데이트가 필요합니다`,
+  "agentInstall.outdatedDesc": (label: string, current: string, minimum: string) =>
+    `설치된 ${label}(v${current}) 버전이 대화 보기에 필요한 최소 지원 버전(v${minimum})보다 낮습니다.`,
+  "agentInstall.updateNow": "지금 업데이트",
+  "agentInstall.updateAvailable": "업데이트",
+  "agentInstall.statusOutdated": "업데이트 필요",
+  "agentInstall.catalogInstalled": (count: number) => `설치됨 (${count})`,
+  "agentInstall.catalogAvailable": (count: number) => `설치 가능 (${count})`,
+  "agentInstall.catalogRefresh": "새로 고침",
+  "agentInstall.catalogRefreshing": "새로 고치는 중…",
+  "agentInstall.catalogConfigure": "설정",
+  "agentInstall.catalogHideConfig": "완료",
+  "agentInstall.autoUpdateLabel": "VelaTerm이 설치한 에이전트 자동 업데이트",
+  "agentInstall.autoUpdateHint":
+    "VelaTerm 관리 에이전트를 사용할 때 실행 중인 세션을 방해하지 않고 백그라운드에서 새 버전을 조용히 다운로드합니다.",
   "search.placeholder": "터미널에서 검색", // Search in terminal
 
   // ── Document tabs ──
@@ -1747,6 +1881,7 @@ const ko: typeof en = {
   "files.newTooltip": "새 파일 또는 폴더", // New file or folder
   "files.openInTerminal": "Open in Terminal",
   "files.collapseAll": "모두 접기", // Collapse All
+  "files.openInBrowser": "파일 브라우저에서 열기",
   "files.revealInFinder": "Show in File Manager",
   "files.copyPath": "Copy Path",
   "files.copyRelPath": "Copy Relative Path",
@@ -1977,6 +2112,14 @@ const ko: typeof en = {
   "mobile.composePlaceholder": "터미널로 보낼 메시지를 입력하세요",
   "mobile.showTranscript": "기록",
   "mobile.showTerminal": "터미널",
+  "mobile.newSession": "새 세션",
+  "mobile.newTerminal": "새 터미널",
+  "mobile.directInput": "키보드로 직접 입력",
+  "mobile.workspaceTools": "작업 공간",
+  "mobile.filesTab": "파일",
+  "mobile.gitTab": "Git",
+  "mobile.infoTab": "정보",
+  "mobile.switchServer": "연결 목록",
 
   // ── Mobile connection client (apps/mobile start page) ──
   "mobile.phaseConnecting": "SSH로 연결 중…",
@@ -2785,6 +2928,12 @@ const ko: typeof en = {
   "sidebarSection.noChats": "아직 채팅 세션이 없습니다.",
   "sidebarSection.setDefaultView": "기본 보기로 설정",
   "sidebarSection.clearDefaultView": "기본 보기 해제",
+  "sidebarSection.moveUp": "위로 이동",
+  "sidebarSection.moveDown": "아래로 이동",
+  "sidebarSection.addDividerAbove": "위에 구분선 추가",
+  "sidebarSection.removeDividerAbove": "위의 구분선 제거",
+  "sidebarSection.addDividerBelow": "아래에 구분선 추가",
+  "sidebarSection.removeDividerBelow": "아래의 구분선 제거",
   "artifact.comment": "댓글", // Comment
   "artifact.commentTitle": "페이지 요소를 선택해 에이전트에게 댓글을 남깁니다", // Click elements in the page to leave comments for the agent
   "artifact.pickHint": "페이지에서 요소를 클릭해 댓글을 답니다. Esc로 종료합니다.", // Click an element in the page to comment on it. Press Esc to stop.
@@ -2851,6 +3000,9 @@ const ko: typeof en = {
   "archive.sessionsCount": (count: string) => `세션 ${count}개`,
 
 
+  "gw.title": "Git 작업 공간",
+  "gw.commitTemplate": "커밋 템플릿 불러오기",
+  "gw.conflicts": "충돌 해결",
   ...assist,
   "plugins.title": "플러그인",
   "plugins.subtitle": "외부 VelaTerm 플러그인을 설치, 연결, 활성화 또는 다시 로드합니다. 각 플러그인은 독립된 백엔드 프로세스에서 실행되며 인터페이스를 동적으로 불러옵니다.",
@@ -2879,6 +3031,9 @@ const ko: typeof en = {
   "ports.activeEmpty": "전달된 포트가 없습니다", // No forwarded ports
   "ports.detected": "감지됨", // Detected
   "ports.detectedEmpty": "수신 대기 중인 포트가 없습니다", // No listening ports found
+  "ports.selectDetected": "포트 선택…", // Select a port…
+  "ports.filterDetected": "포트 필터링…", // Filter ports…
+  "ports.forwardDetected": "감지된 포트 전달", // Forward detected port
   "ports.detectionUnavailable": "이 호스트에서는 포트 감지를 사용할 수 없습니다", // Port detection is not available on this host
   "ports.manual": "포트 전달", // Forward a port
   "ports.portPlaceholder": "원격 포트", // Remote port
@@ -2893,6 +3048,214 @@ const ko: typeof en = {
   "ports.limit": (max) => `연결당 최대 ${max}개의 포트를 전달할 수 있습니다`, // At most {max} ports can be forwarded per connection
   "ports.notForwarded": (port) => `포트 ${port}은(는) 전달되지 않았습니다`, // Port {port} is not forwarded
   "statusbar.ports": (n) => `전달된 포트 ${n}개`, // {n} forwarded ports
+  "settings.showMobileRail": "사이드바에 모바일 앱 표시", // Mobile App in sidebar
+  "settings.showMobileRailHint": "왼쪽 활동 바에 모바일 앱 바로 가기를 표시합니다.", // Show the Mobile App shortcut in the left activity bar.
+  "mobileApp.railTitle": "모바일 앱", // Mobile App
+  "mobileApp.eyebrow": "VELATERM 모바일", // VELATERM MOBILE
+  "mobileApp.headline": "내 세션을 주머니 속에.", // Your sessions, in your pocket.
+  "mobileApp.subtitle":
+    "휴대폰에서 VelaTerm을 제어하세요. 자리를 비운 동안에도 에이전트 상태를 확인하고, 답변을 검토하고, 작업을 승인하거나 새로 시작할 수 있습니다.", // Control VelaTerm from your phone...
+  "mobileApp.availableOn": "지원 플랫폼", // Available on
+  "mobileApp.ios": "iOS", // iOS
+  "mobileApp.android": "Android", // Android
+  "mobileApp.getStarted": "시작하기", // Get started
+  "mobileApp.hideFromSidebar": "사이드바에서 숨기기", // Hide from sidebar
+  "mobileApp.back": "뒤로", // Back
+  "mobileApp.setupTitle": "휴대폰 연결", // Connect your phone
+  "mobileApp.setupSubtitle":
+    "VelaTerm 모바일 앱을 설치한 뒤 LAN, VelaTerm 계정 원격 접속 또는 SSH로 이 컴퓨터와 연결하세요.", // Install the VelaTerm mobile app...
+  "mobileApp.step1Badge": "1단계", // Step 1
+  "mobileApp.step1Title": "VelaTerm 앱 받기", // Get the VelaTerm app
+  "mobileApp.step1Desc": "iOS 또는 Android용 VelaTerm을 다운로드하거나 휴대폰 카메라로 QR 코드를 스캔하세요.", // Download VelaTerm for iOS or Android...
+  "mobileApp.openDownloads": "다운로드 페이지 열기", // Open download page
+  "mobileApp.scanToDownload": "휴대폰으로 스캔", // Scan with your phone
+  "mobileApp.step2Badge": "2단계", // Step 2
+  "mobileApp.step2Title": "이 컴퓨터에 연결", // Connect to this computer
+  "mobileApp.step2Desc": "휴대폰에서 이 기기의 세션에 접속할 방식을 선택하세요.", // Choose how your phone reaches your sessions on this machine.
+  "mobileApp.methodLan": "LAN 및 QR", // LAN & QR
+  "mobileApp.methodAccount": "계정 원격", // Account Remote
+  "mobileApp.methodSsh": "SSH", // SSH
+  "mobileApp.lanDesktopOnly":
+    "LAN 원격 접속은 VelaTerm 데스크톱 앱에서 시작할 수 있습니다. 컴퓨터에서 VelaTerm을 열어 서비스를 시작하고 페어링 QR 코드를 생성하세요.", // LAN remote access is started from the VelaTerm desktop app...
+  "mobileApp.accountDesktopOnly":
+    "계정 원격 공유는 VelaTerm 데스크톱 앱에서 관리합니다. 컴퓨터에서 로그인한 뒤 휴대폰으로 접근할 프로젝트나 세션을 선택하세요.", // Account Remote sharing is managed from the VelaTerm desktop app...
+  "mobileApp.sshTitle": "SSH로 연결", // Connect over SSH
+  "mobileApp.sshDesc":
+    "VelaTerm 모바일 앱에서 SSH를 선택하고 이 컴퓨터의 주소와 로그인 정보를 입력하세요. HTTP 포트를 노출하지 않고 안전한 SSH 터널로 직접 연결합니다.", // In the VelaTerm mobile app, choose SSH...
+  "mobileApp.sshStep1": "VelaTerm 모바일 앱을 열고 ‘새 연결 → SSH’를 누릅니다.", // Open the VelaTerm mobile app and tap New Connection -> SSH.
+  "mobileApp.sshStep2": "이 컴퓨터의 호스트 이름 또는 IP 주소, SSH 포트, 사용자 이름을 입력합니다.", // Enter this computer's hostname or IP address, SSH port, and username.
+  "mobileApp.sshStep3": "비밀번호 또는 OpenSSH Ed25519 개인 키로 인증합니다.", // Authenticate with your password or an OpenSSH Ed25519 private key.
+  "mobileApp.sshStep4": "앱이 SSH를 통해 로컬 VelaTerm 서비스를 안전하게 전달하고 작업 공간을 엽니다.", // The app forwards the local VelaTerm service securely over SSH...
+  "mobileApp.previewHost": "이 컴퓨터", // This Computer
+  "mobileApp.previewSample": "미리보기", // Preview
+  "mobileApp.previewFilterAll": "전체", // All
+  "mobileApp.previewFilterActive": "활성", // Active
+  "mobileApp.previewFilterAttention": "확인 필요", // Attention
+  "mobileApp.previewSectionAttention": "확인 필요", // Needs attention
+  "mobileApp.previewSectionActive": "활성 세션", // Active
+  "mobileApp.previewEmptyFilter": "일치하는 세션이 없습니다", // No matching sessions
+  "mobileApp.previewStatusWorking": "작업 중", // working
+  "mobileApp.previewStatusAsking": "입력 대기 중", // awaiting input
+  "mobileApp.previewStatusWaiting": "응답 완료", // replied
+  "mobileApp.previewStatusBackground": "백그라운드 실행 중", // running in background
+  "mobileApp.previewStatusRunning": "실행 중", // running
+  "mobileApp.previewStatusIdle": "준비됨", // ready
+  "mobile.sessionActions": "세션 작업", // Session actions
+  "mobile.sessionName": "세션 이름", // Session name
+  "mobile.markRead": "읽음으로 표시", // Mark as read
+  "mobile.clearMark": "표시 지우기", // Clear mark
+  "mobile.pullToRefresh": "당겨서 새로고침", // Pull to refresh
+  "mobile.releaseToRefresh": "놓아서 새로고침", // Release to refresh
+  "mobile.wordWrap": "줄 바꿈", // Wrap lines
+  "mobile.copyPath": "경로 복사", // Copy path
+  "mobile.quickSwitch": "세션 전환", // Switch session
+  "mobile.otherSessions": "기타 세션", // Other sessions
+  "mobile.currentSession": "현재", // Current
+
+  "explorer.view": "보기",
+  "explorer.new": "새로 만들기",
+  "explorer.more": "추가 작업",
+  "explorer.editPath": "경로 편집",
+  "explorer.running": "진행 중",
+  "explorer.dropMove": "이동 위치",
+  "explorer.dropCopy": "복사 위치",
+  "explorer.dropUpload": "업로드 위치",
+  "explorer.unavailable": "이 폴더에 접근할 수 없습니다.",
+  "explorer.selectItem": (name: string) => `${name} 선택`,
+  "explorer.title": "파일 관리자",
+  "explorer.trash": "VelaTerm 휴지통",
+  "explorer.newTab": "새 탭",
+  "explorer.operations": "파일 작업",
+  "explorer.up": "상위 폴더",
+  "explorer.address": "위치",
+  "explorer.search": "이 폴더와 하위 폴더 검색…",
+  "explorer.favorites": "즐겨찾기",
+  "explorer.favorite": "현재 폴더 추가",
+  "explorer.unfavorite": "즐겨찾기에서 제거",
+  "explorer.locations": "위치",
+  "explorer.home": "홈",
+  "explorer.desktop": "바탕 화면",
+  "explorer.documents": "문서",
+  "explorer.downloads": "다운로드",
+  "explorer.pictures": "사진",
+  "explorer.music": "음악",
+  "explorer.videos": "동영상",
+  "explorer.list": "목록 보기",
+  "explorer.icons": "아이콘 보기",
+  "explorer.sort": "정렬 기준",
+  "explorer.name": "이름",
+  "explorer.modified": "수정한 날짜",
+  "explorer.size": "크기",
+  "explorer.type": "유형",
+  "explorer.ascending": "오름차순",
+  "explorer.descending": "내림차순",
+  "explorer.link": "심볼릭 링크",
+  "explorer.folder": "폴더",
+  "explorer.file": "파일",
+  "explorer.items": (n: number) => `${n.toLocaleString()}개 항목`,
+  "explorer.selected": (n: number) => `${n.toLocaleString()}개 선택됨`,
+  "explorer.empty": "이 폴더는 비어 있습니다.",
+  "explorer.noResults": "일치하는 파일이 없습니다.",
+  "explorer.skipped": "건너뜀",
+  "explorer.restore": "복원",
+  "explorer.purge": "영구 삭제",
+  "explorer.moveToTrash": "휴지통으로 이동",
+  "explorer.move": "이동",
+  "explorer.compress": "ZIP으로 압축",
+  "explorer.extract": "압축 풀기",
+  "explorer.properties": "속성",
+  "explorer.created": "만든 날짜",
+  "explorer.permissions": "권한",
+  "explorer.openSystem": "기본 앱으로 열기",
+  "explorer.uploadFolder": "폴더 업로드",
+  "explorer.queued": "대기 중",
+  "explorer.completed": "완료",
+  "explorer.noOperations": "아직 파일 작업이 없습니다.",
+  "explorer.conflict": "같은 이름의 항목이 있는 경우",
+  "explorer.conflict.error": "충돌 알림",
+  "explorer.conflict.skip": "건너뛰기",
+  "explorer.conflict.keepBoth": "둘 다 유지",
+  "explorer.conflict.replace": "바꾸기",
+  "explorer.trashHint": "여기서 삭제한 항목은 VelaTerm 휴지통에 보관되며 원래 위치로 복원할 수 있습니다.",
+  "explorer.purgeHint": "이 항목들을 영구적으로 삭제합니다. 이 작업은 취소할 수 없습니다.",
+  "explorer.replaceHint": "바꾸기 전에 기존 항목을 VelaTerm 휴지통으로 이동합니다. 폴더는 병합하지 않고 통째로 바꿉니다.",
+  "explorer.incomplete": "일부 항목을 읽을 수 없거나 검색 한도에 도달했습니다. 검색 범위를 좁히거나 하위 폴더를 여세요.",
+  "explorer.previewLimit": "미디어 미리 보기는 최대 32 MB까지 지원합니다. 파일을 열거나 다운로드하여 확인하세요.",
+  "explorer.clipboardEmpty": "먼저 파일 관리자에서 파일을 복사하거나 잘라내세요.",
+  "explorer.folderConflict": "대상 폴더와 같은 이름의 파일이 이미 있습니다.",
+  "explorer.sessions": "세션",
+  "explorer.free": (size: string) => `${size} 사용 가능`,
+  "explorer.gitColumn": "Git",
+  "explorer.git.changed": "변경 사항 포함",
+  "explorer.git.M": "수정됨",
+  "explorer.git.A": "추가됨",
+  "explorer.git.D": "삭제됨",
+  "explorer.git.R": "이름 변경됨",
+  "explorer.git.U": "추적되지 않음",
+  "explorer.git.C": "충돌",
+  "explorer.ahead": (n: number) => `커밋 ${n}개 앞섬`,
+  "explorer.behind": (n: number) => `커밋 ${n}개 뒤처짐`,
+  "explorer.inspector": "검사기",
+  "explorer.changes": "변경 사항",
+  "explorer.info": "정보",
+  "explorer.noSelection": "선택한 항목 없음",
+  "explorer.notRepository": "이 파일은 Git 저장소에 있지 않습니다.",
+  "explorer.binaryChanges": "이 바이너리 파일에 커밋되지 않은 변경 사항이 있습니다.",
+  "explorer.noChanges": "커밋되지 않은 변경 사항 없음",
+  "explorer.uncommitted": "커밋되지 않은 변경 사항",
+  "explorer.diffTruncated": "변경 사항의 앞부분만 표시합니다.",
+  "explorer.viewOptions": "보기 옵션",
+  "explorer.clearSelection": "선택 해제",
+  "explorer.columnsView": "열 보기",
+  "explorer.dualPane": "두 창 보기",
+  "explorer.paneLayout": "창 배치",
+  "explorer.closePane": "이 창 닫기",
+  "explorer.expandPane": "이 창 확대",
+  "explorer.restorePanes": "분할 보기로 복원",
+  "explorer.fkey.view": "미리보기",
+  "explorer.fkey.edit": "편집",
+  "explorer.fkey.switch": "창 전환",
+  "explorer.openInTerminal": "현재 폴더를 터미널에서 열기",
+  "explorer.link.button": "터미널 연결",
+  "explorer.link.none": "실행 중인 터미널 없음",
+  "explorer.link.unlink": "터미널 연결 해제",
+  "explorer.link.linked": (name: string) => `${name}에 연결됨`,
+  "explorer.link.follows": "터미널의 폴더를 따라감",
+  "explorer.link.cdHere": "터미널을 이 폴더로 이동",
+  "explorer.link.busy": "터미널에서 명령을 실행하는 중입니다.",
+  "explorer.link.unavailable": "이 시스템에서는 터미널의 폴더를 읽을 수 없습니다.",
+  "explorer.activity": "활동",
+  "explorer.changes.others": "기타 변경 사항",
+  "explorer.changes.count": (n: number) => `파일 ${n.toLocaleString()}개 변경됨`,
+  "explorer.changes.openSession": "세션 열기",
+  "explorer.changes.discardTitle": "변경 사항 버리기",
+  "explorer.changes.discardHint": "선택한 파일은 마지막 커밋 상태로 돌아가고 새 파일은 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
+  "explorer.changes.notRepository": "이 폴더는 Git 저장소에 있지 않습니다.",
+  "explorer.search.names": "이름",
+  "explorer.search.contents": "내용",
+  "explorer.search.case": "대/소문자 구분",
+  "explorer.search.word": "단어 단위로 일치",
+  "explorer.search.regex": "정규식 사용",
+  "explorer.search.kind": "종류",
+  "explorer.search.anyKind": "모든 종류",
+  "explorer.search.code": "코드",
+  "explorer.search.documents": "문서",
+  "explorer.search.images": "이미지",
+  "explorer.search.media": "오디오 및 비디오",
+  "explorer.search.archives": "압축 파일",
+  "explorer.search.anyTime": "모든 기간",
+  "explorer.search.today": "오늘",
+  "explorer.search.week": "최근 7일",
+  "explorer.search.month": "최근 30일",
+  "explorer.search.year": "최근 1년",
+  "explorer.search.skipDeps": "종속성 폴더 건너뛰기",
+  "explorer.search.searching": "검색 중…",
+  "explorer.search.summary": (m: number, f: number, s: string) => `파일 ${f.toLocaleString()}개에서 ${m.toLocaleString()}건 일치 · ${s}초`,
+  "explorer.search.save": "검색 저장",
+  "explorer.search.saved": "저장된 검색",
+  "explorer.search.remove": "저장된 검색 삭제",
+  "explorer.search.matchCount": (n: number) => `${n.toLocaleString()}건 일치`,
+  "explorer.search.moreFiles": (n: number) => `파일 ${n.toLocaleString()}개가 더 있지만 표시되지 않았습니다.`,
 };
 
 export default ko;

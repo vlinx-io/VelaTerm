@@ -2,6 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Backdrop } from "../../components/Backdrop";
 import Icons from "../../components/Icons";
 import Select from "../../components/Select";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useT } from "../../i18n";
 import { genId } from "../../genId";
 import { createAgentSession, prepareAgentSession } from "../../ipc/launch";
@@ -9,6 +11,9 @@ import { setCollapsed } from "../../ipc/tree";
 import { useTermStore } from "../../store/termStore";
 import { PresetIcon } from "../agentPresetIcon";
 import { kindIconEl } from "../sessionViewers/sessionMeta";
+import { isMobileView } from "../../mobile/detect";
+import { navigateMobileSession } from "../../mobile/sessionNavigation";
+import { useMobileBackClaim } from "../../mobile/backStack";
 import { agentChoices, recentAgentChoices, rememberAgentChoice, type AgentChoice } from "./choices";
 import { agentPickerUrl, navigateAgentPicker, readAgentPickerRoute, useAgentPickerRoute, type AgentPickerRoute } from "./navigation";
 import "./new-agent-session.css";
@@ -84,6 +89,10 @@ function NewAgentSessionPicker({ route }: { route: AgentPickerRoute }) {
     navigateAgentPicker(agentPickerUrl({ ...route, ...change, requestId: genId() }), replace);
   };
   const close = () => { if (!pending.current) navigateAgentPicker(agentPickerUrl(null)); };
+  useMobileBackClaim(() => {
+    if (!pending.current) navigateAgentPicker(agentPickerUrl(null), true);
+    return true;
+  }, isMobileView());
   const create = async () => {
     if (!selected || !ready || !choices || pending.current) return;
     pending.current = true; setBusy(true); setError("");
@@ -99,8 +108,13 @@ function NewAgentSessionPicker({ route }: { route: AgentPickerRoute }) {
         runtimes: { ...state.runtimes, [session.id]: state.runtimes[session.id] ?? { status: "idle" } },
       }));
       rememberAgentChoice(selected.id);
-      useTermStore.getState().openSession(session.id);
       if (readAgentPickerRoute()?.requestId === submitted) navigateAgentPicker(agentPickerUrl(null), true);
+      if (isMobileView()) {
+        useTermStore.getState().clearNotification(session.id);
+        navigateMobileSession(session.id);
+      } else {
+        useTermStore.getState().openSession(session.id);
+      }
       void setCollapsed(session.parentSessionId ? "session" : session.groupId ? "group" : "project",
         session.parentSessionId ?? session.groupId ?? session.projectId, false)
         .catch(() => {}).then(() => useTermStore.getState().loadTree());
@@ -159,7 +173,7 @@ function NewAgentSessionPicker({ route }: { route: AgentPickerRoute }) {
         </div>}
       </div>
       <div className="new-agent-picker-search">
-        <input ref={search} className="vlx-input" role="combobox" type="search" value={route.search} disabled={busy}
+        <Input ref={search} role="combobox" type="search" value={route.search} disabled={busy}
           aria-label={t("agentPicker.search")} placeholder={t("agentPicker.search")} aria-autocomplete="list"
           aria-expanded={choices !== null} aria-controls={`${id}-list`} aria-activedescendant={selected ? `${id}-option-${activeIndex}` : undefined}
           onChange={event => update({ search: event.target.value }, true)} onKeyDown={event => {
@@ -176,16 +190,22 @@ function NewAgentSessionPicker({ route }: { route: AgentPickerRoute }) {
         {anchor && validTarget && <p className="new-agent-picker-hint">{t("agentPicker.placementHint")}</p>}
       </div>
       {loadError ? <div className="new-agent-picker-empty" role="alert">
-        <p>{t("agentPicker.loadFailed")}</p><button className="vlx-btn" onClick={() => setRevision(value => value + 1)}>{t("common.retry")}</button>
+        <p>{t("agentPicker.loadFailed")}</p><Button variant="outline" size="sm" onClick={() => setRevision(value => value + 1)}>{t("common.retry")}</Button>
       </div> : !choices ? <p role="status">{t("common.loading")}</p> : <>
         <div className="new-agent-picker-list" ref={list} id={`${id}-list`} role="listbox" aria-label={t("agentPicker.title")}>
-          {filtered.map((choice, index) => <button type="button" role="option" id={`${id}-option-${index}`} key={choice.id}
-            aria-selected={choice.id === selected?.id} className="new-agent-picker-choice" tabIndex={-1} disabled={busy}
-            onClick={() => { update({ choice: choice.id }, true); search.current?.focus(); }}>
-            {choice.preset ? <PresetIcon preset={choice.preset} size={20} /> : kindIconEl(choice.kind, 20)}
-            <span className="new-agent-picker-label">{choice.label}</span>
-            {choice.recent && <span className="new-agent-picker-recent">{t("agentPicker.recent")}</span>}
-          </button>)}
+          {filtered.map((choice, index) => {
+            const meta = [
+              !choice.preset && choice.installed === false ? t("agentInstall.notInstalledBadge") : "",
+              choice.recent ? t("agentPicker.recent") : "",
+            ].filter(Boolean).join(" · ");
+            return <button type="button" role="option" id={`${id}-option-${index}`} key={choice.id}
+              aria-selected={choice.id === selected?.id} className="new-agent-picker-choice" tabIndex={-1} disabled={busy}
+              onClick={() => { update({ choice: choice.id }, true); search.current?.focus(); }}>
+              {choice.preset ? <PresetIcon preset={choice.preset} size={20} /> : kindIconEl(choice.kind, 20)}
+              <span className="new-agent-picker-label">{choice.label}</span>
+              {meta && <span className="new-agent-picker-recent">{meta}</span>}
+            </button>;
+          })}
         </div>
         {route.projectId && !filtered.length && <p className="new-agent-picker-empty" role="status">{t("agentPicker.noResults", route.search)}</p>}
       </>}

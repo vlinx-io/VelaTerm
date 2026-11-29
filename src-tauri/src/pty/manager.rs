@@ -657,7 +657,10 @@ impl PtyManager {
         // find the same dead wrapper by name.
         let (bin_path, bin_broken) =
             match crate::agent::executable::resolve_launch_binary(&app, &id, kind)? {
-                crate::agent::executable::LaunchBinary::Path(path) => (Some(path), false),
+                crate::agent::executable::LaunchBinary::Path(path) => {
+                    crate::agent::managed::notify_managed_use(&app, kind, &path);
+                    (Some(path), false)
+                }
                 crate::agent::executable::LaunchBinary::Broken => (None, true),
                 crate::agent::executable::LaunchBinary::Unresolved => (None, false),
             };

@@ -4,7 +4,8 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMemoryTab } from "../Memory/useMemoryTab";
-import { usePluginTab } from "../../plugins/navigation";
+import { useMemoryLocation } from "../Memory/navigation";
+import { readPluginRoute, usePluginLocation, usePluginTab } from "../../plugins/navigation";
 import { PluginCenterRoute } from "../../plugins/PluginViews";
 import Icons from "../../components/Icons";
 import { useT } from "../../i18n";
@@ -164,6 +165,12 @@ export function CenterPane() {
   useMemoryTab();
   usePluginTab();
   useEffect(preloadPaneViews, []);
+  const memoryLocation = useMemoryLocation();
+  const pluginLocation = usePluginLocation();
+  const hasStageOverlay = Boolean(
+    new URLSearchParams(memoryLocation).get("memory") ||
+      readPluginRoute(pluginLocation),
+  );
   const t = useT();
   const projects = useTermStore((s) => s.projects);
   const sessions = useTermStore((s) => s.sessions);
@@ -339,7 +346,7 @@ export function CenterPane() {
         </Suspense>
         {searchOpen && activeSessionId && (sessionsById.get(activeSessionId) ?? ephemeralSessions[activeSessionId])?.engine !== "chat" && <SearchBar />}
 
-        {openTabs.length === 0 && (
+        {(openTabs.length === 0 || (!activeTabId && !hasStageOverlay)) && (
           <div className="empty">
             <div className="inner">
               {isShareSurface ? <>

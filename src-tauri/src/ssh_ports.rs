@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use crate::ssh_remote::SshTransport;
+use crate::ssh_remote::{RemoteShell, RemoteSystem, SshTransport};
 
 /// Most user forwards one SSH session may hold.
 pub const MAX_FORWARDS: usize = 20;
@@ -208,7 +208,7 @@ impl ForwardRegistry {
         self.forwards.remove(&rport)
     }
 
-    /// `None` means detection failed or the host has no `/proc/net/tcp`.
+    /// `None` means detection failed or is unsupported on the remote host.
     pub fn set_listening(&mut self, listening: Option<Vec<u16>>) {
         self.detection_available = listening.is_some();
         self.listening = listening.unwrap_or_default();
@@ -285,6 +285,287 @@ fn parse_detection(out: &str) -> Vec<u16> {
     parse_listening_ports(tcp, &parse_socket_inodes(fds))
 }
 
+const MACOS_LSOF_MARKER: &str = "---vela-macos-lsof---";
+
+/// Prefer `/usr/sbin/netstat -anv -p tcp` (fast, lists all TCP listeners with PIDs) and fall back to
+/// `/usr/sbin/lsof` when netstat returns empty (e.g. restricted environments). Wrapped in `/bin/sh -c`
+/// with only double quotes inside so it works regardless of whether the remote login shell is zsh, bash,
+/// sh, fish, or csh/tcsh.
+const MACOS_DETECT_CMD: &str = "/bin/sh -c 'out=$(/usr/sbin/netstat -anv -p tcp 2>/dev/null || true); \
+case \"$out\" in *Proto*\"Local Address\"*) printf \"%s\\n\" \"$out\" ;; *) \
+if [ -x /usr/sbin/lsof ]; then printf \"%s\\n\" \"---vela-macos-lsof---\"; \
+/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN -F pn 2>/dev/null || true; fi ;; esac'";
+
+const WIN_PORTS_MARKER: &str = "---vela-win-ports---";
+const WIN_NETSTAT_MARKER: &str = "---vela-win-netstat---";
+const WIN_PID_MARKER: &str = "---vela-win-pid---";
+
+/// Pure ASCII PowerShell script (required by `ps_stdin`). Prefers `Get-NetTCPConnection`, which is
+/// locale-independent across all Windows languages, and falls back to `netstat.exe -ano` if the
+/// NetTCPIP cmdlet is unavailable or fails.
+const WIN_PS_DETECT_CMD: &str = "\
+$ErrorActionPreference='Stop'; $ok=$false; \
+if(Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue){\
+try{$rows=Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue; \
+Write-Output '---vela-win-ports---'; \
+if($rows){foreach($r in $rows){Write-Output \"$($r.LocalAddress)|$($r.LocalPort)|$($r.OwningProcess)\"}}; \
+$ok=$true}catch{}}; \
+if(-not $ok){$o=& \"$env:SystemRoot\\System32\\netstat.exe\" -ano; \
+if($LASTEXITCODE -eq 0){Write-Output '---vela-win-netstat---'; $o}}";
+
+/// Cygwin/MSYS Windows remotes run a POSIX shell without Linux `/proc/net/tcp`, so invoke Windows's own
+/// `netstat.exe -ano`. When `service_pid` is known, also read `/proc/<pid>/winpid` because `$!` in Cygwin
+/// is a Cygwin PID while `netstat.exe` reports Win32 PIDs.
+fn win_posix_detect_cmd(service_pid: Option<u32>) -> String {
+    let locate = "ns=$(command -v netstat.exe 2>/dev/null || true); \
+                  if [ -z \"$ns\" ] && command -v cygpath >/dev/null 2>&1; then \
+                    ns=\"$(cygpath -u \"${SYSTEMROOT:-C:\\Windows}\")/System32/netstat.exe\"; \
+                  fi; ";
+    match service_pid {
+        Some(pid) => format!(
+            "{locate}if [ -n \"$ns\" ] && out=$(\"$ns\" -ano 2>/dev/null); then \
+             wp=$(cat /proc/{pid}/winpid 2>/dev/null || true); \
+             printf '%s\\n%s\\n%s\\n%s\\n' '{WIN_NETSTAT_MARKER}' \"$out\" '{WIN_PID_MARKER}' \"$wp\"; fi"
+        ),
+        None => format!(
+            "{locate}if [ -n \"$ns\" ] && out=$(\"$ns\" -ano 2>/dev/null); then \
+             printf '%s\\n%s\\n' '{WIN_NETSTAT_MARKER}' \"$out\"; fi"
+        ),
+    }
+}
+
+fn is_loopback_or_any_ip(addr: &str) -> bool {
+    matches!(addr, "127.0.0.1" | "0.0.0.0" | "::1" | "::" | "::ffff:127.0.0.1")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MacosPidCol {
+    /// Modern macOS (Sonoma+): `process:pid` appears after `skip` numeric columns following `(state)`.
+    ProcessColonPid(usize),
+    /// Older macOS (Big Sur/Monterey/Ventura): numeric `pid` sits at `idx` tokens after `(state)`.
+    PidIndex(usize),
+    /// Header did not expose a PID column; keep all listening sockets.
+    None,
+}
+
+fn macos_pid_column(header: &str) -> MacosPidCol {
+    let Some((_, after_state)) = header.split_once("(state)") else {
+        return MacosPidCol::None;
+    };
+    let cols: Vec<&str> = after_state.split_whitespace().collect();
+    if let Some(i) = cols.iter().position(|c| *c == "process:pid") {
+        MacosPidCol::ProcessColonPid(i)
+    } else if let Some(i) = cols.iter().position(|c| *c == "pid") {
+        MacosPidCol::PidIndex(i)
+    } else {
+        MacosPidCol::None
+    }
+}
+
+/// Parse macOS `netstat -anv -p tcp` output into sorted, deduplicated listening TCP ports on loopback
+/// or wildcard addresses, optionally skipping sockets owned by `exclude_pid`.
+///
+/// Returns `None` when the output lacks the `netstat` header, which signals that detection failed.
+pub fn parse_macos_netstat(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    let header = raw
+        .lines()
+        .find(|l| l.contains("Proto") && l.contains("Local Address") && l.contains("(state)"))?;
+    let pid_col = macos_pid_column(header);
+
+    let mut ports: Vec<u16> = raw
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split_whitespace();
+            let proto = cols.next()?;
+            if !proto.starts_with("tcp") {
+                return None;
+            }
+            let _recv_q = cols.next()?;
+            let _send_q = cols.next()?;
+            let local = cols.next()?;
+            let _foreign = cols.next()?;
+            let state = cols.next()?;
+            if state != "LISTEN" {
+                return None;
+            }
+            let (addr, port_str) = local.rsplit_once('.')?;
+            if addr != "*" && !is_loopback_or_any_ip(addr) {
+                return None;
+            }
+            let port: u16 = port_str.parse().ok()?;
+            let row_pid = match pid_col {
+                // Process names may contain spaces (e.g. `OrbStack Helper:40928`), while none of the
+                // columns after `process:pid` contain `:`, so the first `:<u32>` token after the
+                // preceding numeric columns yields the PID.
+                MacosPidCol::ProcessColonPid(skip) => cols
+                    .skip(skip)
+                    .find_map(|tok| tok.rsplit_once(':').and_then(|(_, p)| p.parse::<u32>().ok())),
+                MacosPidCol::PidIndex(idx) => cols.nth(idx).and_then(|tok| tok.parse::<u32>().ok()),
+                MacosPidCol::None => None,
+            };
+            if exclude_pid.is_some() && row_pid == exclude_pid {
+                return None;
+            }
+            Some(port)
+        })
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    Some(ports)
+}
+
+/// Parse macOS `lsof -nP -iTCP -sTCP:LISTEN -F pn` output preceded by `MACOS_LSOF_MARKER`.
+///
+/// Field-mode output emits `p<pid>` lines followed by `f<fd>` and `n<addr>:<port>` lines for that PID.
+pub fn parse_macos_lsof(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    let (_, body) = raw.split_once(MACOS_LSOF_MARKER)?;
+    let mut current_pid: Option<u32> = None;
+    let mut ports: Vec<u16> = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        if let Some(pid_str) = line.strip_prefix('p') {
+            current_pid = pid_str.parse::<u32>().ok();
+            continue;
+        }
+        let Some(name) = line.strip_prefix('n') else {
+            continue;
+        };
+        if name.contains("->") {
+            continue;
+        }
+        let Some((raw_addr, port_str)) = name.rsplit_once(':') else {
+            continue;
+        };
+        let addr = raw_addr.trim_start_matches('[').trim_end_matches(']');
+        if addr != "*" && !is_loopback_or_any_ip(addr) {
+            continue;
+        }
+        if exclude_pid.is_some() && current_pid == exclude_pid {
+            continue;
+        }
+        if let Ok(port) = port_str.parse::<u16>() {
+            ports.push(port);
+        }
+    }
+    ports.sort_unstable();
+    ports.dedup();
+    Some(ports)
+}
+
+fn parse_macos_detection(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    if raw.contains(MACOS_LSOF_MARKER) {
+        parse_macos_lsof(raw, exclude_pid)
+    } else {
+        parse_macos_netstat(raw, exclude_pid)
+    }
+}
+
+/// Parse `Get-NetTCPConnection` rows (`LocalAddress|LocalPort|OwningProcess`) preceded by
+/// `WIN_PORTS_MARKER`, keeping only loopback or wildcard addresses and excluding `exclude_pid`.
+pub fn parse_windows_ports(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    let (_, body) = raw.split_once(WIN_PORTS_MARKER)?;
+    let mut ports: Vec<u16> = body
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.trim().split('|');
+            let addr = parts.next()?.trim();
+            let port: u16 = parts.next()?.trim().parse().ok()?;
+            let pid: u32 = parts.next()?.trim().parse().ok()?;
+            if !is_loopback_or_any_ip(addr) {
+                return None;
+            }
+            if exclude_pid == Some(pid) {
+                return None;
+            }
+            Some(port)
+        })
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    Some(ports)
+}
+
+/// Parse Windows `netstat.exe -ano` output preceded by `WIN_NETSTAT_MARKER`.
+///
+/// Works across all Windows locales: some locales translate `LISTENING` (e.g. German `ABHÖREN`),
+/// while listening TCP rows always carry a zero foreign endpoint (`0.0.0.0:0` or `[::]:0`) and are
+/// never `BOUND` (which only appears with `-q`). When `WIN_PID_MARKER` is present (Cygwin/MSYS),
+/// the Win32 PID after that marker replaces `exclude_pid`.
+pub fn parse_windows_netstat(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    let (_, rest) = raw.split_once(WIN_NETSTAT_MARKER)?;
+    let (body, eff_exclude_pid) = match rest.split_once(WIN_PID_MARKER) {
+        Some((netstat_out, winpid)) => (netstat_out, winpid.trim().parse::<u32>().ok()),
+        None => (rest, exclude_pid),
+    };
+    let mut ports: Vec<u16> = body
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split_whitespace();
+            let proto = cols.next()?;
+            if !proto.eq_ignore_ascii_case("TCP") {
+                return None;
+            }
+            let local = cols.next()?;
+            let foreign = cols.next()?;
+            let state = cols.next()?;
+            let pid: u32 = cols.next()?.parse().ok()?;
+            let listening = state.eq_ignore_ascii_case("LISTENING")
+                || (!state.eq_ignore_ascii_case("BOUND")
+                    && matches!(foreign, "0.0.0.0:0" | "[::]:0" | "*:*"));
+            if !listening {
+                return None;
+            }
+            let (raw_addr, port_str) = local.rsplit_once(':')?;
+            let addr = raw_addr.trim_start_matches('[').trim_end_matches(']');
+            if !is_loopback_or_any_ip(addr) {
+                return None;
+            }
+            if eff_exclude_pid == Some(pid) {
+                return None;
+            }
+            port_str.parse::<u16>().ok()
+        })
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    Some(ports)
+}
+
+fn parse_windows_detection(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    if raw.contains(WIN_PORTS_MARKER) {
+        parse_windows_ports(raw, exclude_pid)
+    } else if raw.contains(WIN_NETSTAT_MARKER) {
+        parse_windows_netstat(raw, exclude_pid)
+    } else {
+        None
+    }
+}
+
+fn detect_listening_ports(
+    t: &dyn SshTransport,
+    sys: &RemoteSystem,
+    service_pid: Option<u32>,
+) -> Option<Vec<u16>> {
+    match (sys.os.as_str(), sys.shell) {
+        ("linux", RemoteShell::Posix) => match t.exec(&proc_net_cmd(service_pid)) {
+            Ok(out) if out.contains("local_address") => Some(parse_detection(&out)),
+            _ => None,
+        },
+        ("macos", RemoteShell::Posix) => t
+            .exec(MACOS_DETECT_CMD)
+            .ok()
+            .and_then(|out| parse_macos_detection(&out, service_pid)),
+        ("windows", RemoteShell::Powershell) => crate::ssh_remote::shell_exec(t, sys, WIN_PS_DETECT_CMD)
+            .ok()
+            .and_then(|out| parse_windows_detection(&out, service_pid)),
+        ("windows", RemoteShell::Posix) => t
+            .exec(&win_posix_detect_cmd(service_pid))
+            .ok()
+            .and_then(|out| parse_windows_detection(&out, service_pid)),
+        _ => None,
+    }
+}
+
 pub struct PortsOutcome {
     pub snapshot: PortsSnapshot,
     /// Local port of a forward to open in the browser, set only for an `open` of an existing forward.
@@ -327,6 +608,11 @@ pub fn handle(req: PortsRequest) -> Option<PortsOutcome> {
 
 /// The frontend polls every few seconds; a slow host must not stack concurrent detections.
 fn refresh_detection(session: &str, t: &dyn SshTransport) {
+    let sys = crate::ssh_remote::session_sys(session);
+    refresh_detection_for(session, t, &sys);
+}
+
+fn refresh_detection_for(session: &str, t: &dyn SshTransport, sys: &RemoteSystem) {
     let (busy, pid) = with_registry(session, |r| (std::mem::replace(&mut r.detecting, true), r.service_pid));
     if busy {
         return;
@@ -338,10 +624,7 @@ fn refresh_detection(session: &str, t: &dyn SshTransport) {
         }
     }
     let _clear = ClearDetecting(session);
-    let listening = match t.exec(&proc_net_cmd(pid)) {
-        Ok(out) if out.contains("local_address") => Some(parse_detection(&out)),
-        _ => None,
-    };
+    let listening = detect_listening_ports(t, sys, pid);
     with_registry(session, |r| r.set_listening(listening));
 }
 
@@ -587,6 +870,7 @@ lr-x------ 1 u u 64 Oct  6 12:00 7 -> /home/u/socket:[1]";
         exec_out: Mutex<Option<Result<String, String>>>,
         exec_calls: Mutex<u32>,
         exec_cmds: Mutex<Vec<String>>,
+        exec_inputs: Mutex<Vec<String>>,
         on_exec: Mutex<Option<Hook>>,
         open_result: Mutex<Option<Result<u16, String>>>,
         open_calls: Mutex<Vec<(u16, Option<u16>)>>,
@@ -604,8 +888,14 @@ lr-x------ 1 u u 64 Oct  6 12:00 7 -> /home/u/socket:[1]";
             }
             self.exec_out.lock().unwrap().clone().unwrap_or(Err("no exec result".into()))
         }
-        fn exec_input(&self, _cmd: &str, _input: &str) -> Result<String, String> {
-            unreachable!()
+        fn exec_input(&self, cmd: &str, input: &str) -> Result<String, String> {
+            self.exec_cmds.lock().unwrap().push(cmd.to_string());
+            self.exec_inputs.lock().unwrap().push(input.to_string());
+            *self.exec_calls.lock().unwrap() += 1;
+            if let Some(h) = self.on_exec.lock().unwrap().as_ref() {
+                h();
+            }
+            self.exec_out.lock().unwrap().clone().unwrap_or(Err("no exec result".into()))
         }
         fn upload(&self, _l: &std::path::Path, _r: &str, _p: crate::ssh_remote::Progress) -> Result<(), String> {
             unreachable!()
@@ -885,5 +1175,226 @@ lr-x------ 1 u u 64 Oct  6 12:00 7 -> /home/u/socket:[1]";
         assert_eq!(r.insert_within_cap(manual(9000)), InsertOutcome::Full);
         assert_eq!(r.insert_within_cap(manual(3000)), InsertOutcome::Duplicate);
         assert!(r.lport_of(9000).is_none());
+    }
+
+    fn remote_sys(os: &str, shell: RemoteShell) -> RemoteSystem {
+        RemoteSystem {
+            os: os.to_string(),
+            arch: "x86_64".to_string(),
+            raw: String::new(),
+            shell,
+        }
+    }
+
+    const MACOS_NETSTAT_MODERN: &str = "\
+Active Internet connections (including servers)
+Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options
+tcp4       0      0  127.0.0.1.3000         *.*                    LISTEN                 0            0  131072  131072             node:1001   00100 00000006
+tcp6       0      0  ::1.3000               *.*                    LISTEN                 0            0  131072  131072             node:1001   00100 00000006
+tcp46      0      0  *.8080                 *.*                    LISTEN                 0            0  131072  131072             java:2002   00000 00000006
+tcp6       0      0  ::1.32222              *.*                    LISTEN                 0            0  131072  131072  OrbStack Helper:40928  00100 00000006
+tcp4       0      0  127.0.0.1.41000        *.*                    LISTEN                 0            0  131072  131072      vela-server:7777   00100 00000006
+tcp4       0      0  127.0.0.1.41001        *.*                    LISTEN                 0            0  131072  131072      vela-server:7777   00100 00000006
+tcp4       0      0  10.10.10.33.9000       *.*                    LISTEN                 0            0  131072  131072              app:3003   00100 00000006
+tcp4       0      0  127.0.0.1.5432         127.0.0.1.59735        ESTABLISHED          760          510  408192  146988         postgres:990    00102 0000000c
+tcp6       0      0  *.22                   *.*                    LISTEN                 0            0  131072  131072          launchd:1      00180 00000006";
+
+    const MACOS_NETSTAT_LEGACY: &str = "\
+Active Internet connections (including servers)
+Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)     rhiwat shiwat    pid   epid  state    options
+tcp4       0      0  127.0.0.1.3000         *.*                    LISTEN      131072 131072   1234      0  00100 00000006
+tcp6       0      0  ::.8080                *.*                    LISTEN      131072 131072   5678      0  00100 00000006
+tcp4       0      0  127.0.0.1.41001        *.*                    LISTEN      131072 131072   7777      0  00100 00000006";
+
+    #[test]
+    fn macos_netstat_parses_modern_and_excludes_service_pid() {
+        assert_eq!(
+            parse_macos_netstat(MACOS_NETSTAT_MODERN, None),
+            Some(vec![22, 3000, 8080, 32222, 41000, 41001])
+        );
+        assert_eq!(
+            parse_macos_netstat(MACOS_NETSTAT_MODERN, Some(7777)),
+            Some(vec![22, 3000, 8080, 32222])
+        );
+        // Multi-word process name with space before `:pid` is matched accurately.
+        assert_eq!(
+            parse_macos_netstat(MACOS_NETSTAT_MODERN, Some(40928)),
+            Some(vec![22, 3000, 8080, 41000, 41001])
+        );
+    }
+
+    #[test]
+    fn macos_netstat_parses_legacy_pid_column() {
+        assert_eq!(
+            parse_macos_netstat(MACOS_NETSTAT_LEGACY, Some(7777)),
+            Some(vec![3000, 8080])
+        );
+    }
+
+    #[test]
+    fn macos_netstat_handles_empty_and_missing_header() {
+        let header_only = "Active Internet connections (including servers)\nProto Recv-Q Send-Q Local Address Foreign Address (state) rxbytes txbytes rhiwat shiwat process:pid\n";
+        assert_eq!(parse_macos_netstat(header_only, None), Some(vec![]));
+        assert_eq!(parse_macos_netstat("netstat: not found", None), None);
+    }
+
+    #[test]
+    fn macos_lsof_parses_loopback_wildcard_and_excludes_service_pid() {
+        let raw = format!(
+            "{MACOS_LSOF_MARKER}\n\
+             p1001\nf6\nn127.0.0.1:3000\nf7\nn[::1]:3000\n\
+             p2002\nf8\nn*:8080\n\
+             p3003\nf9\nn10.10.10.33:9000\nf10\nn127.0.0.1:5432->127.0.0.1:59735\n\
+             p7777\nf11\nn127.0.0.1:41000\nf12\nn127.0.0.1:41001\n"
+        );
+        assert_eq!(parse_macos_lsof(&raw, Some(7777)), Some(vec![3000, 8080]));
+        assert_eq!(parse_macos_lsof(MACOS_LSOF_MARKER, None), Some(vec![]));
+        assert_eq!(parse_macos_lsof("lsof: not found", None), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_detect_cmd_parses_live_host_output() {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", MACOS_DETECT_CMD])
+            .output()
+            .expect("macOS detection command should run");
+        assert!(out.status.success());
+        let text = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            parse_macos_detection(&text, None).is_some(),
+            "unexpected macOS detection output: stdout={text:?}, stderr={stderr:?}"
+        );
+    }
+
+    #[test]
+    fn windows_powershell_script_is_pure_ascii() {
+        assert!(WIN_PS_DETECT_CMD.is_ascii());
+    }
+
+    #[test]
+    fn windows_ports_parses_loopback_wildcard_and_excludes_pid() {
+        let raw = format!(
+            "{WIN_PORTS_MARKER}\r\n\
+             0.0.0.0|135|1144\r\n\
+             127.0.0.1|3000|4520\r\n\
+             ::1|3000|4520\r\n\
+             ::|8080|9012\r\n\
+             10.10.10.183|139|4\r\n\
+             127.0.0.1|41001|7777\r\n"
+        );
+        assert_eq!(parse_windows_ports(&raw, Some(7777)), Some(vec![135, 3000, 8080]));
+        assert_eq!(parse_windows_ports(WIN_PORTS_MARKER, None), Some(vec![]));
+        assert_eq!(parse_windows_ports("unexpected error", None), None);
+    }
+
+    #[test]
+    fn windows_netstat_parses_english_chinese_and_german_locales() {
+        let raw = format!(
+            "{WIN_NETSTAT_MARKER}\r\n\
+             \u{6D3B}\u{52A8}\u{8FDE}\u{63A5}\r\n\
+             \r\n\
+               \u{534F}\u{8BAE}  \u{672C}\u{5730}\u{5730}\u{5740}          \u{5916}\u{90E8}\u{5730}\u{5740}        \u{72B6}\u{6001}           PID\r\n\
+               TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1144\r\n\
+               TCP    127.0.0.1:3000         0.0.0.0:0              LISTENING       4520\r\n\
+               TCP    [::1]:3000             [::]:0                 ABH\u{00D6}REN         4520\r\n\
+               TCP    [::]:8080              [::]:0                 ABH\u{00D6}REN         9012\r\n\
+               TCP    10.10.10.183:9000      0.0.0.0:0              LISTENING       3003\r\n\
+               TCP    127.0.0.1:5432         127.0.0.1:51234        ESTABLISHED     2222\r\n\
+               TCP    127.0.0.1:6000         0.0.0.0:0              BOUND           3333\r\n\
+               TCP    127.0.0.1:41001        0.0.0.0:0              LISTENING       7777\r\n\
+               UDP    0.0.0.0:5353           *:*                                    1234\r\n"
+        );
+        assert_eq!(parse_windows_netstat(&raw, Some(7777)), Some(vec![135, 3000, 8080]));
+    }
+
+    #[test]
+    fn windows_netstat_uses_cygwin_winpid_marker_when_present() {
+        let base = format!(
+            "{WIN_NETSTAT_MARKER}\n\
+               TCP    127.0.0.1:3000         0.0.0.0:0              LISTENING       42\n\
+               TCP    127.0.0.1:41001        0.0.0.0:0              LISTENING       8888\n"
+        );
+        // Cygwin PID 42 maps to Win32 PID 8888: exclude 8888, NOT unrelated Win32 PID 42.
+        let with_winpid = format!("{base}{WIN_PID_MARKER}\n8888\n");
+        assert_eq!(parse_windows_netstat(&with_winpid, Some(42)), Some(vec![3000]));
+
+        // If /proc/<pid>/winpid was unreadable (empty), do not exclude unrelated Win32 PID 42.
+        let empty_winpid = format!("{base}{WIN_PID_MARKER}\n\n");
+        assert_eq!(parse_windows_netstat(&empty_winpid, Some(42)), Some(vec![3000, 41001]));
+    }
+
+    #[test]
+    fn refresh_detection_dispatches_macos_windows_ps_and_windows_posix() {
+        // macOS
+        let s_mac = "ports-detect-macos";
+        set_service_port(s_mac, 41000, Some(7777));
+        let t_mac = FakeTransport::default();
+        *t_mac.exec_out.lock().unwrap() = Some(Ok(MACOS_NETSTAT_MODERN.into()));
+        refresh_detection_for(s_mac, &t_mac, &remote_sys("macos", RemoteShell::Posix));
+        assert_eq!(t_mac.exec_cmds.lock().unwrap()[0], MACOS_DETECT_CMD);
+        let sn = snap(s_mac);
+        assert!(sn.detection_available);
+        assert_eq!(sn.detected, vec![3000, 8080, 32222]);
+
+        // macOS lsof fallback
+        *t_mac.exec_out.lock().unwrap() = Some(Ok(format!(
+            "{MACOS_LSOF_MARKER}\np1001\nf6\nn127.0.0.1:5173\np7777\nf7\nn127.0.0.1:41001\n"
+        )));
+        refresh_detection_for(s_mac, &t_mac, &remote_sys("macos", RemoteShell::Posix));
+        let sn = snap(s_mac);
+        assert!(sn.detection_available);
+        assert_eq!(sn.detected, vec![5173]);
+        forget_session(s_mac);
+
+        // Windows PowerShell (Get-NetTCPConnection)
+        let s_win_ps = "ports-detect-win-ps";
+        set_service_port(s_win_ps, 41000, Some(7777));
+        let t_ps = FakeTransport::default();
+        *t_ps.exec_out.lock().unwrap() = Some(Ok(format!(
+            "{WIN_PORTS_MARKER}\n127.0.0.1|3000|4520\n127.0.0.1|41000|7777\n127.0.0.1|41001|7777\n"
+        )));
+        refresh_detection_for(s_win_ps, &t_ps, &remote_sys("windows", RemoteShell::Powershell));
+        assert!(t_ps.exec_cmds.lock().unwrap()[0].starts_with("powershell "));
+        assert!(t_ps.exec_inputs.lock().unwrap()[0].contains("Get-NetTCPConnection"));
+        let sn = snap(s_win_ps);
+        assert!(sn.detection_available);
+        assert_eq!(sn.detected, vec![3000]);
+
+        // Windows PowerShell fallback to netstat.exe
+        *t_ps.exec_out.lock().unwrap() = Some(Ok(format!(
+            "{WIN_NETSTAT_MARKER}\n  TCP    127.0.0.1:5173         0.0.0.0:0              LISTENING       4520\n"
+        )));
+        refresh_detection_for(s_win_ps, &t_ps, &remote_sys("windows", RemoteShell::Powershell));
+        let sn = snap(s_win_ps);
+        assert!(sn.detection_available);
+        assert_eq!(sn.detected, vec![5173]);
+        forget_session(s_win_ps);
+
+        // Windows POSIX (Cygwin/MSYS)
+        let s_win_cyg = "ports-detect-win-cyg";
+        set_service_port(s_win_cyg, 41000, Some(42));
+        let t_cyg = FakeTransport::default();
+        *t_cyg.exec_out.lock().unwrap() = Some(Ok(format!(
+            "{WIN_NETSTAT_MARKER}\n\
+               TCP    127.0.0.1:3000         0.0.0.0:0              LISTENING       42\n\
+               TCP    127.0.0.1:41001        0.0.0.0:0              LISTENING       8888\n\
+             {WIN_PID_MARKER}\n8888\n"
+        )));
+        refresh_detection_for(s_win_cyg, &t_cyg, &remote_sys("windows", RemoteShell::Posix));
+        assert!(t_cyg.exec_cmds.lock().unwrap()[0].contains("/proc/42/winpid"));
+        let sn = snap(s_win_cyg);
+        assert!(sn.detection_available);
+        assert_eq!(sn.detected, vec![3000]);
+        forget_session(s_win_cyg);
+
+        // Unsupported OS marks detection unavailable without running commands
+        let s_other = "ports-detect-other";
+        let t_other = FakeTransport::default();
+        refresh_detection_for(s_other, &t_other, &remote_sys("freebsd", RemoteShell::Posix));
+        assert_eq!(*t_other.exec_calls.lock().unwrap(), 0);
+        assert!(!snap(s_other).detection_available);
+        forget_session(s_other);
     }
 }

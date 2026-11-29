@@ -5,7 +5,11 @@
 //! it automatically and report the action in the status bar through liveEvictNotice.
 
 import { useState } from "react";
+import { cn } from "@/lib/utils";
 import { SessionStatusBadge } from "../../components/SessionStatusBadge";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
 import { useT } from "../../i18n";
 import { useSuspendNativeViews } from "../../hooks/nativeViewSuspend";
 import { useTermStore } from "../../store/termStore";
@@ -59,174 +63,79 @@ export function LiveTabsOverLimitDialog() {
   };
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 300,
-        display: "grid",
-        placeItems: "center",
-        background: "rgba(0,0,0,0.4)",
-      }}
-    >
+    <div className="fixed inset-0 z-[300] grid place-items-center bg-black/50 backdrop-blur-[1px]">
       <div
-        style={{
-          width: 440,
-          maxHeight: "70vh",
-          display: "flex",
-          flexDirection: "column",
-          background: "var(--bg-2)",
-          border: "1px solid var(--border-strong)",
-          borderRadius: 12,
-          boxShadow: "var(--shadow)",
-          overflow: "hidden",
-        }}
+        role="dialog"
+        aria-modal="true"
+        className="flex max-h-[70vh] w-[min(440px,calc(100vw-32px))] flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-[var(--sh-shadow-md)]"
       >
-        <div style={{ padding: "14px 16px 10px", flex: "none" }}>
-          <div style={{ fontWeight: 700, fontSize: 14, color: "var(--text)" }}>
+        <div className="flex flex-none flex-col gap-1.5 px-4 pb-2.5 pt-4">
+          <div className="text-[14px] font-semibold text-foreground">
             {t("overlimit.title", maxLiveTabs)}
           </div>
-          <div style={{ marginTop: 6, fontSize: 12, lineHeight: 1.6, color: "var(--text-dim)" }}>
+          <div className="text-[12px] leading-relaxed text-muted-foreground">
             {t("overlimit.body")}
           </div>
         </div>
 
-        <div
-          style={{
-            flex: 1,
-            overflowY: "auto",
-            padding: "0 8px 8px",
-            minHeight: 0,
-          }}
-        >
+        <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-2">
           {liveTabs.map((tabId, i) => {
             const isSelected = selectedSet.has(tabId);
             const named = tabSessions(tabId);
             return (
               <label
                 key={tabId}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "7px 10px",
-                  borderRadius: 7,
-                  cursor: "pointer",
-                  background: isSelected ? "var(--accent-dim, rgba(var(--accent-rgb, 63,207,142), 0.12))" : "transparent",
-                  border: isSelected ? "1px solid var(--accent)" : "1px solid transparent",
-                  marginTop: i > 0 ? 2 : 0,
-                  transition: "background 0.1s, border-color 0.1s",
-                }}
+                className={cn(
+                  "flex cursor-pointer items-center gap-2.5 rounded-md border px-2.5 py-2 transition-colors select-none",
+                  isSelected
+                    ? "border-[var(--accent-line)] bg-[var(--accent-soft)]"
+                    : "border-transparent hover:bg-accent",
+                )}
               >
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={isSelected}
-                  onChange={() => toggleSelected(tabId)}
-                  style={{
-                    width: 16,
-                    height: 16,
-                    flex: "none",
-                    margin: 0,
-                    accentColor: "var(--accent)",
-                    cursor: "pointer",
-                  }}
+                  onCheckedChange={() => toggleSelected(tabId)}
                 />
-                <span
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 3,
-                  }}
-                >
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   {named.length > 0 ? (
                     named.map((session) => (
-                      <span
-                        key={session.id}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 10,
-                          minWidth: 0,
-                        }}
-                      >
-                        <span
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            fontSize: 12.5,
-                            color: "var(--text)",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
+                      <span key={session.id} className="flex min-w-0 items-center gap-2.5">
+                        <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground">
                           {session.name}
                         </span>
                         <SessionStatusBadge sessionId={session.id} />
                       </span>
                     ))
                   ) : (
-                    <span style={{ fontSize: 12.5, color: "var(--text)" }}>
-                      {tabId}
-                    </span>
+                    <span className="text-[12.5px] text-foreground">{tabId}</span>
                   )}
                 </span>
                 {i === 0 && (
-                  <span style={{ fontSize: 10, color: "var(--text-dim)", flex: "none" }}>
+                  <Badge variant="secondary" className="flex-none text-[10px]">
                     {t("overlimit.earliest")}
-                  </span>
+                  </Badge>
                 )}
               </label>
             );
           })}
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "flex-end",
-            gap: 8,
-            padding: "10px 16px",
-            borderTop: "1px solid var(--border)",
-            flex: "none",
-          }}
-        >
-          <button
-            onClick={dismiss}
-            style={{
-              padding: "7px 14px",
-              border: "1px solid var(--border)",
-              borderRadius: 7,
-              background: "transparent",
-              color: "var(--text-dim)",
-              fontSize: 12.5,
-              cursor: "pointer",
-            }}
-          >
+        <div className="flex flex-none items-center justify-end gap-2 border-t border-border px-4 py-2.5">
+          <Button type="button" variant="outline" size="sm" onClick={dismiss}>
             {t("overlimit.keep")}
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
             disabled={selectedIds.length === 0}
             onClick={() => {
               for (const tabId of selectedIds) closeLiveTab(tabId);
               dismiss();
             }}
-            style={{
-              padding: "7px 16px",
-              border: "none",
-              borderRadius: 7,
-              background: selectedIds.length > 0 ? "var(--accent)" : "var(--border)",
-              color: "var(--bg-0)",
-              fontSize: 12.5,
-              fontWeight: 600,
-              cursor: selectedIds.length > 0 ? "pointer" : "not-allowed",
-              opacity: selectedIds.length > 0 ? 1 : 0.65,
-            }}
           >
             {t("overlimit.kill")}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

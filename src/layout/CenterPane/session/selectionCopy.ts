@@ -471,7 +471,7 @@ function restoreMarkdownElements(container: HTMLElement): void {
   for (const ignored of container.querySelectorAll(`[${COPY_IGNORE_ATTRIBUTE}]`)) ignored.remove();
 
   const marked = Array.from(container.querySelectorAll(`[${COPY_TAG_ATTRIBUTE}]`));
-  for (const element of marked.toReversed()) {
+  for (const element of marked.reverse()) {
     const tag = element.getAttribute(COPY_TAG_ATTRIBUTE);
     if (!tag) continue;
     const semantic = document.createElement(tag);
@@ -494,10 +494,10 @@ function restoreMarkdownElements(container: HTMLElement): void {
   }
 
   unwrapIncompleteTables(container);
-  for (const link of Array.from(container.querySelectorAll('[data-sv-markdown-unwrap="true"]')).toReversed()) {
+  for (const link of Array.from(container.querySelectorAll('[data-sv-markdown-unwrap="true"]')).reverse()) {
     link.replaceWith(...link.childNodes);
   }
-  for (const element of Array.from(container.querySelectorAll("div, span")).toReversed()) {
+  for (const element of Array.from(container.querySelectorAll("div, span")).reverse()) {
     element.replaceWith(...element.childNodes);
   }
 }

@@ -206,7 +206,7 @@ fn set_session_sys(session: &str, sys: &RemoteSystem) {
 }
 
 /// Read a session's detected system, falling back to Linux/POSIX when it was never registered.
-fn session_sys(session: &str) -> RemoteSystem {
+pub(crate) fn session_sys(session: &str) -> RemoteSystem {
     session_sys_map()
         .lock()
         .unwrap()
@@ -280,7 +280,7 @@ fn ps_stdin(script: &str) -> Result<String, String> {
 }
 
 /// Run a script written for the detected shell, feeding it on stdin when that shell is PowerShell.
-fn shell_exec(t: &dyn SshTransport, sys: &RemoteSystem, script: &str) -> Result<String, String> {
+pub(crate) fn shell_exec(t: &dyn SshTransport, sys: &RemoteSystem, script: &str) -> Result<String, String> {
     match sys.shell {
         RemoteShell::Posix => t.exec(script),
         RemoteShell::Powershell => t.exec_input(PS_STDIN, &ps_stdin(script)?),

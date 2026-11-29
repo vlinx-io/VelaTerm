@@ -126,23 +126,25 @@ import { AssistRequests } from "../../Assist/AssistRequests";
 import { isMode, type Mode } from "./permissions";
 import { useTermStore } from "../../../store/termStore";
 import { effectivePermissionMode } from "../../../store/settings";
-import { acceptsChatImages, effectiveStatus, hasTerminalInterface, opensSessionBeforeFirstMessage, rewindsLatestByEditing, supportsPermissionToggle, supportsSteering, type Session } from "../../../types";
+import { acceptsChatImages, effectiveStatus, hasTerminalInterface, opensSessionBeforeFirstMessage, rewindsLatestByEditing, supportsChatEngine, supportsPermissionToggle, supportsSteering, type Session } from "../../../types";
 import { kindIconEl } from "../../sessionViewers/sessionMeta";
 import { assistantLabel } from "../../sessionViewers/TranscriptViewer";
 import { ChatImageView, ErrorRow, WorkingRow, type RewindGuide } from "./rows";
+import { appendQuotedDraft, MessageQuoteContext } from "./useMessageCopyMenu";
 import {
   estimateRowHeight,
   foldAgentTurns,
   groupToolRuns,
   markAgentTurns,
   mountedStart,
+  visibleRowIds,
   type TurnFold,
 } from "./toolRuns";
 import "./session-view.css";
 import { onTransportReconnect, onTransportDisconnect } from "../../../ipc/transport";
 import { TranslationTime } from "../../../translation/Time";
 import { useOutbox, emptySubmissions, acknowledgeSubmissions, createSubmission, deliverSubmission, discardSubmission, reconcileConfirmedSubmissions, retrySubmission, SENT_RECONCILE_MS, submissionsFor, ChatVersions, unconfirmedSubmissionRows } from "./outbox";
-import { cachedChat, cacheChat, mergeRows, reconcileChat, chatSyncMetrics, limitHistoryWindow } from "./chatCache";
+import { ACTIVE_HISTORY_MAX_RAW_ROWS, cachedChat, cacheChat, mergeRows, reconcileChat, chatSyncMetrics, limitHistoryWindow } from "./chatCache";
 import { ChatSearch } from "./ChatSearch";
 import { HistorySearch } from "./HistorySearch";
 import { historyLocation, historyPageURL } from "./historyNavigation";
@@ -443,8 +445,9 @@ export function ChatPane({
   const [extras, setExtras] = useState<ChatExtras>({});
   const { readiness, refresh: refreshReadiness } = useAgentReadiness(session.id, !readOnly && !hidden, extras.auth?.status);
   const agentMissing = readiness?.installed === false;
+  const agentOutdated = readiness?.outdated === true;
   const signInMissing = readiness?.signedIn === false && extras.auth?.status !== "success";
-  const agentUnavailable = agentMissing || signInMissing;
+  const agentUnavailable = agentMissing || agentOutdated || signInMissing;
   // Codex only: how fast it answers and how it speaks. Empty means "as configured", which is also what
   // the chips read before a catalogue says the selected model offers anything else.
   const [serviceTier, setServiceTier] = useState("");
@@ -561,6 +564,16 @@ export function ChatPane({
   const [foldAll, setFoldAll] = useState(false);
   /** Per-turn choices that differ from `foldAll`, by turn id; the pane-wide control clears them. */
   const [foldOverrides, setFoldOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const foldStateRef = useRef({ foldAll, foldOverrides });
+  foldStateRef.current = { foldAll, foldOverrides };
+  const isTurnCollapsed = useCallback(
+    (turnId: string) => foldStateRef.current.foldOverrides.get(turnId) ?? foldStateRef.current.foldAll,
+    [],
+  );
+  const windowOptionsFor = useCallback(
+    (list: readonly ChatRow[]) => ({ visibleIds: visibleRowIds(list, isTurnCollapsed) }),
+    [isTurnCollapsed],
+  );
   /** Whether the view is parked away from the end, which is the only time the "back to the end" button is worth showing. */
   const [away, setAway] = useState(false);
   const [pendingRewind, setPendingRewind] = useState<{
@@ -664,6 +677,14 @@ export function ChatPane({
   // WebView can bring the scroller back at offset 0 without a scroll event, so the position is
   // kept here and put back when the pane is shown again.
   const readerTop = useRef(0);
+  // Distinguishes scroll events emitted by anchor restoration or tail-following from user scrolling
+  // so programmatic adjustments never auto-trigger opposing history page loads.
+  const programmaticScroll = useRef(false);
+  const setProgrammaticScrollTop = useCallback((el: HTMLElement, nextTop: number) => {
+    const before = el.scrollTop;
+    el.scrollTop = nextTop;
+    if (el.scrollTop !== before) programmaticScroll.current = true;
+  }, []);
   /** Tells the virtualizer the scroller's real offset; set while it observes the scroller. */
   const syncVirtualOffset = useRef<(() => void) | null>(null);
 
@@ -687,15 +708,20 @@ export function ChatPane({
       // end to send a message while the tail refresh is still in flight.
       const parked = Boolean(known.hasNewer) && !(pinnedRef.current && pendingIds.size > 0);
       const visible = parked ? incoming.filter(row => prev.some(current => current.id === row.id)) : incoming;
-      const window = limitHistoryWindow(mergeRows(prev, visible, known.hasMore ?? false, pendingIds), parked ? "older" : "newer");
+      const merged = mergeRows(prev, visible, known.hasMore ?? false, pendingIds);
+      const window = limitHistoryWindow(merged, parked ? "older" : "newer", windowOptionsFor(merged));
       // Dropping rows above a reader who scrolled up would slide the text out from under them.
       if (window.droppedBefore && !pinnedRef.current) prependScroll.current ??= readingAnchor();
       if (window.droppedBefore) setHasMore(true);
-      if (window.droppedAfter) setHasNewer(true);
+      if (window.droppedAfter) {
+        setHasNewer(true);
+        pinnedRef.current = false;
+        setAway(true);
+      }
       snapshotRef.current = { ...known, hasMore: known.hasMore || window.droppedBefore, hasNewer: parked ? (known.hasNewer || window.droppedAfter) : window.droppedAfter };
       return window.rows;
     });
-  }, [session.id]);
+  }, [session.id, windowOptionsFor]);
 
   // Follow the conversation, then start the agent. Subscribing first means nothing said during startup is
   // missed; the snapshot afterwards covers anything that happened before this pane existed.
@@ -732,7 +758,9 @@ export function ChatPane({
           if (!versions.accept("rows", event.revision, event.epoch)) break;
           setUserMessages(event.userMessages ?? []);
           {
-            const window = snapshotRef.current?.protocolVersion === 2 ? limitHistoryWindow(event.rows, "newer") : undefined;
+            const window = snapshotRef.current?.protocolVersion === 2
+              ? limitHistoryWindow(event.rows, "newer", windowOptionsFor(event.rows))
+              : undefined;
             const nextRows = window?.rows ?? event.rows;
             const nextHasMore = (event.hasMore ?? false) || (window?.droppedBefore ?? false);
             const nextHasNewer = window?.droppedAfter ?? false;
@@ -765,7 +793,9 @@ export function ChatPane({
           setUserMessages(event.userMessages ?? []);
           versions.queue = 0;
           {
-            const window = snapshotRef.current?.protocolVersion === 2 ? limitHistoryWindow(event.rows ?? [], "newer") : undefined;
+            const window = snapshotRef.current?.protocolVersion === 2
+              ? limitHistoryWindow(event.rows ?? [], "newer", windowOptionsFor(event.rows ?? []))
+              : undefined;
             const nextRows = window?.rows ?? event.rows ?? [];
             const nextHasMore = (event.hasMore ?? false) || (window?.droppedBefore ?? false);
             const nextHasNewer = window?.droppedAfter ?? false;
@@ -1019,8 +1049,11 @@ export function ChatPane({
         const pendingEvents = buffered ?? [];
         const pendingIds = new Set(submissionsFor(session.id).map(item => item.id));
         const snapshot = reconcileChat(response, rowsRef.current, pendingEvents, pendingIds);
+        if (located || snapshot.hasNewer) {
+          pinnedRef.current = false;
+          setAway(true);
+        }
         if (located) {
-          pinnedRef.current = false;setAway(true);
           if (location.anchor || snapshot.locatedRowId) {const anchor=snapshot.locatedRowId ?? location.anchor!;pendingHistoryHit.current = { rowId: anchor, snippet: "", offset: 0 };setSearchTarget(anchor);}
         }
         buffered = null;
@@ -1192,9 +1225,18 @@ export function ChatPane({
     }
   }, [session.id, rows, userMessages, queue, hasMore, hasNewer, extras.auth, cacheId]);
 
-  const loadHistory = async (before = rows[0]?.id) => {
+  const MAX_HISTORY_STEP_PAGES = 8;
+
+  const loadHistory = async (
+    before = rows[0]?.id,
+    options?: { unpin?: boolean; ensureVisibleGrowth?: boolean },
+  ) => {
     if (historyRequest.current) return historyRequest.current;
     if (historyBusy.current || refreshing.current || !hasMore || syncState !== "ready" || !before) return;
+    if (options?.unpin) {
+      pinnedRef.current = false;
+      setAway(true);
+    }
     const rememberPosition = () => {
       const scroll = scrollRef.current;
       if (!scroll || pinnedRef.current) return;
@@ -1214,14 +1256,41 @@ export function ChatPane({
     setHistoryLoading(true);
     setHistoryError(null);
     const generation = historyGeneration.current;
+    const ensureVisibleGrowth = options?.ensureVisibleGrowth === true;
+    const baselineVisibleCount = ensureVisibleGrowth
+      ? visibleRowIds(rowsRef.current, isTurnCollapsed).size
+      : 0;
     let needRefresh = false;
     const request = (async () => {
       try {
-        const epoch = Math.max(snapshotRef.current?.startedAt ?? 0, liveVersions.current.epoch) || undefined;
-        const page = await chatSnapshot(session.id, { historyOnly, before, epoch,
-          ...(snapshotRef.current?.protocolVersion === 2 ? { protocolVersion: 2 as const, historyGeneration: snapshotRef.current.historyGeneration, readJobId: indexReader.current } : {}) });
-        if (generation !== historyGeneration.current) return;
-        if (page.pageKind !== "history") { needRefresh = true; return; }
+        let cursor: string | undefined = before;
+        let accumulated: ChatRow[] = [];
+        let lastPage: ChatSnapshot | undefined;
+        let pagesLoaded = 0;
+        const maxPages = ensureVisibleGrowth ? MAX_HISTORY_STEP_PAGES : 1;
+        while (cursor && pagesLoaded < maxPages) {
+          const epoch = Math.max(snapshotRef.current?.startedAt ?? 0, liveVersions.current.epoch) || undefined;
+          const page = await chatSnapshot(session.id, { historyOnly, before: cursor, epoch,
+            ...(snapshotRef.current?.protocolVersion === 2 ? { protocolVersion: 2 as const, historyGeneration: snapshotRef.current.historyGeneration, readJobId: indexReader.current } : {}) });
+          if (generation !== historyGeneration.current) return;
+          if (page.pageKind !== "history") { needRefresh = true; return; }
+          lastPage = page;
+          pagesLoaded += 1;
+          accumulated = mergeRows(page.rows, accumulated);
+          if (page.protocolVersion !== 2 && snapshotRef.current?.protocolVersion === 2) break;
+          const nextCursor = page.rows[0]?.id;
+          if (!ensureVisibleGrowth || !page.hasMore || !nextCursor || nextCursor === cursor) break;
+          const previewMerged = mergeRows(accumulated, rowsRef.current);
+          const previewVisible = visibleRowIds(previewMerged, isTurnCollapsed);
+          if (previewVisible.size > baselineVisibleCount) break;
+          const previewWindow = page.protocolVersion === 2
+            ? limitHistoryWindow(previewMerged, "older", { visibleIds: previewVisible })
+            : { rows: previewMerged, droppedBefore: false, droppedAfter: false };
+          if (previewWindow.droppedAfter || previewWindow.rows.length >= ACTIVE_HISTORY_MAX_RAW_ROWS) break;
+          cursor = nextCursor;
+        }
+        if (!lastPage) return;
+        const page = lastPage;
         rememberPosition();
         if (page.protocolVersion !== 2 && snapshotRef.current?.protocolVersion === 2) {
           // A live session without paged history serves its entire timeline under v1; drop the stale
@@ -1239,12 +1308,16 @@ export function ChatPane({
           };
         }
         setRows(current => {
-          const merged = mergeRows(page.rows, current);
+          const merged = mergeRows(accumulated, current);
           if (page.protocolVersion !== 2) return merged;
-          const window = limitHistoryWindow(merged, "older");
-          const hasNewer = (snapshotRef.current?.hasNewer ?? false) || window.droppedAfter;
-          setHasNewer(hasNewer);
-          if (snapshotRef.current) snapshotRef.current = { ...snapshotRef.current, hasNewer };
+          const window = limitHistoryWindow(merged, "older", windowOptionsFor(merged));
+          const nextHasNewer = (snapshotRef.current?.hasNewer ?? false) || window.droppedAfter;
+          setHasNewer(nextHasNewer);
+          if (nextHasNewer) {
+            pinnedRef.current = false;
+            setAway(true);
+          }
+          if (snapshotRef.current) snapshotRef.current = { ...snapshotRef.current, hasNewer: nextHasNewer };
           return window.rows;
         });
         setHasMore(page.hasMore ?? false);
@@ -1267,20 +1340,48 @@ export function ChatPane({
     return request;
   };
 
-  const loadNewerHistory = async () => {
+  const loadNewerHistory = async (options?: { ensureVisibleGrowth?: boolean }) => {
     const known = snapshotRef.current;
     if (known?.protocolVersion !== 2 || !hasNewer || historyBusy.current || refreshing.current || syncState !== "ready") return;
     const after = rowsRef.current.at(-1)?.id;
     if (!after) return;
     historyBusy.current = true;setHistoryLoading(true);setHistoryError(null);
     const generation = historyGeneration.current;
+    const ensureVisibleGrowth = options?.ensureVisibleGrowth === true;
+    const baselineVisibleCount = ensureVisibleGrowth
+      ? visibleRowIds(rowsRef.current, isTurnCollapsed).size
+      : 0;
     try {
-      const page = await chatSnapshot(session.id, { historyOnly, protocolVersion: 2, after, historyGeneration: known.historyGeneration, readJobId: indexReader.current });
-      if (generation !== historyGeneration.current) return;
+      let cursor: string | undefined = after;
+      let accumulated: ChatRow[] = [];
+      let lastPage: ChatSnapshot | undefined;
+      let pagesLoaded = 0;
+      const maxPages = ensureVisibleGrowth ? MAX_HISTORY_STEP_PAGES : 1;
+      while (cursor && pagesLoaded < maxPages) {
+        const page = await chatSnapshot(session.id, { historyOnly, protocolVersion: 2, after: cursor, historyGeneration: known.historyGeneration, readJobId: indexReader.current });
+        if (generation !== historyGeneration.current) return;
+        lastPage = page;
+        pagesLoaded += 1;
+        accumulated = mergeRows(accumulated, page.rows);
+        const nextCursor = page.rows.at(-1)?.id;
+        if (!ensureVisibleGrowth || !page.hasNewer || !nextCursor || nextCursor === cursor) break;
+        const previewMerged = mergeRows(rowsRef.current, accumulated);
+        const previewVisible = visibleRowIds(previewMerged, isTurnCollapsed);
+        if (previewVisible.size > baselineVisibleCount) break;
+        const previewWindow = limitHistoryWindow(previewMerged, "newer", { visibleIds: previewVisible });
+        if (previewWindow.droppedBefore || previewWindow.rows.length >= ACTIVE_HISTORY_MAX_RAW_ROWS) break;
+        cursor = nextCursor;
+      }
+      if (!lastPage) return;
+      const page = lastPage;
       prependScroll.current = readingAnchor() ?? prependScroll.current;
       setRows(current => {
-        const window = limitHistoryWindow(mergeRows(current, page.rows), "newer");
-        setHasMore((known.hasMore ?? false) || window.droppedBefore);return window.rows;
+        const merged = mergeRows(current, accumulated);
+        const window = limitHistoryWindow(merged, "newer", windowOptionsFor(merged));
+        const nextHasMore = (snapshotRef.current?.hasMore ?? known.hasMore ?? false) || window.droppedBefore;
+        setHasMore(nextHasMore);
+        if (snapshotRef.current) snapshotRef.current = { ...snapshotRef.current, hasMore: nextHasMore };
+        return window.rows;
       });
       setHasNewer(page.hasNewer ?? false);
       if (snapshotRef.current) snapshotRef.current = { ...snapshotRef.current, hasNewer: page.hasNewer };
@@ -1359,7 +1460,8 @@ export function ChatPane({
           while (before && inputHistory.current === browsing) {
             const page = await loadHistory(before);
             if (!page || inputHistory.current !== browsing || generation !== historyGeneration.current) return;
-            history = page.protocolVersion === 2 ? limitHistoryWindow(mergeRows(page.rows, history), "older").rows : mergeRows(page.rows, history);
+            const merged = mergeRows(page.rows, history);
+            history = page.protocolVersion === 2 ? limitHistoryWindow(merged, "older", windowOptionsFor(merged)).rows : merged;
             const older = entriesOf(history);
             const at = browsing.id === null ? older.length : older.findIndex(entry => entry.id === browsing.id);
             if (at > 0) { apply(older[at - 1]); return; }
@@ -1501,16 +1603,16 @@ export function ChatPane({
         .find(item => item.dataset.searchId === anchor.id);
       const top = scroll.scrollTop;
       if (element && anchor) {
-        scroll.scrollTop += element.getBoundingClientRect().top - scroll.getBoundingClientRect().top - anchor.offset;
+        setProgrammaticScrollTop(scroll, scroll.scrollTop + element.getBoundingClientRect().top - scroll.getBoundingClientRect().top - anchor.offset);
       } else {
         const index = anchor ? virtualRows.findIndex(row => row.id === anchor.id) : -1;
         const offset = index >= 0 ? virtualizer.getOffsetForIndex(index, "start")?.[0] : undefined;
         const container = scroll.querySelector<HTMLElement>(".sv-virtual");
         if (offset !== undefined && container && anchor) {
           const start = container.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
-          scroll.scrollTop = start + offset - anchor.offset;
+          setProgrammaticScrollTop(scroll, start + offset - anchor.offset);
         } else {
-          scroll.scrollTop = previous.top + scroll.scrollHeight - previous.height;
+          setProgrammaticScrollTop(scroll, previous.top + scroll.scrollHeight - previous.height);
         }
       }
       readerTop.current = scroll.scrollTop;
@@ -1764,7 +1866,7 @@ export function ChatPane({
       frame = undefined;
       const height = el.scrollHeight;
       const viewport = el.clientHeight;
-      if (pinnedRef.current) el.scrollTop = height;
+      if (pinnedRef.current) setProgrammaticScrollTop(el, height);
       scrollGeometry.current = { height, viewport };
     };
     const schedule = () => {
@@ -1772,7 +1874,7 @@ export function ChatPane({
     };
     // Coming back from display:none: put a parked reader back where they were, then give the virtualizer
     // the offset the scroller really has, which no scroll event may have reported.
-    if (!pinnedRef.current && el.scrollTop !== readerTop.current) el.scrollTop = readerTop.current;
+    if (!pinnedRef.current && el.scrollTop !== readerTop.current) setProgrammaticScrollTop(el, readerTop.current);
     follow();
     syncVirtualOffset.current?.();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
@@ -1801,7 +1903,22 @@ export function ChatPane({
       mutations.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [hidden, session.id]);
+  }, [hidden, session.id, setProgrammaticScrollTop]);
+
+  // When collapsing steps or an initial 60-row tail leaves the conversation shorter than the viewport,
+  // there is no scrollbar to trigger scroll-up loading; fill the viewport automatically instead of
+  // stranding a single message between manual buttons.
+  const autoFillPages = useRef(0);
+  useEffect(() => { autoFillPages.current = 0; }, [session.id, foldAll, foldOverrides]);
+  useEffect(() => {
+    if (hidden || syncState !== "ready" || !hasMore || hasNewer || historyLoading || historyError) return;
+    if (autoFillPages.current >= 4) return;
+    const scroll = scrollRef.current;
+    if (!scroll || scroll.clientHeight <= 0) return;
+    if (scroll.scrollHeight > scroll.clientHeight + 40) return;
+    autoFillPages.current += 1;
+    void loadHistory(undefined, { unpin: false, ensureVisibleGrowth: true });
+  }, [hidden, syncState, hasMore, hasNewer, historyLoading, historyError, rows, foldAll, foldOverrides]);
 
   // A session stays working between turns while its background tasks run. That hold is not a turn, so the
   // composer's stop control and queueing do not follow it.
@@ -2185,6 +2302,17 @@ export function ChatPane({
     el?.focus();
   };
 
+  /** Quote a selected Markdown passage from the conversation into the composer and focus the input. */
+  const quoteSelection = (markdown: string) => {
+    if (readOnly) return;
+    const next = appendQuotedDraft(latestDraft.current, markdown);
+    if (next === latestDraft.current) return;
+    updateDraft(next);
+    setCaret(next.length);
+    placeCaret.current = next.length;
+    inputRef.current?.focus();
+  };
+
   /**
    * A drop from the OS file manager. Images become attachments where the agent takes them; every other file
    * and folder, and images for agents that only read text, go into the draft as paths. The paths must be
@@ -2405,7 +2533,7 @@ export function ChatPane({
   // The switch is offered only where the catalogue says it does something: for the selected model, or
   // for any model while the agent's own default is selected.
   const fastModeOffered =
-    session.kind === "claude" &&
+    (session.kind === "claude" || session.kind === "cursor") &&
     (model ? catalogue.some((m) => m.id === model && m.supportsFastMode) : catalogue.some((m) => m.supportsFastMode));
 
   /** Attach or detach Claude in Chrome for this conversation; ticking the box also makes it the default. */
@@ -2471,7 +2599,7 @@ export function ChatPane({
 
   const wantsCatalogue = /^[/\$][^\s]*$/.test(draft) || /(?:^|\s)\$[^\s$]*$/.test(draft.slice(0, caret));
   useEffect(() => {
-    if (!wantsCatalogue || hidden || !["codex", "claude", "pi", "omp"].includes(session.kind)) return;
+    if (!wantsCatalogue || hidden || !supportsChatEngine(session.kind)) return;
     let disposed = false;
     setCatalogueLoading(true);
     void chatCommands(session.id).then((catalogue) => {
@@ -2650,7 +2778,8 @@ export function ChatPane({
     .find((item) => item.status === "failed" && isAgentNotInstalledError(item.error));
   const agentMissingKey =
     agentMissingItem?.id ?? (isAgentNotInstalledError(error) ? "session-error" : null);
-  const showAgentNotice = agentMissing || (agentMissingKey !== null && agentNoticeDismissed !== agentMissingKey);
+  const showAgentNotice = agentMissing || agentOutdated || (agentMissingKey !== null && agentNoticeDismissed !== agentMissingKey);
+  const isEmptyConversation = rows.length === 0 && pendingSubmissions.length === 0 && !hasMore && !hasNewer;
   /** An agent without a terminal interface installs from the notice itself; the send that found it missing
    *  then goes again, which starts the agent. */
   const afterInPlaceInstall = () => {
@@ -2686,7 +2815,7 @@ export function ChatPane({
   if (translation.settings?.config.enabled && translation.value?.enabled) composerChips.push({ id: "translation", node: <TranslationComposerControl /> });
   composerChips.push({ id: "model", node: (
     <ControlChip
-      glyph={kindIconEl(session.kind, 14)}
+      glyph={kindIconEl(session.kind, 15)}
       label={modelLabel}
       title={t("chat.modelTooltip")}
       value={model ?? ""}
@@ -2704,13 +2833,13 @@ export function ChatPane({
       onPick={pickModel}
       keepLabel={modelsFailed || catalogue.length === 0 ? undefined : t("chat.keepChoice")}
       onKeepCurrent={() => rememberPair(model ?? "", effort)}
-      menuWidth={300}
+      menuWidth={400}
       filterPlaceholder={t("chat.filterPlaceholder")}
     />
   ) });
   composerChips.push({ id: "effort", node: (
     <ControlChip
-      glyph={<Icons.cpu size={14} />}
+      glyph={<Icons.cpu size={15} />}
       label={effort ? effortLabel(effort) : t("chat.effortDefault")}
       title={t("chat.effortTooltip")}
       value={effort}
@@ -2720,26 +2849,26 @@ export function ChatPane({
       // A level belongs to a model, so the box says which one it would become the default for.
       keepLabel={selected ? t("chat.keepChoiceFor", selected.label) : t("chat.keepChoice")}
       onKeepCurrent={(value) => rememberPair(model ?? "", value)}
-      menuWidth={230}
+      menuWidth={320}
     />
   ) });
   if (session.kind !== "antigravity" && collaborationModeOptions.length > 0) composerChips.push({ id: "collaboration", node: (
     <ControlChip
-      glyph={session.kind === "opencode" ? <Icons.bot size={14} /> : <Icons.compass size={14} />}
+      glyph={session.kind === "opencode" ? <Icons.bot size={15} /> : <Icons.compass size={15} />}
       label={collaborationLabel(session.kind, selectedCollaboration, collaborationMode, t)}
       title={t(session.kind === "opencode" ? "chat.agentTooltip" : "chat.collaborationModeTooltip")}
       value={collaborationMode}
       options={collaborationModeOptions}
       onPick={pickCollaborationMode}
-      menuWidth={260}
+      menuWidth={340}
     />
   ) });
   if (hasPermissionControl) composerChips.push({ id: "permission", node: (
     <div className="sv-permission-control">
       <ControlChip
         glyph={permissionPending
-          ? <Icons.clock size={14} style={{ color: "var(--accent)" }} />
-          : <Icons.lock size={14} />}
+          ? <Icons.clock size={15} style={{ color: "var(--accent)" }} />
+          : <Icons.lock size={15} />}
         label={modeLabel}
         title={permissionValue?.activation === "nextTurn"
           ? `${t("chat.modeTooltip")} · ${t("chat.modePendingHint", currentPermissionLabel(permissionValue), modeLabel)}`
@@ -2758,7 +2887,7 @@ export function ChatPane({
         onKeepCurrent={(value) => {
           if (isMode(value)) void savePermissionDefault(session.kind, value).catch((err) => setError(String(err)));
         }}
-        menuWidth={240}
+        menuWidth={320}
       />
     </div>
   ) });
@@ -2767,18 +2896,18 @@ export function ChatPane({
   ) });
   if (serviceTierOptions.length > 1) composerChips.push({ id: "serviceTier", node: (
     <ControlChip
-      glyph={<Icons.clock size={14} />}
+      glyph={<Icons.clock size={15} />}
       label={serviceTierOptions.find((o) => o.value === serviceTier)?.label ?? t("chat.serviceTier.default")}
       title={t("chat.serviceTierTooltip")}
       value={serviceTier || CODEX_STANDARD_TIER}
       options={serviceTierOptions}
       onPick={pickServiceTier}
-      menuWidth={240}
+      menuWidth={300}
     />
   ) });
   if (personalityOffered) composerChips.push({ id: "personality", node: (
     <ControlChip
-      glyph={<Icons.bot size={14} />}
+      glyph={<Icons.bot size={15} />}
       label={
         personality
           ? t(`chat.personality.${personality}` as "chat.personality.none")
@@ -2788,7 +2917,7 @@ export function ChatPane({
       value={personality}
       options={personalityOptions}
       onPick={pickPersonality}
-      menuWidth={220}
+      menuWidth={280}
     />
   ) });
   // A chip the user turned on is offered whenever it exists for this agent kind. Between turns the agent
@@ -2799,7 +2928,7 @@ export function ChatPane({
   ) });
   if (session.kind === "claude") composerChips.push({ id: "chrome", node: (
     <ControlChip
-      glyph={<Icons.globe size={14} style={chrome ? { color: "var(--accent)" } : undefined} />}
+      glyph={<Icons.globe size={15} style={chrome ? { color: "var(--accent)" } : undefined} />}
       label={t("chat.chrome.label")}
       title={chrome ? t("chat.chrome.tooltipOn") : t("chat.chrome.tooltipOff")}
       value={chrome ? "on" : "off"}
@@ -2809,10 +2938,10 @@ export function ChatPane({
       onPick={pickChrome}
       keepLabel={t("chat.keepChoice")}
       onKeepCurrent={(value) => useTermStore.getState().setChatChromeDefault(value === "on")}
-      menuWidth={240}
+      menuWidth={300}
     />
   ) });
-  if (session.kind === "claude" || session.kind === "opencode" || session.kind === "deepseek" || session.kind === "antigravity") composerChips.push({ id: "tasks", node: (
+  if (session.kind === "claude" || session.kind === "opencode" || session.kind === "deepseek" || session.kind === "antigravity" || session.kind === "grok") composerChips.push({ id: "tasks", node: (
     <TasksChip
       sessionId={session.id}
       tasks={extras.backgroundTasks ?? []}
@@ -2820,7 +2949,7 @@ export function ChatPane({
       disabled={!engineRunning}
       onStop={(taskId) => void chatStopTask(session.id, taskId).catch((err) => setError(String(err)))}
       onOpen={(task) => openTaskTab(session.id, task)}
-      onBackgroundAll={session.kind === "antigravity" ? undefined : () => void chatBackgroundTasks(session.id).catch((err) => setError(String(err)))}
+      onBackgroundAll={session.kind === "antigravity" || session.kind === "grok" ? undefined : () => void chatBackgroundTasks(session.id).catch((err) => setError(String(err)))}
     />
   ) });
   // DeepSeek's credentials belong to the conversation that uses them; the chip keeps the endpoint and
@@ -2873,7 +3002,7 @@ export function ChatPane({
   );
 
   return (
-    <TranslationProvider state={translation}><SessionLinkDirectory.Provider value={cwd}>
+    <TranslationProvider state={translation}><SessionLinkDirectory.Provider value={cwd}><MessageQuoteContext.Provider value={readOnly ? null : quoteSelection}>
     <div
       className="term-mount"
       ref={attachChatInputGuard}
@@ -2963,19 +3092,29 @@ export function ChatPane({
                 // An event that arrives after the pane was hidden reads a scroller with no layout: offset,
                 // height and viewport are all 0, which would look like a reader at the end.
                 if (el.clientHeight === 0) return;
+                const programmatic = programmaticScroll.current;
+                programmaticScroll.current = false;
+                const prevTop = readerTop.current;
                 readerTop.current = el.scrollTop;
                 // Browser anchoring and viewport resizing also emit scroll events. A layout
                 // change must not turn off following before the resize observer catches up.
                 const geometry = scrollGeometry.current;
                 if (pinnedRef.current && (geometry.height !== el.scrollHeight || geometry.viewport !== el.clientHeight)) {
-                  el.scrollTop = el.scrollHeight;
+                  setProgrammaticScrollTop(el, el.scrollHeight);
                   scrollGeometry.current = { height: el.scrollHeight, viewport: el.clientHeight };
                   return;
                 }
-                if (el.scrollTop < 80 && !historyError) void loadHistory();
                 const below = el.scrollHeight - el.scrollTop - el.clientHeight;
-                if (below < 80 && hasNewer && !historyError) void loadNewerHistory();
-                const pinned = below <= PIN_SLACK;
+                const scrollable = el.scrollHeight > el.clientHeight + 1;
+                if (!programmatic && scrollable) {
+                  if (el.scrollTop < 80 && el.scrollTop <= prevTop && !historyError) {
+                    void loadHistory(undefined, { unpin: true, ensureVisibleGrowth: true });
+                  }
+                  if (below < 80 && el.scrollTop >= prevTop && hasNewer && !historyError) {
+                    void loadNewerHistory({ ensureVisibleGrowth: true });
+                  }
+                }
+                const pinned = !hasNewer && below <= PIN_SLACK;
                 pinnedRef.current = pinned;
                 setAway((prev) => (prev === !pinned ? prev : !pinned));
               }}
@@ -2985,14 +3124,14 @@ export function ChatPane({
                 {syncState === "failed" && <button onClick={() => void refreshRef.current()}>{t("common.retry")}</button>}
               </div>}
               {hasMore && <div className="sv-history" aria-busy={historyLoading}>
-                {snapshotRef.current?.protocolVersion === 2 ? <a className="vlx-btn sv-history-more" href={historyPageURL(session.id, "before", rows[0]?.id)} aria-disabled={historyLoading || syncState !== "ready"} onClick={event => {
+                {snapshotRef.current?.protocolVersion === 2 ? <a className="sv-history-more" href={historyPageURL(session.id, "before", rows[0]?.id)} aria-disabled={historyLoading || syncState !== "ready"} onClick={event => {
                   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();if (historyLoading || syncState !== "ready") return;
                   const url = event.currentTarget.href;
-                  void loadHistory().then(page => {if (page?.protocolVersion === 2) window.history.pushState(null, "", url);});
+                  void loadHistory(undefined, { unpin: true, ensureVisibleGrowth: true }).then(page => {if (page?.protocolVersion === 2) window.history.pushState(null, "", url);});
                 }}>
                   {t(historyLoading ? "common.loading" : historyError ? "common.retry" : "chat.sync.history")}
-                </a> : <button className="vlx-btn sv-history-more" disabled={historyLoading || syncState !== "ready"} onClick={() => void loadHistory()}>
+                </a> : <button className="sv-history-more" disabled={historyLoading || syncState !== "ready"} onClick={() => void loadHistory(undefined, { unpin: true, ensureVisibleGrowth: true })}>
                   {t(historyLoading ? "common.loading" : historyError ? "common.retry" : "chat.sync.history")}
                 </button>}
                 {historyError && <div className="sv-history-error" role="alert">{historyError}</div>}
@@ -3068,27 +3207,50 @@ export function ChatPane({
                 </div>
               ))}
               {hasNewer && <div className="sv-history" aria-busy={historyLoading}>
-                <a className="vlx-btn sv-history-more" href={historyPageURL(session.id, "after", rows.at(-1)?.id)} aria-disabled={historyLoading || syncState !== "ready"} onClick={event => {
+                <a className="sv-history-more" href={historyPageURL(session.id, "after", rows.at(-1)?.id)} aria-disabled={historyLoading || syncState !== "ready"} onClick={event => {
                   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();if (historyLoading || syncState !== "ready") return;
                   const url = event.currentTarget.href;
-                  void loadNewerHistory().then(page => {if (page) window.history.pushState(null, "", url);});
+                  void loadNewerHistory({ ensureVisibleGrowth: true }).then(page => {if (page) window.history.pushState(null, "", url);});
                 }}>
                   {t(historyLoading ? "common.loading" : "chat.history.newer")}
                 </a>
               </div>}
               {turnStartedAt !== undefined && <WorkingRow startedAt={turnStartedAt} />}
               {extras.apiRetry && <RetryLine retry={extras.apiRetry} />}
-              {/* Wrapped like every other row so it sits in the centered column. */}
-              {showAgentNotice && !readOnly && <div className="sv-item">
-                <AgentMissingNotice
-                  key={agentMissingKey ?? "not-installed"}
-                  session={session}
-                  onInstall={hasTerminalInterface(session.kind) ? installAgent : undefined}
-                  onInstalled={afterInPlaceInstall}
-                  onDismiss={agentMissing ? undefined : () => setAgentNoticeDismissed(agentMissingKey)}
-                />
-              </div>}
+              {/* Empty conversations show a centered Install Hero while keeping the disabled composer
+                  anchored below; conversations with history stay compact inline in the message column. */}
+              {showAgentNotice && !readOnly && (
+                isEmptyConversation ? (
+                  <div className="sv-agent-hero-wrap">
+                    <AgentMissingNotice
+                      key={agentMissingKey ?? (agentOutdated ? "outdated" : "not-installed")}
+                      session={session}
+                      variant="hero"
+                      outdated={agentOutdated}
+                      installedVersion={readiness?.installedVersion ?? null}
+                      minimumVersion={readiness?.minimumVersion ?? null}
+                      onOpenTerminal={hasTerminalInterface(session.kind) ? installAgent : undefined}
+                      onInstalled={afterInPlaceInstall}
+                      onDismiss={agentMissing || agentOutdated ? undefined : () => setAgentNoticeDismissed(agentMissingKey)}
+                    />
+                  </div>
+                ) : (
+                  <div className="sv-item">
+                    <AgentMissingNotice
+                      key={agentMissingKey ?? (agentOutdated ? "outdated" : "not-installed")}
+                      session={session}
+                      variant="strip"
+                      outdated={agentOutdated}
+                      installedVersion={readiness?.installedVersion ?? null}
+                      minimumVersion={readiness?.minimumVersion ?? null}
+                      onOpenTerminal={hasTerminalInterface(session.kind) ? installAgent : undefined}
+                      onInstalled={afterInPlaceInstall}
+                      onDismiss={agentMissing || agentOutdated ? undefined : () => setAgentNoticeDismissed(agentMissingKey)}
+                    />
+                  </div>
+                )
+              )}
               {/* Wrapped like every other row: a bare child of the scroller would lose the centered column,
                   because the row's own left indent replaces the auto margins that center it. */}
               {error && !isAgentNotInstalledError(error) && <div className="sv-item"><ErrorRow message={error} /></div>}
@@ -3465,7 +3627,7 @@ export function ChatPane({
               )}
               <ComposerToolbar mobile={mobile} chips={composerChips} inline={["translation", ...composerInlineChips, "deepseekApi"]}
                 actions={<>
-                  {(session.kind === "claude" || session.kind === "codex" || session.kind === "zcode") && <UsageMeter extras={extras} />}
+                  <UsageMeter extras={extras} />
                   {busy && supportsSteering(session.kind) && (
                     <button
                       className="sv-steer"
@@ -3513,7 +3675,7 @@ export function ChatPane({
       {engineConfirm}
       {permissionRestart.dialog}
     </div>
-    </SessionLinkDirectory.Provider></TranslationProvider>
+    </MessageQuoteContext.Provider></SessionLinkDirectory.Provider></TranslationProvider>
   );
 }
 

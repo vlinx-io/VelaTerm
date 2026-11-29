@@ -404,6 +404,7 @@ fn filtered_tree(app: &AppCtx, scope: &ShareScope) -> Result<Value, String> {
         // The sidebar renderer trims rootPath; the real host path must not reach the visitor.
         value["rootPath"] = json!("");
         value["collectionId"] = Value::Null;
+        value["workingDir"] = Value::Null;
         projects.push(value);
     }
     let mut groups = Vec::new();
@@ -602,9 +603,22 @@ mod tests {
         ] {
             assert!(!allowed_command(cmd), "Public share must deny {cmd}");
         }
+        // A visitor's focus or input on a share surface must never rewrite host activity timestamps.
+        assert!(!allowed_command("touch_session_activity"));
+        assert!(!app_command("touch_session_activity"));
         // Shell mode is the capability pty_spawn grants; a public share visitor has neither, on either
         // surface.
         for cmd in ["chat_run_shell", "chat_cancel_shell"] {
+            assert!(!allowed_command(cmd), "Public share must deny {cmd}");
+            assert!(!app_command(cmd), "Public share app shell must deny {cmd}");
+        }
+        for cmd in [
+            "explorer_catalog", "explorer_list", "explorer_properties", "explorer_thumbnail",
+            "explorer_favorite", "explorer_create", "explorer_diff", "explorer_changes",
+            "explorer_search", "explorer_saved_search", "explorer_start", "explorer_jobs",
+            "explorer_cancel", "explorer_trash",
+            "git_draft_message", "git_session_changes",
+        ] {
             assert!(!allowed_command(cmd), "Public share must deny {cmd}");
             assert!(!app_command(cmd), "Public share app shell must deny {cmd}");
         }
@@ -853,6 +867,7 @@ mod shared_surface_tests {
             let project = repo::create_virtual_project(&conn, "Shared").unwrap();
             let collection = repo::create_virtual_project(&conn, "Client work").unwrap();
             repo::set_project_collection(&conn, &project.id, Some(collection.id.as_str())).unwrap();
+            repo::set_collection_working_dir(&conn, &project.id, Some(dir.to_str().unwrap())).unwrap();
             let session = repo::create_session(
                 &conn,
                 &project.id,
@@ -881,11 +896,21 @@ mod shared_surface_tests {
         assert_eq!(tree["projects"][0]["name"], "Shared");
         assert_eq!(tree.get("folders"), None);
         assert!(tree["projects"][0]["collectionId"].is_null());
+        assert!(tree["projects"][0]["workingDir"].is_null());
         assert!(dispatch_shared(
             &app,
             &scope,
             "set_project_collection",
             &json!({ "name": "x" }),
+            "ws-test",
+            origin
+        )
+        .is_err());
+        assert!(dispatch_shared(
+            &app,
+            &scope,
+            "set_collection_working_dir",
+            &json!({ "projectId": scope.target_id, "workingDir": null }),
             "ws-test",
             origin
         )

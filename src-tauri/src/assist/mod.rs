@@ -13,6 +13,7 @@
 //! Each such name is replaced by the real ID in the stored plan once the action creating it has run.
 
 mod files;
+mod git;
 mod knowledge;
 mod projects;
 mod settings;
@@ -40,7 +41,7 @@ pub(super) const ASSIST_SOURCE: &str = "assist";
 /// The area actions without a `domain` belong to: the sidebar commands (`vapp session ...`) omit it.
 const DEFAULT_DOMAIN: &str = "projects";
 /// Fields that hold item IDs, and so may hold a `$name` for an item created earlier in the request.
-const ID_FIELDS: &[&str] = &["id", "projectId", "groupId", "parentGroupId", "parentSessionId", "collectionId", "parentId", "sessionId"];
+const ID_FIELDS: &[&str] = &["id", "projectId", "groupId", "parentGroupId", "parentSessionId", "collectionId", "parentId", "sessionId", "plannerId"];
 
 /// A problem with one proposed action: the field at fault and a reason code.
 pub(crate) type Problem = (&'static str, &'static str);
@@ -68,7 +69,7 @@ pub(crate) struct Domain {
     pub run: fn(&AppCtx, &Value, &Value, CallOrigin) -> Result<Value>,
 }
 
-fn domains() -> &'static [Domain] { &[projects::DOMAIN, files::DOMAIN, knowledge::DOMAIN, settings::DOMAIN] }
+fn domains() -> &'static [Domain] { &[projects::DOMAIN, files::DOMAIN, git::DOMAIN, knowledge::DOMAIN, settings::DOMAIN] }
 fn domain(id: &str) -> Option<&'static Domain> { domains().iter().find(|d| d.id == id) }
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
@@ -81,6 +82,21 @@ pub(crate) fn text(value: &Value, max: usize) -> std::result::Result<Option<Stri
         Value::String(s) => {
             let s = s.trim();
             if s.chars().count() > max || s.chars().any(|c| c.is_control()) { return Err("invalid"); }
+            Ok((!s.is_empty()).then(|| s.to_string()))
+        }
+        _ => Err("invalid"),
+    }
+}
+
+/// Trimmed text allowing newlines (for task prompts) while rejecting other control characters.
+pub(crate) fn multiline_text(value: &Value, max: usize) -> std::result::Result<Option<String>, &'static str> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(s) => {
+            let s = s.trim();
+            if s.chars().count() > max || s.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+                return Err("invalid");
+            }
             Ok((!s.is_empty()).then(|| s.to_string()))
         }
         _ => Err("invalid"),
@@ -240,11 +256,39 @@ pub(crate) fn submit(app: &AppCtx, session_id: &str, summary: &str, actions: &Va
     let summary = summary.trim().chars().take(MAX_SUMMARY).collect::<String>();
     let list = actions.as_array().filter(|a| !a.is_empty()).ok_or("Provide a non-empty JSON array of actions")?;
     if list.len() > MAX_ACTIONS { return Err(format!("Submit at most {MAX_ACTIONS} actions at a time")); }
-    let actions = match build(app, list, &contexts(app, None), CallOrigin::Local)? {
+    // Allow `bindOrchestration` to omit `plannerId` or pass `"self"` to target the calling session.
+    let prepared: Vec<Value> = list.iter().map(|raw| {
+        if raw.is_object()
+            && raw["domain"].as_str().unwrap_or(DEFAULT_DOMAIN) == DEFAULT_DOMAIN
+            && raw["kind"].as_str() == Some("bindOrchestration")
+        {
+            let planner_missing = match &raw["plannerId"] {
+                Value::Null => true,
+                Value::String(s) => {
+                    let t = s.trim();
+                    t.is_empty() || t.eq_ignore_ascii_case("self")
+                }
+                _ => false,
+            };
+            if planner_missing {
+                let mut cloned = raw.clone();
+                cloned["plannerId"] = json!(session_id);
+                return cloned;
+            }
+        }
+        raw.clone()
+    }).collect();
+    let mut actions = match build(app, &prepared, &contexts(app, None), CallOrigin::Local)? {
         Ok(actions) => actions,
         // A request reaches the user whole or not at all, so they never see half a plan.
         Err(problems) => return Ok(json!({"accepted": false, "problems": problems})),
     };
+    for action in &mut actions {
+        if action["domain"] == DEFAULT_DOMAIN && action["kind"] == "bindOrchestration" {
+            action["callerSessionId"] = json!(session_id);
+            if no_confirm { action["autoRun"] = json!(true); }
+        }
+    }
     let mut plan = json!({"id": uuid::Uuid::new_v4().to_string(), "createdAt": now(), "summary": summary,
         "source": {"sessionId": session_id, "sessionName": session.as_ref().map(|s| s.name.clone()).unwrap_or_default(), "agent": session.as_ref().map(|s| s.kind)},
         "actions": actions});
@@ -302,6 +346,15 @@ fn outcome_of(plan: &Value) -> Value {
     let actions = plan["actions"].as_array().into_iter().flatten().enumerate().map(|(index, a)| {
         let mut item = json!({"index": index, "domain": a["domain"], "kind": a["kind"], "status": a["status"]});
         for key in ["error", "createdId", "as"] { if !a[key].is_null() { item[key] = a[key].clone(); } }
+        if a["kind"] == "bindOrchestration" && a["status"] == "done" && a["result"].is_object() {
+            if !a["result"]["run"]["id"].is_null() { item["workflowId"] = a["result"]["run"]["id"].clone(); }
+            if !a["result"]["run"]["state"].is_null() { item["workflowState"] = a["result"]["run"]["state"].clone(); }
+            if !a["result"]["run"]["round"].is_null() { item["round"] = a["result"]["run"]["round"].clone(); }
+            if !a["result"]["delivery"]["delivery"].is_null() { item["delivery"] = a["result"]["delivery"]["delivery"].clone(); }
+            if a["result"]["tasks"].as_array().is_some_and(|t| !t.is_empty()) {
+                item["tasks"] = a["result"]["tasks"].clone();
+            }
+        }
         item
     }).collect::<Vec<_>>();
     let settled = !plan["actions"].as_array().into_iter().flatten().any(open);

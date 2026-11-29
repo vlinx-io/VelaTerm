@@ -113,6 +113,64 @@ const restrictedSyntax = [
   },
 ];
 
+/** Block crypto.randomUUID outside genId.ts because plain-HTTP LAN access has no secure context. */
+const randomUuidRestriction = {
+  property: "randomUUID",
+  message: "Use genId() from src/genId.ts; crypto.randomUUID() is unavailable over plain HTTP LAN access.",
+};
+
+/**
+ * Guard against ES2022–ES2024 and Safari 16–17 built-ins that crash on macOS 12 WKWebView (Safari 15.x).
+ * Transitive type packages (type-fest) pull lib.esnext into tsc, so ESLint is the static line of defense.
+ */
+const webkitCompatRestrictions = [
+  {
+    property: "toSorted",
+    message: "Use `[...arr].sort(...)`; Array.prototype.toSorted is unavailable on macOS 12 WKWebView (Safari 15).",
+  },
+  {
+    property: "toReversed",
+    message: "Use `[...arr].reverse()`; Array.prototype.toReversed is unavailable on macOS 12 WKWebView (Safari 15).",
+  },
+  {
+    property: "toSpliced",
+    message: "Copy the array and call `.splice(...)`; Array.prototype.toSpliced is unavailable on macOS 12 WKWebView (Safari 15).",
+  },
+  {
+    property: "findLast",
+    message: "Iterate from the end; Array.prototype.findLast is unavailable on macOS 12.0–12.2 WKWebView (Safari < 15.4).",
+  },
+  {
+    property: "findLastIndex",
+    message: "Iterate from the end; Array.prototype.findLastIndex is unavailable on macOS 12.0–12.2 WKWebView (Safari < 15.4).",
+  },
+  {
+    object: "Object",
+    property: "hasOwn",
+    message: "Use `Object.prototype.hasOwnProperty.call(...)`; Object.hasOwn is unavailable on macOS 12.0–12.2 WKWebView (Safari < 15.4).",
+  },
+  {
+    object: "Object",
+    property: "groupBy",
+    message: "Group manually with a loop; Object.groupBy is unavailable on macOS 12 WKWebView (Safari < 17.4).",
+  },
+  {
+    object: "Map",
+    property: "groupBy",
+    message: "Group manually with a loop; Map.groupBy is unavailable on macOS 12 WKWebView (Safari < 17.4).",
+  },
+  {
+    object: "Promise",
+    property: "withResolvers",
+    message: "Use `new Promise(...)`; Promise.withResolvers is unavailable on macOS 12 WKWebView (Safari < 17.4).",
+  },
+  {
+    object: "URL",
+    property: "canParse",
+    message: "Use `try { new URL(...) } catch`; URL.canParse is unavailable on macOS 12 WKWebView (Safari < 17.0).",
+  },
+];
+
 export default [
   {
     // .vlx-worktrees holds git worktrees for other branches: separate checkouts whose code belongs to those
@@ -158,16 +216,25 @@ export default [
     },
   },
   {
-    // Keep this separate from platform exemptions: IPC also runs over plain HTTP on the LAN.
+    // Keep this separate from platform exemptions: IPC also runs over plain HTTP on the LAN and on macOS 12 WKWebView.
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/genId.ts", "src/**/*.test.{ts,tsx}"],
+    ignores: ["src/**/*.test.{ts,tsx}"],
     plugins: { vlx: vlxPlugin },
     rules: {
-      "no-restricted-properties": ["error", {
-        property: "randomUUID",
-        message: "Use genId() from src/genId.ts; crypto.randomUUID() is unavailable over plain HTTP LAN access.",
-      }],
+      "no-restricted-properties": ["error", randomUuidRestriction, ...webkitCompatRestrictions],
       "vlx/no-relative-history-url": "error",
+    },
+  },
+  {
+    files: ["src/genId.ts"],
+    rules: {
+      "no-restricted-properties": ["error", ...webkitCompatRestrictions],
+    },
+  },
+  {
+    files: ["src/platform/webkitCompat.ts"],
+    rules: {
+      "no-restricted-properties": ["error", randomUuidRestriction],
     },
   },
 ];

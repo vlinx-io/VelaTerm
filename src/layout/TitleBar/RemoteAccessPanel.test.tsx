@@ -196,19 +196,14 @@ describe("mirror-mode switch", () => {
     mockStopped({});
     render(<RemoteAccessPanel onClose={() => {}} />);
 
-    const box = await waitFor(() => {
-      const el = screen.getByLabelText(/remote\.mirror/, { selector: "input" });
-      return el as HTMLInputElement;
-    });
-    expect(box.checked).toBe(true);
+    const box = await waitFor(() => screen.getByRole("checkbox", { name: /remote\.mirror/ }));
+    expect(box.getAttribute("aria-checked")).toBe("true");
   });
 
   it("applies a switch-off locally and asks the backend to broadcast it", async () => {
     mockStopped({});
     render(<RemoteAccessPanel onClose={() => {}} />);
-    const box = await waitFor(
-      () => screen.getByLabelText(/remote\.mirror/, { selector: "input" }) as HTMLInputElement,
-    );
+    const box = await waitFor(() => screen.getByRole("checkbox", { name: /remote\.mirror/ }));
 
     fireEvent.click(box);
 
@@ -223,7 +218,7 @@ describe("mirror-mode switch", () => {
     render(<RemoteAccessPanel onClose={() => {}} />);
 
     await waitFor(() => {
-      expect(screen.getByLabelText(/remote\.mirror/, { selector: "input" })).toBeTruthy();
+      expect(screen.getByRole("checkbox", { name: /remote\.mirror/ })).toBeTruthy();
     });
   });
 });

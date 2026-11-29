@@ -22,9 +22,12 @@ pub fn modes(kind: SessionKind) -> &'static [&'static str] {
         // ZCode's own modes in the shared vocabulary: plan, build (ask before changes), edit (accept edits)
         // and yolo (bypass). Its `guarded` mode has no shared counterpart and is not offered.
         SessionKind::Zcode => &["plan", "default", "acceptEdits", "bypassPermissions"],
+        // Kimi exposes three native ACP permission levels: `default` (ask), `auto` (ACP `yolo`, asks before
+        // risky commands), and `bypassPermissions` (ACP `auto`, never asks).
+        SessionKind::Kimi => &["default", "auto", "bypassPermissions"],
         // ACP agents ask the client before acting; bypass is the client answering for the user. Their terminal
         // interface maps the same two choices to its own skip flag.
-        SessionKind::Copilot | SessionKind::Cursor | SessionKind::Kimi | SessionKind::Grok => &["default", "bypassPermissions"],
+        SessionKind::Copilot | SessionKind::Cursor | SessionKind::Grok => &["default", "bypassPermissions"],
         // Terminal agents that map default and bypass to CLI approval flags (e.g. Cline `--auto-approve`,
         // Crush `--yolo`, Kiro `--trust-all-tools`, Zoo `--require-approval`).
         SessionKind::Cline | SessionKind::Crush | SessionKind::Kiro | SessionKind::Zoo => &["default", "bypassPermissions"],
@@ -201,6 +204,12 @@ mod tests {
             assert_eq!(catalog(agent, Some("default")).unwrap().selected, "default");
             assert_eq!(catalog(agent, Some("skip")).unwrap().selected, "bypassPermissions");
         }
+        assert_eq!(catalog("kimi", None).unwrap().modes, ["default", "auto", "bypassPermissions"]);
+        assert_eq!(catalog("kimi", Some("default")).unwrap().selected, "default");
+        assert_eq!(catalog("kimi", Some("auto")).unwrap().selected, "auto");
+        assert_eq!(catalog("kimi", Some("skip")).unwrap().selected, "bypassPermissions");
+        assert_eq!(catalog("kimi", Some("bypassPermissions")).unwrap().selected, "bypassPermissions");
+        assert!(catalog("kimi", Some("plan")).is_err());
     }
 
     #[test]

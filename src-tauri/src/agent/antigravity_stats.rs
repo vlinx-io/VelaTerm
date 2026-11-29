@@ -81,6 +81,7 @@ struct Summary {
     context_tokens: Option<u64>,
     tools: u32,
     files: Vec<String>,
+    all_files: Vec<String>,
 }
 
 /// The model agy says this conversation runs on, from the settings block it prepends to a user
@@ -109,6 +110,7 @@ fn parse(text: &str) -> Summary {
     let mut summary = Summary::default();
     let mut pending: VecDeque<Option<String>> = VecDeque::new();
     let mut files: HashSet<String> = HashSet::new();
+    let mut all_files: HashSet<String> = HashSet::new();
     for line in text.lines() {
         let Ok(value) = serde_json::from_str::<Value>(line) else { continue };
         match value.get("type").and_then(Value::as_str) {
@@ -147,6 +149,7 @@ fn parse(text: &str) -> Summary {
             }
             Some(kind) if RESULT_TYPES.contains(&kind) => {
                 if let Some(Some(path)) = pending.pop_front() {
+                    all_files.insert(path.clone());
                     files.insert(path);
                 }
             }
@@ -156,6 +159,9 @@ fn parse(text: &str) -> Summary {
     let mut list: Vec<String> = files.into_iter().collect();
     list.sort();
     summary.files = list;
+    let mut all_list: Vec<String> = all_files.into_iter().collect();
+    all_list.sort();
+    summary.all_files = all_list;
     summary
 }
 
@@ -463,6 +469,15 @@ pub fn context_info(id: &str) -> Result<AgentContextInfo, String> {
         context_limit: context_limit(id).unwrap_or(0),
         current_tool: None,
     })
+}
+
+/// Every file successfully edited across the whole Antigravity conversation, plus transcript mtime.
+pub fn edited_files(id: &str) -> Result<(Vec<String>, Option<SystemTime>), String> {
+    let path = crate::agent::antigravity::transcript_path(id)
+        .ok_or("Antigravity transcript file not found")?;
+    let modified = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+    let summary = summary(id)?;
+    Ok((summary.all_files, modified))
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Từ điển tiếng Việt. Tập khóa và kiểu giá trị được ràng buộc bởi en.ts.
 
 import type en from "./en";
-import assist from "../assist/vi";
+import assist from "../assist/vi.ts";
 
 const vi: typeof en = {
   "panel.turnStats": "Thống kê lượt",
@@ -415,10 +415,13 @@ const vi: typeof en = {
   "common.close": "Đóng",
   "chat.copyAsMarkdown": "Sao chép dưới dạng Markdown",
   "chat.copyEntireMessage": "Sao chép toàn bộ tin nhắn",
+  "chat.quoteSelection": "Trích dẫn vào phản hồi",
   "chat.imageViewOriginal": "Xem ảnh gốc",
   "chat.imageCopy": "Sao chép ảnh",
   "chat.imageSave": "Lưu ảnh",
   "chat.imageActionFailed": "Không thể hoàn tất thao tác với ảnh. Vui lòng thử lại.",
+  "chat.openWithDefaultApp": "Mở bằng ứng dụng mặc định",
+  "chat.openWithDefaultAppFailed": "Không thể mở tệp này bằng ứng dụng mặc định.",
   "clipboard.unresponsive":
     "Ứng dụng nguồn của bộ nhớ tạm không phản hồi nên chưa dán được nội dung. Vui lòng thử lại sau giây lát.",
   "service.restartedNotice":
@@ -528,6 +531,20 @@ const vi: typeof en = {
   "titlebar.hideLeft": "Ẩn thanh bên",
   "titlebar.showRight": "Hiện bảng thông tin",
   "titlebar.hideRight": "Ẩn bảng thông tin",
+  "titlebar.searchPlaceholder": "Tìm kiếm phiên, nội dung & kiến thức…",
+  "titlebar.searchTitle": (shortcut: string) => `Tìm kiếm phiên, nội dung & kiến thức (${shortcut})`,
+  "titlebar.remoteConnectionTitle": "Kết nối từ xa",
+  "titlebar.remoteHostLabel": "Máy chủ",
+  "titlebar.remoteBuildLabel": "Phiên bản",
+  "titlebar.remoteMirrorLabel": "Phản chiếu",
+  "titlebar.remoteMirrorOn": "Đang bật",
+  "titlebar.remoteMirrorOff": "Đang tắt",
+  "titlebar.copyAddress": "Sao chép địa chỉ",
+  "titlebar.addressCopied": "Đã sao chép",
+  "titlebar.winMinimize": "Thu nhỏ",
+  "titlebar.winMaximize": "Phóng to",
+  "titlebar.winRestore": "Khôi phục",
+  "titlebar.winClose": "Đóng",
 
   // Cài đặt
   "settings.title": "Cài đặt",
@@ -588,6 +605,12 @@ const vi: typeof en = {
   "settings.lightTheme": "Chủ đề sáng",
   "settings.themeClassic": "Cổ điển",
   "settings.accent": "Màu nhấn",
+  "settings.darkAccent": "Màu nhấn tối",
+  "settings.lightAccent": "Màu nhấn sáng",
+  "settings.accentGreen": "Xanh lá",
+  "settings.accentBlue": "Xanh dương",
+  "settings.accentAmber": "Hổ phách",
+  "settings.accentViolet": "Tím",
   "settings.accentAuto": "Theo chủ đề",
   "settings.density": "Mật độ",
   "settings.densityCompact": "Gọn",
@@ -986,11 +1009,13 @@ const vi: typeof en = {
   "settings.composerChip.account": "Tài khoản",
   "settings.composerChip.codexCredits": "Lượt đặt lại giới hạn Codex",
   "settings.fontDefault": "Mặc định",
+  "settings.fontDefaultWithName": (name: string) => `${name} (mặc định)`,
   "settings.fontSearch": "Tìm phông chữ…",
   "settings.fontUseCustom": (query: string) => `Dùng “${query}”`,
   "settings.fontListUnavailable": "Không thể lấy danh sách phông chữ hệ thống. Bạn có thể nhập tên phông chữ theo cách thủ công.",
   "settings.fontUnconfirmed": "Không thể xác nhận phông chữ này có sẵn hay không.",
   "settings.fontAuto": "Tự động",
+  "settings.fontAutoWithValue": (value: string) => `${value} (tự động)`,
   "settings.fontSmaller": "Nhỏ hơn",
   "settings.fontLarger": "Lớn hơn",
   "settings.fontReset": "Đặt lại",
@@ -1275,6 +1300,17 @@ const vi: typeof en = {
   "collection.renameTitle": "Đổi tên bộ sưu tập",
   "collection.moveTo": "Chuyển vào bộ sưu tập",
   "collection.none": "Cấp cao nhất",
+  "collection.setWorkingDir": "Đặt thư mục làm việc…",
+  "collection.setWorkingDirTitle": "Thư mục làm việc của bộ sưu tập",
+  "collection.workingDir": "Thư mục làm việc",
+  "collection.workingDirOptional": "Thư mục làm việc (tùy chọn)",
+  "collection.workingDirPlaceholder": "Để trống nếu không gắn thư mục mặc định",
+  "collection.workingDirDesc": "Các phiên mới tạo trong bộ sưu tập này sẽ khởi chạy tại thư mục này. Các bộ sưu tập con không có thư mục riêng sẽ tự động kế thừa.",
+  "collection.workingDirHint": "Để trống nếu không gắn thư mục mặc định. Các phiên mới sẽ khởi chạy tại thư mục chính.",
+  "collection.workingDirInheritHint": (parentName, path) =>
+    `Để trống để kế thừa từ “${parentName}” (${path}).`,
+  "collection.inheritedFrom": (parentName) => `Kế thừa từ ${parentName}`,
+  "collection.clearWorkingDir": "Xóa",
   "tree.cloneProject": "Sao chép từ Git",
   "createProject.title": "Tạo dự án",
   "createProject.name": "Tên dự án",
@@ -1318,6 +1354,9 @@ const vi: typeof en = {
   "tree.setStatus": "Đặt trạng thái",
   "tree.filterStatusSection": "Trạng thái", // Status
   "tree.filterMarkSection": "Dấu", // Mark
+  "tree.sortSection": "Thứ tự", // Order
+  "tree.sortByActivity": "Sắp xếp theo hoạt động", // Sort by activity
+  "tree.sortByActivityHint": "Giữ các dự án và phiên hoạt động gần nhất ở trên cùng; khi tắt sẽ khôi phục thứ tự thủ công.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Chính",
   "tree.viewUntitled": "Chế độ xem chưa đặt tên",
   "tree.viewDefaultName": (n) => `Chế độ xem ${n}`,
@@ -1365,6 +1404,7 @@ const vi: typeof en = {
   "gitbash.done": "Git Bash đầy đủ đã sẵn sàng.",
   "gitbash.failed": "Không tải được Git Bash",
   "tree.shellSystemDefault": "Mặc định hệ thống",
+  "tree.shellSystemDefaultWithName": (name: string) => `${name} (mặc định)`,
   "form.customOption": "Tùy chỉnh…",
   "tree.cwdLabel": "Thư mục làm việc (để trống để dùng gốc dự án)",
   "tree.initCmdLabel": "Lệnh khởi động (tùy chọn)",
@@ -1497,7 +1537,7 @@ const vi: typeof en = {
   "archive.noMatch": "Không có tin nhắn phù hợp",
   "archive.emptyTranscript": "Bản ghi hội thoại trống",
   "archive.loadingTranscript": "Đang tải bản ghi hội thoại…",
-  "search.allPlaceholder": "Tìm trong nội dung của mọi phiên…",
+  "search.allPlaceholder": "Tìm kiếm phiên, nội dung & kiến thức…",
   "search.inLocationPlaceholder": (name) => `Tìm trong ${name}…`,
   "search.allLocations": "Tất cả dự án và bộ sưu tập",
   "search.filterLocation": "Lọc theo dự án hoặc bộ sưu tập",
@@ -1523,6 +1563,47 @@ const vi: typeof en = {
   "search.expandGroup": "Mở rộng",
   "search.cappedNote": (locatable: number, total: number) =>
     `${locatable} / ${total} có thể định vị`,
+  "search.resultCount": (n: number) => `${n} kết quả`,
+  "search.scopeAll": "Tất cả",
+  "search.scopeSessions": "Phiên",
+  "search.scopeContent": "Nội dung",
+  "search.scopeKnowledge": "Kiến thức",
+  "search.sectionAttention": "Cần chú ý",
+  "search.sectionRecent": "Đang mở & gần đây",
+  "search.sectionSessions": "Phiên",
+  "search.sectionContent": "Nội dung phiên",
+  "search.sectionKnowledge": "Kho kiến thức",
+  "search.sectionNotes": "Ghi chú",
+  "search.sectionMemories": "Kiến thức phiên",
+  "search.recentQueries": "Tìm kiếm gần đây",
+  "search.clearRecent": "Xóa",
+  "search.clearInput": "Xóa tìm kiếm",
+  "search.viewAll": (n: number) => `Xem tất cả ${n}`,
+  "search.filterAgent": "Lọc theo loại",
+  "search.allAgents": "Mọi loại",
+  "search.badgeOpen": "Đang mở",
+  "search.badgeAttention": "Chú ý",
+  "search.openInArchive": "Mở trong lưu trữ",
+  "search.openEntry": "Mở mục",
+  "search.openNote": "Mở ghi chú",
+  "search.keyNavigate": "Di chuyển",
+  "search.keyOpen": "Mở",
+  "search.keyScope": "Phạm vi",
+  "search.keyClose": "Đóng",
+  "search.emptyLandingTitle": "Di chuyển nhanh trong VelaTerm",
+  "search.emptyLandingDesc":
+    "Tìm phiên theo tên hoặc đường dẫn, tìm toàn văn lịch sử hội thoại và terminal, hoặc tra cứu ghi chú kho kiến thức.",
+  "search.sectionAllSessions": "Tất cả phiên",
+  "search.emptyContentTitle": "Tìm kiếm nội dung phiên",
+  "search.emptyContentDesc":
+    "Nhập từ khóa để tìm toàn văn lịch sử hội thoại và đầu ra terminal.",
+  "search.emptyKnowledgeTitle": "Chưa có mục kiến thức hoặc ghi chú nào",
+  "search.emptyKnowledgeDesc":
+    "Các mục kiến thức phiên và ghi chú Markdown cục bộ sẽ hiển thị tại đây sau khi được tạo.",
+  "search.emptyKnowledge":
+    "Nhập từ khóa để tìm mục kiến thức phiên và ghi chú cục bộ.",
+  "search.noKnowledgeResults": "Không tìm thấy mục kiến thức hay ghi chú phù hợp.",
+  "search.lineLabel": (line: number) => `Dòng ${line}`,
 
   // Khung giữa và trình duyệt
   "center.noSession": "Không có phiên",
@@ -1648,6 +1729,62 @@ const vi: typeof en = {
   "agentInstall.pathHint": "Đã cài đặt ngoài PATH? Nhập đường dẫn đầy đủ đến tệp thực thi.",
   "agentInstall.pathSave": "Dùng đường dẫn này",
   "agentInstall.pathBrowse": "Chọn tệp…",
+  "agentInstall.openTerminal": "Cài đặt trong terminal",
+  "agentInstall.cancelling": "Đang hủy…",
+  "agentInstall.phaseDownload": "Tải xuống",
+  "agentInstall.phaseExtract": "Giải nén",
+  "agentInstall.phaseVerify": "Xác minh",
+  "agentInstall.phaseRemove": "Đang gỡ…",
+  "agentInstall.progressMb": (done: string, total: string) => `${done} / ${total} MB`,
+  "agentInstall.progressDownloaded": (done: string) => `Đã tải ${done} MB`,
+  "agentInstall.notInstalledBadge": "Chưa cài đặt",
+  "agentInstall.statusInstalled": "Đã cài đặt",
+  "agentInstall.statusManaged": "Đã cài đặt qua VelaTerm",
+  "agentInstall.statusCustom": "Đường dẫn tùy chỉnh",
+  "agentInstall.statusBroken": "Không thể khởi chạy",
+  "agentInstall.reinstall": "Cài đặt lại",
+  "agentInstall.removeManaged": "Gỡ bỏ",
+  "agentInstall.managedReadyDesc": (label: string) =>
+    `VelaTerm đã tải xuống và xác minh ${label}. Khởi chạy lại phiên này để bắt đầu sử dụng.`,
+  "agentInstall.errNetwork":
+    "Không thể tải xuống gói cài đặt. Vui lòng kiểm tra kết nối mạng và thử lại.",
+  "agentInstall.errChecksum":
+    "Gói tải xuống không vượt qua bước kiểm tra tính toàn vẹn. Vui lòng thử lại.",
+  "agentInstall.errCorrupt":
+    "Không thể giải nén gói cài đặt đã tải xuống. Vui lòng thử lại.",
+  "agentInstall.errBroken":
+    "Cài đặt đã hoàn tất nhưng tệp thực thi không thể khởi chạy. Hãy thử cài đặt lại hoặc xem tài liệu chính thức.",
+  "agentInstall.errNodeMissing":
+    "Cần có Node.js và npm để cài đặt tác nhân này. Hãy cài đặt Node.js trước rồi thử lại.",
+  "agentInstall.errIo":
+    "Không thể ghi tệp cài đặt vào ổ đĩa. Vui lòng kiểm tra dung lượng trống và quyền truy cập.",
+  "agentInstall.errFailed":
+    "Không thể hoàn tất cài đặt. Hãy thử lại hoặc chạy lệnh bên dưới trong terminal.",
+  "agentInstall.errUnsupported":
+    "Hệ thống hiện tại chưa hỗ trợ cài đặt tự động cho tác nhân này.",
+  "agentInstall.errBusy":
+    "Một tác vụ cài đặt khác của tác nhân này vẫn đang hoàn tất. Vui lòng đợi trong giây lát.",
+  "agentInstall.errRemoveFailed":
+    "Không thể gỡ bỏ các tệp đã cài đặt. Hãy đóng các phiên đang chạy và thử lại.",
+  "agentInstall.errInUse": (label: string) =>
+    `Hãy đóng các phiên ${label} đang chạy trước khi gỡ bản cài đặt này.`,
+  "agentInstall.errDiskFull": (mb: string) =>
+    `Không đủ dung lượng đĩa trống (cần tối thiểu ${mb} MB). Hãy giải phóng dung lượng rồi thử lại.`,
+  "agentInstall.outdatedTitle": (label: string) => `${label} cần được cập nhật`,
+  "agentInstall.outdatedDesc": (label: string, current: string, minimum: string) =>
+    `Phiên bản ${label} đang cài đặt (v${current}) cũ hơn phiên bản tối thiểu được hỗ trợ (v${minimum}) cho chế độ hội thoại.`,
+  "agentInstall.updateNow": "Cập nhật ngay",
+  "agentInstall.updateAvailable": "Cập nhật",
+  "agentInstall.statusOutdated": "Cần cập nhật",
+  "agentInstall.catalogInstalled": (count: number) => `Đã cài đặt (${count})`,
+  "agentInstall.catalogAvailable": (count: number) => `Có thể cài đặt (${count})`,
+  "agentInstall.catalogRefresh": "Làm mới",
+  "agentInstall.catalogRefreshing": "Đang làm mới…",
+  "agentInstall.catalogConfigure": "Cấu hình",
+  "agentInstall.catalogHideConfig": "Xong",
+  "agentInstall.autoUpdateLabel": "Tự động cập nhật các tác nhân do VelaTerm cài đặt",
+  "agentInstall.autoUpdateHint":
+    "Tự động tải phiên bản mới ở chế độ nền khi sử dụng tác nhân do VelaTerm quản lý mà không làm gián đoạn các phiên đang hoạt động.",
   "search.placeholder": "Tìm trong terminal",
 
   // Tài liệu
@@ -1741,6 +1878,7 @@ const vi: typeof en = {
   "files.newTooltip": "Tệp hoặc thư mục mới",
   "files.openInTerminal": "Mở trong terminal",
   "files.collapseAll": "Thu gọn tất cả",
+  "files.openInBrowser": "Mở trong trình duyệt tệp",
   "files.revealInFinder": "Hiện trong trình quản lý tệp",
   "files.copyPath": "Sao chép đường dẫn",
   "files.copyRelPath": "Sao chép đường dẫn tương đối",
@@ -1972,6 +2110,14 @@ const vi: typeof en = {
   "mobile.composePlaceholder": "Nhập tin nhắn để gửi đến terminal",
   "mobile.showTranscript": "Bản ghi",
   "mobile.showTerminal": "Terminal",
+  "mobile.newSession": "Phiên mới",
+  "mobile.newTerminal": "Terminal mới",
+  "mobile.directInput": "Nhập trực tiếp bằng bàn phím",
+  "mobile.workspaceTools": "Không gian làm việc",
+  "mobile.filesTab": "Tệp",
+  "mobile.gitTab": "Git",
+  "mobile.infoTab": "Chi tiết",
+  "mobile.switchServer": "Kết nối",
 
   // ── Mobile connection client (apps/mobile start page) ──
   "mobile.phaseConnecting": "Đang kết nối qua SSH…",
@@ -2762,6 +2908,12 @@ const vi: typeof en = {
   "sidebarSection.noChats": "Chưa có phiên trò chuyện nào.",
   "sidebarSection.setDefaultView": "Đặt làm chế độ xem mặc định",
   "sidebarSection.clearDefaultView": "Bỏ chế độ xem mặc định",
+  "sidebarSection.moveUp": "Di chuyển lên",
+  "sidebarSection.moveDown": "Di chuyển xuống",
+  "sidebarSection.addDividerAbove": "Thêm đường phân cách phía trên",
+  "sidebarSection.removeDividerAbove": "Xóa đường phân cách phía trên",
+  "sidebarSection.addDividerBelow": "Thêm đường phân cách phía dưới",
+  "sidebarSection.removeDividerBelow": "Xóa đường phân cách phía dưới",
   "artifact.comment": "Bình luận",
   "artifact.commentTitle": "Chọn các phần tử trên trang để để lại bình luận cho tác nhân",
   "artifact.pickHint": "Nhấp vào một phần tử trên trang để bình luận. Nhấn Esc để dừng.",
@@ -2828,6 +2980,9 @@ const vi: typeof en = {
   "archive.sessionsCount": (count: string) => `${count} phiên`,
 
 
+  "gw.title": "Không gian làm việc Git",
+  "gw.commitTemplate": "Tải mẫu commit",
+  "gw.conflicts": "Giải quyết xung đột",
   ...assist,
   "plugins.title": "Plugin",
   "plugins.subtitle": "Cài đặt, liên kết, bật hoặc tải lại các plugin bên ngoài cho VelaTerm. Mỗi plugin chạy trong tiến trình backend độc lập và tải giao diện động.",
@@ -2856,6 +3011,9 @@ const vi: typeof en = {
   "ports.activeEmpty": "Không có cổng nào được chuyển tiếp", // No forwarded ports
   "ports.detected": "Đã phát hiện", // Detected
   "ports.detectedEmpty": "Không tìm thấy cổng đang lắng nghe", // No listening ports found
+  "ports.selectDetected": "Chọn cổng…", // Select a port…
+  "ports.filterDetected": "Lọc cổng…", // Filter ports…
+  "ports.forwardDetected": "Chuyển tiếp cổng đã phát hiện", // Forward detected port
   "ports.detectionUnavailable": "Không thể phát hiện cổng trên máy chủ này", // Port detection is not available on this host
   "ports.manual": "Chuyển tiếp một cổng", // Forward a port
   "ports.portPlaceholder": "Cổng từ xa", // Remote port
@@ -2870,6 +3028,216 @@ const vi: typeof en = {
   "ports.limit": (max) => `Mỗi kết nối chỉ có thể chuyển tiếp tối đa ${max} cổng`, // At most {max} ports can be forwarded per connection
   "ports.notForwarded": (port) => `Cổng ${port} chưa được chuyển tiếp`, // Port {port} is not forwarded
   "statusbar.ports": (n) => `${n} cổng đã chuyển tiếp`, // {n} forwarded ports
+  "settings.showMobileRail": "Hiển thị ứng dụng di động ở thanh bên", // Mobile App in sidebar
+  "settings.showMobileRailHint": "Hiển thị lối tắt ứng dụng di động trên thanh hoạt động bên trái.", // Show the Mobile App shortcut in the left activity bar.
+  "mobileApp.railTitle": "Ứng dụng di động", // Mobile App
+  "mobileApp.eyebrow": "VELATERM DI ĐỘNG", // VELATERM MOBILE
+  "mobileApp.headline": "Các phiên làm việc, ngay trong túi bạn.", // Your sessions, in your pocket.
+  "mobileApp.subtitle":
+    "Điều khiển VelaTerm ngay trên điện thoại. Theo dõi tác nhân, xem phản hồi, phê duyệt thao tác và khởi chạy tác vụ mới khi bạn rời bàn làm việc.", // Control VelaTerm from your phone...
+  "mobileApp.availableOn": "Hỗ trợ trên", // Available on
+  "mobileApp.ios": "iOS", // iOS
+  "mobileApp.android": "Android", // Android
+  "mobileApp.getStarted": "Bắt đầu", // Get started
+  "mobileApp.hideFromSidebar": "Ẩn khỏi thanh bên", // Hide from sidebar
+  "mobileApp.back": "Quay lại", // Back
+  "mobileApp.setupTitle": "Kết nối điện thoại", // Connect your phone
+  "mobileApp.setupSubtitle":
+    "Cài đặt ứng dụng di động VelaTerm, sau đó liên kết với máy tính này qua mạng LAN, tài khoản VelaTerm hoặc SSH.", // Install the VelaTerm mobile app...
+  "mobileApp.step1Badge": "Bước 1", // Step 1
+  "mobileApp.step1Title": "Tải ứng dụng VelaTerm", // Get the VelaTerm app
+  "mobileApp.step1Desc":
+    "Tải VelaTerm cho iOS hoặc Android, hoặc dùng camera điện thoại quét mã QR bên dưới.", // Download VelaTerm for iOS or Android...
+  "mobileApp.openDownloads": "Mở trang tải xuống", // Open download page
+  "mobileApp.scanToDownload": "Quét bằng điện thoại", // Scan with your phone
+  "mobileApp.step2Badge": "Bước 2", // Step 2
+  "mobileApp.step2Title": "Kết nối tới máy tính này", // Connect to this computer
+  "mobileApp.step2Desc": "Chọn cách điện thoại truy cập các phiên làm việc trên máy này.", // Choose how your phone reaches your sessions on this machine.
+  "mobileApp.methodLan": "LAN & QR", // LAN & QR
+  "mobileApp.methodAccount": "Tài khoản từ xa", // Account Remote
+  "mobileApp.methodSsh": "SSH", // SSH
+  "mobileApp.lanDesktopOnly":
+    "Truy cập từ xa qua LAN được khởi chạy từ ứng dụng VelaTerm trên máy tính. Hãy mở VelaTerm trên máy tính để bật dịch vụ và tạo mã QR ghép nối.", // LAN remote access is started from the VelaTerm desktop app...
+  "mobileApp.accountDesktopOnly":
+    "Chia sẻ qua tài khoản được quản lý trong ứng dụng VelaTerm trên máy tính. Hãy đăng nhập trên máy tính để chọn các dự án hoặc phiên mở cho điện thoại.", // Account Remote sharing is managed from the VelaTerm desktop app...
+  "mobileApp.sshTitle": "Kết nối qua SSH", // Connect over SSH
+  "mobileApp.sshDesc":
+    "Trong ứng dụng di động VelaTerm, chọn SSH rồi nhập địa chỉ và thông tin đăng nhập của máy tính này. Ứng dụng sẽ mở đường hầm SSH bảo mật mà không cần mở cổng HTTP.", // In the VelaTerm mobile app, choose SSH...
+  "mobileApp.sshStep1": "Mở ứng dụng di động VelaTerm và chạm Kết nối mới → SSH.", // Open the VelaTerm mobile app and tap New Connection -> SSH.
+  "mobileApp.sshStep2": "Nhập tên máy chủ hoặc địa chỉ IP, cổng SSH và tên người dùng của máy tính này.", // Enter this computer's hostname or IP address, SSH port, and username.
+  "mobileApp.sshStep3": "Xác thực bằng mật khẩu hoặc khóa riêng OpenSSH Ed25519.", // Authenticate with your password or an OpenSSH Ed25519 private key.
+  "mobileApp.sshStep4":
+    "Ứng dụng sẽ chuyển tiếp an toàn dịch vụ VelaTerm cục bộ qua SSH và mở không gian làm việc của bạn.", // The app forwards the local VelaTerm service securely over SSH...
+  "mobileApp.previewHost": "Máy tính này", // This Computer
+  "mobileApp.previewSample": "Xem trước", // Preview
+  "mobileApp.previewFilterAll": "Tất cả", // All
+  "mobileApp.previewFilterActive": "Đang hoạt động", // Active
+  "mobileApp.previewFilterAttention": "Cần xử lý", // Attention
+  "mobileApp.previewSectionAttention": "Cần xử lý", // Needs attention
+  "mobileApp.previewSectionActive": "Đang hoạt động", // Active
+  "mobileApp.previewEmptyFilter": "Không có phiên phù hợp", // No matching sessions
+  "mobileApp.previewStatusWorking": "đang xử lý", // working
+  "mobileApp.previewStatusAsking": "đang chờ xác nhận", // awaiting input
+  "mobileApp.previewStatusWaiting": "đã phản hồi", // replied
+  "mobileApp.previewStatusBackground": "chạy nền", // running in background
+  "mobileApp.previewStatusRunning": "đang chạy", // running
+  "mobileApp.previewStatusIdle": "sẵn sàng", // ready
+  "mobile.sessionActions": "Tác vụ phiên", // Session actions
+  "mobile.sessionName": "Tên phiên", // Session name
+  "mobile.markRead": "Đánh dấu đã đọc", // Mark as read
+  "mobile.clearMark": "Xóa đánh dấu", // Clear mark
+  "mobile.pullToRefresh": "Kéo để làm mới", // Pull to refresh
+  "mobile.releaseToRefresh": "Thả để làm mới", // Release to refresh
+  "mobile.wordWrap": "Tự động xuống dòng", // Wrap lines
+  "mobile.copyPath": "Sao chép đường dẫn", // Copy path
+  "mobile.quickSwitch": "Chuyển phiên", // Switch session
+  "mobile.otherSessions": "Các phiên khác", // Other sessions
+  "mobile.currentSession": "Hiện tại", // Current
+
+  "explorer.view": "Chế độ xem",
+  "explorer.new": "Tạo mới",
+  "explorer.more": "Thao tác khác",
+  "explorer.editPath": "Chỉnh sửa đường dẫn",
+  "explorer.running": "Đang xử lý",
+  "explorer.dropMove": "Di chuyển đến",
+  "explorer.dropCopy": "Sao chép đến",
+  "explorer.dropUpload": "Tải lên vào",
+  "explorer.unavailable": "Không thể truy cập thư mục này.",
+  "explorer.selectItem": (name: string) => `Chọn ${name}`,
+  "explorer.title": "Trình quản lý tệp",
+  "explorer.trash": "Thùng rác VelaTerm",
+  "explorer.newTab": "Thẻ mới",
+  "explorer.operations": "Tác vụ tệp",
+  "explorer.up": "Thư mục cha",
+  "explorer.address": "Vị trí",
+  "explorer.search": "Tìm trong thư mục này và các thư mục con…",
+  "explorer.favorites": "Yêu thích",
+  "explorer.favorite": "Thêm thư mục hiện tại",
+  "explorer.unfavorite": "Xóa khỏi mục yêu thích",
+  "explorer.locations": "Vị trí",
+  "explorer.home": "Thư mục cá nhân",
+  "explorer.desktop": "Màn hình nền",
+  "explorer.documents": "Tài liệu",
+  "explorer.downloads": "Tệp tải xuống",
+  "explorer.pictures": "Hình ảnh",
+  "explorer.music": "Âm nhạc",
+  "explorer.videos": "Video",
+  "explorer.list": "Chế độ danh sách",
+  "explorer.icons": "Chế độ biểu tượng",
+  "explorer.sort": "Sắp xếp theo",
+  "explorer.name": "Tên",
+  "explorer.modified": "Ngày sửa đổi",
+  "explorer.size": "Kích thước",
+  "explorer.type": "Loại",
+  "explorer.ascending": "Tăng dần",
+  "explorer.descending": "Giảm dần",
+  "explorer.link": "Liên kết tượng trưng",
+  "explorer.folder": "Thư mục",
+  "explorer.file": "Tệp",
+  "explorer.items": (n: number) => `${n.toLocaleString()} mục`,
+  "explorer.selected": (n: number) => `Đã chọn ${n.toLocaleString()} mục`,
+  "explorer.empty": "Thư mục này trống.",
+  "explorer.noResults": "Không có tệp phù hợp.",
+  "explorer.skipped": "Đã bỏ qua",
+  "explorer.restore": "Khôi phục",
+  "explorer.purge": "Xóa vĩnh viễn",
+  "explorer.moveToTrash": "Chuyển vào thùng rác",
+  "explorer.move": "Di chuyển",
+  "explorer.compress": "Nén thành ZIP",
+  "explorer.extract": "Giải nén",
+  "explorer.properties": "Thuộc tính",
+  "explorer.created": "Ngày tạo",
+  "explorer.permissions": "Quyền truy cập",
+  "explorer.openSystem": "Mở bằng ứng dụng mặc định",
+  "explorer.uploadFolder": "Tải thư mục lên",
+  "explorer.queued": "Đang chờ",
+  "explorer.completed": "Đã hoàn tất",
+  "explorer.noOperations": "Chưa có tác vụ tệp nào.",
+  "explorer.conflict": "Khi mục đã tồn tại",
+  "explorer.conflict.error": "Báo xung đột",
+  "explorer.conflict.skip": "Bỏ qua",
+  "explorer.conflict.keepBoth": "Giữ cả hai",
+  "explorer.conflict.replace": "Thay thế",
+  "explorer.trashHint": "Các mục xóa tại đây được giữ trong thùng rác VelaTerm và có thể khôi phục về vị trí ban đầu.",
+  "explorer.purgeHint": "Các mục này sẽ bị xóa vĩnh viễn. Không thể hoàn tác thao tác này.",
+  "explorer.replaceHint": "Khi thay thế, mục hiện có được chuyển vào thùng rác VelaTerm. Thư mục được thay thế toàn bộ, không hợp nhất.",
+  "explorer.incomplete": "Không đọc được một số mục hoặc đã đạt giới hạn tìm kiếm. Hãy thu hẹp phạm vi tìm kiếm hoặc mở thư mục con.",
+  "explorer.previewLimit": "Bản xem trước đa phương tiện hỗ trợ tệp tối đa 32 MB. Hãy mở hoặc tải tệp xuống để xem.",
+  "explorer.clipboardEmpty": "Trước tiên, hãy sao chép hoặc cắt tệp trong trình quản lý tệp.",
+  "explorer.folderConflict": "Đã có tệp trùng tên với thư mục đích.",
+  "explorer.sessions": "Phiên",
+  "explorer.free": (size: string) => `Còn trống ${size}`,
+  "explorer.gitColumn": "Git",
+  "explorer.git.changed": "Có thay đổi",
+  "explorer.git.M": "Đã sửa đổi",
+  "explorer.git.A": "Đã thêm",
+  "explorer.git.D": "Đã xóa",
+  "explorer.git.R": "Đã đổi tên",
+  "explorer.git.U": "Chưa theo dõi",
+  "explorer.git.C": "Xung đột",
+  "explorer.ahead": (n: number) => `Đi trước ${n} commit`,
+  "explorer.behind": (n: number) => `Đi sau ${n} commit`,
+  "explorer.inspector": "Trình kiểm tra",
+  "explorer.changes": "Thay đổi",
+  "explorer.info": "Thông tin",
+  "explorer.noSelection": "Chưa chọn mục nào",
+  "explorer.notRepository": "Tệp này không nằm trong kho Git.",
+  "explorer.binaryChanges": "Tệp nhị phân này có thay đổi chưa commit.",
+  "explorer.noChanges": "Không có thay đổi chưa commit",
+  "explorer.uncommitted": "Thay đổi chưa commit",
+  "explorer.diffTruncated": "Chỉ hiển thị phần đầu của các thay đổi.",
+  "explorer.viewOptions": "Tùy chọn hiển thị",
+  "explorer.clearSelection": "Bỏ chọn",
+  "explorer.columnsView": "Chế độ cột",
+  "explorer.dualPane": "Chế độ hai ngăn",
+  "explorer.paneLayout": "Bố cục ngăn",
+  "explorer.closePane": "Đóng ngăn này",
+  "explorer.expandPane": "Mở rộng ngăn này",
+  "explorer.restorePanes": "Khôi phục chế độ chia ngăn",
+  "explorer.fkey.view": "Xem trước",
+  "explorer.fkey.edit": "Chỉnh sửa",
+  "explorer.fkey.switch": "Chuyển ngăn",
+  "explorer.openInTerminal": "Mở thư mục hiện tại trong terminal",
+  "explorer.link.button": "Liên kết với terminal",
+  "explorer.link.none": "Không có terminal nào đang chạy",
+  "explorer.link.unlink": "Hủy liên kết terminal",
+  "explorer.link.linked": (name: string) => `Đã liên kết với ${name}`,
+  "explorer.link.follows": "Theo thư mục của terminal",
+  "explorer.link.cdHere": "Chuyển terminal đến thư mục này",
+  "explorer.link.busy": "Terminal đang chạy một lệnh.",
+  "explorer.link.unavailable": "Không thể đọc thư mục của terminal này trên hệ thống này.",
+  "explorer.activity": "Hoạt động",
+  "explorer.changes.others": "Thay đổi khác",
+  "explorer.changes.count": (n: number) => `${n.toLocaleString()} tệp có thay đổi`,
+  "explorer.changes.openSession": "Mở phiên",
+  "explorer.changes.discardTitle": "Bỏ thay đổi",
+  "explorer.changes.discardHint": "Các tệp đã chọn sẽ trở về trạng thái commit gần nhất và các tệp mới sẽ bị xóa. Không thể hoàn tác thao tác này.",
+  "explorer.changes.notRepository": "Thư mục này không nằm trong kho Git.",
+  "explorer.search.names": "Tên",
+  "explorer.search.contents": "Nội dung",
+  "explorer.search.case": "Phân biệt chữ hoa chữ thường",
+  "explorer.search.word": "Khớp nguyên từ",
+  "explorer.search.regex": "Dùng biểu thức chính quy",
+  "explorer.search.kind": "Loại",
+  "explorer.search.anyKind": "Mọi loại",
+  "explorer.search.code": "Mã nguồn",
+  "explorer.search.documents": "Tài liệu",
+  "explorer.search.images": "Hình ảnh",
+  "explorer.search.media": "Âm thanh và video",
+  "explorer.search.archives": "Tệp nén",
+  "explorer.search.anyTime": "Mọi thời gian",
+  "explorer.search.today": "Hôm nay",
+  "explorer.search.week": "7 ngày qua",
+  "explorer.search.month": "30 ngày qua",
+  "explorer.search.year": "Năm qua",
+  "explorer.search.skipDeps": "Bỏ qua thư mục phụ thuộc",
+  "explorer.search.searching": "Đang tìm…",
+  "explorer.search.summary": (m: number, f: number, s: string) => `${m.toLocaleString()} kết quả trong ${f.toLocaleString()} tệp · ${s} giây`,
+  "explorer.search.save": "Lưu tìm kiếm",
+  "explorer.search.saved": "Tìm kiếm đã lưu",
+  "explorer.search.remove": "Xóa tìm kiếm đã lưu",
+  "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} kết quả`,
+  "explorer.search.moreFiles": (n: number) => `Còn ${n.toLocaleString()} tệp chưa được hiển thị.`,
 };
 
 export default vi;

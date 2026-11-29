@@ -23,6 +23,9 @@ import AgentSelect from "./AgentSelect";
 import { useTaskImages } from "./useTaskImages";
 import { dataUrl } from "../layout/CenterPane/session/attachments";
 import { Icons } from "./Icons";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
 import { PlanExecuteFields } from "./PlanExecuteFields";
 import { navigatePlanExecute, planExecuteUrl, usePlanExecuteMenuRoute } from "./planExecuteNavigation";
 
@@ -256,8 +259,8 @@ export function SpawnConfirmModal() {
             label={t("spawn.promptLabel")}
             hint={t(menu ? "launch.planExecuteTaskHint" : "launch.taskHint")}
           >
-            <textarea
-              className="vlx-input launch-task"
+            <Textarea
+              className="launch-task"
               rows={6}
               autoFocus={!!menu}
               onPaste={submitting || accepted ? undefined : taskImages.onPaste}
@@ -319,7 +322,7 @@ export function SpawnConfirmModal() {
           )}
         </section>}
         {menu && <LaunchField label={t("launch.workingDirectory")}>
-          <input className="vlx-input" value={directory} disabled={!preparation} placeholder="/path/to/project" onChange={e => setDirectory(e.target.value)} />
+          <Input value={directory} disabled={!preparation} placeholder="/path/to/project" onChange={e => setDirectory(e.target.value)} />
         </LaunchField>}
         <WorktreeChoices
           single={!req.planExecute}
@@ -337,7 +340,7 @@ export function SpawnConfirmModal() {
       <footer className="launch-footer">
         <span className="launch-hint">{t(req.planExecute ? "launch.planExecuteResult" : "launch.singleResult")}</span>
         <div className="launch-actions">
-          {accepted && receipt.session && <button type="button" className="vlx-btn" onClick={() => {
+          {accepted && receipt.session && <Button type="button" variant="outline" size="sm" onClick={() => {
             // Keep mobile navigation and card dismissal in one history entry.
             const mobile = isMobileView();
             const url = new URL(mobile ? mobileSessionUrl(receipt.session!.id) : window.location.href, window.location.href);
@@ -346,10 +349,11 @@ export function SpawnConfirmModal() {
             window.history.pushState(window.history.state, "", url); setRouteId(null);
             if (mobile) window.dispatchEvent(new PopStateEvent("popstate"));
             useTermStore.getState().openSession(receipt.session!.id);
-          }}>{t("common.open")}</button>}
-          <button
+          }}>{t("common.open")}</Button>}
+          <Button
             type="button"
-            className="vlx-btn"
+            variant="outline"
+            size="sm"
             onClick={() => {
               if (menu) { navigatePlanExecute(planExecuteUrl(null)); return; }
               setSubmitting(true);
@@ -359,15 +363,16 @@ export function SpawnConfirmModal() {
             disabled={submitting || (accepted && receipt.state !== "failed")}
           >
             {t("common.cancel")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="vlx-btn vlx-btn-primary"
+            variant="default"
+            size="sm"
             disabled={!canLaunch}
             onClick={() => void launch()}
           >
             {t(submitting ? "launch.starting" : accepted ? "common.retry" : menu ? "launch.createAndStart" : "spawn.launch")}
-          </button>
+          </Button>
         </div>
       </footer>
     </section>

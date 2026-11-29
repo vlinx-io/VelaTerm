@@ -87,7 +87,13 @@ pub fn save_registry(data_dir: &Path, reg: &PluginRegistryFile) -> Result<(), St
 }
 
 /// Extract a `.zip` / `.vlxplugin` archive safely and install or upgrade the plugin under `installed/<id>`.
-pub fn install_archive(data_dir: &Path, archive_path: &Path) -> Result<(PluginRecord, PluginManifest), String> {
+/// `before_replace` runs once `manifest.json` is validated and before any existing `installed/<id>` directory
+/// is removed, allowing the host to shut down a running sidecar executable first (required on Windows).
+pub fn install_archive(
+    data_dir: &Path,
+    archive_path: &Path,
+    before_replace: impl FnOnce(&str),
+) -> Result<(PluginRecord, PluginManifest), String> {
     if !archive_path.is_file() {
         return Err(format!("Plugin archive not found: {}", archive_path.display()));
     }
@@ -117,6 +123,8 @@ pub fn install_archive(data_dir: &Path, archive_path: &Path) -> Result<(PluginRe
             return Err(err);
         }
     };
+
+    before_replace(&manifest.id);
 
     let installed_root = installed_plugins_dir(data_dir);
     fs::create_dir_all(&installed_root)

@@ -13,7 +13,10 @@ import { useT } from "../i18n";
 import { flushNow } from "../ipc/settingsSync";
 import { platform } from "../platform";
 import { useTermStore } from "../store/termStore";
+import { cn } from "@/lib/utils";
 import { Backdrop } from "./Backdrop";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
 
 /** Upper bound on the pre-exit settings flush; see the comment in `confirm`. */
 const FLUSH_TIMEOUT_MS = 600;
@@ -68,20 +71,7 @@ export function QuitConfirmModal() {
     if (exiting) return;
     setExiting(true);
     setSaveWorkspaceOnQuit(save);
-    // Force the checkbox answer to the backend before approving the exit. Settings writes are debounced by
-    // 400 ms, and the process dies well inside that window, so the backend would keep the previous value.
-    // Startup reconciliation treats the backend as authoritative and overwrites the local copy from it, which
-    // means a skipped flush does not merely fail to save the answer -- it silently reverts the one already
-    // written to localStorage, and the checkbox comes back unticked every launch.
-    //
-    // Cap the wait: `invoke` never times out, and over WebSocket transport a half-open socket settles the
-    // request neither with a reply nor with a close, so an unbounded await would leave the dialog frozen with
-    // no way to quit. The bound sits just above the debounce window it replaces. Losing the write is the
-    // lesser failure -- localStorage keeps this shell correct, and reconciliation is only wrong when another
-    // shell has since changed the same key.
     await flushNow(FLUSH_TIMEOUT_MS);
-    // Write the snapshot before approving; the shell terminates the process, or destroys this window, as soon as
-    // confirm resolves.
     if (save) saveWorkspaceSnapshot();
     setAsking(false);
     void platform.quit.confirm();
@@ -90,56 +80,65 @@ export function QuitConfirmModal() {
   return (
     <Backdrop onClose={cancel}>
       <div
-        className="quit-card"
+        role="alertdialog"
+        aria-modal="true"
+        className="flex w-[min(420px,calc(100vw-32px))] flex-col gap-4 rounded-lg border border-border bg-card p-5 text-card-foreground shadow-[var(--sh-shadow-md)] outline-none"
+        onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Escape") cancel();
           if (e.key === "Enter") void confirm();
         }}
       >
-        <div className="quit-head">
-          <div className="quit-title">{t(closeWindow ? "quit.closeWindowTitle" : "quit.title")}</div>
-          <div className="quit-body">{t("quit.body")}</div>
-          {!closeWindow && remoteWindows > 0 && <div className="quit-body">{t("quit.remoteWindows")}</div>}
+        <div className="flex flex-col gap-1.5">
+          <div className="text-[14px] font-semibold leading-snug text-foreground">
+            {t(closeWindow ? "quit.closeWindowTitle" : "quit.title")}
+          </div>
+          <div className="text-[12px] leading-relaxed text-muted-foreground">
+            {t("quit.body")}
+          </div>
+          {!closeWindow && remoteWindows > 0 && (
+            <div className="text-[12px] leading-relaxed text-muted-foreground">
+              {t("quit.remoteWindows")}
+            </div>
+          )}
         </div>
 
-        <label className={save ? "quit-opt on" : "quit-opt"}>
-          <input
-            type="checkbox"
+        <label
+          className={cn(
+            "flex cursor-pointer items-start gap-2.5 rounded-md border p-3 transition-colors select-none",
+            save
+              ? "border-[var(--accent-line)] bg-[var(--accent-soft)]"
+              : "border-border bg-muted/50 hover:bg-muted",
+          )}
+        >
+          <Checkbox
             checked={save}
-            onChange={(e) => setSave(e.target.checked)}
+            onCheckedChange={(checked) => setSave(checked === true)}
+            className="mt-0.5"
           />
-          <span className="quit-box" aria-hidden="true">
-            <svg width="10" height="10" viewBox="0 0 10 10" style={{ opacity: save ? 1 : 0 }}>
-              <path
-                d="M1.6 5.2 4 7.6 8.6 2.4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
-          <span>
-            <span className="quit-opt-label">{t("quit.saveWorkspace")}</span>
-            <span className="quit-opt-hint" style={{ display: "block" }}>
+          <span className="flex flex-col gap-0.5">
+            <span className="text-[12.5px] font-medium text-foreground">
+              {t("quit.saveWorkspace")}
+            </span>
+            <span className="text-[11.5px] leading-snug text-muted-foreground">
               {t("quit.saveWorkspaceHint")}
             </span>
           </span>
         </label>
 
-        <div className="quit-foot">
-          <button className="quit-btn ghost" onClick={cancel}>
+        <div className="flex items-center justify-end gap-2">
+          <Button type="button" variant="outline" onClick={cancel}>
             {t("common.cancel")}
-          </button>
-          <button
-            className="quit-btn primary"
+          </Button>
+          <Button
+            type="button"
+            variant="default"
             autoFocus
             disabled={exiting}
             onClick={() => void confirm()}
           >
             {t(closeWindow ? "common.close" : "quit.confirm")}
-          </button>
+          </Button>
         </div>
       </div>
     </Backdrop>

@@ -76,7 +76,7 @@ it("preserves the panel and selected scope while an account change refreshes the
   const { container } = render(<SharedProjectsRoute />);
   await advance(100);
   const panel = container.querySelector(".public-sharing");
-  const scope = screen.getByRole("radio", { name: "Project" }) as HTMLInputElement;
+  const scope = screen.getByRole("radio", { name: "Project" });
   fireEvent.click(scope);
   const project = screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement;
   fireEvent.change(project, { target: { value: "project-1" } });
@@ -89,7 +89,7 @@ it("preserves the panel and selected scope while an account change refreshes the
 
   expect(screen.getByRole("link", { name: "Updated name" })).toBeTruthy();
   expect(container.querySelector(".public-sharing")).toBe(panel);
-  expect(scope.checked).toBe(true);
+  expect(scope.getAttribute("aria-checked")).toBe("true");
   expect(project.value).toBe("project-1");
 });
 

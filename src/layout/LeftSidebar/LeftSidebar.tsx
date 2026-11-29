@@ -3,16 +3,21 @@
 //! retains tree-specific project/group menus, multiselection actions, inline rename, hover creation, and filtering.
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import Icons from "../../components/Icons";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import { useT } from "../../i18n";
 import { env, platform } from "../../platform";
 import { knowledgeUrl } from "../Knowledge/navigation";
 import { securityUrl } from "../Security/navigation";
 import { memoryNavigate, COLLECTIONS_CHANGED, COLLECTIONS_COLLAPSE, MemoryLink } from "../Memory/navigation";
-import { PluginLink } from "../../plugins/navigation";
-import { translatePluginKey, usePlugins } from "../../plugins/host";
-import { PluginSidebarHost } from "../../plugins/PluginViews";
+import { isShareSurface } from "../../ipc/shareBase";
+import { explorerPluginUrl, isExplorerPluginActive } from "../../plugins/explorerLink";
+import { PluginLink, pluginNavigate, pluginUrl } from "../../plugins/navigation";
+import { isProjectsPluginSection, isProjectsSidebarMode, translatePluginKey, usePlugins } from "../../plugins/host";
+import { PluginSidebarHeaderActions, PluginSidebarHost } from "../../plugins/PluginViews";
 import { isPluginRailSection, pluginIdFromSection } from "./systemCollections";
 import { knowledgeSelection } from "../Notebook/KnowledgeTreeRow";
 import { showVaultAction } from "../Notebook/VaultActions";
@@ -26,6 +31,7 @@ import {
   countByAgentState,
   isVirtualProject,
   projectRoot,
+  resolveProjectPath,
   supportsPlanExecute,
   worktreeGroup,
   type AgentState,
@@ -116,8 +122,6 @@ function collectSmartRenameTargets(
 }
 import { sectionNodes } from "./projectCollectionLayout";
 
-// The search overlay and its result viewers load when it is first opened (Cmd+Shift+F or the search button).
-const GlobalSearch = lazy(() => import("../GlobalSearch/GlobalSearch").then((m) => ({ default: m.GlobalSearch })));
 // The knowledge-base tree; it brings the Markdown engine with it, so it loads on first use.
 const KnowledgeNavigation = lazy(() =>
   import("../Notebook/KnowledgeNavigation").then((m) => ({ default: m.KnowledgeNavigation })),
@@ -154,6 +158,8 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
   const runtimes = useTermStore((s) => s.runtimes);
   const notifications = useTermStore((s) => s.notifications);
   const dynamicStatusFilter = useTermStore((s) => s.dynamicStatusFilter);
+  const sortByActivity = useTermStore((s) => s.sortByActivity);
+  const setSortByActivity = useTermStore((s) => s.setSortByActivity);
   const setStatusFilter = useTermStore((s) => s.setSidebarTreeViewStatusFilter);
   const appendStatusMatches = useTermStore((s) => s.appendSidebarTreeViewStatusMatches);
   const setMarkFilter = useTermStore((s) => s.setSidebarTreeViewMarkFilter);
@@ -163,11 +169,13 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
   // Scope filter counts to the active sidebar view (Projects, Terminals, Tasks, or Chat) so numbers match
   // the nodes shown in that view. Pass stable empty maps outside Terminals to avoid recomputing tree scoping
   // on high-frequency runtime ticks.
-  const liveEphemeral = section === "terminals" ? ephemeralSessions : EMPTY_EPHEMERAL_SESSIONS;
-  const liveRuntimes = section === "terminals" ? runtimes : EMPTY_RUNTIMES;
+  const projectsOnly = Boolean(isProjectsPluginSection(section));
+  const effectiveSection = projectsOnly ? "projects" : section;
+  const liveEphemeral = effectiveSection === "terminals" ? ephemeralSessions : EMPTY_EPHEMERAL_SESSIONS;
+  const liveRuntimes = effectiveSection === "terminals" ? runtimes : EMPTY_RUNTIMES;
   const scoped = useMemo(
-    () => sectionNodes(section, projects, groups, sessions, liveEphemeral, liveRuntimes),
-    [section, projects, groups, sessions, liveEphemeral, liveRuntimes],
+    () => sectionNodes(effectiveSection, projects, groups, sessions, liveEphemeral, liveRuntimes),
+    [effectiveSection, projects, groups, sessions, liveEphemeral, liveRuntimes],
   );
 
   // Per-state session counts for the active sidebar section.
@@ -177,22 +185,24 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
   );
 
   // Marker counts span all three node kinds in this section, matching what the filter actually keeps visible.
-  // Markers nobody uses still appear so the palette stays a stable target.
+  // Projects-only plugin views list projects and collections without sessions or groups.
   const markCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const node of [...scoped.projects, ...scoped.groups, ...scoped.sessions]) {
+    const nodes = projectsOnly ? scoped.projects : [...scoped.projects, ...scoped.groups, ...scoped.sessions];
+    for (const node of nodes) {
       const m = normalizeMark(node.mark);
       if (m) counts[m] = (counts[m] ?? 0) + 1;
     }
     return counts;
-  }, [scoped.projects, scoped.groups, scoped.sessions]);
+  }, [projectsOnly, scoped.projects, scoped.groups, scoped.sessions]);
 
-  const active = statusFilter !== null || markFilter !== null;
+  const effectiveStatusFilter = projectsOnly ? null : statusFilter;
+  const active = effectiveStatusFilter !== null || markFilter !== null;
   // The badge counts every active filter, status and marker alike, so it always matches the number of ticks in
   // the dropdown. The colored dot survives only for the one case it stays unambiguous: a lone status filter.
-  const filterCount = (statusFilter?.length ?? 0) + (markFilter ? 1 : 0);
-  const selectedStatus = filterCount === 1 && statusFilter?.length === 1
-    ? STATUS_FILTERS.find((f) => f.st === statusFilter[0])
+  const filterCount = (effectiveStatusFilter?.length ?? 0) + (markFilter ? 1 : 0);
+  const selectedStatus = filterCount === 1 && effectiveStatusFilter?.length === 1
+    ? STATUS_FILTERS.find((f) => f.st === effectiveStatusFilter[0])
     : null;
 
   // When enabled, runtime and unread changes add newly matching sessions to the retained snapshot. Existing
@@ -211,73 +221,100 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
 
   return (
     <div className="filter-wrap">
-      <button
-        className={active ? "icon-btn sm on" : "icon-btn sm"}
-        title={t("tree.filterStatus")}
-        onClick={() => setFilterOpen((o) => !o)}
-      >
-        <Icons.sliders size={14} />
-        {/* A single status filter keeps its color dot; anything else shows how many filters are on. Which marker is
-            picked stays in the dropdown, since a second badge would not fit next to this one. */}
-        {selectedStatus ? (
-          <span
-            className={
-              "filter-badge dot" +
-              (selectedStatus.pulse ? " vlx-status-pulse" : "")
-            }
-            style={{
-              background: selectedStatus.color,
-            }}
-          />
-        ) : filterCount > 0 ? (
-          <span className="filter-badge">{filterCount}</span>
-        ) : null}
-      </button>
-      {filterOpen && (
-        <>
-          <div className="dropdown-mask" onClick={() => setFilterOpen(false)} />
-          <div className="filter-menu">
-            <div className="filter-menu-title">{t("tree.filterStatusSection")}</div>
-            {STATUS_FILTERS.map(({ st, color, pulse, labelKey }) => {
-              const on = statusFilter?.includes(st) ?? false;
-              return (
-                <button
-                  key={st}
-                  className={on ? "filter-menu-item on" : "filter-menu-item"}
-                  onClick={() => setStatusFilter(view.id, st)}
-                >
-                  <span className="ck">{on && <Icons.check size={12} />}</span>
-                  <span
-                    className={pulse ? "dot vlx-status-pulse" : "dot"}
-                    style={{ background: color }}
-                  />
-                  <span className="lbl">{t(labelKey)}</span>
-                  <span className="cnt">{statusCounts[st]}</span>
-                </button>
-              );
-            })}
-            <div className="filter-menu-title">{t("tree.filterMarkSection")}</div>
-            {NODE_MARKS.map((m) => {
-              const on = markFilter === m;
-              return (
-                <button
-                  key={m}
-                  className={on ? "filter-menu-item on" : "filter-menu-item"}
-                  onClick={() => {
-                    setMarkFilter(view.id, m);
-                    setFilterOpen(false);
-                  }}
-                >
-                  <span className="ck">{on && <Icons.check size={12} />}</span>
-                  <span className="mark-emoji">{m}</span>
-                  <span className="lbl">{t(MARK_LABEL_KEYS[m])}</span>
-                  <span className="cnt">{markCounts[m] ?? 0}</span>
-                </button>
-              );
-            })}
-          </div>
-        </>
-      )}
+      <Popover open={filterOpen} onOpenChange={setFilterOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={active ? "icon-btn sm on" : "icon-btn sm"}
+            title={t("tree.filterStatus")}
+            aria-label={t("tree.filterStatus")}
+            aria-expanded={filterOpen}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <Icons.sliders size={14} />
+            {/* A single status filter keeps its color dot; anything else shows how many filters are on. */}
+            {selectedStatus ? (
+              <span
+                className={
+                  "filter-badge dot" +
+                  (selectedStatus.pulse ? " vlx-status-pulse" : "")
+                }
+                style={{
+                  background: selectedStatus.color,
+                }}
+              />
+            ) : filterCount > 0 ? (
+              <span className="filter-badge">{filterCount}</span>
+            ) : null}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          sideOffset={5}
+          collisionPadding={8}
+          className="filter-menu max-h-[min(480px,calc(100vh-16px))] w-[200px] overflow-y-auto p-1"
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {!projectsOnly && (
+            <>
+              <div className="filter-menu-title">{t("tree.filterStatusSection")}</div>
+              {STATUS_FILTERS.map(({ st, color, pulse, labelKey }) => {
+                const on = statusFilter?.includes(st) ?? false;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    className={on ? "filter-menu-item on" : "filter-menu-item"}
+                    onClick={() => setStatusFilter(view.id, st)}
+                  >
+                    <span className="ck">{on && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
+                    <span
+                      className={pulse ? "dot vlx-status-pulse" : "dot"}
+                      style={{ background: color }}
+                    />
+                    <span className="lbl">{t(labelKey)}</span>
+                    <span className="cnt">{statusCounts[st]}</span>
+                  </button>
+                );
+              })}
+              <Separator className="my-1" />
+            </>
+          )}
+          <div className="filter-menu-title">{t("tree.filterMarkSection")}</div>
+          {NODE_MARKS.map((m) => {
+            const on = markFilter === m;
+            return (
+              <button
+                key={m}
+                type="button"
+                className={on ? "filter-menu-item on" : "filter-menu-item"}
+                onClick={() => {
+                  setMarkFilter(view.id, m);
+                  setFilterOpen(false);
+                }}
+              >
+                <span className="ck">{on && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
+                <span className="mark-emoji">{m}</span>
+                <span className="lbl">{t(MARK_LABEL_KEYS[m])}</span>
+                <span className="cnt">{markCounts[m] ?? 0}</span>
+              </button>
+            );
+          })}
+          <Separator className="my-1" />
+          {/* The order is a global preference rather than a per-view filter, so it does not count toward the badge. */}
+          <div className="filter-menu-title">{t("tree.sortSection")}</div>
+          <button
+            type="button"
+            className={sortByActivity ? "filter-menu-item on" : "filter-menu-item"}
+            title={t("tree.sortByActivityHint")}
+            onClick={() => setSortByActivity(!sortByActivity)}
+          >
+            <span className="ck">{sortByActivity && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
+            <span className="lbl">{t("tree.sortByActivity")}</span>
+          </button>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
@@ -345,8 +382,18 @@ function SidebarTreePane({
     </button>
   );
 
+  const plugins = usePlugins();
   const activePluginId = pluginIdFromSection(section);
-  if (fixedLayout && (section === "knowledge" || section === "archive" || activePluginId)) {
+  const activePlugin = activePluginId ? plugins.find((p) => p.id === activePluginId && p.enabled) ?? null : null;
+  const activeSidebarMode = activePlugin?.ui?.rail?.sidebarMode ?? null;
+  const projectsOnlyPlugin = Boolean(activePlugin && isProjectsSidebarMode(activeSidebarMode));
+  const childMode: "sessions" | "files" | "none" =
+    activeSidebarMode === "project-files"
+      ? "files"
+      : activeSidebarMode === "projects"
+        ? "none"
+        : "sessions";
+  if (fixedLayout && (section === "knowledge" || section === "archive" || (activePluginId && !projectsOnlyPlugin))) {
     return (
       <section
         className={"sidebar-tree-pane" + (split ? " split" : "") + (active ? " active" : "")}
@@ -406,6 +453,7 @@ function SidebarTreePane({
         <ProjectTree
           view={view}
           section={section}
+          childMode={childMode}
           isPrimary={isPrimary}
           active={active}
           onNewCollection={onNewCollection}
@@ -414,7 +462,7 @@ function SidebarTreePane({
         <TreeScrollbar wrapRef={treeWrapRef} />
       </div>
       <div className="sidebar-tree-footer">
-        {hasBadges && (
+        {!projectsOnlyPlugin && hasBadges && (
           <button
             className="icon-btn sm sidebar-tree-clear-badges"
             title={t("tree.clearAllNotifications")}
@@ -427,18 +475,20 @@ function SidebarTreePane({
             <Icons.bellOff size={13} />
           </button>
         )}
-        <button
-          className="icon-btn sm sidebar-tree-refresh"
-          title={t("tree.refreshStatusFilter")}
-          aria-label={t("tree.refreshStatusFilter")}
-          disabled={!view.statusFilter}
-          onClick={(event) => {
-            event.stopPropagation();
-            refreshStatusMatches(view.id);
-          }}
-        >
-          <Icons.restart size={14} />
-        </button>
+        {!projectsOnlyPlugin && (
+          <button
+            className="icon-btn sm sidebar-tree-refresh"
+            title={t("tree.refreshStatusFilter")}
+            aria-label={t("tree.refreshStatusFilter")}
+            disabled={!view.statusFilter}
+            onClick={(event) => {
+              event.stopPropagation();
+              refreshStatusMatches(view.id);
+            }}
+          >
+            <Icons.restart size={14} />
+          </button>
+        )}
         {splitButton}
       </div>
     </section>
@@ -560,7 +610,6 @@ export function LeftSidebar() {
   const archiveGroup = useTermStore((s) => s.archiveGroup);
   const archiveCollection = useTermStore((s) => s.archiveCollection);
   const clearNodeWorktree = useTermStore((s) => s.clearNodeWorktree);
-  const globalSearchOpen = useTermStore((s) => s.globalSearchOpen);
   const setGlobalSearchOpen = useTermStore((s) => s.setGlobalSearchOpen);
 
   // Keep shallow component mocks and pre-migration in-memory states renderable while the store initializes.
@@ -603,13 +652,14 @@ export function LeftSidebar() {
   const section = sidebarTabSection(activeTab);
   const typedRoot = fixedLayout && section === "tasks" ? SYSTEM_TASKS : fixedLayout && section === "chat" ? SYSTEM_CHAT : null;
   const newSessionLabel = t(typedRoot === SYSTEM_TASKS ? "newSession.newTask" : typedRoot === SYSTEM_CHAT ? "newSession.newChat" : "tree.newSession");
-  const showProjectActions = !fixedLayout || section === "projects";
   const knowledgeSection = fixedLayout && section === "knowledge";
   const archiveSection = fixedLayout && section === "archive";
   const pluginSectionId = fixedLayout && isPluginRailSection(section) ? pluginIdFromSection(section) : null;
   const pluginSection = Boolean(pluginSectionId);
   const pluginsList = usePlugins();
   const activePlugin = pluginSectionId ? pluginsList.find((p) => p.id === pluginSectionId) ?? null : null;
+  const projectsPluginSection = Boolean(activePlugin && isProjectsSidebarMode(activePlugin.ui?.rail?.sidebarMode));
+  const showProjectActions = !fixedLayout || section === "projects" || projectsPluginSection;
   const activePluginLabel = activePlugin
     ? (() => {
         const key = activePlugin.ui?.rail?.labelKey ?? "";
@@ -691,7 +741,7 @@ export function LeftSidebar() {
   };
   const cancelRename = () => setRenaming(null);
 
-  const collectionCreationItems = (collectionId: string): MenuItem[] => [
+    const collectionCreationItems = (collectionId: string): MenuItem[] => [
     {
       label: t("tree.newCollection"), icon: <Icons.collection size={14} />,
       href: collectionDialogUrl("create", undefined, collectionId),
@@ -716,14 +766,14 @@ export function LeftSidebar() {
         event.preventDefault(); void importProject(collectionId);
       },
     },
-    {
+    ...(!projectsPluginSection ? [{
       label: t("tree.newGroup"), icon: <Icons.newGroup size={14} />,
       href: newGroupDialogUrl(collectionId),
-      onClick: event => {
+      onClick: (event: React.MouseEvent) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault(); openDialog({ type: "newGroup", projectId: collectionId, parentGroupId: null });
       },
-    },
+    }] : []),
   ];
 
   // Hover add retains session creation and also offers collection-scoped containers and projects.
@@ -961,14 +1011,34 @@ export function LeftSidebar() {
       const project = st.projects.find((p) => p.id === node.projectId);
       // A collection is stored as a project row but has no folder, so this menu names it a collection.
       const virtual = isVirtualProject(project);
+      const root = projectRoot(project);
+      const effectiveDir = resolveProjectPath(st.projects, project);
+      const fileBrowserHref = !isShareSurface && effectiveDir && isExplorerPluginActive()
+        ? explorerPluginUrl({ id: `directory:${effectiveDir}`, path: effectiveDir })
+        : null;
       const moveToCollection = moveToCollectionItem(t, project, st.projects, (collectionId) => {
         void setProjectCollection(node.projectId, collectionId).catch(() => {});
       });
       // Match group layout: Session section (including persistent browser/Resume), then project actions.
+      const pluginOpenHref = projectsPluginSection && pluginSectionId && root
+        ? pluginUrl(pluginSectionId, activePlugin?.ui?.rail?.defaultRoute || "overview", { git: root })
+        : null;
       return [
-        ...newSessionItems(node.projectId, null, null, { withBrowser: true, withTerminal: true }),
-        sep,
-        ...(virtual ? collectionCreationItems(node.id) : [{
+        ...(projectsPluginSection
+          ? (pluginOpenHref ? [{
+              label: activePluginLabel,
+              icon: <Icons.git size={14} />,
+              href: pluginOpenHref,
+              onClick: () => pluginNavigate(pluginOpenHref),
+            }, sep] : [])
+          : [...newSessionItems(node.projectId, null, null, { withBrowser: true, withTerminal: true }), sep]),
+        ...(fileBrowserHref ? [{
+          label: t("files.openInBrowser"),
+          icon: <Icons.folderOpen size={14} />,
+          href: fileBrowserHref,
+          onClick: () => pluginNavigate(fileBrowserHref),
+        }] : []),
+        ...(virtual ? collectionCreationItems(node.id) : !projectsPluginSection ? [{
           label: t("tree.newGroup"),
           icon: <Icons.newGroup size={14} />,
           href: newGroupDialogUrl(node.projectId),
@@ -976,7 +1046,7 @@ export function LeftSidebar() {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault(); openDialog({ type: "newGroup", projectId: node.projectId, parentGroupId: null });
           },
-        }]),
+        }] : []),
         buildMarkItem("project", node.id),
         ...(moveToCollection ? [moveToCollection] : []),
         {
@@ -998,6 +1068,14 @@ export function LeftSidebar() {
           label: virtual ? t("tree.collectionInfo") : t("tree.projectInfo"),
           onClick: () => openDialog({ type: "projectInfo", id: node.id }),
         },
+        ...(virtual ? [{
+          label: t("collection.setWorkingDir"),
+          href: collectionDialogUrl("path", node.id),
+          onClick: (event: React.MouseEvent) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault(); navigateCollectionDialog("path", node.id);
+          },
+        }] : []),
         virtual ? {
           label: t("common.rename"), href: collectionDialogUrl("rename", node.id),
           onClick: event => {
@@ -1022,7 +1100,7 @@ export function LeftSidebar() {
       const group = st.groups.find((g) => g.id === node.id);
       const inheritedWorktree = worktreeGroup(st.groups, node.id)?.worktreePath;
       const gitRepoDir =
-        inheritedWorktree || projectRoot(st.projects.find((p) => p.id === node.projectId));
+        inheritedWorktree || resolveProjectPath(st.projects, st.projects.find((p) => p.id === node.projectId));
       // Populate Git actions only for repository directories and pass the group ID to MergeModal. Omit
       // the entire section and separator when empty to avoid duplicate separators.
       const gitItems = buildGitItems({
@@ -1191,7 +1269,7 @@ export function LeftSidebar() {
       </div>}
       {folderDropOver && <div className="sidebar-folder-drop">{t("tree.dropFoldersHint")}</div>}
       <div className="col-head">
-        {/* The Knowledge title opens the knowledge-base overview, like the heading of the right panel's knowledge tab. */}
+        {/* The Knowledge, Archive, and Plugin titles open their pages, matching the right panel heading. */}
         {knowledgeSection || archiveSection
           ? <MemoryLink className="title" route={archiveSection ? "collections" : "notebooks"} values={knowledgeSelection}>{systemLabel(t, section)}</MemoryLink>
           : pluginSectionId
@@ -1215,6 +1293,7 @@ export function LeftSidebar() {
           <Icons.restart size={14} />
         </button>
         </>}
+        {pluginSectionId && <PluginSidebarHeaderActions pluginId={pluginSectionId} />}
         {!knowledgeSection && !archiveSection && !pluginSection && <a
           href={newSessionHref({ projectId: typedRoot ?? "" })}
           className="icon-btn sm"
@@ -1346,8 +1425,6 @@ export function LeftSidebar() {
       {collectionDialog && <CollectionDialog route={collectionDialog} />}
 
       {dialogs}
-
-      {globalSearchOpen && <Suspense fallback={null}><GlobalSearch /></Suspense>}
     </aside>
   );
 }

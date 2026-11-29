@@ -1536,24 +1536,26 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .sv-chip {
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 26px;
+  gap: 6px;
+  height: var(--sh-ctrl-h, 30px);
   max-width: 100%;
-  padding: 0 6px;
+  padding: 0 10px;
   background: transparent;
   border: none;
   border-radius: 999px;
   color: var(--text-dim);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs);
   cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 /* Active composer options need readable labels in dark mode; keep hover and disabled states distinct. */
 :where([data-theme="dark"]) .sv-chip {
   color: var(--text-mid);
 }
-.sv-chip:hover {
+.sv-chip:hover:not(:disabled) {
   color: var(--text);
+  background: var(--bg-hover);
 }
 .sv-chip:disabled {
   opacity: 0.5;
@@ -1567,7 +1569,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 22ch;
+  max-width: 26ch;
 }
 
 /* A command row under a chip menu's values, e.g. "Import Project" under the project list. */
@@ -1598,8 +1600,8 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   flex: none;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: var(--sh-ctrl-h, 30px);
+  height: var(--sh-ctrl-h, 30px);
   background: var(--accent);
   border: none;
   border-radius: 999px;
@@ -1843,10 +1845,22 @@ select.sv-pill {
   }
 }
 
-/* Missing-agent guidance inside the conversation. The install itself runs in the terminal view, so this
-   notice stays informational: it explains the state and offers the way there. */
+/* Missing-agent guidance and in-place runtime installer inside the conversation. */
+.sv-agent-hero-wrap {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: min(420px, 65vh);
+  padding: 28px 18px;
+}
+
 .sv-agent-missing {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   /* Shares the message text column, like error rows, instead of reaching into the icon gutter. */
   margin: 10px 0 10px calc(var(--sv-gutter) + var(--sv-gutter-gap));
   padding: 10px 12px 10px 14px;
@@ -1865,6 +1879,39 @@ select.sv-pill {
   border-radius: 0;
   background: var(--accent);
 }
+.sv-agent-missing.is-hero {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 24px 22px;
+  gap: 12px;
+  align-items: center;
+  text-align: center;
+  border-radius: var(--r-lg);
+  background: var(--bg-panel);
+}
+.sv-agent-missing.is-hero::before {
+  display: none;
+}
+.sv-agent-hero-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.sv-agent-hero-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-hover);
+}
+.sv-agent-hero-tile.is-error {
+  border-color: var(--red);
+}
 .sv-agent-missing-head {
   display: flex;
   align-items: center;
@@ -1873,25 +1920,161 @@ select.sv-pill {
   font-size: var(--ui-fs);
 }
 .sv-agent-missing-title {
+  margin: 0;
+  font-size: var(--ui-fs);
   font-weight: 600;
+  color: var(--text);
+}
+.sv-agent-missing.is-hero .sv-agent-missing-title {
+  font-size: calc(var(--ui-fs) + 1.5px);
 }
 .sv-agent-missing-desc {
-  margin-top: 4px;
+  margin: 0;
   color: var(--text-dim);
   font-size: calc(var(--ui-fs) - 0.5px);
   line-height: 1.5;
 }
+.sv-agent-missing-error {
+  color: var(--red);
+  font-size: calc(var(--ui-fs) - 0.5px);
+  line-height: 1.5;
+}
+.sv-agent-missing-progress {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sv-agent-missing-phases {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: calc(var(--ui-fs) - 1px);
+  color: var(--text-faint);
+}
+.sv-agent-missing.is-hero .sv-agent-missing-phases {
+  justify-content: center;
+}
+.sv-agent-missing-phase {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-bottom: 2px;
+}
+.sv-agent-missing-phase-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.4;
+}
+.sv-agent-missing-phase.is-done {
+  color: var(--green);
+}
+.sv-agent-missing-phase.is-active {
+  color: var(--text);
+  font-weight: 600;
+}
+.sv-agent-missing-phase.is-active .sv-agent-missing-phase-dot {
+  opacity: 1;
+}
+.sv-agent-missing-phase.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 0;
+  background: var(--accent);
+}
+.sv-agent-missing-bytes {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.sv-agent-missing-pct {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  font-weight: 600;
+}
+.sv-agent-missing-hero-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: calc(var(--ui-fs) - 1px);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.sv-agent-missing-bar {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+.sv-agent-missing.is-hero .sv-agent-missing-bar {
+  background: var(--bg-hover);
+}
+.sv-agent-missing-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 160ms ease;
+}
+.sv-agent-missing-bar-fill.is-indeterminate {
+  width: 38%;
+  animation: sv-agent-install-slide 1.2s ease-in-out infinite;
+}
+@keyframes sv-agent-install-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+.sv-agent-missing-path {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  text-align: left;
+}
+.sv-agent-missing-path-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sv-agent-missing-path-row .vlx-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: calc(var(--ui-fs) - 1px);
+}
 .sv-agent-missing-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 8px;
+}
+.sv-agent-missing.is-hero .sv-agent-missing-actions {
+  justify-content: center;
 }
 .sv-agent-missing-command {
+  width: 100%;
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin-top: 6px;
+  text-align: left;
 }
 .sv-agent-missing-command code {
   flex: 1;
@@ -2298,7 +2481,7 @@ select.sv-pill {
 /* Stop button: the send button becomes one while a turn is running. */
 .sv-stop {
   background: var(--red);
-  color: var(--text-on-accent);
+  color: var(--sh-destructive-foreground, #ffffff);
 }
 .sv-stop-square {
   width: 9px;
@@ -2333,13 +2516,13 @@ select.sv-pill {
   color: var(--accent);
 }
 .sv-chip-badge {
-  min-width: 14px;
-  padding: 0 4px;
+  min-width: 16px;
+  padding: 0 5px;
   border-radius: 999px;
   background: var(--bg-hover);
   color: var(--text);
-  font-size: calc(var(--ui-fs) - 3px);
-  line-height: 14px;
+  font-size: calc(var(--ui-fs) - 2px);
+  line-height: 16px;
   text-align: center;
 }
 /* Background tasks still running: the chip takes the color the sidebar uses for the same state. */
@@ -2358,9 +2541,9 @@ select.sv-pill {
 .sv-popover-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 6px;
-  border-radius: var(--r-sm);
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--sh-radius, 6px);
 }
 .sv-popover-row:hover {
   background: var(--bg-hover);
@@ -2370,17 +2553,18 @@ select.sv-pill {
   flex: 1;
   min-width: 0;
   flex-direction: column;
+  gap: 2px;
 }
 .sv-popover-title {
   overflow: hidden;
   color: var(--text);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: calc(var(--ui-fs) + 0.5px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sv-popover-sub {
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: calc(var(--ui-fs) - 1px);
 }
 /* A task still running reads in the same color as the chip, so it stands out from the finished ones kept
    below it until the next turn. */
@@ -2390,19 +2574,20 @@ select.sv-pill {
 }
 .sv-popover-action,
 .sv-popover-wide {
-  padding: 2px 8px;
+  padding: 4px 10px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--r-sm);
+  border-radius: var(--sh-radius, 6px);
   background: none;
   color: var(--text-mid);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: calc(var(--ui-fs) - 0.5px);
   cursor: pointer;
   white-space: nowrap;
 }
 .sv-popover-action:hover,
 .sv-popover-wide:hover {
   color: var(--text);
+  background: var(--bg-hover);
 }
 .sv-popover-action:disabled {
   opacity: 0.5;
@@ -2411,10 +2596,10 @@ select.sv-pill {
 .sv-popover-wide {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  margin-bottom: 4px;
-  padding: 5px 8px;
+  margin-bottom: 6px;
+  padding: 7px 10px;
 }
 /* The opening button of a popover row: it fills the row and keeps the row's look, with the row's own
    actions as its siblings so no button nests inside another. */
@@ -2432,9 +2617,9 @@ select.sv-pill {
 }
 .sv-popover-empty,
 .sv-popover-error {
-  padding: 8px 6px;
+  padding: 12px 10px;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs);
 }
 .sv-popover-error {
   color: var(--red);
@@ -2443,21 +2628,21 @@ select.sv-pill {
 .sv-deepseek-api {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 4px;
+  gap: 10px;
+  padding: 8px;
   white-space: normal;
 }
 .sv-deepseek-api-title {
   color: var(--text);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: calc(var(--ui-fs) + 0.5px);
   font-weight: 600;
 }
 .sv-deepseek-api-desc,
 .sv-deepseek-api-hint {
   margin: 0;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 2px);
-  line-height: 1.45;
+  font-size: calc(var(--ui-fs) - 0.5px);
+  line-height: 1.5;
 }
 .sv-deepseek-api-hint {
   color: var(--text-faint);
@@ -2465,26 +2650,26 @@ select.sv-pill {
 .sv-deepseek-api-field {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: calc(var(--ui-fs) - 0.5px);
 }
 .sv-deepseek-api-field .vlx-input {
   box-sizing: border-box;
-  padding: 5px 8px;
-  font-size: calc(var(--ui-fs) - 1px);
+  padding: 6px 10px;
+  font-size: var(--ui-fs);
 }
 .sv-deepseek-api-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 8px;
 }
 .sv-deepseek-api-msg {
   margin: 0;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 2px);
-  line-height: 1.45;
+  font-size: calc(var(--ui-fs) - 0.5px);
+  line-height: 1.5;
   white-space: pre-wrap;
 }
 .sv-deepseek-api-error {
@@ -2695,8 +2880,56 @@ select.sv-pill {
   .sv-loading-hint { animation: none; opacity: 1; }
   .sv-loading-hint::before { animation: none; }
 }
-.sv-history { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0 14px; }
-.sv-history-more { flex: none; font-size: 12px; }
+.sv-history {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: var(--sv-column-max, 820px);
+  margin: 0 auto;
+  padding: 6px 0 10px;
+}
+.sv-history-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+.sv-history-more:hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--text);
+  background: var(--bg-hover, color-mix(in srgb, var(--text) 6%, transparent));
+}
+.sv-history-more:disabled,
+.sv-history-more[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+.sv-history[aria-busy="true"] .sv-history-more::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sv-history[aria-busy="true"] .sv-history-more::before { animation: none; }
+}
 .sv-history-error { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
 
 .sv-message-editor {
@@ -2871,26 +3104,26 @@ select.sv-pill {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 8px 4px;
-  padding: 8px;
-  border-radius: 6px;
+  margin: 6px 4px;
+  padding: 8px 10px;
+  border-radius: var(--sh-radius, 6px);
   background: var(--bg-hover);
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: calc(var(--ui-fs) - 0.5px);
   line-height: 1.5;
 }
 .sv-model-catalog-status > div { flex: 1; min-width: 0; }
-.sv-model-catalog-refresh { flex-shrink: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-panel); color: var(--text); cursor: pointer; }
+.sv-model-catalog-refresh { flex-shrink: 0; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--sh-radius, 6px); background: var(--bg-panel); color: var(--text); cursor: pointer; }
 .sv-model-catalog-refresh:disabled { opacity: .5; cursor: default; }
 .sv-model-catalog-error { color: var(--text); }
 /* Update hint for a Claude CLI too old to list its models, in the same inset as the catalogue status. */
 .sv-model-cli-outdated {
-  margin: 8px 4px;
-  padding: 8px;
-  border-radius: 6px;
+  margin: 6px 4px;
+  padding: 8px 10px;
+  border-radius: var(--sh-radius, 6px);
   background: var(--bg-hover);
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: calc(var(--ui-fs) - 0.5px);
   line-height: 1.5;
 }
 

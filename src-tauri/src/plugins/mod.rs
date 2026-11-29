@@ -3,6 +3,7 @@
 
 pub mod cli_bridge;
 pub mod cli_skills;
+pub mod host_api;
 pub mod manifest;
 pub mod process;
 pub mod registry;
@@ -14,7 +15,7 @@ use process::PluginProcess;
 use registry::{plugin_data_dir, PluginRecord, PluginSource};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -71,6 +72,7 @@ pub struct PluginSummary {
     pub commands: Vec<String>,
     pub secret_commands: Vec<String>,
     pub pty_schemes: Vec<String>,
+    pub permissions: Vec<String>,
     pub cli: Vec<String>,
     pub skills: Vec<String>,
     pub installed_at: i64,
@@ -89,6 +91,7 @@ struct LoadedPlugin {
     record: PluginRecord,
     manifest: Option<PluginManifest>,
     process: Option<Arc<PluginProcess>>,
+    host_token: Option<String>,
     status: PluginRuntimeStatus,
     last_error: Option<String>,
     revision: u64,
@@ -96,6 +99,8 @@ struct LoadedPlugin {
 
 struct ManagerInner {
     plugins: BTreeMap<String, LoadedPlugin>,
+    /// Map of host session ID -> owning plugin ID for `host.event` notifications.
+    watched_sessions: HashMap<String, String>,
     next_rev: u64,
 }
 
@@ -115,6 +120,7 @@ impl PluginManager {
         Self {
             inner: Arc::new(Mutex::new(ManagerInner {
                 plugins: BTreeMap::new(),
+                watched_sessions: HashMap::new(),
                 next_rev: 1,
             })),
         }
@@ -162,6 +168,7 @@ impl PluginManager {
                                 record: rec,
                                 manifest: Some(manifest),
                                 process: None,
+                                host_token: None,
                                 status,
                                 last_error: None,
                                 revision: rev,
@@ -175,6 +182,7 @@ impl PluginManager {
                                 record: rec,
                                 manifest: None,
                                 process: None,
+                                host_token: None,
                                 status: PluginRuntimeStatus::Error,
                                 last_error: Some(err),
                                 revision: rev,
@@ -211,9 +219,22 @@ impl PluginManager {
     }
 
     /// Install a plugin from a `.zip` or `.vlxplugin` archive and start it immediately if enabled.
+    /// Shuts down any running sidecar of the same plugin ID before replacing `installed/<id>` so
+    /// overwrite upgrades succeed even on Windows where running `.exe` files are locked on disk.
     pub fn install_archive(&self, app: &AppCtx, archive_path: &Path) -> Result<PluginSummary, String> {
         let data_dir = app.data_dir()?;
-        let (record, manifest) = registry::install_archive(&data_dir, archive_path)?;
+        let (record, manifest) = registry::install_archive(&data_dir, archive_path, |plugin_id| {
+            let prev_proc = {
+                let mut inner = self.inner.lock().unwrap();
+                inner
+                    .plugins
+                    .get_mut(plugin_id)
+                    .and_then(|p| p.process.take())
+            };
+            if let Some(proc_ref) = prev_proc {
+                proc_ref.shutdown();
+            }
+        })?;
         self.activate_entry(app, record, manifest)
     }
 
@@ -396,6 +417,7 @@ impl PluginManager {
         cli: &str,
         args: &[String],
         cwd: Option<&str>,
+        caller_session_id: Option<&str>,
     ) -> Result<Value, String> {
         let proc_ref = {
             let inner = self.inner.lock().unwrap();
@@ -417,8 +439,176 @@ impl PluginManager {
                 "cli": cli,
                 "args": args,
                 "cwd": cwd,
+                "callerSessionId": caller_session_id,
             }),
             Duration::from_secs(600),
+        )
+    }
+
+    /// Verify a plugin sidecar's per-launch host API bearer token and return its manifest.
+    pub fn verify_host_token(&self, plugin_id: &str, token: &str) -> Result<PluginManifest, String> {
+        let inner = self.inner.lock().unwrap();
+        let entry = inner
+            .plugins
+            .get(plugin_id)
+            .ok_or_else(|| format!("Plugin '{plugin_id}' is not installed."))?;
+        if !entry.record.enabled {
+            return Err(format!("Plugin '{plugin_id}' is disabled."));
+        }
+        let expected = entry
+            .host_token
+            .as_deref()
+            .ok_or_else(|| "plugin_host_unauthorized".to_string())?;
+        if expected != token {
+            return Err("plugin_host_unauthorized".to_string());
+        }
+        entry
+            .manifest
+            .clone()
+            .ok_or_else(|| format!("Plugin '{plugin_id}' has no valid manifest."))
+    }
+
+    /// Subscribe a plugin to receive `host.event` pushes (`session.turn_ended` / `session.state_changed`)
+    /// for a specific host session ID.
+    pub fn watch_session(&self, plugin_id: &str, session_id: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        inner
+            .watched_sessions
+            .insert(session_id.to_string(), plugin_id.to_string());
+    }
+
+    /// Forward a session turn completion event to the owning plugin sidecar (if watched).
+    pub fn notify_session_turn_ended(
+        &self,
+        session_id: &str,
+        status: &str,
+        final_assistant_text: &str,
+        wrote_files: Vec<String>,
+    ) {
+        let proc_ref = {
+            let inner = self.inner.lock().unwrap();
+            let Some(plugin_id) = inner.watched_sessions.get(session_id) else {
+                return;
+            };
+            inner
+                .plugins
+                .get(plugin_id)
+                .filter(|p| p.record.enabled)
+                .and_then(|p| p.process.clone())
+        };
+        if let Some(proc_ref) = proc_ref {
+            let _ = proc_ref.notify(
+                "host.event",
+                json!({
+                    "type": "session.turn_ended",
+                    "sessionId": session_id,
+                    "status": status,
+                    "finalAssistantText": final_assistant_text,
+                    "wroteFiles": wrote_files,
+                }),
+            );
+        }
+    }
+
+    /// Forward a session state transition to the owning plugin sidecar (if watched).
+    pub fn notify_session_state_changed(&self, session_id: &str, state: &str) {
+        let proc_ref = {
+            let inner = self.inner.lock().unwrap();
+            let Some(plugin_id) = inner.watched_sessions.get(session_id) else {
+                return;
+            };
+            inner
+                .plugins
+                .get(plugin_id)
+                .filter(|p| p.record.enabled)
+                .and_then(|p| p.process.clone())
+        };
+        if let Some(proc_ref) = proc_ref {
+            let _ = proc_ref.notify(
+                "host.event",
+                json!({
+                    "type": "session.state_changed",
+                    "sessionId": session_id,
+                    "state": state,
+                }),
+            );
+        }
+    }
+
+    /// Forward an inbound HTTP webhook request to an enabled plugin that declared `webhooks` permission.
+    pub fn handle_webhook(
+        &self,
+        plugin_id: &str,
+        hook_id: &str,
+        method: &str,
+        headers: Value,
+        body_b64: &str,
+    ) -> Result<Value, String> {
+        let proc_ref = {
+            let inner = self.inner.lock().unwrap();
+            let entry = inner
+                .plugins
+                .get(plugin_id)
+                .ok_or_else(|| format!("Plugin '{plugin_id}' is not installed."))?;
+            if !entry.record.enabled {
+                return Err(format!("Plugin '{plugin_id}' is disabled."));
+            }
+            if !entry
+                .manifest
+                .as_ref()
+                .is_some_and(|m| m.has_permission("webhooks"))
+            {
+                return Err(format!("Plugin '{plugin_id}' does not declare webhooks permission."));
+            }
+            entry
+                .process
+                .clone()
+                .ok_or_else(|| format!("Plugin '{plugin_id}' backend is not running."))?
+        };
+        proc_ref.call(
+            "webhook.handle",
+            json!({
+                "hookId": hook_id,
+                "method": method,
+                "headers": headers,
+                "bodyB64": body_b64,
+            }),
+            Duration::from_secs(30),
+        )
+    }
+
+    /// Invoke a plugin-declared MCP tool on behalf of an agent session.
+    pub fn call_mcp_tool(
+        &self,
+        plugin_id: &str,
+        tool: &str,
+        arguments: &Value,
+        caller_session_id: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<Value, String> {
+        let proc_ref = {
+            let inner = self.inner.lock().unwrap();
+            let entry = inner
+                .plugins
+                .get(plugin_id)
+                .ok_or_else(|| format!("Plugin '{plugin_id}' is not installed."))?;
+            if !entry.record.enabled {
+                return Err(format!("Plugin '{plugin_id}' is disabled."));
+            }
+            entry
+                .process
+                .clone()
+                .ok_or_else(|| format!("Plugin '{plugin_id}' backend is not running."))?
+        };
+        proc_ref.call(
+            "mcp.call",
+            json!({
+                "tool": tool,
+                "arguments": arguments,
+                "callerSessionId": caller_session_id,
+                "cwd": cwd,
+            }),
+            Duration::from_secs(120),
         )
     }
 
@@ -492,6 +682,7 @@ impl PluginManager {
                     record: record.clone(),
                     manifest: Some(manifest.clone()),
                     process: None,
+                    host_token: None,
                     status,
                     last_error: None,
                     revision: rev,
@@ -562,6 +753,13 @@ fn spawn_into_state(
     pdata: PathBuf,
     manifest: PluginManifest,
 ) {
+    let host_token = uuid::Uuid::new_v4().to_string();
+    {
+        let mut inner = inner_ref.lock().unwrap();
+        if let Some(entry) = inner.plugins.get_mut(&id) {
+            entry.host_token = Some(host_token.clone());
+        }
+    }
     let inner_exit = Arc::clone(&inner_ref);
     let id_exit = id.clone();
     let res = PluginProcess::spawn(
@@ -569,10 +767,12 @@ fn spawn_into_state(
         &root,
         &pdata,
         &manifest,
+        &host_token,
         Box::new(move |err_opt| {
             let mut inner = inner_exit.lock().unwrap();
             if let Some(entry) = inner.plugins.get_mut(&id_exit) {
                 entry.process = None;
+                entry.host_token = None;
                 if let Some(err) = err_opt {
                     entry.status = PluginRuntimeStatus::Error;
                     entry.last_error = Some(err);
@@ -593,6 +793,7 @@ fn spawn_into_state(
                 }
                 Err(err) => {
                     entry.process = None;
+                    entry.host_token = None;
                     entry.status = PluginRuntimeStatus::Error;
                     entry.last_error = Some(err);
                 }
@@ -631,6 +832,7 @@ fn summarize(entry: &LoadedPlugin) -> PluginSummary {
             .and_then(|x| x.backend.as_ref())
             .map(|b| b.pty_schemes.clone())
             .unwrap_or_default(),
+        permissions: m.map(|x| x.permissions.clone()).unwrap_or_default(),
         cli: m
             .map(|x| x.cli.iter().map(|c| c.name.clone()).collect())
             .unwrap_or_default(),
@@ -871,7 +1073,7 @@ done
         // CLI execution works.
         let cli_res = ctx
             .plugins()
-            .exec_cli("echo", "vecho", &["--version".to_string()], None)
+            .exec_cli("echo", "vecho", &["--version".to_string()], None, Some("sess-1"))
             .unwrap();
         assert_eq!(cli_res["stdout"], json!("hello-cli\n"));
         assert_eq!(cli_res["exitCode"], json!(0));
@@ -885,6 +1087,93 @@ done
         ctx.plugins().uninstall(&ctx, "echo", true).unwrap();
         assert!(!dir.join("bin/vecho").exists());
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_archive_overwrites_running_plugin_and_bumps_revision() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        fn write_plugin_zip(zip_path: &Path, version: &str, reply_tag: &str) {
+            let file = std::fs::File::create(zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = SimpleFileOptions::default();
+            let exec_opts = SimpleFileOptions::default().unix_permissions(0o755);
+
+            let manifest = serde_json::to_string_pretty(&json!({
+                "schemaVersion": 1,
+                "id": "hotplug",
+                "name": "Hot Update Plugin",
+                "version": version,
+                "backend": {
+                    "entry": "bin/hotplug-sidecar",
+                    "commands": ["hotplug_ping"]
+                },
+                "ui": {
+                    "entry": "ui/entry.js",
+                    "rail": {
+                        "labelKey": "hotplug.title",
+                        "defaultRoute": "commit",
+                        "sidebarMode": "projects"
+                    }
+                }
+            }))
+            .unwrap();
+
+            let script = format!(
+                "#!/bin/sh\nwhile IFS= read -r line; do\n  id=$(printf '%s\\n' \"$line\" | sed -n 's/.*\"id\":\\([0-9][0-9]*\\).*/\\1/p')\n  case \"$line\" in\n    *'\"method\":\"plugin.ping\"'*)\n      printf '{{\"id\":%s,\"result\":{{\"ok\":true}}}}\\n' \"$id\"\n      ;;\n    *'\"method\":\"rpc.call\"'*)\n      printf '{{\"id\":%s,\"result\":{{\"tag\":\"{reply_tag}\"}}}}\\n' \"$id\"\n      ;;\n    *'\"method\":\"shutdown\"'*)\n      exit 0\n      ;;\n  esac\ndone\n"
+            );
+
+            zip.start_file("manifest.json", opts).unwrap();
+            zip.write_all(manifest.as_bytes()).unwrap();
+            zip.start_file("bin/hotplug-sidecar", exec_opts).unwrap();
+            zip.write_all(script.as_bytes()).unwrap();
+            zip.start_file("ui/entry.js", opts).unwrap();
+            zip.write_all(format!("export const REV = '{reply_tag}'; export function activate() {{ return {{}}; }}").as_bytes()).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let (ctx, dir) = test_ctx();
+        let zip_v1 = dir.join("hotplug-0.1.0.vlxplugin");
+        let zip_v2 = dir.join("hotplug-0.2.0.vlxplugin");
+        write_plugin_zip(&zip_v1, "0.1.0", "v1");
+        write_plugin_zip(&zip_v2, "0.2.0", "v2");
+
+        let s1 = ctx.plugins().install_archive(&ctx, &zip_v1).unwrap();
+        assert_eq!(s1.version, "0.1.0");
+        assert_eq!(s1.status, PluginRuntimeStatus::Running);
+        assert_eq!(
+            s1.ui.as_ref().and_then(|u| u.rail.as_ref()).and_then(|r| r.sidebar_mode.as_deref()),
+            Some("projects")
+        );
+        let r1 = ctx
+            .plugins()
+            .invoke_plugin(CallOrigin::Local, "hotplug", "hotplug_ping", &json!({}))
+            .unwrap();
+        assert_eq!(r1["tag"], json!("v1"));
+
+        // Overwrite-install v0.2.0 while v0.1.0 sidecar is actively running: must shut down old sidecar
+        // before replacing files, spawn the updated sidecar, and increment revision for hot UI reload.
+        let s2 = ctx.plugins().install_archive(&ctx, &zip_v2).unwrap();
+        assert_eq!(s2.version, "0.2.0");
+        assert!(s2.revision > s1.revision);
+        assert_eq!(s2.status, PluginRuntimeStatus::Running);
+        let r2 = ctx
+            .plugins()
+            .invoke_plugin(CallOrigin::Local, "hotplug", "hotplug_ping", &json!({}))
+            .unwrap();
+        assert_eq!(r2["tag"], json!("v2"));
+        let asset = ctx.plugins().read_asset("hotplug", "ui/entry.js").unwrap();
+        assert!(asset.content.contains("v2"));
+
+        // Reload bumps revision again without uninstalling.
+        let s3 = ctx.plugins().reload(&ctx, "hotplug").unwrap();
+        assert!(s3.revision > s2.revision);
+        assert_eq!(s3.status, PluginRuntimeStatus::Running);
+
+        ctx.plugins().uninstall(&ctx, "hotplug", true).unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
 

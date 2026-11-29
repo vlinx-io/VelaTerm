@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { md } from "../../../markdownEngine";
-import type { ChatEvent, ChatPermission, ChatSnapshot } from "../../../ipc/chat";
+import type { ChatEvent, ChatPermission, ChatRow, ChatSnapshot } from "../../../ipc/chat";
 import type { TranslationSession, TranslationSettings } from "../../../ipc/translation";
 import type { SessionPermissionState } from "../../../hooks/useSessionPermissionState";
 import type { PermissionAnswer } from "./permissionCards";
@@ -2674,4 +2674,125 @@ it("reconciles a Sent submission via snapshot when its live row event was missed
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("steps past a 300-step collapsed Antigravity turn in one Load earlier click without slicing the turn or showing Load newer", async () => {
+  const allRows: ChatRow[] = [
+    { kind: "user", id: "u-0", text: "Earlier user prompt", at: 1_700_000_000_000 },
+    ...Array.from({ length: 300 }, (_, index): ChatRow => ({
+      kind: "tool",
+      id: `step-${index}`,
+      name: "Read",
+      input: { file_path: `/tmp/f-${index}.ts` },
+      status: "completed",
+      isError: false,
+    })),
+    { kind: "assistant", id: "a-final", text: "Final Antigravity summary", streaming: false, at: 1_700_000_300_000 },
+  ];
+  const positions = Object.fromEntries(allRows.map((row, index) => [row.id, index]));
+  const slicePage = (start: number, end: number) => ({
+    protocolVersion: 2 as const,
+    historyGeneration: "generation",
+    coverage: "complete" as const,
+    rows: allRows.slice(start, end),
+    positions: Object.fromEntries(allRows.slice(start, end).map((row) => [row.id, positions[row.id]])),
+    hasMore: start > 0,
+    hasNewer: end < allRows.length,
+  });
+  snapshotOverrides = { ...slicePage(allRows.length - 60, allRows.length) };
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    const before = (args?.window as { before?: string } | undefined)?.before;
+    if (command === "chat_snapshot" && before) {
+      const idx = allRows.findIndex((row) => row.id === before);
+      const start = Math.max(0, idx - 60);
+      return Promise.resolve({
+        ...snapshotOverrides,
+        pageKind: "history",
+        ...slicePage(start, idx),
+      }) as Promise<never>;
+    }
+    return previous(command, args);
+  });
+
+  const { container } = await mountPane("antigravity");
+  await screen.findByText("Final Antigravity summary");
+
+  // Collapse all turns, matching the user's collapsed view where 60 raw rows become 1 visible entry.
+  fireEvent.click(screen.getByRole("button", { name: "Hide all steps" }));
+  await screen.findByText(/Show 59 steps/);
+
+  // One click on Load earlier messages steps across all hidden interim pages until the user prompt appears.
+  fireEvent.click(container.querySelector(".sv-history-more")!);
+  await screen.findByText("Earlier user prompt");
+  await screen.findByText(/Show 300 steps/);
+  expect(cachedChat("s")?.rows).toHaveLength(allRows.length);
+  expect(cachedChat("s")?.hasNewer).toBe(false);
+  expect(screen.queryByText("Load newer messages")).toBeNull();
+  // Loading earlier history explicitly unpins the view so the back-to-end button becomes available.
+  expect(container.querySelector(".sv-to-end")).toBeTruthy();
+});
+
+it("shows the back-to-end button immediately when mounted on a parked v2 window with hasNewer", async () => {
+  snapshotOverrides = {
+    protocolVersion: 2,
+    historyGeneration: "generation",
+    coverage: "complete",
+    hasMore: true,
+    hasNewer: true,
+    rows: [{ kind: "user", id: "parked", text: "Parked in history" }],
+  };
+  const { container } = await mountPane("antigravity");
+  await screen.findByText("Parked in history");
+  expect(container.querySelector(".sv-to-end")).toBeTruthy();
+});
+
+it("auto-fills earlier messages when collapsed content is shorter than the viewport", async () => {
+  snapshotOverrides = {
+    protocolVersion: 2,
+    historyGeneration: "generation",
+    coverage: "complete",
+    hasMore: true,
+    hasNewer: false,
+    positions: { recent: 10 },
+    rows: [{ kind: "user", id: "recent", text: "Recent short message" }],
+  };
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    const before = (args?.window as { before?: string } | undefined)?.before;
+    if (command === "chat_snapshot" && before === "recent") {
+      return Promise.resolve({
+        ...snapshotOverrides,
+        pageKind: "history",
+        hasMore: false,
+        hasNewer: false,
+        positions: { older: 0 },
+        rows: [{ kind: "user", id: "older", text: "Auto-filled earlier message" }],
+      }) as Promise<never>;
+    }
+    return previous(command, args);
+  });
+
+  const { container } = await mountPane("antigravity");
+  const scroll = container.querySelector<HTMLDivElement>(".sv-scroll")!;
+  Object.defineProperties(scroll, {
+    clientHeight: { configurable: true, get: () => 800 },
+    scrollHeight: { configurable: true, get: () => 220 },
+  });
+
+  // Trigger a fold toggle so the viewport-fill effect evaluates with the short layout geometry.
+  act(() => {
+    eventCallback({
+      type: "rows",
+      epoch: 1,
+      revision: 2,
+      positions: { t1: 11, a1: 12 },
+      rows: [
+        { kind: "tool", id: "t1", name: "Read", input: { file_path: "/tmp/a" }, status: "completed", isError: false },
+        { kind: "assistant", id: "a1", text: "Short answer", streaming: false },
+      ],
+    });
+  });
+  await screen.findByText("Auto-filled earlier message");
+  expect(screen.queryByText("Load earlier messages")).toBeNull();
 });

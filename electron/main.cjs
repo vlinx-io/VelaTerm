@@ -642,11 +642,56 @@ function refreshDockBadge() {
   app.setBadgeCount(total);
 }
 
+function isLinuxTilingWm() {
+  if (process.platform !== "linux") return false;
+  return Boolean(
+    process.env.HYPRLAND_INSTANCE_SIGNATURE ||
+      process.env.SWAYSOCK ||
+      process.env.I3SOCK ||
+      process.env.BSPWM_SOCKET ||
+      process.env.AWESOME_SOCKET,
+  );
+}
+
+/** Integrated title-bar chrome mode exposed synchronously to the renderer via preload. */
+function titlebarChromeMode() {
+  if (process.platform === "darwin") return "macos";
+  if (process.platform === "win32") return "windows-overlay";
+  if (process.platform === "linux") return isLinuxTilingWm() ? "linux-tiling" : "linux-csd";
+  return "none";
+}
+
+/** Platform-specific BrowserWindow chrome options matching the 38px integrated title bar. */
+function integratedWindowOptions() {
+  if (process.platform === "darwin") {
+    return {
+      titleBarStyle: "hiddenInset",
+      trafficLightPosition: { x: 14, y: 12 },
+    };
+  }
+  if (process.platform === "win32") {
+    return {
+      titleBarStyle: "hidden",
+      titleBarOverlay: {
+        color: "#23262b",
+        symbolColor: "#d4d7de",
+        height: 38,
+      },
+    };
+  }
+  if (process.platform === "linux") {
+    return { frame: false };
+  }
+  return {};
+}
+
 function createWindow() {
   // Use the same outer-frame policy as Tauri, excluding system bars and accounting for display scaling.
   const layout = windowLayout.windowOptions(windowPolicy, screen.getPrimaryDisplay().workArea);
+  const chromeMode = titlebarChromeMode();
   const win = new BrowserWindow({
     ...layout,
+    ...integratedWindowOptions(),
     title: "VelaTerm",
     backgroundColor: "#1e1e1e",
     icon: windowIcon(),
@@ -656,7 +701,11 @@ function createWindow() {
       // Pass it to the preload script through additionalArguments. The frontend always loads bundled output,
       // making build-time import.meta.env.DEV consistently false and unable to distinguish Electron development
       // from release. This runtime signal supplies the distinction.
-      additionalArguments: [`--vlx-dev=${app.isPackaged ? "0" : "1"}`, `--vlx-updater=${updaterSupported() ? "1" : "0"}`],
+      additionalArguments: [
+        `--vlx-dev=${app.isPackaged ? "0" : "1"}`,
+        `--vlx-updater=${updaterSupported() ? "1" : "0"}`,
+        `--vlx-titlebar-chrome=${chromeMode}`,
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false, // The preload needs require('electron'); contextIsolation still isolates the application renderer.
@@ -671,9 +720,13 @@ function createWindow() {
     event.preventDefault();
   });
 
-  // Forward window focus changes to the renderer for platform.window.onFocusChanged.
+  // Forward window focus, fullscreen, and maximize changes to the renderer.
   win.on("focus", () => win.webContents.send("vlx:window:focus", true));
   win.on("blur", () => win.webContents.send("vlx:window:focus", false));
+  win.on("enter-full-screen", () => win.webContents.send("vlx:window:fullscreen", true));
+  win.on("leave-full-screen", () => win.webContents.send("vlx:window:fullscreen", false));
+  win.on("maximize", () => win.webContents.send("vlx:window:maximized", true));
+  win.on("unmaximize", () => win.webContents.send("vlx:window:maximized", false));
   // Every platform, macOS included: hold the window open until the user confirms. Destroying it first would
   // take the renderer that owns the confirmation dialog with it, leaving only the degraded native fallback --
   // no "save workspace" checkbox, no translated copy -- and on macOS a windowless process behind it.
@@ -1037,7 +1090,8 @@ function registerNativeIpc() {
     await shell.openExternal(String(url));
   });
   ipcMain.handle("vlx:shell:openPath", async (_e, p) => {
-    await shell.openPath(String(p));
+    const err = await shell.openPath(String(p));
+    if (err) throw new Error(err);
   });
   ipcMain.handle("vlx:shell:revealPath", async (_e, p) => {
     shell.showItemInFolder(String(p));
@@ -1058,6 +1112,41 @@ function registerNativeIpc() {
       if (state.win.isMinimized()) state.win.restore();
       state.win.show();
       state.win.focus();
+    }
+  });
+  ipcMain.handle("vlx:window:minimize", (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.minimize();
+  });
+  ipcMain.handle("vlx:window:toggleMaximize", (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  });
+  ipcMain.handle("vlx:window:close", (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.close();
+  });
+  ipcMain.handle("vlx:window:isMaximized", (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return !!(win && !win.isDestroyed() && win.isMaximized());
+  });
+  ipcMain.handle("vlx:window:isFullscreen", (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return !!(win && !win.isDestroyed() && win.isFullScreen());
+  });
+  ipcMain.handle("vlx:window:setTitlebarOverlayTheme", (event, opts) => {
+    if (process.platform !== "win32") return;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed() || typeof win.setTitleBarOverlay !== "function") return;
+    const dark = !!opts?.dark;
+    const color = typeof opts?.color === "string" && opts.color ? opts.color : dark ? "#23262b" : "#ffffff";
+    const symbolColor = dark ? "#d4d7de" : "#3a3d45";
+    try {
+      win.setTitleBarOverlay({ color, symbolColor, height: 38 });
+    } catch {
+      /* Ignore if the window does not support titleBarOverlay on this OS build. */
     }
   });
 }

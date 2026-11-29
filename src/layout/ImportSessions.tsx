@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Icons from "../components/Icons";
 import { Backdrop } from "../components/Backdrop";
 import Select, { type SelectOption } from "../components/Select";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { dateLocale, useT } from "../i18n";
 import { discoverAgentSessions, importAgentSessions, type AgentHistory, type HistoricalSession } from "../ipc/tree";
 import { useTermStore } from "../store/termStore";
@@ -145,8 +148,8 @@ function ImportSessions({ projectId, onClose }: { projectId: string; onClose: ()
           <h2 id="import-sessions-title">{t("importSessions.title")}</h2>
           <p id="import-sessions-description">{t("importSessions.description")}</p>
         </div>
-        <button type="button" className="vlx-btn import-sessions-icon" aria-label={t("common.close")}
-          title={t("common.close")} onClick={close} disabled={busy}><Icons.close size={18} /></button>
+        <Button type="button" variant="outline" size="icon-sm" className="import-sessions-icon" aria-label={t("common.close")}
+          title={t("common.close")} onClick={close} disabled={busy}><Icons.close size={18} /></Button>
       </header>
       <div className="import-sessions-toolbar">
         {history && <div className="import-sessions-directory" title={history.directory}>
@@ -155,27 +158,29 @@ function ImportSessions({ projectId, onClose }: { projectId: string; onClose: ()
         <div className="import-sessions-search-row">
           <div className="import-sessions-search">
             <Icons.search size={16} />
-            <input className="vlx-input" autoFocus aria-label={t("importSessions.search")}
+            <Input className="pl-8" autoFocus aria-label={t("importSessions.search")}
               placeholder={t("importSessions.search")} value={query} disabled={busy}
               onChange={(e) => setSearch(e.target.value)} />
           </div>
           <Select value={agent} options={agentOptions} onChange={setAgent} width={190} menuPortal
             ariaLabel={t("importSessions.agentFilter")} disabled={busy || loading} />
-          <button type="button" className="vlx-btn" onClick={() => { setNotice(""); refresh(); }} disabled={busy || loading}>
+          <Button type="button" variant="outline" size="sm" onClick={() => { setNotice(""); refresh(); }} disabled={busy || loading}>
             <Icons.restart size={14} />{t("common.refresh")}
-          </button>
+          </Button>
         </div>
         <div className="import-sessions-selection">
           <label>
-            <input type="checkbox" checked={allSelected}
-              ref={(node) => { if (node) node.indeterminate = partiallySelected; }}
-              disabled={busy || loading || !available.length} onChange={() => {
+            <Checkbox
+              checked={partiallySelected ? "indeterminate" : allSelected}
+              disabled={busy || loading || !available.length}
+              onCheckedChange={() => {
                 setSelected((prev) => {
                   const next = new Set(prev);
                   available.forEach((s) => allSelected ? next.delete(key(s)) : next.add(key(s)));
                   return next;
                 });
-              }} />{t("common.selectAll")}
+              }}
+            />{t("common.selectAll")}
           </label>
           <span aria-live="polite">{history && t("importSessions.results", { count: visible.length })}</span>
         </div>
@@ -190,12 +195,12 @@ function ImportSessions({ projectId, onClose }: { projectId: string; onClose: ()
           (!visible.length ? <div className="import-sessions-empty">
             <Icons.search size={28} />
             <p>{t(query.trim() || agent ? "importSessions.empty" : "importSessions.noHistory")}</p>
-            {(query || agent) && <button type="button" className="vlx-btn" onClick={clearFilters}>{t("importSessions.clearFilters")}</button>}
+            {(query || agent) && <Button type="button" variant="outline" size="sm" onClick={clearFilters}>{t("importSessions.clearFilters")}</Button>}
           </div> : <div className="import-sessions-list">
             {visible.map((s) => <label key={key(s)}
               className={`import-sessions-row${s.imported ? " is-imported" : ""}${selected.has(key(s)) ? " is-selected" : ""}`}>
-              <input type="checkbox" aria-label={`${kindLabel(s.kind)}: ${s.title}`}
-                disabled={busy || s.imported} checked={selected.has(key(s))} onChange={() => {
+              <Checkbox aria-label={`${kindLabel(s.kind)}: ${s.title}`}
+                disabled={busy || s.imported} checked={selected.has(key(s))} onCheckedChange={() => {
                   setSelected((prev) => { const next = new Set(prev); if (next.has(key(s))) next.delete(key(s)); else next.add(key(s)); return next; });
                 }} />
               <span className="import-sessions-agent-icon">{kindIconEl(s.kind, 20)}</span>
@@ -214,14 +219,14 @@ function ImportSessions({ projectId, onClose }: { projectId: string; onClose: ()
       <footer className="import-sessions-footer">
         <div className="import-sessions-selected">
           <span role="status">{t("importSessions.selected", { count: selected.size })}</span>
-          {selected.size > 0 && <button type="button" className="vlx-btn" onClick={() => setSelected(new Set())} disabled={busy}>
+          {selected.size > 0 && <Button type="button" variant="outline" size="sm" onClick={() => setSelected(new Set())} disabled={busy}>
             {t("importSessions.clearSelection")}
-          </button>}
+          </Button>}
         </div>
         <div className="import-sessions-actions">
-          <button type="button" className="vlx-btn vlx-btn-primary" onClick={() => void submit()} disabled={busy || loading || !selected.size}>
+          <Button type="button" variant="default" size="sm" onClick={() => void submit()} disabled={busy || loading || !selected.size}>
             {busy ? t("common.loading") : t("importSessions.confirm", { count: selected.size })}
-          </button>
+          </Button>
         </div>
       </footer>
     </section>

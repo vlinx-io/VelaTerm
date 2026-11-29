@@ -33,7 +33,16 @@ const I =
     );
 
 const r = React.createElement;
-const projectMarker = r("rect", { key: 4, x: 10, y: 9, width: 5, height: 5, rx: 1, stroke: "var(--blue)" });
+// Default to --blue on neutral surfaces; solid accent buttons override --project-marker to currentColor for contrast.
+const projectMarker = r("rect", {
+  key: 4,
+  x: 10,
+  y: 9,
+  width: 5,
+  height: 5,
+  rx: 1,
+  stroke: "var(--project-marker, var(--blue))",
+});
 
 const Icons: Record<string, IconComponent> = {
   gamepad: I([r("path", { key: 1, d: "M5 4.5h6a2.5 2.5 0 012.4 1.9l1 4.4a1.5 1.5 0 01-2.5 1.4L9.8 10H6.2l-2.1 2.2a1.5 1.5 0 01-2.5-1.4l1-4.4A2.5 2.5 0 015 4.5z" }), r("path", { key: 2, d: "M5 6v3M3.5 7.5h3M10 7h.01M12 8.5h.01" })]),
@@ -206,7 +215,42 @@ const Icons: Record<string, IconComponent> = {
       d: "M6.5 2.5a1.5 1.5 0 113 0v1h2a1 1 0 011 1v2h1a1.5 1.5 0 110 3h-1v2a1 1 0 01-1 1h-2v-1a1.5 1.5 0 10-3 0v1h-2a1 1 0 01-1-1v-2h1a1.5 1.5 0 100-3h-1v-2a1 1 0 011-1h2v-1z",
     }),
   ]),
+  // Git workbench: commits, remote transfer, history rewriting and recovery.
+  commit: I([r("circle", { key: 1, cx: 8, cy: 8, r: 2.6 }), r("path", { key: 2, d: "M1.5 8h3.9M10.6 8h3.9" })]),
+  merge: I([r("circle", { key: 1, cx: 4, cy: 3.5, r: 1.4 }), r("circle", { key: 2, cx: 4, cy: 12.5, r: 1.4 }), r("circle", { key: 3, cx: 12, cy: 8, r: 1.4 }), r("path", { key: 4, d: "M4 4.9v6.2M4.8 4.6C5.6 7 8 8 10.6 8" })]),
+  push: I([r("path", { key: 1, d: "M8 12.5V3.5M4.5 7L8 3.5 11.5 7" }), r("path", { key: 2, d: "M3.5 13.5h9" })]),
+  pull: I([r("path", { key: 1, d: "M8 2.5v9M4.5 8L8 11.5 11.5 8" }), r("path", { key: 2, d: "M3.5 13.5h9" })]),
+  fetch: I([r("path", { key: 1, d: "M13 8a5 5 0 11-1.5-3.6" }), r("path", { key: 2, d: "M11.8 2.2v2.4H9.4" }), r("path", { key: 3, d: "M8 5.5v4M6.3 8L8 9.7 9.7 8" })]),
+  tag: I([r("path", { key: 1, d: "M2.5 3.5v4l6 6 5-5-6-6h-4a1 1 0 00-1 1z" }), r("circle", { key: 2, cx: 5.5, cy: 5.5, r: 1 })]),
+  stash: I([r("path", { key: 1, d: "M2.5 9.5l1.6-5.2a1 1 0 011-.8h5.8a1 1 0 011 .8l1.6 5.2V12a1 1 0 01-1 1h-9a1 1 0 01-1-1z" }), r("path", { key: 2, d: "M2.5 9.5h3.2l.8 1.4h3l.8-1.4h3.2" })]),
+  cherry: I([r("circle", { key: 1, cx: 4.8, cy: 11.2, r: 2.3 }), r("circle", { key: 2, cx: 11.2, cy: 11.6, r: 2.3 }), r("path", { key: 3, d: "M5.4 9C6 6 8 3.6 11 2.5M10.8 9.3C10.4 6.8 10.5 4.6 11 2.5" })]),
+  rebase: I([r("circle", { key: 1, cx: 4, cy: 12.5, r: 1.4 }), r("circle", { key: 2, cx: 12, cy: 3.5, r: 1.4 }), r("circle", { key: 3, cx: 12, cy: 12.5, r: 1.4 }), r("path", { key: 4, d: "M12 4.9v6.2M5.4 12.5h5.2" }), r("path", { key: 5, d: "M4 11.1V6.5a3 3 0 013-3h3.6" })]),
+  star: I(r("path", { key: 1, d: "M8 2.3l1.7 3.6 3.9.5-2.9 2.7.8 3.9L8 11l-3.5 2 .8-3.9L2.4 6.4l3.9-.5z" })),
+  wand: I([r("path", { key: 1, d: "M2.5 13.5l7.5-7.5M9 4l1-1 3 3-1 1" }), r("path", { key: 2, d: "M4.5 3v2M3.5 4h2M12.5 10v2M11.5 11h2" })]),
+  user: I([r("circle", { key: 1, cx: 8, cy: 5.5, r: 2.6 }), r("path", { key: 2, d: "M3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4" })]),
+  calendar: I([r("rect", { key: 1, x: 2.5, y: 3.5, width: 11, height: 10, rx: 1.5 }), r("path", { key: 2, d: "M2.5 6.5h11M5.5 2v3M10.5 2v3" })]),
+  splitView: I([r("rect", { key: 1, x: 2, y: 3, width: 12, height: 10, rx: 1.5 }), r("path", { key: 2, d: "M8 3v10" })]),
+  unifiedView: I([r("rect", { key: 1, x: 2, y: 3, width: 12, height: 10, rx: 1.5 }), r("path", { key: 2, d: "M4.5 6.5h7M4.5 9.5h5" })]),
+  arrowDown: I(r("path", { key: 1, d: "M8 3v9.5M4.5 9L8 12.5 11.5 9" })),
+  cloud: I(r("path", { key: 1, d: "M4.5 12.5a3 3 0 01-.3-6 4 4 0 017.6 1A2.5 2.5 0 0111.5 12.5z" })),
+  diff: I([r("path", { key: 1, d: "M5 2.5v6M2 5.5h6M8 11.5h6" }), r("rect", { key: 2, x: 9.5, y: 2.5, width: 4, height: 6, rx: 1 })]),
 };
 
 export default Icons;
 export { Icons };
+
+/** Create the same shared SVG in DOM-owned widgets, such as CodeMirror completion rows. */
+export function iconDOM(name: string, props: IconProps = {}): SVGSVGElement {
+  function create(element: React.ReactElement): SVGElement {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", element.type as string);
+    const { children, ...attributes } = element.props as Record<string, unknown>;
+    for (const [key, value] of Object.entries(attributes)) {
+      if (typeof value !== "string" && typeof value !== "number") continue;
+      const attribute = key === "className" ? "class" : key === "viewBox" || key === "preserveAspectRatio" ? key : key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+      node.setAttribute(attribute, String(value));
+    }
+    React.Children.forEach(children as React.ReactNode, (child) => { if (React.isValidElement(child)) node.appendChild(create(child)); });
+    return node;
+  }
+  return create(Icons[name](props)) as SVGSVGElement;
+}

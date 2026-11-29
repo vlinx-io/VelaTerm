@@ -7,6 +7,7 @@ export interface AgentChoice {
   kind: AgentKind;
   preset?: AgentPreset;
   recent: boolean;
+  installed?: boolean;
 }
 const RECENT_KEY = "vlx-agent-picker-recent";
 
@@ -24,7 +25,13 @@ export function rememberAgentChoice(id: string) {
 export function agentChoices(options: LaunchOption[], presets: AgentPreset[], recent: string[]): AgentChoice[] {
   const kinds = options.filter((option): option is LaunchOption & { id: AgentKind } => option.id !== "terminal");
   const choices: AgentChoice[] = [
-    ...kinds.map(option => ({ id: `kind:${option.id}`, kind: option.id, label: option.label, recent: false })),
+    ...kinds.map(option => ({
+      id: `kind:${option.id}`,
+      kind: option.id,
+      label: option.label,
+      recent: false,
+      ...(option.installed !== undefined ? { installed: option.installed } : {}),
+    })),
     ...presets.filter(preset => kinds.some(option => option.id === preset.baseKind)).map(preset => ({
       id: `preset:${preset.id}`, kind: preset.baseKind as AgentKind, label: preset.name, preset, recent: false,
     })),

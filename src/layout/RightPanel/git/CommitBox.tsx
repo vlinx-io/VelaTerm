@@ -9,11 +9,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import Icons from "../../../components/Icons";
+import { Alert } from "../../../components/ui/alert";
+import { Button } from "../../../components/ui/button";
+import { Checkbox } from "../../../components/ui/checkbox";
+import { Textarea } from "../../../components/ui/textarea";
 import { useT } from "../../../i18n";
 import { gitLogPage, type CommitInfo } from "../../../ipc/commands";
 import { readCommitDraft, writeCommitDraft } from "./commitDrafts";
 
 export function CommitBox({
+  loadTemplate,
   cwd,
   head,
   stagedCount,
@@ -22,6 +27,7 @@ export function CommitBox({
   agentLabel,
   onAskAgent,
 }: {
+  loadTemplate?: () => Promise<string>;
   cwd: string;
   /** Full HEAD identity; null before the first commit, when there is nothing to amend. */
   head: string | null;
@@ -36,6 +42,8 @@ export function CommitBox({
   const t = useT();
   const [message, setMessageState] = useState(() => readCommitDraft(cwd));
   const [amend, setAmend] = useState(false);
+  const [templateError, setTemplateError] = useState("");
+  const [loadingTemplate, setLoadingTemplate] = useState(false);
   // The commit an amend would rewrite, loaded for the HEAD currently shown.
   const [target, setTarget] = useState<CommitInfo | null>(null);
   // Latest text, read by async callbacks that must not act on a stale render.
@@ -89,7 +97,7 @@ export function CommitBox({
   };
 
   // Amend needs no new staged file, but it does need its target loaded so the commit is bound to it.
-  const canCommit = message.trim().length > 0 && (amend ? target !== null : stagedCount > 0) && !busy;
+  const canCommit = message.trim().length > 0 && (amend ? target !== null : stagedCount > 0) && !busy && !loadingTemplate;
 
   const submit = async () => {
     if (!canCommit) return;
@@ -104,8 +112,8 @@ export function CommitBox({
 
   return (
     <div className="git-commit">
-      <textarea
-        className="git-commit-msg"
+      <Textarea
+        className="git-commit-msg min-h-[54px]"
         value={message}
         rows={2}
         placeholder={t("git.commitPlaceholder")}
@@ -118,6 +126,25 @@ export function CommitBox({
           }
         }}
       />
+      {loadTemplate && (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={busy || loadingTemplate || Boolean(message)}
+          onClick={() => {
+            setLoadingTemplate(true);
+            setTemplateError("");
+            void loadTemplate()
+              .then(setMessage)
+              .catch((e) => setTemplateError(String(e)))
+              .finally(() => setLoadingTemplate(false));
+          }}
+        >
+          {t("gw.commitTemplate")}
+        </Button>
+      )}
+      {templateError && <Alert variant="destructive" className="py-1.5 text-[11.5px]">{templateError}</Alert>}
       {amend && target && (
         <div className="git-amend-target" title={target.message}>
           {t("git.amendTarget", target.hash, target.subject)}
@@ -125,12 +152,14 @@ export function CommitBox({
       )}
       <div className="git-commit-bar">
         <label className="git-amend" title={head ? undefined : t("git.amendUnavailable")}>
-          <input type="checkbox" checked={amend} disabled={!head} onChange={(e) => toggleAmend(e.target.checked)} />
+          <Checkbox checked={amend} disabled={!head} onCheckedChange={(next) => toggleAmend(next === true)} />
           {t("git.amend")}
         </label>
         {agentLabel && onAskAgent && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             className="git-commit-ask"
             disabled={busy || stagedCount === 0}
             title={t("git.ask.commit", agentLabel)}
@@ -138,11 +167,11 @@ export function CommitBox({
             onClick={onAskAgent}
           >
             <Icons.sparkle size={13} />
-          </button>
+          </Button>
         )}
-        <button type="button" className="git-commit-btn" disabled={!canCommit} onClick={() => void submit()}>
+        <Button type="button" variant="default" size="sm" className="git-commit-btn" disabled={!canCommit} onClick={() => void submit()}>
           {amend ? t("git.amendCommit") : t("git.commitCount", stagedCount)}
-        </button>
+        </Button>
       </div>
     </div>
   );

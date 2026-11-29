@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import Icons from "../../components/Icons";
 import Select from "../../components/Select";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { getLocale, useT } from "../../i18n";
 import { invoke } from "../../ipc/transport";
 import { platform } from "../../platform";
@@ -248,31 +249,33 @@ export function PublicSharingPanel() {
               }}>
                 <fieldset>
                   <legend>{t("Scope")}</legend>
-                  <div className="public-sharing-scope-options">
+                  <RadioGroup
+                    className="public-sharing-scope-options"
+                    value={scope}
+                    disabled={busy}
+                    onValueChange={(next) => {
+                      setScope(next);
+                      setTarget("");
+                    }}
+                  >
                     {options.options.scopes.map((value, index) => (
                       <label
                         className={scope === value ? "is-selected" : ""}
                         key={value}
                         htmlFor={`${scopeGroupId}-${index}`}
                       >
-                        <input
-                          checked={scope === value}
+                        <RadioGroupItem
                           disabled={busy}
                           id={`${scopeGroupId}-${index}`}
-                          name={scopeGroupId}
-                          type="radio"
                           value={value}
-                          onChange={() => {
-                            setScope(value);
-                            setTarget("");
-                          }}
+                          className="sr-only"
                         />
                         <span className="public-sharing-scope-icon"><ScopeIcon scope={value} /></span>
                         <strong>{scopeLabel(value, t)}</strong>
                         <span className="public-sharing-scope-check"><Icons.check aria-hidden="true" size={13} /></span>
                       </label>
                     ))}
-                  </div>
+                  </RadioGroup>
                 </fieldset>
 
                 {scope && scope !== "machine" && (

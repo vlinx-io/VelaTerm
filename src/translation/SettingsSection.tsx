@@ -5,6 +5,8 @@ import { kindIconEl } from "../layout/sessionViewers/sessionMeta";
 import AgentSelect from "../components/AgentSelect";
 import { ModelEffortFields } from "../components/LaunchFields";
 import { Field, FieldStack } from "../components/Field";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ServiceEditor } from "./ServiceEditor";
 import { useT } from "../i18n";
 import { invoke } from "../ipc/transport";
@@ -41,7 +43,7 @@ export function TranslationSettingsSection() {
     setBusy(true); setNote("");
     try { await action(); await refresh(); setNote(success); } catch (e) { setNote(translationError(e, t)); } finally { setBusy(false); }
   };
-  if (!value || !draft) return <section id="translation-settings" className="translation-section"><h3>{t("translation.title")}</h3><p role={error ? "alert" : "status"}>{error ? t("translation.unavailable") : t("common.loading")}</p>{error && <button onClick={() => void refresh()}>{t("common.retry")}</button>}</section>;
+  if (!value || !draft) return <section id="translation-settings" className="translation-section"><h3>{t("translation.title")}</h3><p role={error ? "alert" : "status"}>{error ? t("translation.unavailable") : t("common.loading")}</p>{error && <Button variant="outline" size="sm" onClick={() => void refresh()}>{t("common.retry")}</Button>}</section>;
   const kinds = kindSelection.pending ?? value.config.conversationKinds;
   const selected = value.services.find(service => service.id === draft.serviceId);
   const agentSpec = value.agents.find(agent => agent.id === draft.agent);
@@ -49,9 +51,9 @@ export function TranslationSettingsSection() {
   return <section id="translation-settings" className="translation-section">
     <h3>{t("translation.title")}</h3>
     <div className="translation-card">
-      <label className="translation-toggle"><span>{t("translation.enable")}</span><input type="checkbox" checked={value.config.enabled} disabled={busy} onChange={e => void run(() => invoke("translation_enable", { enabled: e.target.checked }))} /></label>
+      <label className="translation-toggle"><span>{t("translation.enable")}</span><Checkbox aria-label={t("translation.enable")} checked={value.config.enabled} disabled={busy} onCheckedChange={next => void run(() => invoke("translation_enable", { enabled: next === true }))} /></label>
       <p className="translation-hint">{t("translation.visibility")}</p>
-      <label className="translation-toggle"><span>{t("translation.defaultEnabled")}</span><input type="checkbox" checked={value.config.defaultEnabled} disabled={busy} aria-describedby="translation-default-enabled-hint" onChange={e => void run(() => invoke("translation_set_default_enabled", { enabled: e.target.checked }))} /></label>
+      <label className="translation-toggle"><span>{t("translation.defaultEnabled")}</span><Checkbox aria-label={t("translation.defaultEnabled")} checked={value.config.defaultEnabled} disabled={busy} aria-describedby="translation-default-enabled-hint" onCheckedChange={next => void run(() => invoke("translation_set_default_enabled", { enabled: next === true }))} /></label>
       <p id="translation-default-enabled-hint" className="translation-hint">{t("translation.defaultEnabledHint")}</p>
       <Field as="div" label={t("translation.conversationKinds")} hint={t("translation.conversationKindsHint")}>
         <Select<SessionKind> multiple value={kinds} onChange={saveConversationKinds} width="100%" menuPortal
@@ -61,7 +63,7 @@ export function TranslationSettingsSection() {
           selectAllLabel={t("common.selectAll")} clearLabel={t("importSessions.clearSelection")} />
       </Field>
       {kindSelection.saving && <p className="translation-hint" role="status">{t("doc.saving")}</p>}
-      {kindSelection.error && <div className="translation-actions" role="alert"><span className="translation-hint">{t("translation.kindSaveFailed")}</span><button type="button" onClick={retryConversationKinds}>{t("common.retry")}</button></div>}
+      {kindSelection.error && <div className="translation-actions" role="alert"><span className="translation-hint">{t("translation.kindSaveFailed")}</span><Button type="button" variant="outline" size="sm" onClick={retryConversationKinds}>{t("common.retry")}</Button></div>}
       {!kinds.length && <p className="translation-hint">{t("translation.noConversationKinds")}</p>}
     </div>
     <div className="translation-card">
@@ -77,15 +79,15 @@ export function TranslationSettingsSection() {
             options={value.services.map(service => ({ value: service.id, label: service.name }))} placeholder={t("translation.newService")} ariaLabel={t("translation.service")} /></Field>
           {selected && <><p className="translation-hint">{selected.baseUrl} · {selected.model}</p><p className="translation-hint">{t(selected.hasKey ? "translation.keyConfigured" : "translation.keyNotConfigured")}</p></>}
           <div className="translation-actions">
-            <button type="button" disabled={busy || !value.editable} aria-haspopup="dialog" onClick={() => navigateTranslation(translationUrl({ translationService: "new" }))}>{t("translation.newService")}</button>
-            {selected && <button type="button" disabled={busy || !value.editable} aria-haspopup="dialog" onClick={() => navigateTranslation(translationUrl({ translationService: selected.id }))}>{t("translation.editService")}</button>}
+            <Button type="button" variant="outline" size="sm" disabled={busy || !value.editable} aria-haspopup="dialog" onClick={() => navigateTranslation(translationUrl({ translationService: "new" }))}>{t("translation.newService")}</Button>
+            {selected && <Button type="button" variant="outline" size="sm" disabled={busy || !value.editable} aria-haspopup="dialog" onClick={() => navigateTranslation(translationUrl({ translationService: selected.id }))}>{t("translation.editService")}</Button>}
           </div>
         </>}
       </FieldStack>
       {!value.editable && <p className="translation-hint">{t("translation.hostOnly")}</p>}
       <div className="translation-actions">
-        <button className="translation-primary" disabled={busy || !value.editable || !ready} onClick={() => void run(async () => { await invoke("translation_save", { config: draft }); dirty.current = false; }, t("translation.saved"))}>{t("translation.saveConfig")}</button>
-        <button disabled={busy || dirty.current || !ready} onClick={() => void run(() => invoke("translation_test"), t("translation.testSuccess"))}>{busy ? t("common.loading") : t("translation.test")}</button>
+        <Button variant="default" size="sm" disabled={busy || !value.editable || !ready} onClick={() => void run(async () => { await invoke("translation_save", { config: draft }); dirty.current = false; }, t("translation.saved"))}>{t("translation.saveConfig")}</Button>
+        <Button variant="outline" size="sm" disabled={busy || dirty.current || !ready} onClick={() => void run(() => invoke("translation_test"), t("translation.testSuccess"))}>{busy ? t("common.loading") : t("translation.test")}</Button>
       </div>
       <p className="translation-hint">{t("translation.testHint")}</p>
       {note && <p role="status" className="translation-hint">{note}</p>}

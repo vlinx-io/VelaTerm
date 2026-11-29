@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Input } from "@/components/ui/input";
 import { useT } from "../../i18n";
 import { knowledgeQuery, type GraphExplore, type GraphFiles, type GraphStats, type KnowledgeIndex } from "../../ipc/knowledge";
 import { MemoryMarkdown } from "../Memory/shared";
@@ -22,7 +23,7 @@ export function KnowledgeOverview({ index }: { index: KnowledgeIndex }) {
 export function KnowledgeExplore({ index, params }: { index: KnowledgeIndex; params: URLSearchParams }) {
   const t = useT(); const query = params.get("knowledgeExplore") || ""; const [draft, setDraft] = useState(query);
   useEffect(() => setDraft(query), [query]);
-  return <div className="knowledge-explore"><form className="knowledge-card knowledge-explore-form" onSubmit={e => { e.preventDefault(); if (draft.trim()) memoryNavigate(knowledgeUrl(index.projectId, { knowledgeExplore: draft.trim() })); }}><label htmlFor="knowledge-question">{t("knowledge.explore")}</label><div className="knowledge-search-row"><input id="knowledge-question" className="input" value={draft} onChange={e => setDraft(e.target.value)} maxLength={500} placeholder={t("knowledge.exploreHint")} /><button className="btn btn-primary" disabled={!draft.trim()}>{t("knowledge.explore")}</button></div></form>
+  return <div className="knowledge-explore"><form className="knowledge-card knowledge-explore-form" onSubmit={e => { e.preventDefault(); if (draft.trim()) memoryNavigate(knowledgeUrl(index.projectId, { knowledgeExplore: draft.trim() })); }}><label htmlFor="knowledge-question">{t("knowledge.explore")}</label><div className="knowledge-search-row"><Input id="knowledge-question" className="input" value={draft} onChange={e => setDraft(e.target.value)} maxLength={500} placeholder={t("knowledge.exploreHint")} /><button className="btn btn-primary" disabled={!draft.trim()}>{t("knowledge.explore")}</button></div></form>
     {query ? <ExploreResult key={query} index={index} query={query} /> : <div className="knowledge-empty knowledge-card"><h3>{t("knowledge.exploreHint")}</h3><p>{t("knowledge.analysisNote")}</p><code>vkb explore "…"</code></div>}
   </div>;
 }
@@ -34,7 +35,7 @@ export function KnowledgeFiles({ index, params }: { index: KnowledgeIndex; param
   const t = useT(); const query = params.get("knowledgeFileQuery") || ""; const page = Math.max(0, Number(params.get("knowledgeFilePage")) || 0);
   const [draft, setDraft] = useState(query); useEffect(() => setDraft(query), [query]);
   const { data, error, reload } = useKnowledgeLoad(() => knowledgeQuery<GraphFiles>(index.id, "files", { query, page }), [index.id, query, page], true);
-  return <section className="knowledge-card knowledge-files"><form onSubmit={e => { e.preventDefault(); memoryNavigate(knowledgeUrl(index.projectId, { knowledgeFileQuery: draft, knowledgeFilePage: null })); }}><label htmlFor="knowledge-file-search">{t("knowledge.files")}</label><div className="knowledge-search-row"><input id="knowledge-file-search" className="input" value={draft} onChange={e => setDraft(e.target.value)} placeholder={t("knowledge.search")} maxLength={500} /><button className="btn">{t("knowledge.searchButton")}</button></div></form>
+  return <section className="knowledge-card knowledge-files"><form onSubmit={e => { e.preventDefault(); memoryNavigate(knowledgeUrl(index.projectId, { knowledgeFileQuery: draft, knowledgeFilePage: null })); }}><label htmlFor="knowledge-file-search">{t("knowledge.files")}</label><div className="knowledge-search-row"><Input id="knowledge-file-search" className="input" value={draft} onChange={e => setDraft(e.target.value)} placeholder={t("knowledge.search")} maxLength={500} /><button className="btn">{t("knowledge.searchButton")}</button></div></form>
     {!data ? <QueryState error={error} reload={reload} /> : <><div className="knowledge-file-list">{data.files.map(file => <KnowledgeLink projectId={index.projectId} key={file.path} values={{ knowledgeView: "symbols", knowledgeQuery: `path:${file.path}`, knowledgeNode: null, knowledgePage: null, knowledgeLink: null }}><strong>{file.path}</strong><span>{file.language}</span><span>{file.nodeCount} {t("knowledge.symbols")}</span></KnowledgeLink>)}{!data.files.length && <p className="knowledge-empty">{t("knowledge.noResults")}</p>}</div><div className="knowledge-pagination">{page > 0 ? <KnowledgeLink projectId={index.projectId} values={{ knowledgeFilePage: page - 1 }}>{t("common.prev")}</KnowledgeLink> : <span />}<span>{page+1} / {Math.max(1,Math.ceil(data.total/data.pageSize))}</span>{(page+1)*data.pageSize < data.total ? <KnowledgeLink projectId={index.projectId} values={{ knowledgeFilePage: page+1 }}>{t("common.next")}</KnowledgeLink> : <span />}</div></>}
   </section>;
 }

@@ -3,6 +3,7 @@
 //! editor only through the DocSearchControl returned by getControl(), giving WYSIWYG and source modes one interaction model.
 
 import { useEffect, useRef, useState } from "react";
+import { Input } from "@/components/ui/input";
 import { useT } from "../../../i18n";
 import type { DocSearchControl, SearchStatus } from "./docSearch";
 
@@ -89,9 +90,9 @@ export function DocSearchBar({
         >
           {showReplace ? "▾" : "▸"}
         </button>
-        <input
+        <Input
           ref={inputRef}
-          className="vlx-input docsearch-input"
+          className="docsearch-input h-[var(--sh-ctrl-h-sm,26px)]"
           placeholder={t("doc.searchPlaceholder")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -137,8 +138,8 @@ export function DocSearchBar({
       {showReplace && !readOnly && (
         <div className="docsearch-row">
           <span className="docsearch-toggle" aria-hidden />
-          <input
-            className="vlx-input docsearch-input"
+          <Input
+            className="docsearch-input h-[var(--sh-ctrl-h-sm,26px)]"
             placeholder={t("doc.searchReplacePlaceholder")}
             value={replaceText}
             onChange={(e) => setReplaceText(e.target.value)}

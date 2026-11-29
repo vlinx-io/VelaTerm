@@ -18,6 +18,7 @@ export function FolderPickerModal({
   busyLabel,
   initialPath,
   zIndex = 300,
+  href,
   onChoose,
   onCancel,
 }: {
@@ -28,6 +29,8 @@ export function FolderPickerModal({
   /** Folder shown first; `~` is expanded. An invalid location stays visible and cannot be confirmed. */
   initialPath?: string;
   zIndex?: number;
+  /** Makes the confirm action a real link to this URL, so it can also be opened in another tab. */
+  href?: (path: string) => string;
   /** Receives a folder verified to be readable. A rejection is shown in the dialog, which stays open. */
   onChoose: (path: string) => void | Promise<void>;
   onCancel: () => void;
@@ -91,9 +94,15 @@ export function FolderPickerModal({
           <button type="button" className="vlx-btn" onClick={cancel}>
             {t("common.cancel")}
           </button>
-          <button type="button" className="vlx-btn vlx-btn-primary" onClick={() => void confirm()} disabled={!target}>
-            {busy ? (busyLabel ?? confirmLabel) : confirmLabel}
-          </button>
+          {href ? <a className="vlx-btn vlx-btn-primary" href={target ? href(target) : undefined} aria-disabled={!target}
+            style={{ textDecoration: "none" }} onClick={(e) => {
+              if (!target) { e.preventDefault(); return; }
+              if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault(); void confirm();
+            }}>{busy ? (busyLabel ?? confirmLabel) : confirmLabel}</a>
+            : <button type="button" className="vlx-btn vlx-btn-primary" onClick={() => void confirm()} disabled={!target}>
+              {busy ? (busyLabel ?? confirmLabel) : confirmLabel}
+            </button>}
         </div>
       </div>
     </Backdrop>,

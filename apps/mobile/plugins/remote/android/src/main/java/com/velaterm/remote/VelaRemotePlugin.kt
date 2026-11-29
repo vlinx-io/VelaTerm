@@ -81,10 +81,44 @@ class VelaRemotePlugin : Plugin() {
     private var web: WebView? = null
     private var activeId: String? = null
     private var requestedAccountSession: String? = null
+    @Volatile private var pendingNotificationSession: String? = null
     private lateinit var notifications: TaskNotifications
     private var pageStatus: TextView? = null
     private var recovery: ConnectionRecoveryView? = null
+    private var browserFailed = false
     private var suspended=false
+    private fun runOnMainImmediate(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else main.post(action)
+    }
+    private fun openSessionInActiveBrowser(session: String) {
+        pendingNotificationSession = session
+        val currentWeb = web
+        if (!suspended && currentWeb != null && recovery?.visibility == android.view.View.GONE) {
+            val script = "(typeof window.__VELATERM_OPEN_SESSION__==='function')?(window.__VELATERM_OPEN_SESSION__(${JSONObject.quote(session)})?'handled':'missing'):'missing'"
+            currentWeb.evaluateJavascript(script) { result ->
+                if (web !== currentWeb) return@evaluateJavascript
+                if (result?.trim('"') == "handled") {
+                    if (pendingNotificationSession == session) pendingNotificationSession = null
+                } else {
+                    pendingNotificationSession = null
+                    val currentUrl = currentWeb.url ?: return@evaluateJavascript
+                    currentWeb.loadUrl(NotificationSessionRouting.withSession(currentUrl, session))
+                }
+            }
+        } else if (!suspended && browserFailed) {
+            reconnectPage?.invoke()
+        }
+    }
+    private fun detachBrowserQuietly() {
+        cancelPageTrust?.invoke(); cancelPageTrust = null
+        pendingNotificationSession = null
+        browserFailed = false
+        reconnectPage = null
+        val oldDialog = browser; browser = null
+        val oldWeb = web; web = null; recovery = null
+        oldDialog?.setOnDismissListener(null); oldDialog?.dismiss()
+        oldWeb?.stopLoading(); oldWeb?.destroy()
+    }
     private var pickingFile=false
     private var fileResult: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
     private var chooser: androidx.activity.result.ActivityResultLauncher<android.content.Intent>? = null
@@ -462,8 +496,13 @@ class VelaRemotePlugin : Plugin() {
                     val address = value.getString("url"); val uri = URI(address)
                     check(uri.scheme == "https" && uri.host == "velaterm.com" && uri.port == -1 && uri.userInfo == null)
                     val open = java.util.concurrent.FutureTask<Unit> {
-                        activeId = "account"; requestedAccountSession = call.getString("sessionId")
-                        showBrowser(address, "", "VelaTerm")
+                        val grantId = body.optString("grantId").takeIf { it.isNotEmpty() }
+                        if (grantId != null && browser != null && NotificationSessionRouting.matchesConnection("account_${grantId.lowercase()}", activeId, web?.url)) {
+                            openSessionInActiveBrowser(call.getString("sessionId") ?: "")
+                        } else {
+                            activeId = "account"; requestedAccountSession = call.getString("sessionId")
+                            showBrowser(address, "", "VelaTerm", preserveCurrentPath = false)
+                        }
                     }
                     main.post(open); open.get(15, TimeUnit.SECONDS)
                 } else openAccountPage(value.getString("url"))
@@ -481,14 +520,9 @@ class VelaRemotePlugin : Plugin() {
             if (generation.get() != epoch) fail(texts.get("mobile.native.connectionCancelled"))
             val row=find(id);val (address,password)=establish(row,epoch)
             val session = call.getString("sessionId")?.takeIf { it.isNotEmpty() && it.toByteArray().size <= 256 }
-            val url = if (session == null) address else {
-                val uri = android.net.Uri.parse(address)
-                val builder = uri.buildUpon().clearQuery()
-                for (key in uri.queryParameterNames) if (key != "session") for (value in uri.getQueryParameters(key)) builder.appendQueryParameter(key, value)
-                builder.appendQueryParameter("session", session).build().toString()
-            }
+            val url = if (session == null) address else NotificationSessionRouting.withSession(address, session)
             if(generation.get() !=epoch) fail(texts.get("mobile.native.connectionCancelled"))
-            main.post { if (generation.get() == epoch) showBrowser(url,password,row.getString("name")) }
+            main.post { if (generation.get() == epoch) showBrowser(url,password,row.getString("name"),preserveCurrentPath = false) }
             state("ready");JSObject().put("id",id)
         } catch(e:Exception) { if (generation.get() == epoch) { closeTransportInBackground(epoch);state("error") };throw e }
         }
@@ -506,15 +540,16 @@ class VelaRemotePlugin : Plugin() {
     private fun closeTransportInBackground(epoch: Int? = null) { val cleanup = detachTransport(epoch); cleanupWorker.execute { cleanup() } }
     @PluginMethod fun disconnect(call: PluginCall) {
         advanceGeneration(); activeId = null; closeTransportInBackground()
-        main.post { browser?.dismiss(); state("disconnected"); call.resolve() }
+        main.post { detachBrowserQuietly(); state("disconnected"); call.resolve() }
     }
     @PluginMethod fun status(call: PluginCall) { call.resolve(JSObject().put("connected",client?.isConnected ?: (web!=null)).put("id",activeId)) }
-    private fun showBrowser(address: String,password: String,title: String) {
-        val previous=try {web?.url?.let {URI(it)}} catch(_:Exception){null}
+    private fun showBrowser(address: String,password: String,title: String,preserveCurrentPath: Boolean = false) {
+        val previousAddress = web?.url
+        val pendingSession = pendingNotificationSession; pendingNotificationSession = null
         cancelPageTrust?.invoke(); cancelPageTrust = null
         val oldWeb=web;web=null;browser?.setOnDismissListener(null);browser?.dismiss();oldWeb?.stopLoading();oldWeb?.destroy()
         val uri=safeUrl(address); val origin="${uri.scheme}://${uri.rawAuthority}"
-        val pageAddress=if(previous?.host==uri.host && previous.scheme==uri.scheme) URI(uri.scheme,null,uri.host,uri.port,previous.path,previous.query,previous.fragment).toString() else address
+        val pageAddress=NotificationSessionRouting.resolveLoadAddress(address, previousAddress, preserveCurrentPath, pendingSession)
         val view=WebView(activity);web=view
         // WebView's process-wide SSL decisions must not bypass the app's current stored pin.
         view.clearSslPreferences()
@@ -553,15 +588,19 @@ class VelaRemotePlugin : Plugin() {
         view.settings.allowFileAccess=false;view.settings.allowContentAccess=false
         view.settings.setSupportMultipleWindows(false)
         view.settings.userAgentString += " VelaTermMobile/1"
-        val layout=android.widget.FrameLayout(activity)
+        val isNight = (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val surfaceColor = if (isNight) 0xFF11151D.toInt() else 0xFFF5F7FA.toInt()
+        view.setBackgroundColor(surfaceColor)
+        val layout=android.widget.FrameLayout(activity).apply { setBackgroundColor(surfaceColor) }
         val recoveryView = ConnectionRecoveryView(activity); recovery = recoveryView
         val strings = MobileText(activity)
         var navigationFailed = false
+        browserFailed = false
         var reconnecting = false
         var timeout: Runnable? = null
         fun beginLoading() {
             timeout?.let { main.removeCallbacks(it) }
-            navigationFailed = false; recoveryView.showLoading()
+            navigationFailed = false; browserFailed = false; recoveryView.showLoading()
             timeout = Runnable {
                 if (web === view && !navigationFailed) {
                     reconnecting = false
@@ -572,13 +611,19 @@ class VelaRemotePlugin : Plugin() {
         fun showPageError(message: String) {
             if (web !== view) return
             timeout?.let { main.removeCallbacks(it) }; reconnecting = false
-            navigationFailed = true; recoveryView.show(message)
+            navigationFailed = true; browserFailed = true; recoveryView.show(message)
             view.clearFocus()
             (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(view.windowToken, 0)
         }
         val reload=Button(activity).apply {text=strings.get("common.retry");setOnClickListener {
             val id = activeId ?: return@setOnClickListener
-            if (id == "account") { resetTrustLoad(); view.clearSslPreferences(); beginLoading(); view.reload(); return@setOnClickListener }
+            if (id == "account") {
+                resetTrustLoad(); view.clearSslPreferences(); beginLoading()
+                val nextSession = pendingNotificationSession; pendingNotificationSession = null
+                if (nextSession != null) view.loadUrl(NotificationSessionRouting.withSession(view.url ?: pageAddress, nextSession))
+                else view.reload()
+                return@setOnClickListener
+            }
             if (reconnecting || recovery !== recoveryView) return@setOnClickListener
             reconnecting = true; view.stopLoading(); beginLoading()
             val epoch = advanceGeneration()
@@ -587,7 +632,7 @@ class VelaRemotePlugin : Plugin() {
                 try {
                     if (generation.get() != epoch) return@execute
                     val row = find(id); val (next, secret) = establish(row, epoch)
-                    main.post { if (generation.get() == epoch && recovery === recoveryView) showBrowser(next, secret, title) }
+                    main.post { if (generation.get() == epoch && recovery === recoveryView) showBrowser(next, secret, title, preserveCurrentPath = true) }
                 } catch (_: Exception) {
                     if (generation.get() == epoch) closeTransportInBackground(epoch)
                     main.post { if (generation.get() == epoch && recovery === recoveryView) showPageError(strings.get("mobile.connectionUnavailable")) }
@@ -701,7 +746,7 @@ class VelaRemotePlugin : Plugin() {
                 if (activeId == "account" && pending != null && current.host == "velaterm.com" && current.pathSegments.firstOrNull() == "r") {
                     requestedAccountSession = null
                     if (pending.matches(Regex("[A-Za-z0-9_-]{1,128}"))) {
-                        v.stopLoading(); v.loadUrl(current.buildUpon().appendQueryParameter("session", pending).build().toString())
+                        v.stopLoading(); v.loadUrl(NotificationSessionRouting.withSession(url, pending))
                     }
                 }
             }
@@ -712,7 +757,9 @@ class VelaRemotePlugin : Plugin() {
             try {
                 if (JSONObject(message.data ?: "").optBoolean("ready")) {
                     timeout?.let { main.removeCallbacks(it) }; timeout = null
-                    recoveryView.visibility = android.view.View.GONE; reconnecting = false; status.text = title
+                    recoveryView.visibility = android.view.View.GONE; reconnecting = false; browserFailed = false; status.text = title
+                    val pending = pendingNotificationSession
+                    if (pending != null) openSessionInActiveBrowser(pending)
                 }
             } catch (_: Exception) { /* Keep native navigation available for an invalid readiness message. */ }
         }
@@ -732,11 +779,12 @@ class VelaRemotePlugin : Plugin() {
                 when (body.getString("action")) {
                     "permission" -> notifications.permission(body.optBoolean("request", false)) { result -> reply.postMessage(JSONObject().put("id", request).put("result", result).toString()) }
                     "send" -> { if (!push.isBound(notificationId)) notifications.send(notificationId, body); reply.postMessage(JSONObject().put("id", request).put("result", true).toString()) }
+                    "dismiss" -> { notifications.dismiss(notificationId, body.optString("sessionId", "")); reply.postMessage(JSONObject().put("id", request).put("result", true).toString()) }
                     "subscription", "bound" -> worker.execute {
                         try {
                             val value: Any = if (body.getString("action") == "subscription") push.subscription(notificationId, if (notificationId.startsWith("account_")) readStore().optString("accountToken").takeIf { it.isNotBlank() } else null)
                                 else { push.bound(notificationId, body.optBoolean("active")); true }
-                            main.post { if (web === view && view.url == current.toString()) reply.postMessage(JSONObject().put("id", request).put("result", value).toString()) }
+                            main.post { if (web === view && NotificationSessionRouting.matchesConnection(notificationId, activeId, view.url)) reply.postMessage(JSONObject().put("id", request).put("result", value).toString()) }
                         } catch (error: Exception) {
                             main.post { if (web === view) reply.postMessage(JSONObject().put("id", request).put("error", error.message?.takeIf {it.matches(Regex("PUSH_[A-Z_]+"))} ?: "PUSH_RELAY_UNAVAILABLE").toString()) }
                         }
@@ -761,15 +809,47 @@ class VelaRemotePlugin : Plugin() {
                 }
             } catch (_: Exception) { /* Invalid requests cannot write credentials. */ }
         }
+        if (supportsPasswordStorage) WebViewCompat.addWebMessageListener(view, "VelaHaptics", setOf(origin)) { _, message, source, mainFrame, _ ->
+            if (!mainFrame || source.scheme != uri.scheme || source.host != uri.host || (source.port.takeIf { it > 0 } ?: if (source.scheme == "https") 443 else 80) != (uri.port.takeIf { it > 0 } ?: if (uri.scheme == "https") 443 else 80) || web !== view) return@addWebMessageListener
+            try {
+                val kind = JSONObject(message.data ?: "").optString("kind")
+                val constant = when (kind) {
+                    "light" -> android.view.HapticFeedbackConstants.KEYBOARD_TAP
+                    "medium" -> android.view.HapticFeedbackConstants.LONG_PRESS
+                    "selection" -> android.view.HapticFeedbackConstants.CLOCK_TICK
+                    "success" -> if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.KEYBOARD_TAP
+                    "error" -> if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.REJECT else android.view.HapticFeedbackConstants.LONG_PRESS
+                    else -> return@addWebMessageListener
+                }
+                main.post { if (web === view) view.performHapticFeedback(constant) }
+            } catch (_: Exception) { /* Ignore malformed haptic payloads. */ }
+        }
         beginLoading()
         if(!supportsPasswordStorage || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) { state("error");showPageError(strings.get("mobile.native.webViewOutdated")) }
         else {
             val script=if(password.isNotEmpty()) "window.__VLX_AUTOLOGIN__={password:${JSONObject.quote(password)}};" else ""
-            WebViewCompat.addDocumentStartJavaScript(view,"window.__VELATERM_CONNECTION_MENU__=true;"+script+downloadTexts(strings)+resource("download.js")+if (supportsPasswordStorage) resource("login.js")+"\n"+resource("notifications.js")+"\n"+resource("page-readiness.js") else "",setOf(origin))
+            WebViewCompat.addDocumentStartJavaScript(view,"window.__VELATERM_CONNECTION_MENU__=true;"+script+downloadTexts(strings)+resource("download.js")+if (supportsPasswordStorage) resource("login.js")+"\n"+resource("notifications.js")+"\n"+resource("haptics.js")+"\n"+resource("page-readiness.js") else "",setOf(origin))
             view.loadUrl(pageAddress)
         }
-        val dialog=Dialog(activity,android.R.style.Theme_Material_Light_NoActionBar)
-        dialog.setContentView(layout);dialog.setOnDismissListener {if(browser===dialog){cancelPageTrust?.invoke();cancelPageTrust=null;timeout?.let { main.removeCallbacks(it) };if(web===view){view.stopLoading();view.destroy();web=null};recovery=null;browser=null;reconnectPage=null;activeId=null;advanceGeneration();closeTransportInBackground();state("disconnected")}}
+        val dialog=androidx.activity.ComponentDialog(activity,android.R.style.Theme_DeviceDefault_NoActionBar)
+        dialog.onBackPressedDispatcher.addCallback(dialog, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (web !== view || navigationFailed || recoveryView.visibility == android.view.View.VISIBLE) {
+                    dialog.dismiss()
+                    return
+                }
+                val script = "(typeof window.__VELATERM_HANDLE_BACK__==='function')?(window.__VELATERM_HANDLE_BACK__()?'handled':'root'):'missing'"
+                view.evaluateJavascript(script) { result ->
+                    if (browser !== dialog) return@evaluateJavascript
+                    when (result?.trim('"')) {
+                        "handled" -> return@evaluateJavascript
+                        "root" -> dialog.dismiss()
+                        else -> if (view.canGoBack()) view.goBack() else dialog.dismiss()
+                    }
+                }
+            }
+        })
+        dialog.setContentView(layout);dialog.setOnDismissListener {if(browser===dialog){cancelPageTrust?.invoke();cancelPageTrust=null;pendingNotificationSession=null;timeout?.let { main.removeCallbacks(it) };if(web===view){view.stopLoading();view.destroy();web=null};recovery=null;browser=null;reconnectPage=null;activeId=null;advanceGeneration();closeTransportInBackground();state("disconnected")}}
         browser=dialog;dialog.show();dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(layout) { v,insets ->
             val bars=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
@@ -780,11 +860,14 @@ class VelaRemotePlugin : Plugin() {
     }
     override fun handleOnPause() { suspended=true;super.handleOnPause() }
     private fun consumeNotification(intent: android.content.Intent?) {
-        val id = intent?.getStringExtra("velaNotificationConnection") ?: return
-        val session = intent.getStringExtra("velaNotificationSession") ?: ""
+        if (intent == null) return
+        val uriData = intent.data?.takeIf { it.scheme == "velaterm-notification" && it.host == "session" }
+        val id = intent.getStringExtra("velaNotificationConnection") ?: uriData?.pathSegments?.getOrNull(0) ?: return
+        val session = intent.getStringExtra("velaNotificationSession") ?: uriData?.pathSegments?.getOrNull(1) ?: ""
         val event = intent.getStringExtra("velaNotificationEvent")
         intent.removeExtra("velaNotificationConnection"); intent.removeExtra("velaNotificationSession")
         intent.removeExtra("velaNotificationEvent"); intent.removeExtra("velaNotificationSubscription")
+        if (intent.data?.scheme == "velaterm-notification") intent.data = null
         if (event != null) {
             if (runCatching { UUID.fromString(event) }.isFailure) return
             val preferences = context.getSharedPreferences("vela-notification-clicks", Context.MODE_PRIVATE)
@@ -794,7 +877,21 @@ class VelaRemotePlugin : Plugin() {
             val retained = JSONArray(); for (index in maxOf(0, seen.length() - 200) until seen.length()) retained.put(seen.getString(index))
             preferences.edit().putString("opened", retained.toString()).apply()
         }
-        if (id.length <= 256 && session.length <= 256) notifyListeners("notificationOpen", JSObject().put("id", id).put("sessionId", session), true)
+        if (id.length > 256 || session.length > 256) return
+        try { notifications.dismiss(id, session) } catch (_: UninitializedPropertyAccessException) {}
+        runOnMainImmediate {
+            if (browser != null && NotificationSessionRouting.matchesConnection(id, activeId, web?.url)) {
+                openSessionInActiveBrowser(session)
+                return@runOnMainImmediate
+            }
+            if (browser != null) {
+                advanceGeneration()
+                activeId = null
+                detachBrowserQuietly()
+                closeTransportInBackground()
+            }
+            notifyListeners("notificationOpen", JSObject().put("id", id).put("sessionId", session), true)
+        }
     }
     override fun handleOnNewIntent(intent: android.content.Intent) { super.handleOnNewIntent(intent); consumeNotification(intent) }
     override fun handleOnResume() {

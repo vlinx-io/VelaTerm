@@ -216,7 +216,7 @@ function publishedActive(s: MirrorLayoutSource, openTabs: string[]): PublishedAc
   const own = { activeTabId: s.activeTabId, activeSessionId: s.activeSessionId, focusedPaneId: s.focusedPaneId };
   const task = s.activeTabId ? s.taskTabs[s.activeTabId] ?? s.newSessionTabs?.[s.activeTabId] : undefined;
   if (!task) return own;
-  const activeTabId = task.returnTabId && openTabs.includes(task.returnTabId)
+  const activeTabId = task?.returnTabId && openTabs.includes(task.returnTabId)
     ? task.returnTabId :
     s.lastActiveSessionTabId && openTabs.includes(s.lastActiveSessionTabId)
       ? s.lastActiveSessionTabId
@@ -225,7 +225,7 @@ function publishedActive(s: MirrorLayoutSource, openTabs: string[]): PublishedAc
         : null;
   // A document or browser tab has no session or pane, on the peer as well; a session tab shows its first leaf.
   const tree = activeTabId && !s.docTabs[activeTabId] && !s.browserTabs[activeTabId] ? s.paneTrees[activeTabId] : undefined;
-  const leaf = tree ? (task.returnPaneId ? findLeaf(tree, task.returnPaneId) : null) ?? firstLeaf(tree) : null;
+  const leaf = tree ? (task?.returnPaneId ? findLeaf(tree, task.returnPaneId) : null) ?? firstLeaf(tree) : null;
   return { activeTabId, activeSessionId: leaf?.sessionId ?? null, focusedPaneId: leaf?.paneId ?? null };
 }
 

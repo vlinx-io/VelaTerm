@@ -20,6 +20,8 @@ import {
   remoteConnectionKind,
 } from "../ipc/transport";
 import { wsClient } from "../ipc/wsClient";
+import { Alert } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
 
 /** Failure count before showing the banner; the first may be transient, the second is considered disconnected. */
 const SHOW_AFTER_ATTEMPTS = 2;
@@ -112,43 +114,21 @@ export function ConnectionBanner() {
         : t("conn.reconnecting");
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        zIndex: 10000,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 12,
-        padding: "6px 12px",
-        fontSize: 12.5,
-        fontWeight: 600,
-        color: "var(--bg-0)",
-        background: "var(--danger, #d84840)",
-      }}
+    <Alert
+      variant="destructive"
+      className="fixed inset-x-0 top-0 z-[10000] items-center justify-center gap-3 rounded-none border-x-0 border-t-0 bg-destructive px-3 py-1.5 text-[12.5px] font-semibold text-destructive-foreground"
     >
       <span>{message}</span>
-      <button
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
         onClick={onReconnect}
         disabled={retrying}
-        style={{
-          border: "1px solid var(--bg-0)",
-          borderRadius: 5,
-          padding: "2px 10px",
-          fontSize: 11.5,
-          fontWeight: 700,
-          color: "var(--bg-0)",
-          background: "transparent",
-          cursor: retrying ? "default" : "pointer",
-          opacity: retrying ? 0.6 : 1,
-          whiteSpace: "nowrap",
-        }}
+        className="border-destructive-foreground/70 bg-transparent text-destructive-foreground hover:bg-white/15 hover:text-destructive-foreground"
       >
         {retrying ? t("conn.retrying") : t("conn.reconnectNow")}
-      </button>
-    </div>
+      </Button>
+    </Alert>
   );
 }

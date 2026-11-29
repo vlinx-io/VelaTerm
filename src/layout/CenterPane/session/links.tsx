@@ -81,6 +81,7 @@ export function SessionLink({ href, children }: { href: string; children: ReactN
   }, [menu]);
   if (!target) return <span>{children}</span>;
   const address = target.kind === "file" ? target.path : target.url;
+  const canOpenWithDefaultApp = target.kind === "file" && Boolean(platform.env?.isTauri || platform.env?.isElectron);
   const activate = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 && event.button !== 1) return;
     if (target.kind === "anchor") return;
@@ -105,6 +106,18 @@ export function SessionLink({ href, children }: { href: string; children: ReactN
         setMenu({ x: event.clientX, y: event.clientY, host: event.currentTarget.closest("dialog") || document.body });
       }}>{children}</a>
     {menu && createPortal(<ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
+      ...(canOpenWithDefaultApp
+        ? [{
+            label: t("chat.openWithDefaultApp"),
+            onClick: () => {
+              setError(null);
+              void platform.opener.openPath(target.path).catch((err: unknown) => {
+                console.warn("[links] failed to open file with default app", safeError(err));
+                setError(t("chat.openWithDefaultAppFailed"));
+              });
+            },
+          }]
+        : []),
       { label: t("share.copyLink"), onClick: () => {
         setError(null);
         void platform.clipboard.writeText(address).catch((err: unknown) => {

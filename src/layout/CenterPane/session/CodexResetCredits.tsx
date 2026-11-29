@@ -61,8 +61,8 @@ export function CodexResetCredits() {
   }
 
   return (
-    <ChipPopover glyph={<Icons.clock size={14} />} label={t("chat.resetCredits.label", count == null ? "—" : String(count))}
-      title={t("chat.resetCredits.title")} width={280} fitViewport onOpen={() => void refresh()}>
+    <ChipPopover glyph={<Icons.clock size={15} />} label={t("chat.resetCredits.label", count == null ? "—" : String(count))}
+      title={t("chat.resetCredits.title")} width={340} fitViewport onOpen={() => void refresh()}>
       <div style={{ padding: 12, display: "grid", gap: 10, whiteSpace: "normal" }}>
         <span>{count == null ? t("chat.resetCredits.unknown") : t("chat.resetCredits.label", String(count))}</span>
         <span>{t("chat.resetCredits.confirm")}</span>

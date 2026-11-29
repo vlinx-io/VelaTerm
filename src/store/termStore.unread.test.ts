@@ -117,17 +117,33 @@ describe("who owns the unread marker", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it("allows the mobile host to notify even while the session is visible", async () => {
+  it("suppresses foreground mobile notifications while visible, and notifies when backgrounded", async () => {
     const preview = vi.spyOn(transport, "invoke").mockResolvedValueOnce({title:"Mobile session",body:"Current reply"});
     Object.defineProperty(window, "__VELATERM_NOTIFICATIONS__", {value: {}, configurable: true});
+    const origVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
     try {
+      Object.defineProperty(document, "visibilityState", {value: "visible", configurable: true});
       useTermStore.setState({windowFocused: true, activeTabId: "t1", paneTrees: {t1: {kind:"leaf",paneId:"p1",sessionId:SID}}});
+      useTermStore.getState().applyStatusSignal(SID, {kind:"state",state:"waiting",authoritative:true});
+      expect(notify).not.toHaveBeenCalled();
+
+      // Backgrounded mobile WebView still fires local fallback notifications even when the session is active.
+      useTermStore.setState({
+        notifications: {},
+        runtimes: { [SID]: { status: "running", agent: "claude", authoritative: true } },
+      });
+      Object.defineProperty(document, "visibilityState", {value: "hidden", configurable: true});
       useTermStore.getState().applyStatusSignal(SID, {kind:"state",state:"waiting",authoritative:true});
       await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
       expect(notify).toHaveBeenCalledTimes(1);
       useTermStore.getState().applyStatusSignal(SID, {kind:"state",state:"waiting",authoritative:true});
       expect(notify).toHaveBeenCalledTimes(1);
-    } finally { preview.mockRestore(); Reflect.deleteProperty(window, "__VELATERM_NOTIFICATIONS__"); }
+    } finally {
+      preview.mockRestore();
+      Reflect.deleteProperty(window, "__VELATERM_NOTIFICATIONS__");
+      if (origVisibility) Object.defineProperty(document, "visibilityState", origVisibility);
+      else Reflect.deleteProperty(document, "visibilityState");
+    }
   });
 });
 

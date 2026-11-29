@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import Select from "../../components/Select";
+import { Input } from "@/components/ui/input";
 import { knowledgeQuery, type GraphCalls, type GraphPath, type GraphSearch, type GraphSlice, type KnowledgeIndex } from "../../ipc/knowledge";
 import { memoryNavigate } from "../Memory/navigation";
 import { KnowledgeLink, knowledgeUrl } from "./navigation";
@@ -26,7 +27,7 @@ export function KnowledgePath({ index, nodeId, params }: { index: KnowledgeIndex
   const t = useT(); const target = params.get("knowledgeTarget"); const query = params.get("knowledgeTargetQuery") || "";
   const [draft, setDraft] = useState(query);
   useEffect(() => setDraft(query), [query]);
-  return <section className="knowledge-analysis"><form onSubmit={e => { e.preventDefault(); memoryNavigate(knowledgeUrl(index.projectId, { knowledgeTargetQuery: draft, knowledgeTarget: null })); }}><label htmlFor="knowledge-target">{t("knowledge.target")}</label><div className="knowledge-search-row"><input id="knowledge-target" className="input" maxLength={500} placeholder={t("knowledge.target")} value={draft} onChange={e => setDraft(e.target.value)} /><button className="btn">{t("knowledge.searchButton")}</button></div></form>
+  return <section className="knowledge-analysis"><form onSubmit={e => { e.preventDefault(); memoryNavigate(knowledgeUrl(index.projectId, { knowledgeTargetQuery: draft, knowledgeTarget: null })); }}><label htmlFor="knowledge-target">{t("knowledge.target")}</label><div className="knowledge-search-row"><Input id="knowledge-target" className="input" maxLength={500} placeholder={t("knowledge.target")} value={draft} onChange={e => setDraft(e.target.value)} /><button className="btn">{t("knowledge.searchButton")}</button></div></form>
     {target ? <PathResult key={`${nodeId}/${target}`} index={index} nodeId={nodeId} targetId={target} /> : query ? <PathTargets key={query} index={index} query={query} /> : <p className="knowledge-empty">{t("knowledge.target")}</p>}
   </section>;
 }

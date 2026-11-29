@@ -5,6 +5,7 @@
 //! renders this card instead; activating it clears the dormant mark, which remounts the leaf as a real terminal.
 
 import Icons from "../../components/Icons";
+import { Button } from "../../components/ui/button";
 import { useT } from "../../i18n";
 import { useTermStore } from "../../store/termStore";
 import type { Session } from "../../types";
@@ -46,74 +47,23 @@ export function DormantPane({
       }}
       onMouseDown={() => onActivate?.()}
     >
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 10,
-          maxWidth: 320,
-          textAlign: "center",
-        }}
-      >
-        <div
-          style={{
-            fontSize: 13,
-            fontWeight: 600,
-            color: "var(--text)",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            maxWidth: "100%",
-          }}
-        >
+      <div className="flex max-w-[320px] flex-col items-center gap-2.5 text-center">
+        <div className="max-w-full truncate text-[13px] font-semibold text-foreground">
           {session.name}
         </div>
-        <div style={{ fontSize: 12, lineHeight: 1.6, color: "var(--text-dim)" }}>
+        <div className="text-[12px] leading-relaxed text-muted-foreground">
           {t("dormant.body")}
         </div>
-        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10 }}>
-          <button
-            type="button"
-            onClick={start}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              padding: "7px 16px",
-              border: "none",
-              borderRadius: 7,
-              background: "var(--accent)",
-              color: "var(--bg-0)",
-              fontSize: 12.5,
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
+        <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+          <Button type="button" variant="default" onClick={start}>
             <Icons.terminal size={14} />
             {t("dormant.start")}
-          </button>
+          </Button>
           {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "7px 16px",
-                border: "1px solid var(--border)",
-                borderRadius: 7,
-                background: "var(--bg-1)",
-                color: "var(--text)",
-                fontSize: 12.5,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
+            <Button type="button" variant="outline" onClick={onClose}>
               <Icons.close size={14} />
               {t("common.close")}
-            </button>
+            </Button>
           )}
         </div>
       </div>

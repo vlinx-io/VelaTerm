@@ -21,13 +21,14 @@ export function arrangeProjectsInCollections(
   projects: Project[],
   isExpanded: (project: Project) => boolean,
 ): ProjectListEntry[] {
-  const byId = new Map(projects.map(p => [p.id, p]));
+  const visibleProjects = projects.filter(p => !p.id.startsWith("vlx-system-plugin-"));
+  const byId = new Map(visibleProjects.map(p => [p.id, p]));
   const children = new Map<string, Project[]>();
   const roots: Project[] = [];
   // Only the fixed collections sit at the top level once they exist; anything else found there, such as a
   // project created by an older client, is shown under Projects.
   const fallback = byId.get(SYSTEM_PROJECTS);
-  for (const project of projects) {
+  for (const project of visibleProjects) {
     let parent = project.collectionId ? byId.get(project.collectionId) : undefined;
     if (!parent && fallback && !isSystemCollection(project.id)) parent = fallback;
     if (isSystemCollection(project.id)) parent = undefined;
@@ -49,7 +50,7 @@ export function arrangeProjectsInCollections(
   const rootOrder = collectionsFirst(roots).sort((a, b) => systemOrder(a.id) - systemOrder(b.id));
   for (const project of rootOrder) visit(project, 0);
   // Unreachable cycles are shown as loose only; children of intentionally collapsed parents stay hidden.
-  for (const project of projects) {
+  for (const project of visibleProjects) {
     let current: Project | undefined = project;
     const chain = new Set<string>();
     while (current?.collectionId && !chain.has(current.id)) {

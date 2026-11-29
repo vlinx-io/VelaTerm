@@ -11,7 +11,18 @@ const CACHE_ROW_LIMIT = 8 * 240;
 let cacheBytes = 0;
 let cacheRows = 0;
 export const ACTIVE_HISTORY_ROWS = 240;
+/** Hard raw-row ceiling when collapsed turns or grouped tool runs hide many interim steps. */
+export const ACTIVE_HISTORY_MAX_RAW_ROWS = 2400;
 const ACTIVE_HISTORY_BYTES = 8 * 1024 * 1024;
+
+export interface HistoryWindowOptions {
+  /**
+   * Row ids that remain visible after grouping and turn folding. When provided, hidden interim
+   * steps do not consume `ACTIVE_HISTORY_ROWS` while still counting against `ACTIVE_HISTORY_BYTES`
+   * and `ACTIVE_HISTORY_MAX_RAW_ROWS`.
+   */
+  visibleIds?: ReadonlySet<string>;
+}
 
 /** Estimate owned bytes without allocating a second serialized conversation or a large UTF-8 buffer. */
 function ownedBytes(value: unknown): number {
@@ -69,15 +80,26 @@ export function cacheChat(id: string, snapshot: ChatSnapshot) {
 export function clearChatCache() { cache.clear(); cacheSizes.clear(); cacheBytes = 0; cacheRows = 0; }
 
 /** Keep a recoverable window, retaining the edge the reader requested rather than trimming message bodies. */
-export function limitHistoryWindow(rows: ChatRow[], edge: "older" | "newer") {
+export function limitHistoryWindow(
+  rows: ChatRow[],
+  edge: "older" | "newer",
+  options?: HistoryWindowOptions,
+) {
+  const visibleIds = options?.visibleIds;
+  const maxRawRows = visibleIds ? ACTIVE_HISTORY_MAX_RAW_ROWS : ACTIVE_HISTORY_ROWS;
   let start = edge === "older" ? 0 : rows.length;
   let end = start;
+  let visible = 0;
   let bytes = 0;
-  while (end - start < ACTIVE_HISTORY_ROWS && (edge === "older" ? end < rows.length : start > 0)) {
+  while (end - start < maxRawRows && (edge === "older" ? end < rows.length : start > 0)) {
     const index = edge === "older" ? end : start - 1;
-    const next = ownedBytes(rows[index]);
+    const row = rows[index];
+    const countsAsVisible = !visibleIds || visibleIds.has(row.id);
+    if (countsAsVisible && visible >= ACTIVE_HISTORY_ROWS) break;
+    const next = ownedBytes(row);
     if (bytes + next > ACTIVE_HISTORY_BYTES) break;
     bytes += next;
+    if (countsAsVisible) visible++;
     if (edge === "older") end++; else start--;
   }
   if (rows.length && start === end) throw new Error("history_window_overflow: "+t("chat.history.windowLimit"));

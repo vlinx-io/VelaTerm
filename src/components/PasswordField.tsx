@@ -3,20 +3,11 @@
 //! visible after the panel closes.
 
 import { useState, type ReactNode } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { useT } from "../i18n";
-
-/** Default box styling; callers may override or extend it through `inputStyle`. */
-const baseInputStyle: React.CSSProperties = {
-  width: "100%",
-  boxSizing: "border-box",
-  padding: "8px 10px",
-  border: "1px solid var(--border)",
-  borderRadius: "var(--r-sm, 6px)",
-  background: "var(--bg-0)",
-  color: "var(--text)",
-  fontSize: 13,
-  outline: "none",
-};
+import { cn } from "@/lib/utils";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 
 export function PasswordField({
   value,
@@ -50,8 +41,8 @@ export function PasswordField({
   const [shown, setShown] = useState(false);
   const revealLabel = shown ? hideLabel ?? t("connect.hidePassword") : showLabel ?? t("connect.showPassword");
   return (
-    <div style={{ position: "relative", ...wrapStyle }}>
-      <input
+    <div className="relative" style={wrapStyle}>
+      <Input
         type={shown ? "text" : "password"}
         value={value}
         placeholder={placeholder}
@@ -60,76 +51,27 @@ export function PasswordField({
         aria-label={ariaLabel}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
-        style={{ ...baseInputStyle, ...inputStyle, paddingRight: actions ? 64 : 32 }}
+        className={cn(actions ? "pr-16" : "pr-8")}
+        style={inputStyle}
       />
-      {actions && <div style={{ position: "absolute", top: 0, bottom: 0, right: 30, display: "flex", alignItems: "center" }}>{actions}</div>}
-      <button
+      {actions && (
+        <div className="absolute inset-y-0 right-8 flex items-center">
+          {actions}
+        </div>
+      )}
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         disabled={disabled}
         onClick={() => setShown((v) => !v)}
         title={revealLabel}
         aria-label={revealLabel}
-        style={{
-          position: "absolute",
-          top: 0,
-          bottom: 0,
-          right: 0,
-          width: 30,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          border: "none",
-          background: "transparent",
-          padding: 0,
-          color: "var(--text-dim)",
-          cursor: "pointer",
-        }}
+        className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
       >
-        {shown ? <EyeOffGlyph /> : <EyeGlyph />}
-      </button>
+        {shown ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+      </Button>
     </div>
-  );
-}
-
-/** 14px Lucide eye icon, inheriting currentColor. */
-function EyeGlyph() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-/** 14px Lucide eye-off icon, inheriting currentColor. */
-function EyeOffGlyph() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M10.7 5.1A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3 3.9" />
-      <path d="M6.6 6.6A17.6 17.6 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6" />
-      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
-      <path d="m2 2 20 20" />
-    </svg>
   );
 }
 

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS projects (
   deleted_at  INTEGER,
   mark        TEXT,
   collection_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  working_dir TEXT,
   created_at  INTEGER NOT NULL
 );
 
@@ -62,6 +63,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   worktree_path TEXT,
   worktree_base_ref TEXT,
   archived_at INTEGER,
+  -- Last recorded user or agent activity in milliseconds since the epoch, NULL when never active. The
+  -- sidebar's optional activity order sorts by it descending; unlike created_at it is in milliseconds.
+  last_active_at INTEGER,
   fork_pending INTEGER NOT NULL DEFAULT 0,
   browser_url TEXT,
   engine      TEXT NOT NULL DEFAULT 'tui',

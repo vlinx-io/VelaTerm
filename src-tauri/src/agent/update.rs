@@ -91,8 +91,15 @@ fn concurrent_update(output: &[u8]) -> bool {
 /// Self-update subcommands. Each one detects its own installation method.
 fn subcommand(kind: SessionKind) -> Option<&'static [&'static str]> {
     match kind {
-        SessionKind::Claude | SessionKind::Codex | SessionKind::Omp | SessionKind::Antigravity => Some(&["update"]),
+        SessionKind::Claude
+        | SessionKind::Codex
+        | SessionKind::Omp
+        | SessionKind::Antigravity
+        | SessionKind::Copilot
+        | SessionKind::Cursor
+        | SessionKind::Grok => Some(&["update"]),
         SessionKind::Opencode | SessionKind::Deepseek => Some(&["upgrade"]),
+        SessionKind::Kimi => Some(&["update", "--yes"]),
         // Without a flag `pi update` may also touch extensions; only the agent itself is meant here.
         SessionKind::Pi => Some(&["update", "--self"]),
         _ => None,
@@ -105,6 +112,19 @@ fn supported(kind: SessionKind, version: Option<&str>) -> Option<&'static [&'sta
     subcommand(kind)
 }
 
+fn is_managed_session_binary(app: &AppCtx, kind: SessionKind, bin: &str) -> bool {
+    super::managed::supports_managed_on_host(kind)
+        && app.data_dir().ok().is_some_and(|d| super::managed::is_managed_path(&d, bin))
+}
+
+fn job_key_for(app: &AppCtx, kind: SessionKind, bin: &str) -> String {
+    if is_managed_session_binary(app, kind, bin) {
+        format!("managed:{}", super::managed::runtime_id(kind).unwrap_or_else(|| kind.as_str()))
+    } else {
+        bin.to_string()
+    }
+}
+
 /// The command as the user would type it, shown and copied in the dialog.
 fn display(bin: &str, args: &[&str]) -> String {
     let program = if !bin.chars().any(char::is_whitespace) { bin.to_string() }
@@ -115,8 +135,12 @@ fn display(bin: &str, args: &[&str]) -> String {
 
 /// The update command for a session whose installed version is behind, or None when there is no one-click path.
 pub fn command_for(app: &AppCtx, session: &Session, version: Option<&str>) -> Option<String> {
+    let bin = super::executable::for_session(app, session);
+    if is_managed_session_binary(app, session.kind, &bin) {
+        return Some(format!("VelaTerm managed update ({})", super::launch_options::label(session.kind)));
+    }
     let args = supported(session.kind, version)?;
-    Some(display(&super::executable::for_session(app, session), args))
+    Some(display(&bin, args))
 }
 
 fn session(app: &AppCtx, id: &str) -> Result<Session, String> {
@@ -128,8 +152,10 @@ fn session(app: &AppCtx, id: &str) -> Result<Session, String> {
 pub fn status(app: &AppCtx, id: &str) -> Result<UpdateStatus, String> {
     if let Some(job) = session_jobs().lock().unwrap().get(id).cloned() { return Ok(job.status()); }
     // Another session may be upgrading the same executable; adopt its job so later polls skip resolution.
-    let bin = super::executable::for_session(app, &session(app, id)?);
-    let Some(job) = jobs().lock().unwrap().get(&bin).cloned() else {
+    let session = session(app, id)?;
+    let bin = super::executable::for_session(app, &session);
+    let key = job_key_for(app, session.kind, &bin);
+    let Some(job) = jobs().lock().unwrap().get(&key).cloned() else {
         return Ok(UpdateStatus { state: "idle", output: String::new(), exit_code: None, timed_out: false, version: None, broken: false });
     };
     session_jobs().lock().unwrap().insert(id.to_string(), job.clone());
@@ -140,19 +166,55 @@ pub fn status(app: &AppCtx, id: &str) -> Result<UpdateStatus, String> {
 pub fn start(app: &AppCtx, id: &str) -> Result<UpdateStatus, String> {
     let session = session(app, id)?;
     let bin = super::executable::for_session(app, &session);
+    let managed_update = is_managed_session_binary(app, session.kind, &bin);
     let version = super::version::installed(&bin);
-    let args = supported(session.kind, version.as_deref()).ok_or("This agent cannot be updated from VelaTerm")?;
+    let args = if managed_update {
+        None
+    } else {
+        Some(supported(session.kind, version.as_deref()).ok_or("This agent cannot be updated from VelaTerm")?)
+    };
+    let job_key = job_key_for(app, session.kind, &bin);
     let job = {
         let mut jobs = jobs().lock().unwrap();
-        if let Some(job) = jobs.get(&bin).filter(|job| job.result.lock().unwrap().is_none()).cloned() {
+        if let Some(job) = jobs.get(&job_key).filter(|job| job.result.lock().unwrap().is_none()).cloned() {
             session_jobs().lock().unwrap().insert(id.to_string(), job.clone());
             return Ok(job.status());
         }
         let job = Arc::new(Job { output: Mutex::new(Vec::new()), result: Mutex::new(None) });
-        jobs.insert(bin.clone(), job.clone());
+        jobs.insert(job_key, job.clone());
         session_jobs().lock().unwrap().insert(id.to_string(), job.clone());
         job
     };
+    if managed_update {
+        let waiter = job.clone();
+        let ctx = app.clone();
+        let kind = session.kind;
+        let session_copy = session.clone();
+        std::thread::spawn(move || {
+            waiter.append(b"Downloading and verifying latest release via VelaTerm...\n");
+            match super::managed::install_blocking(&ctx, kind) {
+                Ok(installed_ver) => {
+                    let next_bin = super::executable::for_session(&ctx, &session_copy);
+                    super::version::forget(&next_bin);
+                    super::health::forget(&next_bin);
+                    let next_version = super::version::installed(&next_bin).or(installed_ver);
+                    let broken = super::health::check(kind, &next_bin) == super::health::Health::Broken;
+                    if broken {
+                        waiter.append(b"\nThe agent does not start after this update.\n");
+                    } else if let Some(v) = next_version.as_deref() {
+                        waiter.append(format!("Updated to {v}.\n").as_bytes());
+                    }
+                    *waiter.result.lock().unwrap() = Some((Some(0), false, next_version, broken));
+                }
+                Err(err) => {
+                    waiter.append(format!("Update failed: {err}\n").as_bytes());
+                    *waiter.result.lock().unwrap() = Some((Some(1), false, version, false));
+                }
+            }
+        });
+        return Ok(job.status());
+    }
+    let args = args.unwrap();
     let mut command = crate::host::command(&bin);
     crate::login_env::refresh_command(&mut command);
     super::executable::prepare_command(&mut command, &bin);
@@ -230,12 +292,25 @@ mod tests {
 
     #[test]
     fn every_checked_agent_has_a_self_update_command() {
-        for kind in [SessionKind::Claude, SessionKind::Codex, SessionKind::Opencode, SessionKind::Pi, SessionKind::Omp, SessionKind::Antigravity] {
+        for kind in [
+            SessionKind::Claude,
+            SessionKind::Codex,
+            SessionKind::Opencode,
+            SessionKind::Deepseek,
+            SessionKind::Pi,
+            SessionKind::Omp,
+            SessionKind::Antigravity,
+            SessionKind::Copilot,
+            SessionKind::Cursor,
+            SessionKind::Grok,
+            SessionKind::Kimi,
+        ] {
             assert!(subcommand(kind).is_some(), "{kind:?}");
         }
         assert!(subcommand(SessionKind::Terminal).is_none());
         assert!(supported(SessionKind::Opencode, Some("0.0.0-beta-19271")).is_none());
         assert_eq!(supported(SessionKind::Pi, Some("1.0.0")), Some(&["update", "--self"][..]));
+        assert_eq!(supported(SessionKind::Kimi, Some("1.2.0")), Some(&["update", "--yes"][..]));
     }
 
     #[test]

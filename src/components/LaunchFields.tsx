@@ -19,8 +19,11 @@ import {
 import { assistantLabel, kindIconEl } from "../layout/sessionViewers/sessionMeta";
 import type { SessionKind } from "../types";
 import { Field } from "./Field";
-import { Icons } from "./Icons";
+import { X } from "lucide-react";
 import Select from "./Select";
+import { Alert } from "./ui/alert";
+import { Button } from "./ui/button";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import "./launch-dialog.css";
 
 export function launchErrorText(cause: unknown): string {
@@ -31,9 +34,17 @@ export function launchErrorText(cause: unknown): string {
 export function LaunchCloseButton({ onClose }: { onClose: () => void }) {
   const t = useT();
   return (
-    <button type="button" className="icon-btn launch-close" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}>
-      <Icons.close size={16} aria-hidden="true" />
-    </button>
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className="launch-close"
+      aria-label={t("common.close")}
+      title={t("common.close")}
+      onClick={onClose}
+    >
+      <X className="size-4" aria-hidden="true" />
+    </Button>
   );
 }
 
@@ -356,8 +367,9 @@ export function LaunchLoadState({
   const t = useT();
   if (state === "ready") return null;
   return (
-    <div
-      className="launch-notice"
+    <Alert
+      variant={state === "error" ? "destructive" : "default"}
+      className="launch-notice items-center justify-between"
       role={state === "error" ? "alert" : "status"}
     >
       <span>
@@ -365,11 +377,11 @@ export function LaunchLoadState({
         {state === "error" && error && <small className="launch-error-detail">{error}</small>}
       </span>
       {state === "error" && (
-        <button type="button" className="vlx-btn" onClick={retry}>
+        <Button type="button" variant="outline" size="sm" onClick={retry}>
           {t("common.retry")}
-        </button>
+        </Button>
       )}
-    </div>
+    </Alert>
   );
 }
 
@@ -394,45 +406,49 @@ export function WorktreeChoices({
   return (
     <fieldset className="launch-worktrees" disabled={disabled}>
       <legend className="vlx-field-label">{t("launch.directory")}</legend>
-      <div className={`launch-worktree-grid${twoColumn ? " is-single" : ""}`}>
+      <RadioGroup
+        value={value}
+        disabled={disabled}
+        onValueChange={(next) => onChange(next as WorktreeMode)}
+        className={`launch-worktree-grid${twoColumn ? " is-single" : ""}`}
+      >
         {(["none", ...(twoColumn ? [] : ["shared"]), "each"] as const).map(
-          (mode) => (
-            <label
-              key={mode}
-              className={`launch-choice${value === mode ? " is-selected" : ""}`}
-            >
-              <input
-                type="radio"
-                name={name}
-                checked={value === mode}
-                onChange={() => onChange(mode as "none" | "shared" | "each")}
-              />
-              <span>
-                <strong>
-                  {t(
-                    mode === "none"
-                      ? "orch.worktreeNone"
-                      : mode === "shared"
-                        ? "orch.worktreeShared"
-                        : single
-                          ? "spawn.worktreeLabel"
-                          : "orch.worktreeEach",
-                  )}
-                </strong>
-                <span className="launch-hint">
-                  {t(
-                    mode === "none"
-                      ? "launch.directoryCurrentHint"
-                      : mode === "shared"
-                        ? workflow ? "launch.workflowDirectorySharedHint" : "launch.directorySharedHint"
-                        : workflow ? "launch.workflowDirectoryEachHint" : "launch.directoryEachHint",
-                  )}
+          (mode) => {
+            const itemId = `${name}-${mode}`;
+            return (
+              <label
+                key={mode}
+                htmlFor={itemId}
+                className={`launch-choice${value === mode ? " is-selected" : ""}`}
+              >
+                <RadioGroupItem id={itemId} value={mode} disabled={disabled} className="mt-0.5 shrink-0" />
+                <span>
+                  <strong>
+                    {t(
+                      mode === "none"
+                        ? "orch.worktreeNone"
+                        : mode === "shared"
+                          ? "orch.worktreeShared"
+                          : single
+                            ? "spawn.worktreeLabel"
+                            : "orch.worktreeEach",
+                    )}
+                  </strong>
+                  <span className="launch-hint">
+                    {t(
+                      mode === "none"
+                        ? "launch.directoryCurrentHint"
+                        : mode === "shared"
+                          ? workflow ? "launch.workflowDirectorySharedHint" : "launch.directorySharedHint"
+                          : workflow ? "launch.workflowDirectoryEachHint" : "launch.directoryEachHint",
+                    )}
+                  </span>
                 </span>
-              </span>
-            </label>
-          ),
+              </label>
+            );
+          },
         )}
-      </div>
+      </RadioGroup>
       <p className="launch-hint">{t(workflow ? "launch.planExecuteWorktreeHint" : "launch.worktreeHint")}</p>
     </fieldset>
   );
