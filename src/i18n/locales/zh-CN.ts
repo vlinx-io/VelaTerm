@@ -1304,6 +1304,14 @@ const zhCN: typeof en = {
   "collection.workingDirInheritHint": (parentName, path) =>
     `留空将继承“${parentName}”的路径（${path}）。`,
   "collection.inheritedFrom": (parentName) => `继承自 ${parentName}`,
+  "group.setProject": "设置项目…",
+  "group.setProjectTitle": "分组项目",
+  "group.project": "项目",
+  "group.projectNone": "无",
+  "group.projectDesc":
+    "在此分组以及未设置项目的子分组下新建的会话，都将在该项目的文件夹中启动，并计为该项目的工作。",
+  "group.projectInherit": (groupName, projectName) => `继承自“${groupName}”（${projectName}）`,
+  "group.projectInheritedFrom": (projectName, groupName) => `${projectName}（继承自 ${groupName}）`,
   "collection.clearWorkingDir": "清除",
   "tree.cloneProject": "从 Git 克隆",
   "createProject.title": "创建项目",

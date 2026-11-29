@@ -18,7 +18,7 @@ import {
   type MergeBranchesPreview,
 } from "../ipc/commands";
 import { useTermStore } from "../store/termStore";
-import { worktreeGroup } from "../types";
+import { sessionRoot, worktreeGroup } from "../types";
 import Select from "./Select";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -37,15 +37,14 @@ export function MergeModal() {
   const group = target && !session ? groups.find((g) => g.id === target) : undefined;
   const entity = session ?? group;
   // Resolve the repository directory from worktree first, then session cwd, then project root.
-  // A group uses the worktree bound on it or an ancestor, else the project root, matching the sidebar Git menu.
-  const projectRoot = entity
-    ? projects.find((p) => p.id === entity.projectId)?.rootPath ?? ""
-    : "";
+  // A group uses the worktree bound on it or an ancestor, else the project root, matching the sidebar Git menu. Under
+  // a collection the project root is that of the project the group is bound to.
+  const entityRoot = sessionRoot(projects, groups, session ?? (group ? { projectId: group.projectId, groupId: group.id } : null));
   const repoDir = (
     session?.worktreePath ||
     session?.cwd ||
     (group ? worktreeGroup(groups, group.id)?.worktreePath : null) ||
-    projectRoot ||
+    entityRoot ||
     ""
   ).trim();
 

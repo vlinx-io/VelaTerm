@@ -1322,6 +1322,14 @@ const ptBR: typeof en = {
   "collection.workingDirInheritHint": (parentName, path) =>
     `Deixe vazio para herdar de “${parentName}” (${path}).`,
   "collection.inheritedFrom": (parentName) => `Herdado de ${parentName}`,
+  "group.setProject": "Definir projeto…",
+  "group.setProjectTitle": "Projeto do grupo",
+  "group.project": "Projeto",
+  "group.projectNone": "Nenhum",
+  "group.projectDesc":
+    "Novas sessões neste grupo, e em subgrupos sem projeto próprio, iniciam na pasta do projeto e contam como trabalho dele.",
+  "group.projectInherit": (groupName, projectName) => `Herdar de “${groupName}” (${projectName})`,
+  "group.projectInheritedFrom": (projectName, groupName) => `${projectName} (herdado de ${groupName})`,
   "collection.clearWorkingDir": "Limpar",
   "tree.cloneProject": "Clonar do Git", // Clone from Git
   "createProject.title": "Criar projeto",

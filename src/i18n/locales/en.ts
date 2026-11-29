@@ -1322,6 +1322,14 @@ const en = {
   "collection.workingDirInheritHint": (parentName: string, path: string) =>
     `Leave empty to inherit from “${parentName}” (${path}).`,
   "collection.inheritedFrom": (parentName: string) => `Inherited from ${parentName}`,
+  "group.setProject": "Set Project…",
+  "group.setProjectTitle": "Group Project",
+  "group.project": "Project",
+  "group.projectNone": "None",
+  "group.projectDesc":
+    "New sessions in this group, and in nested groups without their own project, start in the project's folder and count as its work.",
+  "group.projectInherit": (groupName: string, projectName: string) => `Inherit from “${groupName}” (${projectName})`,
+  "group.projectInheritedFrom": (projectName: string, groupName: string) => `${projectName} (inherited from ${groupName})`,
   "collection.clearWorkingDir": "Clear",
   "tree.cloneProject": "Clone from Git",
   "createProject.title": "Create Project",

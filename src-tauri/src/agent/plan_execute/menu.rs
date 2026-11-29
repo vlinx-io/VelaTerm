@@ -84,6 +84,7 @@ fn placement(app: &AppCtx, context: &Context) -> Result<Placement, String> {
         .as_ref()
         .and_then(|p| p.cwd.clone())
         .or(inherited_worktree.clone())
+        .or_else(|| tree.bound_project(context.group_id.as_deref()).map(|p| p.root_path.clone()))
         .or_else(|| tree.effective_project_dir(&context.project_id));
     Ok(Placement {
         parent,

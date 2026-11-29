@@ -40,6 +40,7 @@ import { type SelNode, useTermStore } from "../store/termStore";
 import { findLeaf } from "./CenterPane/paneTree";
 import { defaultEngineFor, effectivePermissionMode } from "../store/settings";
 import {
+  groupBoundRoot,
   isVirtualProject,
   resolveProjectPath,
   supportsPlanExecute,
@@ -51,6 +52,7 @@ import {
   type SessionRuntime,
   supportsPermissionToggle,
   worktreeGroup,
+  worktreeRepoRoot,
 } from "../types";
 import { MARK_LABEL_KEYS, NODE_MARKS, normalizeMark } from "../marks";
 import { type TreeNodeRef } from "./LeftSidebar/ProjectTree";
@@ -441,21 +443,16 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     };
   };
 
-  /** Directory a worktree would be created from: the parent session's, the group's, then the project's. Null inside
-   *  a collection with no worktree above it, which is what hides the worktree entries. */
-  const worktreeRepoRoot = (
+  /** Directory a worktree would be created from, as `worktreeRepoRoot` resolves it. Null inside a collection with no
+   *  worktree or bound project above it, which is what hides the worktree entries. */
+  const menuRepoRoot = (
     projectId: string,
     groupId: string | null,
     parentSessionId: string | null,
   ): string | null => {
     const st = useTermStore.getState();
     const parent = parentSessionId ? st.sessions.find((s) => s.id === parentSessionId) : null;
-    return (
-      parent?.cwd ||
-      worktreeGroup(st.groups, groupId)?.worktreePath ||
-      resolveProjectPath(st.projects, st.projects.find((p) => p.id === projectId)) ||
-      null
-    );
+    return worktreeRepoRoot(st.projects, st.groups, { projectId, groupId, parentCwd: parent?.cwd });
   };
 
   // Create/open immediately after kind selection, using an explicit name or generated Kind N and persisting agent arguments.
@@ -632,8 +629,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     const parent = parentSessionId
       ? st.sessions.find((s) => s.id === parentSessionId)
       : null;
-    const project = st.projects.find((p) => p.id === projectId);
-    const repoRoot = parent?.cwd || resolveProjectPath(st.projects, project) || null;
+    const repoRoot = worktreeRepoRoot(st.projects, st.groups, { projectId, groupId, parentCwd: parent?.cwd });
     if (!repoRoot) throw new Error(t("worktree.noRepoRoot"));
     // Worktree directory and branch use a dedicated worktree name independent of the session name.
     const wt = await createWorktree(repoRoot, payload.worktreeName);
@@ -900,7 +896,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     },
     // New Worktree Session shares the custom dialog but opens in new-worktree mode; users can change to existing/none.
     // It needs a repository to branch from, so it is omitted inside a collection that has none.
-    ...(worktreeRepoRoot(projectId, groupId, parentSessionId)
+    ...(menuRepoRoot(projectId, groupId, parentSessionId)
       ? [
           {
             label: t("tree.newWorktreeSession"),
@@ -1506,9 +1502,12 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
             if (worktree.mode === "new") {
               const st = useTermStore.getState();
               const project = st.projects.find((p) => p.id === newGroup.projectId);
-              // Use the worktree bound above the new group as repository root when nested, otherwise project root.
+              // Use the worktree or project bound above the new group as repository root when nested, otherwise
+              // the project root.
               const repoRoot =
-                worktreeGroup(st.groups, newGroup.parentGroupId)?.worktreePath || project?.rootPath || null;
+                worktreeGroup(st.groups, newGroup.parentGroupId)?.worktreePath ||
+                groupBoundRoot(st.groups, st.projects, newGroup.parentGroupId) ||
+                resolveProjectPath(st.projects, project);
               if (!repoRoot) throw new Error(t("worktree.noRepoRoot"));
               const wt = await createWorktree(repoRoot, worktree.name);
               await addGroup(newGroup.projectId, newGroup.parentGroupId, name, {
@@ -1537,10 +1536,13 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
             let path: string;
             let baseRef: string | null = null;
             if (worktree.mode === "new") {
-              // Resolve the repository against the ancestor groups or project, not this group's own binding.
+              // Resolve the repository against the ancestor groups' worktree, not this group's own one, then the
+              // project the group is bound to, then the project it sits in.
               const project = st.projects.find((p) => p.id === group?.projectId);
               const repoRoot =
-                worktreeGroup(st.groups, group?.parentGroupId)?.worktreePath || project?.rootPath || null;
+                worktreeGroup(st.groups, group?.parentGroupId)?.worktreePath ||
+                groupBoundRoot(st.groups, st.projects, dialog.groupId) ||
+                resolveProjectPath(st.projects, project);
               if (!repoRoot) throw new Error(t("worktree.noRepoRoot"));
               const wt = await createWorktree(repoRoot, worktree.name);
               path = wt.path;
@@ -1597,6 +1599,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       {dialog?.type === "newAgentSession" && (
         <NewAgentSession
           projectId={dialog.projectId}
+          groupId={dialog.groupId}
           parentSessionId={dialog.parentSessionId}
           initialWtMode={dialog.initialWtMode}
           onCancel={() => setDialog(null)}

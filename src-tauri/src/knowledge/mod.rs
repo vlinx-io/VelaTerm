@@ -71,8 +71,10 @@ fn roots(app: &AppCtx, project_id: &str) -> Result<Vec<String>> {
     let project = tree.projects.iter().find(|p| p.id == project_id).ok_or("knowledge_not_found")?;
     let project_root = canonical(Path::new(&project.root_path)).ok();
     let mut paths = Vec::new();
-    paths.extend(tree.groups.iter().filter(|g| g.project_id == project_id).filter_map(|g| g.worktree_path.clone()));
-    for session in tree.sessions.iter().filter(|s| s.project_id == project_id) {
+    // Groups and sessions filed under a collection but bound to this project are part of its work.
+    paths.extend(tree.groups.iter().filter(|g| tree.workspace_project(&g.project_id, Some(&g.id)) == project_id)
+        .filter_map(|g| g.worktree_path.clone()));
+    for session in tree.sessions.iter().filter(|s| tree.workspace_project(&s.project_id, s.group_id.as_deref()) == project_id) {
         paths.extend(session.worktree_path.clone());
         paths.extend(session.cwd.clone());
     }

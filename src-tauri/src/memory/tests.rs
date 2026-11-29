@@ -944,6 +944,28 @@ fn collections_group_archived_sessions_by_original_project_and_nest_descendants(
 }
 
 #[test]
+fn a_collection_session_bound_through_its_group_is_filed_under_the_bound_project() {
+    let f = Fixture::new();
+    let conn = f.app.db().conn.lock().unwrap();
+    conn.execute_batch(
+        "INSERT INTO projects(id,name,root_path,sort_order,created_at) VALUES('p','Site','/tmp/vlx-site',1,1);
+         INSERT INTO projects(id,name,root_path,sort_order,created_at) VALUES('c','Marketing','',2,1);
+         INSERT INTO groups(id,project_id,name,created_at,bound_project_id) VALUES('g','c','Posts',1,'p');
+         INSERT INTO groups(id,project_id,parent_group_id,name,created_at) VALUES('n','c','g','Drafts',1);
+         INSERT INTO sessions(id,project_id,group_id,name,kind,created_at) VALUES('s','c','n','Launch post','claude',1);
+         INSERT INTO sessions(id,project_id,name,kind,created_at) VALUES('loose','c','Loose','claude',1);",
+    ).unwrap();
+    super::hierarchy::snapshot(&conn, "s", "Launch post").unwrap();
+    super::hierarchy::snapshot(&conn, "loose", "Loose").unwrap();
+    let filed = |id: &str| -> (String, String) {
+        conn.query_row("SELECT project_id,project_name FROM memory_sessions WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    };
+    assert_eq!(filed("s"), ("p".to_string(), "Site".to_string()));
+    assert_eq!(filed("loose"), ("c".to_string(), "Marketing".to_string()));
+}
+
+#[test]
 fn knowledge_tree_rename_move_and_group_delete_keep_live_nodes_in_sync() {
     let f = Fixture::new();
     {

@@ -221,6 +221,11 @@ pub struct Group {
     pub worktree_base_ref: Option<String>,
     /// Optional emoji marker shown before the name in the sidebar; see [`Session::mark`].
     pub mark: Option<String>,
+    /// Directory project this group works in when it differs from where the group sits in the tree, so a
+    /// group filed under a collection or another project still starts its sessions in this project's root.
+    /// Nested groups inherit it; see [`Tree::bound_project`].
+    #[serde(default)]
+    pub bound_project_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,6 +355,36 @@ impl Tree {
                 .collection_id
                 .as_deref()
                 .and_then(|pid| self.projects.iter().find(|p| p.id == pid));
+        }
+        None
+    }
+
+    /// Project that work filed at `project_id`/`group_id` belongs to: that project when it has a directory, else
+    /// the project bound on the group or its nearest ancestor, else `project_id` itself.
+    pub fn workspace_project<'a>(&'a self, project_id: &'a str, group_id: Option<&str>) -> &'a str {
+        if self.projects.iter().any(|p| p.id == project_id && !p.root_path.trim().is_empty()) {
+            return project_id;
+        }
+        self.bound_project(group_id).map_or(project_id, |p| p.id.as_str())
+    }
+
+    /// Directory project bound on `group_id` or its nearest ancestor group. A binding whose project was
+    /// removed or has no directory is skipped, so the next ancestor's binding (or none) applies instead.
+    pub fn bound_project(&self, group_id: Option<&str>) -> Option<&Project> {
+        let mut seen = std::collections::HashSet::new();
+        let mut current = group_id;
+        while let Some(id) = current {
+            if !seen.insert(id) {
+                return None;
+            }
+            let group = self.groups.iter().find(|g| g.id == id)?;
+            let bound = group.bound_project_id.as_deref().and_then(|pid| {
+                self.projects.iter().find(|p| p.id == pid && !p.root_path.trim().is_empty())
+            });
+            if bound.is_some() {
+                return bound;
+            }
+            current = group.parent_group_id.as_deref();
         }
         None
     }

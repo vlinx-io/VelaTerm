@@ -595,7 +595,9 @@ fn agent_location(conn: &Connection, context: &AgentSessionContext) -> Result<Lo
     let bound = tree.worktree_group(group_id.as_deref());
     let worktree = active.as_ref().and_then(|s| s.worktree_path.clone()).or_else(|| bound.and_then(|g| g.worktree_path.clone()));
     let base = active.as_ref().and_then(|s| s.worktree_base_ref.clone()).or_else(|| bound.and_then(|g| g.worktree_base_ref.clone()));
-    let cwd = active.as_ref().and_then(|s| s.cwd.clone()).or(worktree.clone()).or_else(|| tree.effective_project_dir(project_id));
+    let cwd = active.as_ref().and_then(|s| s.cwd.clone()).or(worktree.clone())
+        .or_else(|| tree.bound_project(group_id.as_deref()).map(|p| p.root_path.clone()))
+        .or_else(|| tree.effective_project_dir(project_id));
     let mut names = vec![project.name.clone()];
     if let Some(group) = group { names.push(group.name.clone()); }
     if let Some(parent) = parent { names.push(parent.name); }

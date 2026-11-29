@@ -310,6 +310,7 @@ const commands = new Set([
   "set_browser_url",
   "set_collapsed",
   "set_collection_working_dir",
+  "set_group_project",
   "set_group_worktree",
   "set_node_mark",
   "set_project_collection",

@@ -61,3 +61,19 @@ it("selects permissions with Enter without submitting the surrounding form", asy
   await waitFor(() => expect(confirm).toHaveBeenCalled());
   expect(confirm.mock.calls[0][0].permissionMode).toBe("acceptEdits");
 });
+
+it("starts in the bound project's root when created in a bound collection group", async () => {
+  useTermStore.setState({
+    projects: [
+      { id: "c", name: "Marketing", rootPath: "" },
+      { id: "p1", name: "Site", rootPath: "/repo/site" },
+    ] as never,
+    groups: [{ id: "g", projectId: "c", parentGroupId: null, name: "posts", boundProjectId: "p1" }] as never,
+  });
+  const confirm = vi.fn().mockResolvedValue(undefined);
+  render(<NewAgentSession projectId="c" groupId="g" parentSessionId={null} onConfirm={confirm} onCancel={() => {}} />);
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "Permission" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(confirm).toHaveBeenCalled());
+  expect(confirm.mock.calls[0][0].cwd).toBe("/repo/site");
+});

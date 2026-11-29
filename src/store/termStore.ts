@@ -110,7 +110,7 @@ import type {
   SessionKind,
   SessionRuntime,
 } from "../types";
-import { AGENT_STATES, effectiveStatus, isVirtualProject, matchesAgentState, resolveProjectPath, worktreeGroup } from "../types";
+import { AGENT_STATES, effectiveStatus, groupBoundRoot, isVirtualProject, matchesAgentState, resolveProjectPath, worktreeGroup } from "../types";
 import {
   CLEAN_IMAGES_KEY,
   NOTIFY_KEY,
@@ -1409,6 +1409,8 @@ interface TermStore {
     worktreePath: string | null,
     worktreeBaseRef: string | null,
   ) => Promise<void>;
+  /** Binds a group to the directory project its later sessions start in, or clears it with null. */
+  setGroupProject: (id: string, projectId: string | null) => Promise<void>;
   deleteNode: (kind: NodeKind, id: string) => Promise<void>;
   deleteMany: (nodes: SelNode[]) => Promise<void>;
   /** Archives a session without deleting data, closing any visible/background tab first. */
@@ -2924,6 +2926,11 @@ export const useTermStore = create<TermStore>((set, get) => ({
 
   setGroupWorktree: async (id, worktreePath, worktreeBaseRef) => {
     await tree.setGroupWorktree(id, worktreePath, worktreeBaseRef);
+    await get().loadTree();
+  },
+
+  setGroupProject: async (id, projectId) => {
+    await tree.setGroupProject(id, projectId);
     await get().loadTree();
   },
 
@@ -5570,8 +5577,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
       }
       cwd = cwd ?? targetSession.cwd ?? null;
     }
-    // A nested group starts in the worktree bound on it or its nearest ancestor group.
+    // A nested group starts in the worktree bound on it or its nearest ancestor group. A targeted group, or the
+    // inspected group when no explicit target is given, bound to a project starts in that project's root.
     cwd = cwd ?? (targetGroup ? worktreeGroup(st.groups, targetGroup.id)?.worktreePath : null) ?? null;
+    cwd = cwd ?? groupBoundRoot(st.groups, st.projects, opts?.target ? targetGroup?.id : overrideGroup?.id);
     if (cwd == null && !opts?.target && !overrideProject && active) {
       try {
         cwd = await getSessionCwd(active.id);

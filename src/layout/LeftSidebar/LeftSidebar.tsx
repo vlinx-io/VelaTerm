@@ -32,6 +32,7 @@ import {
   isVirtualProject,
   projectRoot,
   resolveProjectPath,
+  sessionRoot,
   supportsPlanExecute,
   worktreeGroup,
   type AgentState,
@@ -58,11 +59,12 @@ import {
   type SidebarViewRect,
 } from "./sidebarTreeLayout";
 import { CollectionDialog } from "./CollectionDialog";
+import { GroupProjectDialog } from "./GroupProjectDialog";
 import { collectionDialogUrl, navigateCollectionDialog, useCollectionDialog } from "./collectionNavigation";
 import { moveToCollectionItem } from "./projectCollectionMenu";
 import { setProjectCollection } from "../../store/projectCollections";
 import { projectDialogUrl } from "../../remote/dialogNavigation";
-import { newGroupDialogUrl } from "./groupNavigation";
+import { groupProjectDialogUrl, navigateGroupProject, newGroupDialogUrl, useGroupProjectRoute } from "./groupNavigation";
 import { newSessionHref, openNewSession, openNewSessionHere } from "../NewSession/navigation";
 import { navigateSmartRename, smartRenameUrl } from "../SmartRename/navigation";
 import {
@@ -708,6 +710,7 @@ export function LeftSidebar() {
   } | null>(null);
   const [renameVal, setRenameVal] = useState("");
   const collectionDialog = useCollectionDialog();
+  const groupProjectRoute = useGroupProjectRoute();
   const treeMutationError = useTermStore(s => s.treeMutationError);
   const startRename = (node: TreeNodeRef) => {
     const viewId = menu?.viewId ?? effectiveActiveViewId;
@@ -1095,12 +1098,14 @@ export function LeftSidebar() {
       ];
     }
     if (node.kind === "group") {
-      // A group's Git directory is the worktree bound on it or its nearest ancestor, else the project root.
+      // A group's Git directory is the worktree bound on it or its nearest ancestor, else the root of the project
+      // the group is bound to, else the root of the project it sits in.
       const st = useTermStore.getState();
       const group = st.groups.find((g) => g.id === node.id);
       const inheritedWorktree = worktreeGroup(st.groups, node.id)?.worktreePath;
       const gitRepoDir =
-        inheritedWorktree || resolveProjectPath(st.projects, st.projects.find((p) => p.id === node.projectId));
+        inheritedWorktree ||
+        sessionRoot(st.projects, st.groups, { projectId: node.projectId, groupId: node.id });
       // Populate Git actions only for repository directories and pass the group ID to MergeModal. Omit
       // the entire section and separator when empty to avoid duplicate separators.
       const gitItems = buildGitItems({
@@ -1108,6 +1113,9 @@ export function LeftSidebar() {
         worktreePath: inheritedWorktree,
         mergeTargetId: node.id,
       });
+      // A group under a collection can be bound to a project: its sessions start in that project's folder and count
+      // as its work. A group inside a directory project always works in that project, so it offers no binding.
+      const inCollection = isVirtualProject(st.projects.find((p) => p.id === node.projectId));
       // Group section contains child creation, worktree conversion/info, rename, archive, and delete.
       const groupBlock: MenuItem[] = [
         {
@@ -1140,12 +1148,25 @@ export function LeftSidebar() {
               },
             ]
           : []),
-        // Group Info is available only for worktree groups because regular groups have no relevant details.
-        ...(group?.worktreePath
+        // Group Info shows worktree details and, under a collection, the project the group works in; a regular
+        // group inside a project has no relevant details.
+        ...(group?.worktreePath || inCollection
           ? [
               {
                 label: t("tree.groupInfo"),
                 onClick: () => openDialog({ type: "groupInfo", id: node.id }),
+              },
+            ]
+          : []),
+        ...(inCollection
+          ? [
+              {
+                label: t("group.setProject"),
+                href: groupProjectDialogUrl(node.id),
+                onClick: (event: React.MouseEvent) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault(); navigateGroupProject(node.id);
+                },
               },
             ]
           : []),
@@ -1423,6 +1444,7 @@ export function LeftSidebar() {
         />
       )}
       {collectionDialog && <CollectionDialog route={collectionDialog} />}
+      {groupProjectRoute && <GroupProjectDialog route={groupProjectRoute} />}
 
       {dialogs}
     </aside>

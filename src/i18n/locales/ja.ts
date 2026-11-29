@@ -1321,6 +1321,14 @@ const ja: typeof en = {
   "collection.workingDirInheritHint": (parentName, path) =>
     `空欄にすると「${parentName}」（${path}）から継承します。`,
   "collection.inheritedFrom": (parentName) => `${parentName} から継承`,
+  "group.setProject": "プロジェクトを設定…",
+  "group.setProjectTitle": "グループのプロジェクト",
+  "group.project": "プロジェクト",
+  "group.projectNone": "なし",
+  "group.projectDesc":
+    "このグループと、独自のプロジェクトを持たないサブグループで新しく作成されるセッションは、プロジェクトのフォルダで開始され、そのプロジェクトの作業として扱われます。",
+  "group.projectInherit": (groupName, projectName) => `「${groupName}」から継承（${projectName}）`,
+  "group.projectInheritedFrom": (projectName, groupName) => `${projectName}（${groupName} から継承）`,
   "collection.clearWorkingDir": "クリア",
   "tree.cloneProject": "Git からクローン", // Clone from Git
   "createProject.title": "プロジェクトを作成",

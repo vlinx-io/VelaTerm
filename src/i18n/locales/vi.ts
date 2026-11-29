@@ -1310,6 +1310,14 @@ const vi: typeof en = {
   "collection.workingDirInheritHint": (parentName, path) =>
     `Để trống để kế thừa từ “${parentName}” (${path}).`,
   "collection.inheritedFrom": (parentName) => `Kế thừa từ ${parentName}`,
+  "group.setProject": "Đặt dự án…",
+  "group.setProjectTitle": "Dự án của nhóm",
+  "group.project": "Dự án",
+  "group.projectNone": "Không có",
+  "group.projectDesc":
+    "Các phiên mới trong nhóm này và trong các nhóm con không có dự án riêng sẽ khởi chạy trong thư mục của dự án và được tính là công việc của dự án đó.",
+  "group.projectInherit": (groupName, projectName) => `Kế thừa từ “${groupName}” (${projectName})`,
+  "group.projectInheritedFrom": (projectName, groupName) => `${projectName} (kế thừa từ ${groupName})`,
   "collection.clearWorkingDir": "Xóa",
   "tree.cloneProject": "Sao chép từ Git",
   "createProject.title": "Tạo dự án",

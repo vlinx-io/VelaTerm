@@ -9,7 +9,7 @@ import Icons from "../../components/Icons";
 import { useT } from "../../i18n";
 import { getSessionCwd } from "../../ipc/commands";
 import { useTermStore } from "../../store/termStore";
-import { projectRoot, resolveProjectPath, type Group, type Project, type Session } from "../../types";
+import { projectRoot, resolveProjectPath, workspaceProject, type Group, type Project, type Session } from "../../types";
 import { FilesTab } from "./FilesTab";
 import { GitTab } from "./git/GitTab";
 import { InfoTab } from "./InfoTab";
@@ -40,7 +40,8 @@ const isInspectorTab = (tab: string): tab is InspectorTab =>
 
 
 
-/** Show project/group basics when the selection is not a session; Files and Git use cwd directly. */
+/** Show project/group basics when the selection is not a session; Files and Git use cwd directly. For a group under a
+ *  collection, `project` is the project the group is bound to. */
 function ScopeInfo({ project, group, path }: { project: Project; group?: Group; path: string | null }) {
   return (
     <Section id="scope" title={group ? "Group" : "Project"} className="scope-section">
@@ -134,7 +135,11 @@ export function RightPanel() {
     setMissingCwd(null);
   }, [session?.id]);
 
-  const projectPath = session ? projectRoot(project) : resolveProjectPath(projects, project);
+  // A session or group filed under a collection works in the project its group is bound to.
+  const scopeProject = project
+    ? (workspaceProject(projects, groups, project.id, group?.id ?? session?.groupId) ?? project)
+    : undefined;
+  const projectPath = projectRoot(scopeProject) ?? (session ? null : resolveProjectPath(projects, project));
   const rawCwd = activeGitCwd || session?.cwd || projectPath || null;
   const cwd =
     rawCwd && rawCwd === missingCwd && projectPath && projectPath !== rawCwd
@@ -226,7 +231,7 @@ export function RightPanel() {
           ) : session ? (
             <InfoTab key={session.id} session={session} cwd={cwd} />
           ) : project ? (
-            <ScopeInfo project={project} group={group} path={projectPath} />
+            <ScopeInfo project={scopeProject ?? project} group={group} path={projectPath} />
           ) : (
             <div className="insp-section" style={{ color: "var(--text-faint)" }}>
               {t("panel.noSession")}

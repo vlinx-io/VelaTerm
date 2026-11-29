@@ -1324,6 +1324,14 @@ const es: typeof en = {
   "collection.workingDirInheritHint": (parentName, path) =>
     `Déjelo vacío para heredar de «${parentName}» (${path}).`,
   "collection.inheritedFrom": (parentName) => `Heredado de ${parentName}`,
+  "group.setProject": "Definir proyecto…",
+  "group.setProjectTitle": "Proyecto del grupo",
+  "group.project": "Proyecto",
+  "group.projectNone": "Ninguno",
+  "group.projectDesc":
+    "Las nuevas sesiones de este grupo, y de los subgrupos sin proyecto propio, se inician en la carpeta del proyecto y cuentan como trabajo suyo.",
+  "group.projectInherit": (groupName, projectName) => `Heredar de “${groupName}” (${projectName})`,
+  "group.projectInheritedFrom": (projectName, groupName) => `${projectName} (heredado de ${groupName})`,
   "collection.clearWorkingDir": "Limpiar",
   "tree.cloneProject": "Clonar desde Git", // Clone from Git
   "createProject.title": "Crear proyecto",

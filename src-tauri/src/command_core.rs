@@ -513,6 +513,17 @@ pub fn set_group_worktree(
     Ok(())
 }
 
+/// Binds a group to the directory project its new sessions start in, or clears the binding. Sessions already in
+/// the group keep their working directory. See `repo::set_group_project`.
+pub fn set_group_project(ctx: &AppCtx, id: &str, project_id: Option<&str>) -> Result<(), String> {
+    {
+        let conn = ctx.db().conn.lock().unwrap();
+        repo::set_group_project(&conn, id, empty_to_none(project_id))?;
+    }
+    ctx.emit(TREE_CHANGED, ());
+    Ok(())
+}
+
 /// Converts a node to a normal session/group after its worktree directory is deleted by clearing worktree bindings.
 /// Sessions also clear cwd so they start from project root. See `repo::clear_node_worktree`.
 pub fn clear_node_worktree(ctx: &AppCtx, kind: NodeKind, id: &str) -> Result<(), String> {
