@@ -1333,6 +1333,14 @@ const ru: typeof en = {
   "collection.workingDirInheritHint": (parentName, path) =>
     `Оставьте пустым, чтобы наследовать от «${parentName}» (${path}).`,
   "collection.inheritedFrom": (parentName) => `Наследуется от ${parentName}`,
+  "group.setProject": "Задать проект…",
+  "group.setProjectTitle": "Проект группы",
+  "group.project": "Проект",
+  "group.projectNone": "Нет",
+  "group.projectDesc":
+    "Новые сеансы в этой группе и во вложенных группах без собственного проекта запускаются в папке проекта и считаются его работой.",
+  "group.projectInherit": (groupName, projectName) => `Наследовать от «${groupName}» (${projectName})`,
+  "group.projectInheritedFrom": (projectName, groupName) => `${projectName} (унаследовано от ${groupName})`,
   "collection.clearWorkingDir": "Очистить",
   "tree.cloneProject": "Клонировать из Git", // Clone from Git
   "createProject.title": "Создать проект",

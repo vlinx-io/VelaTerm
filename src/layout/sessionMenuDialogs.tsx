@@ -27,11 +27,14 @@ import { useTermStore } from "../store/termStore";
 import { defaultEngineFor, effectivePermissionMode } from "../store/settings";
 import {
   effectiveStatus,
+  groupBinding,
+  groupBoundRoot,
   isVirtualProject,
   projectRoot,
   resolveCollectionPath,
   resolveProjectPath,
   worktreeGroup,
+  worktreeRepoRoot,
   type NodeKind,
   type SessionEngine,
   type SessionKind,
@@ -51,7 +54,7 @@ import {
 import { kindIconEl } from "./sessionViewers/sessionMeta";
 import { fileToIconDataUrl, PresetIcon } from "./agentPresetIcon";
 import type { AgentPreset } from "../types";
-import { lockGroupNavigation, readGroupDraft, writeGroupDraft } from "./LeftSidebar/groupNavigation";
+import { lockGroupNavigation, navigateGroupProject, readGroupDraft, writeGroupDraft } from "./LeftSidebar/groupNavigation";
 import { navigateCollectionDialog } from "./LeftSidebar/collectionNavigation";
 import { isSystemCollection } from "./LeftSidebar/systemCollections";
 
@@ -470,16 +473,18 @@ export function SessionInfo({
 }
 
 /**
- * Group Information dialog using the same centered InfoRow shell as Session Information. Available only
- * for worktree groups, it shows name, branch, full worktree path, and recent commits. useGitBranchInfo
- * typically hits its path cache, while gitRecentCommits queries asynchronously on a blocking worker so the
- * dialog appears before the commit list finishes loading.
+ * Group Information dialog using the same centered InfoRow shell as Session Information. A worktree group shows
+ * its branch, full worktree path, and recent commits; a group under a collection shows the project it works in,
+ * with a shortcut to change it. useGitBranchInfo typically hits its path cache, while gitRecentCommits queries
+ * asynchronously on a blocking worker so the dialog appears before the commit list finishes loading.
  */
 export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) {
   const t = useT();
   // Suspend native browser views while the dialog is visible so they cannot cover it.
   useSuspendNativeViews();
   const group = useTermStore((s) => s.groups.find((g) => g.id === id));
+  const groups = useTermStore((s) => s.groups);
+  const projects = useTermStore((s) => s.projects);
   const worktreePath = group?.worktreePath ?? null;
   // Branch from the path-cached Git probe shared with sidebar badges.
   const branchInfo = useGitBranchInfo(worktreePath);
@@ -511,6 +516,11 @@ export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) 
 
   if (!group) return null;
   const dim = "—";
+  const inCollection = isVirtualProject(projects.find((p) => p.id === group.projectId));
+  const binding = inCollection ? groupBinding(groups, projects, group.id) : null;
+  const boundProject = binding?.project ?? null;
+  // The project comes from an ancestor group when this group has no binding of its own.
+  const inheritedFrom = binding && binding.group.id !== group.id ? binding.group : null;
 
   return (
     <div
@@ -560,20 +570,36 @@ export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) 
         </div>
 
         <InfoRow label={t("info.name")} value={group.name} />
-        <InfoRow
-          label={t("info.branch")}
-          value={branchInfo.branch || dim}
-          mono={!!branchInfo.branch}
-          copy={branchInfo.branch}
-        />
-        <InfoRow
-          label={t("info.path")}
-          value={worktreePath || dim}
-          mono={!!worktreePath}
-          copy={worktreePath}
-        />
+        {inCollection && (
+          <InfoRow
+            label={t("group.project")}
+            value={
+              boundProject
+                ? inheritedFrom
+                  ? t("group.projectInheritedFrom", boundProject.name, inheritedFrom.name)
+                  : boundProject.name
+                : t("group.projectNone")
+            }
+          />
+        )}
+        {worktreePath && (
+          <InfoRow
+            label={t("info.branch")}
+            value={branchInfo.branch || dim}
+            mono={!!branchInfo.branch}
+            copy={branchInfo.branch}
+          />
+        )}
+        {(worktreePath || boundProject) && (
+          <InfoRow
+            label={t("info.path")}
+            value={worktreePath || boundProject!.rootPath}
+            mono
+            copy={worktreePath || boundProject!.rootPath}
+          />
+        )}
 
-        <div style={{ marginTop: 14 }}>
+        {worktreePath && <div style={{ marginTop: 14 }}>
           <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
             {t("info.recentCommits")}
           </div>
@@ -614,9 +640,20 @@ export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) 
               ))}
             </div>
           )}
-        </div>
+        </div>}
 
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+          {inCollection && (
+            <button
+              className="vlx-btn"
+              onClick={() => {
+                onClose();
+                navigateGroupProject(group.id);
+              }}
+            >
+              {t("group.setProject")}
+            </button>
+          )}
           <button className="vlx-btn vlx-btn-primary" onClick={onClose}>
             {t("common.close")}
           </button>
@@ -977,11 +1014,17 @@ export function NewGroup({
     return () => { window.removeEventListener("popstate", update); lockGroupNavigation(false); };
   }, [urlBacked]);
 
-  // Resolve repository root once from the worktree bound on the parent group or an ancestor, or the project root.
+  // Resolve repository root once from the worktree or project bound on the parent group or an ancestor, or the
+  // project root.
   const [repoRoot] = useState<string | null>(() => {
     const st = useTermStore.getState();
     const project = st.projects.find((p) => p.id === projectId);
-    return worktreeGroup(st.groups, parentGroupId)?.worktreePath || resolveProjectPath(st.projects, project) || null;
+    return (
+      worktreeGroup(st.groups, parentGroupId)?.worktreePath ||
+      groupBoundRoot(st.groups, st.projects, parentGroupId) ||
+      resolveProjectPath(st.projects, project) ||
+      null
+    );
   });
   const wt = useWorktreeChoice(repoRoot);
 
@@ -1132,13 +1175,19 @@ export function MoveGroupToWorktree({
   const t = useT();
   const group = useTermStore((s) => s.groups.find((g) => g.id === groupId)) ?? null;
 
-  // Repository root comes from the worktree bound on an ancestor group or the project root, never from this group's
-  // own binding: re-pointing a worktree group must still resolve against the repository it lives in.
+  // Repository root comes from the worktree bound on an ancestor group, never from this group's own worktree:
+  // re-pointing a worktree group must still resolve against the repository it lives in. Without one it is the project
+  // the group is bound to, then the project it sits in.
   const [repoRoot] = useState<string | null>(() => {
     const st = useTermStore.getState();
     const g = st.groups.find((x) => x.id === groupId);
     const project = st.projects.find((p) => p.id === g?.projectId);
-    return worktreeGroup(st.groups, g?.parentGroupId)?.worktreePath || resolveProjectPath(st.projects, project) || null;
+    return (
+      worktreeGroup(st.groups, g?.parentGroupId)?.worktreePath ||
+      groupBoundRoot(st.groups, st.projects, groupId) ||
+      resolveProjectPath(st.projects, project) ||
+      null
+    );
   });
   const wt = useWorktreeChoice(repoRoot, "new");
 
@@ -1246,12 +1295,15 @@ export function MoveGroupToWorktree({
  */
 export function NewAgentSession({
   projectId,
+  groupId = null,
   parentSessionId,
   initialWtMode = "none",
   onConfirm,
   onCancel,
 }: {
   projectId: string;
+  /** Group the session is created in; a group bound to a project supplies that project's root. */
+  groupId?: string | null;
   parentSessionId: string | null;
   initialWtMode?: "none" | "new" | "existing";
   onConfirm: (opts: {
@@ -1307,20 +1359,21 @@ export function NewAgentSession({
 
   // ── Worktree selection: none at project root, create new, or attach existing. initialWtMode distinguishes
   // custom-argument creation's default none from New Worktree Session's new mode. ──
-  // Resolve repository root once from the parent session directory first, otherwise project root.
+  // Resolve repository root once the way new worktree sessions do: the parent session directory first, then the
+  // group's worktree, then the project root, or under a collection the root of the project the group is bound to.
   const [repoRoot] = useState<string | null>(() => {
     const st = useTermStore.getState();
     const parent = parentSessionId
       ? st.sessions.find((s) => s.id === parentSessionId)
       : null;
-    const project = st.projects.find((p) => p.id === projectId);
-    return parent?.cwd || resolveProjectPath(st.projects, project) || null;
+    return worktreeRepoRoot(st.projects, st.groups, { projectId, groupId, parentCwd: parent?.cwd });
   });
   const wt = useWorktreeChoice(repoRoot, initialWtMode);
 
-  // Working directory for this session. It starts at the repository above it — the parent session's directory or
-  // the project root — and falls back to the home directory inside a collection, which has no folder. The user can
-  // point it anywhere; worktree modes override it with the worktree path, so the field hides in those modes.
+  // Working directory for this session. It starts at the repository above it — the parent session's directory, the
+  // group's worktree, the project root or the bound project's root — and falls back to the home directory inside a collection with none of
+  // them. The user can point it anywhere; worktree modes override it with the worktree path, so the field hides in
+  // those modes.
   const [cwd, setCwd] = useState(repoRoot ?? "");
   useEffect(() => {
     if (repoRoot) return;

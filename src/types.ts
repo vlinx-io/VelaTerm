@@ -223,6 +223,78 @@ export interface Group {
   worktreeBaseRef?: string | null;
   /** Optional emoji marker shown before the name in the sidebar; see `Session.mark`. */
   mark?: string | null;
+  /** Directory project the group works in when it sits under a collection or another project. Nested groups
+   *  inherit it; resolve it with `groupBoundProject`. Moving a group out of its project sets it automatically. */
+  boundProjectId?: string | null;
+}
+
+/** The group whose binding applies at `groupId` (that group or its nearest bound ancestor) with its directory
+ *  project. A binding to a removed project or a collection is skipped, so the next ancestor's binding (or none)
+ *  applies. Mirrors the backend `Tree::bound_project`. */
+export function groupBinding(
+  groups: Group[],
+  projects: Project[],
+  groupId: string | null | undefined,
+): { group: Group; project: Project } | null {
+  const seen = new Set<string>();
+  for (let id = groupId; id && !seen.has(id); ) {
+    seen.add(id);
+    const g = groups.find((x) => x.id === id);
+    if (!g) return null;
+    const bound = g.boundProjectId ? projects.find((p) => p.id === g.boundProjectId) : null;
+    if (bound && projectRoot(bound)) return { group: g, project: bound };
+    id = g.parentGroupId;
+  }
+  return null;
+}
+
+/** The directory project bound on `groupId` or its nearest ancestor group; see `groupBinding`. */
+export function groupBoundProject(
+  groups: Group[],
+  projects: Project[],
+  groupId: string | null | undefined,
+): Project | null {
+  return groupBinding(groups, projects, groupId)?.project ?? null;
+}
+
+/** Root of the directory project bound at `groupId`, or null; callers fall back to the group's own project. */
+export function groupBoundRoot(
+  groups: Group[],
+  projects: Project[],
+  groupId: string | null | undefined,
+): string | null {
+  return projectRoot(groupBoundProject(groups, projects, groupId));
+}
+
+/** Project that work filed at `projectId`/`groupId` belongs to: that project when it has a directory, else the
+ *  project bound on the group or its nearest ancestor, else the project itself. Mirrors `Tree::workspace_project`. */
+export function workspaceProject(
+  projects: Project[],
+  groups: Group[],
+  projectId: string | null | undefined,
+  groupId: string | null | undefined,
+): Project | null {
+  const located = projects.find((p) => p.id === projectId) ?? null;
+  if (projectRoot(located)) return located;
+  return groupBoundProject(groups, projects, groupId) ?? located;
+}
+
+/** Directory a session falls back to without a working directory of its own: its project's root, or for a session
+ *  under a collection, the root of the project its group is bound to, else the collection's bound directory. Mirrors
+ *  the backend `repo::session_root`. */
+export function sessionRoot(
+  projects: Project[],
+  groups: Group[],
+  session: { projectId: string; groupId?: string | null } | null | undefined,
+): string | null {
+  if (!session) return null;
+  const located = projects.find((p) => p.id === session.projectId);
+  return (
+    projectRoot(located) ??
+    groupBoundRoot(groups, projects, session.groupId) ??
+    resolveCollectionPath(projects, located)?.path ??
+    null
+  );
 }
 
 /** The group whose worktree applies at `groupId`: that group or its nearest ancestor with a binding. A nested group
@@ -237,6 +309,22 @@ export function worktreeGroup(groups: Group[], groupId: string | null | undefine
     id = g.parentGroupId;
   }
   return null;
+}
+
+/** Checkout new work at `projectId`/`groupId` under `parentCwd` starts from, and which new worktrees fork: the parent
+ *  session's directory, the worktree of the group or its nearest ancestor with one, then `sessionRoot`. Mirrors the
+ *  backend agent placement, so every launch path in one group uses the same repository. */
+export function worktreeRepoRoot(
+  projects: Project[],
+  groups: Group[],
+  location: { projectId: string; groupId: string | null; parentCwd?: string | null },
+): string | null {
+  return (
+    location.parentCwd ||
+    worktreeGroup(groups, location.groupId)?.worktreePath ||
+    sessionRoot(projects, groups, location) ||
+    null
+  );
 }
 
 /** A reusable agent launch configuration shown in the new-session menu.

@@ -91,6 +91,8 @@ fn map_group(row: &Row) -> rusqlite::Result<Group> {
         worktree_base_ref: row.get(8)?,
         // Append the emoji marker at index 9.
         mark: row.get(9)?,
+        // Append the bound directory project at index 10.
+        bound_project_id: row.get(10)?,
     })
 }
 
@@ -343,6 +345,7 @@ pub fn create_group_full(
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string()),
         mark: None,
+        bound_project_id: None,
     };
 
     conn.execute(
@@ -465,11 +468,12 @@ pub fn create_session_identified(
 ) -> Result<Session, String> {
     crate::agent::permission_catalog::validate(kind, permission_mode)?;
     let explicit_cwd = cwd.map(|s| s.to_string()).filter(|s| !s.is_empty());
-    // Sessions created inside a collection without an explicit directory inherit the bound directory
-    // from that collection or its nearest ancestor collection. Browser nodes have no working directory.
+    // Sessions created inside a collection without an explicit directory inherit the root of the project their
+    // group is bound to, else the bound directory of that collection or its nearest ancestor collection. Browser
+    // nodes have no working directory.
     let resolved_cwd = match explicit_cwd {
         Some(dir) => Some(dir),
-        None if kind != SessionKind::Browser => resolve_collection_working_dir(conn, project_id)?,
+        None if kind != SessionKind::Browser => collection_session_dir(conn, project_id, group_id)?,
         None => None,
     };
     let session = Session {
@@ -660,7 +664,7 @@ pub fn persist_session(
     let explicit_cwd = cwd.map(|s| s.to_string()).filter(|s| !s.is_empty());
     let resolved_cwd = match explicit_cwd {
         Some(dir) => Some(dir),
-        None if kind != SessionKind::Browser => resolve_collection_working_dir(conn, project_id)?,
+        None if kind != SessionKind::Browser => collection_session_dir(conn, project_id, group_id)?,
         None => None,
     };
     let session = Session {
@@ -796,6 +800,19 @@ pub fn resolve_collection_working_dir(conn: &Connection, project_id: &str) -> Re
         current = parent_id;
     }
     Ok(None)
+}
+
+/// Default directory for a session filed under a collection: the root of the project its group (or the nearest
+/// ancestor group) is bound to, else the collection's bound working directory. `Ok(None)` for folder projects,
+/// whose sessions fall back to `root_path`.
+fn collection_session_dir(conn: &Connection, project_id: &str, group_id: Option<&str>) -> Result<Option<String>, String> {
+    if get_project_root(conn, project_id)?.is_some() {
+        return Ok(None);
+    }
+    if let Some((_, _, root)) = group_id.map(|g| group_bound_project(conn, g)).transpose()?.flatten() {
+        return Ok(Some(root));
+    }
+    resolve_collection_working_dir(conn, project_id)
 }
 
 /// Effective working directory for a project or collection: `root_path` for folder projects, or the
@@ -1912,6 +1929,118 @@ pub fn set_group_worktree(
     Ok(())
 }
 
+/// Bind a group filed under a collection to the directory project it works in, or clear the binding with None.
+/// A collection has no folder, so the binding stands in for one: sessions in the group and in nested groups
+/// without a binding of their own start in the project's root and count as the project's work. Groups inside a
+/// directory project always work in that project and cannot be bound. Sessions that already have a working
+/// directory keep it; those without one get the bound project's root. A savepoint keeps the binding and the
+/// directory backfill atomic even when the caller already holds a transaction.
+pub fn set_group_project(conn: &Connection, id: &str, project_id: Option<&str>) -> Result<(), String> {
+    conn.execute_batch("SAVEPOINT set_group_project")
+        .map_err(|e| format!("Failed to begin group project update: {e}"))?;
+    let bound = bind_group_project(conn, id, project_id);
+    let end = if bound.is_ok() {
+        "RELEASE set_group_project"
+    } else {
+        "ROLLBACK TO set_group_project; RELEASE set_group_project"
+    };
+    conn.execute_batch(end).map_err(|e| format!("Failed to finish group project update: {e}"))?;
+    bound
+}
+
+fn bind_group_project(conn: &Connection, id: &str, project_id: Option<&str>) -> Result<(), String> {
+    let location: Option<String> = conn
+        .query_row(
+            "SELECT p.root_path FROM groups g JOIN projects p ON p.id = g.project_id
+             WHERE g.id = ?1 AND g.deleted_at IS NULL",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to read group: {e}"))?;
+    let Some(location) = location else { return Err(format!("Group not found: {id}")) };
+    if project_id.is_some() && !location.trim().is_empty() {
+        return Err("Only a group in a collection can be bound to a project".into());
+    }
+    if let Some(project_id) = project_id {
+        let root: Option<String> = conn
+            .query_row(
+                "SELECT root_path FROM projects WHERE id = ?1 AND deleted_at IS NULL",
+                params![project_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to read project: {e}"))?;
+        match root {
+            None => return Err(format!("Project not found: {project_id}")),
+            Some(root) if root.trim().is_empty() => {
+                return Err("A group can only be bound to a project with a directory".into())
+            }
+            Some(_) => {}
+        }
+    }
+    conn.execute("UPDATE groups SET bound_project_id = ?2 WHERE id = ?1", params![id, project_id])
+        .map_err(|e| format!("Failed to update group project: {e}"))?;
+    fill_session_directories(conn, &descendant_group_ids(conn, id)?)
+}
+
+/// Give sessions in `group_ids` that sit in a collection and have no working directory, archived ones included, the
+/// root of the project their group is bound to. Sessions carry their directory from then on, so launch paths that
+/// fall back to the project's directory never meet a bound session without one.
+fn fill_session_directories(conn: &Connection, group_ids: &[String]) -> Result<(), String> {
+    for gid in group_ids {
+        let Some((_, _, root)) = group_bound_project(conn, gid)? else { continue };
+        conn.execute(
+            "UPDATE sessions SET cwd = ?1 WHERE group_id = ?2 AND (cwd IS NULL OR trim(cwd) = '')
+             AND project_id IN (SELECT id FROM projects WHERE trim(root_path) = '')",
+            params![root, gid],
+        )
+        .map_err(|e| format!("Failed to set session directory: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Directory project bound on `group_id` or its nearest ancestor group, as `(id, name, root_path)`. SQL
+/// counterpart of `Tree::bound_project` for callers holding a single session rather than the whole tree.
+pub fn group_bound_project(conn: &Connection, group_id: &str) -> Result<Option<(String, String, String)>, String> {
+    conn.query_row(
+        "WITH RECURSIVE chain(id, parent, bound, depth) AS (
+           SELECT id, parent_group_id, bound_project_id, 0 FROM groups WHERE id = ?1
+           UNION ALL
+           SELECT g.id, g.parent_group_id, g.bound_project_id, c.depth + 1
+           FROM groups g JOIN chain c ON g.id = c.parent WHERE c.depth < ?2
+         )
+         SELECT p.id, p.name, p.root_path FROM chain c
+         JOIN projects p ON p.id = c.bound AND p.deleted_at IS NULL AND trim(p.root_path) <> ''
+         ORDER BY c.depth LIMIT 1",
+        params![group_id, ANCESTRY_WALK_MAX as i64],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+    .map_err(|e| format!("Failed to read group project: {e}"))
+}
+
+/// Project a session's work belongs to, as `(id, name)`: the project it is filed under, or for a session under a
+/// collection, the project its group is bound to. None when the session does not exist.
+pub fn session_workspace_project(conn: &Connection, session_id: &str) -> Result<Option<(String, String)>, String> {
+    let row: Option<(String, String, String, Option<String>)> = conn
+        .query_row(
+            "SELECT p.id, p.name, p.root_path, s.group_id FROM sessions s JOIN projects p ON p.id = s.project_id
+             WHERE s.id = ?1",
+            params![session_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to read session project: {e}"))?;
+    let Some((id, name, root, group_id)) = row else { return Ok(None) };
+    if root.trim().is_empty() {
+        if let Some((bound_id, bound_name, _)) = group_id.as_deref().map(|g| group_bound_project(conn, g)).transpose()?.flatten() {
+            return Ok(Some((bound_id, bound_name)));
+        }
+    }
+    Ok(Some((id, name)))
+}
+
 /// Clear a node's worktree binding after its directory is removed, converting it to an ordinary
 /// session/group. Sessions also clear cwd so launch falls back to project root. Projects are ignored.
 pub fn clear_node_worktree(conn: &Connection, kind: NodeKind, id: &str) -> Result<(), String> {
@@ -2456,22 +2585,111 @@ fn move_group_subtree(
         .query_row("SELECT project_id FROM groups WHERE id = ?1", params![id], |r| r.get(0))
         .optional()
         .map_err(|e| format!("Failed to read group: {e}"))?;
+    let tree = list_tree(conn)?;
+    let before = workspace_of_group(&tree, id);
+    let subtree = descendant_group_ids(conn, id)?;
+    let fallbacks = fallback_directories(conn, &subtree)?;
     conn.execute(
         "UPDATE groups SET project_id = ?1, parent_group_id = ?2, sort_order = ?3 WHERE id = ?4",
         params![target_project_id, target_group_id, sort_order, id],
     )
     .map_err(|e| format!("Failed to move group: {e}"))?;
-    let Some(target) = target_project_id else { return Ok(()) };
-    if source_project.as_deref() == Some(target) {
+    if let Some(target) = target_project_id.filter(|t| source_project.as_deref() != Some(*t)) {
+        for gid in &subtree {
+            conn.execute("UPDATE groups SET project_id = ?1 WHERE id = ?2", params![target, gid])
+                .map_err(|e| format!("Failed to move nested group: {e}"))?;
+            conn.execute("UPDATE sessions SET project_id = ?1 WHERE group_id = ?2", params![target, gid])
+                .map_err(|e| format!("Failed to move grouped sessions: {e}"))?;
+        }
+    }
+    keep_group_directory(conn, id, before.as_deref(), &subtree, &fallbacks)
+}
+
+/// Directory each session in `group_ids` without one of its own currently falls back to, as `(session id, root)`,
+/// archived sessions included: its project's root, or under a collection the root of the project its group is bound
+/// to, else the collection's working directory. The binding is resolved in the database so the walk also passes
+/// through tombstoned groups that hold archived sessions. Sessions with no fallback are left out.
+fn fallback_directories(conn: &Connection, group_ids: &[String]) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, project_id FROM sessions WHERE group_id = ?1 AND (cwd IS NULL OR trim(cwd) = '')")
+        .map_err(|e| format!("Failed to query group sessions: {e}"))?;
+    let mut out = Vec::new();
+    for gid in group_ids {
+        let rows = stmt
+            .query_map(params![gid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| format!("Failed to query group sessions: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Failed to read group session: {e}"))?;
+        for (session_id, project_id) in rows {
+            let root = match get_project_root(conn, &project_id)? {
+                Some(root) => Some(root),
+                None => collection_session_dir(conn, &project_id, Some(gid))?,
+            };
+            if let Some(root) = root {
+                out.push((session_id, root));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Project a group works in: the one it is filed under when that has a directory, else the binding on it or its
+/// nearest ancestor.
+fn workspace_of_group(tree: &Tree, group_id: &str) -> Option<String> {
+    let group = tree.groups.iter().find(|g| g.id == group_id)?;
+    tree.projects
+        .iter()
+        .find(|p| p.id == group.project_id && !p.root_path.trim().is_empty())
+        .or_else(|| tree.bound_project(Some(group_id)))
+        .map(|p| p.id.clone())
+}
+
+/// After a group move, keep the group working in the project it had. A directory project is the workspace of
+/// everything filed under it, so arriving in one clears the bindings in the moved subtree. Arriving under a
+/// collection keeps an explicit binding, drops it when an ancestor already supplies the same project, and binds a
+/// group that would otherwise be left without a project to the one it worked in before, as when a group is
+/// dragged out of its project into a collection. Sessions that relied on a fallback directory before the move keep
+/// it as their own, `fallbacks` from `fallback_directories`, even when the group now inherits another binding;
+/// only sessions created afterwards follow the new one.
+fn keep_group_directory(
+    conn: &Connection,
+    id: &str,
+    before: Option<&str>,
+    subtree: &[String],
+    fallbacks: &[(String, String)],
+) -> Result<(), String> {
+    let tree = list_tree(conn)?;
+    let Some(group) = tree.groups.iter().find(|g| g.id == id) else { return Ok(()) };
+    if tree.projects.iter().any(|p| p.id == group.project_id && !p.root_path.trim().is_empty()) {
+        for gid in subtree {
+            conn.execute("UPDATE groups SET bound_project_id = NULL WHERE id = ?1", params![gid])
+                .map_err(|e| format!("Failed to clear group project: {e}"))?;
+        }
         return Ok(());
     }
-    for gid in descendant_group_ids(conn, id)? {
-        conn.execute("UPDATE groups SET project_id = ?1 WHERE id = ?2", params![target, gid])
-            .map_err(|e| format!("Failed to move nested group: {e}"))?;
-        conn.execute("UPDATE sessions SET project_id = ?1 WHERE group_id = ?2", params![target, gid])
-            .map_err(|e| format!("Failed to move grouped sessions: {e}"))?;
+    let own = group
+        .bound_project_id
+        .as_deref()
+        .filter(|pid| tree.projects.iter().any(|p| p.id == *pid && !p.root_path.trim().is_empty()));
+    let inherited = tree.bound_project(group.parent_group_id.as_deref()).map(|p| p.id.as_str());
+    let binding = match (own, inherited) {
+        (Some(own), Some(inherited)) if own == inherited => None,
+        (Some(own), _) => Some(own.to_string()),
+        (None, None) => before.map(str::to_string),
+        (None, Some(_)) => None,
+    };
+    if binding != group.bound_project_id {
+        conn.execute("UPDATE groups SET bound_project_id = ?2 WHERE id = ?1", params![id, binding])
+            .map_err(|e| format!("Failed to update group project: {e}"))?;
     }
-    Ok(())
+    for (session_id, root) in fallbacks {
+        conn.execute(
+            "UPDATE sessions SET cwd = ?1 WHERE id = ?2 AND (cwd IS NULL OR trim(cwd) = '')",
+            params![root, session_id],
+        )
+        .map_err(|e| format!("Failed to set session directory: {e}"))?;
+    }
+    fill_session_directories(conn, subtree)
 }
 
 /// Move a node to a new parent and sort position; projects support reordering only.
@@ -2683,7 +2901,7 @@ pub fn list_tree(conn: &Connection) -> Result<Tree, String> {
     let groups = query_all(
         conn,
         "SELECT id, project_id, parent_group_id, name, sort_order, collapsed, created_at, \
-         worktree_path, worktree_base_ref, mark
+         worktree_path, worktree_base_ref, mark, bound_project_id
          FROM groups WHERE deleted_at IS NULL ORDER BY sort_order",
         map_group,
     )?;
@@ -3387,6 +3605,291 @@ mod tests {
         let g = tree.groups.iter().find(|g| g.id == group.id).unwrap();
         assert_eq!(g.worktree_path.as_deref(), Some("/tmp/other"));
         assert_eq!(g.worktree_base_ref, None);
+    }
+
+    /// A directory project in a fresh temporary folder, so several can coexist in one test database.
+    fn dir_project(conn: &Connection) -> Project {
+        let dir = std::env::temp_dir().join(format!("vlx-bound-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        import_project(conn, dir.to_str().unwrap()).unwrap()
+    }
+
+    fn plain_session(conn: &Connection, project_id: &str, group_id: &str) -> Session {
+        create_session(conn, project_id, Some(group_id), "t", SessionKind::Terminal, None, None, None, None, None)
+            .unwrap()
+    }
+
+    fn group_of<'a>(tree: &'a Tree, id: &str) -> &'a Group {
+        tree.groups.iter().find(|g| g.id == id).unwrap()
+    }
+
+    fn session_of<'a>(tree: &'a Tree, id: &str) -> &'a Session {
+        tree.sessions.iter().find(|s| s.id == id).unwrap()
+    }
+
+    #[test]
+    fn set_group_project_accepts_only_live_directory_projects() {
+        let conn = mem_conn();
+        let project = dir_project(&conn);
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let group = create_group(&conn, &collection.id, None, "posts").unwrap();
+
+        assert!(set_group_project(&conn, &group.id, Some(&collection.id)).is_err());
+        assert!(set_group_project(&conn, &group.id, Some("missing")).is_err());
+        assert!(set_group_project(&conn, "missing", Some(&project.id)).is_err());
+        // A group inside a directory project already works in that project.
+        let located = create_group(&conn, &project.id, None, "site").unwrap();
+        assert!(set_group_project(&conn, &located.id, Some(&project.id)).is_err());
+
+        set_group_project(&conn, &group.id, Some(&project.id)).unwrap();
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(group_of(&tree, &group.id).bound_project_id.as_deref(), Some(project.id.as_str()));
+        assert_eq!(tree.bound_project(Some(&group.id)).map(|p| p.id.as_str()), Some(project.id.as_str()));
+
+        set_group_project(&conn, &group.id, None).unwrap();
+        assert_eq!(group_of(&list_tree(&conn).unwrap(), &group.id).bound_project_id, None);
+    }
+
+    #[test]
+    fn binding_a_collection_group_gives_its_directoryless_sessions_the_project_root() {
+        let conn = mem_conn();
+        let project = dir_project(&conn);
+        let other = dir_project(&conn);
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let group = create_group(&conn, &collection.id, None, "posts").unwrap();
+        let nested = create_group(&conn, &collection.id, Some(&group.id), "drafts").unwrap();
+        let rebound = create_group(&conn, &collection.id, Some(&group.id), "app").unwrap();
+        set_group_project(&conn, &rebound.id, Some(&other.id)).unwrap();
+        let bare = plain_session(&conn, &collection.id, &nested.id);
+        let elsewhere = plain_session(&conn, &collection.id, &rebound.id);
+        let own = create_session(&conn, &collection.id, Some(&group.id), "o", SessionKind::Terminal, None,
+            Some("/somewhere"), None, None, None).unwrap();
+        let archived = plain_session(&conn, &collection.id, &group.id);
+        set_archived(&conn, &archived.id, true).unwrap();
+
+        set_group_project(&conn, &group.id, Some(&project.id)).unwrap();
+
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(session_of(&tree, &bare.id).cwd.as_deref(), Some(project.root_path.as_str()));
+        // An archived session gets it too, so restoring it starts it in the project.
+        let restored = get_session(&conn, &archived.id).unwrap().unwrap();
+        assert_eq!(restored.cwd.as_deref(), Some(project.root_path.as_str()));
+        // A nested group with a binding of its own gives its sessions that project instead.
+        assert_eq!(session_of(&tree, &elsewhere.id).cwd.as_deref(), Some(other.root_path.as_str()));
+        assert_eq!(session_of(&tree, &own.id).cwd.as_deref(), Some("/somewhere"));
+    }
+
+    #[test]
+    fn a_group_binding_takes_precedence_over_the_collection_working_dir() {
+        let conn = mem_conn();
+        let project = dir_project(&conn);
+        let shared = std::env::temp_dir().join(format!("vlx-shared-{}", new_id()));
+        std::fs::create_dir_all(&shared).unwrap();
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let shared = set_collection_working_dir(&conn, &collection.id, Some(shared.to_str().unwrap())).unwrap().unwrap();
+        let bound = create_group(&conn, &collection.id, None, "posts").unwrap();
+        let loose = create_group(&conn, &collection.id, None, "notes").unwrap();
+        set_group_project(&conn, &bound.id, Some(&project.id)).unwrap();
+
+        let in_bound = plain_session(&conn, &collection.id, &bound.id);
+        let in_loose = plain_session(&conn, &collection.id, &loose.id);
+        assert_eq!(in_bound.cwd.as_deref(), Some(project.root_path.as_str()));
+        assert_eq!(in_loose.cwd.as_deref(), Some(shared.as_str()));
+
+        assert_eq!(collection_session_dir(&conn, &collection.id, Some(&loose.id)).unwrap().as_deref(), Some(shared.as_str()));
+        assert_eq!(
+            collection_session_dir(&conn, &collection.id, Some(&bound.id)).unwrap().as_deref(),
+            Some(project.root_path.as_str())
+        );
+    }
+
+    #[test]
+    fn a_bound_collection_session_resolves_to_its_groups_project() {
+        let conn = mem_conn();
+        let project = dir_project(&conn);
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let group = create_group(&conn, &collection.id, None, "posts").unwrap();
+        let nested = create_group(&conn, &collection.id, Some(&group.id), "drafts").unwrap();
+        let loose = create_session(&conn, &collection.id, None, "l", SessionKind::Terminal, None, None, None, None, None)
+            .unwrap();
+        let session = plain_session(&conn, &collection.id, &nested.id);
+
+        assert_eq!(collection_session_dir(&conn, &collection.id, Some(&nested.id)).unwrap(), None);
+        assert_eq!(
+            session_workspace_project(&conn, &session.id).unwrap(),
+            Some((collection.id.clone(), "Marketing".to_string()))
+        );
+
+        set_group_project(&conn, &group.id, Some(&project.id)).unwrap();
+        assert_eq!(
+            collection_session_dir(&conn, &collection.id, Some(&nested.id)).unwrap().as_deref(),
+            Some(project.root_path.as_str())
+        );
+        assert_eq!(
+            session_workspace_project(&conn, &session.id).unwrap(),
+            Some((project.id.clone(), project.name.clone()))
+        );
+        assert_eq!(collection_session_dir(&conn, &loose.project_id, loose.group_id.as_deref()).unwrap(), None);
+        assert_eq!(session_workspace_project(&conn, "missing").unwrap(), None);
+
+        // A folder project's sessions fall back to its root_path, not to a collection default.
+        let in_project = create_group(&conn, &project.id, None, "site").unwrap();
+        assert_eq!(collection_session_dir(&conn, &project.id, Some(&in_project.id)).unwrap(), None);
+    }
+
+    #[test]
+    fn moving_a_bound_group_into_a_directory_project_clears_the_subtree_bindings() {
+        let conn = mem_conn();
+        let project = dir_project(&conn);
+        let target = dir_project(&conn);
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let group = create_group(&conn, &collection.id, None, "posts").unwrap();
+        let nested = create_group(&conn, &collection.id, Some(&group.id), "drafts").unwrap();
+        set_group_project(&conn, &group.id, Some(&project.id)).unwrap();
+        set_group_project(&conn, &nested.id, Some(&target.id)).unwrap();
+
+        move_node(&conn, NodeKind::Group, &group.id, Some(&target.id), None, None, 1).unwrap();
+
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(group_of(&tree, &group.id).bound_project_id, None);
+        assert_eq!(group_of(&tree, &nested.id).bound_project_id, None);
+    }
+
+    #[test]
+    fn bound_project_is_inherited_and_skips_removed_projects() {
+        let conn = mem_conn();
+        let outer_project = dir_project(&conn);
+        let inner_project = dir_project(&conn);
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let outer = create_group(&conn, &collection.id, None, "outer").unwrap();
+        let inner = create_group(&conn, &collection.id, Some(&outer.id), "inner").unwrap();
+        set_group_project(&conn, &outer.id, Some(&outer_project.id)).unwrap();
+
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(tree.bound_project(Some(&inner.id)).map(|p| p.id.as_str()), Some(outer_project.id.as_str()));
+
+        set_group_project(&conn, &inner.id, Some(&inner_project.id)).unwrap();
+        conn.execute("UPDATE projects SET deleted_at = 1 WHERE id = ?1", params![inner_project.id]).unwrap();
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(tree.bound_project(Some(&inner.id)).map(|p| p.id.as_str()), Some(outer_project.id.as_str()));
+    }
+
+    #[test]
+    fn moving_a_group_under_a_collection_keeps_it_in_its_project() {
+        let conn = mem_conn();
+        let project = dir_project(&conn);
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let group = create_group(&conn, &project.id, None, "posts").unwrap();
+        let nested = create_group(&conn, &project.id, Some(&group.id), "drafts").unwrap();
+        let session = plain_session(&conn, &project.id, &group.id);
+        let nested_session = plain_session(&conn, &project.id, &nested.id);
+        let elsewhere = std::env::temp_dir().join("own-dir");
+        let elsewhere = elsewhere.to_str().unwrap();
+        let own_dir = create_session(&conn, &project.id, Some(&group.id), "o", SessionKind::Terminal, None,
+            Some(elsewhere), None, None, None).unwrap();
+
+        move_node(&conn, NodeKind::Group, &group.id, Some(&collection.id), None, None, 1).unwrap();
+
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(group_of(&tree, &group.id).bound_project_id.as_deref(), Some(project.id.as_str()));
+        // Only the moved group records the binding; the nested one inherits it.
+        assert_eq!(group_of(&tree, &nested.id).bound_project_id, None);
+        assert_eq!(tree.bound_project(Some(&nested.id)).map(|p| p.id.as_str()), Some(project.id.as_str()));
+        for id in [&session.id, &nested_session.id] {
+            let s = session_of(&tree, id);
+            assert_eq!(s.project_id, collection.id);
+            assert_eq!(s.cwd.as_deref(), Some(project.root_path.as_str()));
+        }
+        assert_eq!(session_of(&tree, &own_dir.id).cwd.as_deref(), Some(elsewhere));
+
+        // Coming home makes the binding redundant, so it is dropped.
+        move_node(&conn, NodeKind::Group, &group.id, Some(&project.id), None, None, 2).unwrap();
+        assert_eq!(group_of(&list_tree(&conn).unwrap(), &group.id).bound_project_id, None);
+    }
+
+    #[test]
+    fn moving_a_group_under_another_binding_keeps_existing_sessions_in_their_directory() {
+        let conn = mem_conn();
+        let source = dir_project(&conn);
+        let bound = dir_project(&conn);
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let parent = create_group(&conn, &collection.id, None, "parent").unwrap();
+        set_group_project(&conn, &parent.id, Some(&bound.id)).unwrap();
+        let group = create_group(&conn, &source.id, None, "posts").unwrap();
+        let live = plain_session(&conn, &source.id, &group.id);
+        let archived = plain_session(&conn, &source.id, &group.id);
+        conn.execute("UPDATE sessions SET archived_at = 1 WHERE id = ?1", params![archived.id]).unwrap();
+
+        move_node(&conn, NodeKind::Group, &group.id, Some(&collection.id), Some(&parent.id), None, 1).unwrap();
+
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(group_of(&tree, &group.id).bound_project_id, None);
+        assert_eq!(tree.bound_project(Some(&group.id)).map(|p| p.id.as_str()), Some(bound.id.as_str()));
+        assert_eq!(session_of(&tree, &live.id).cwd.as_deref(), Some(source.root_path.as_str()));
+        let archived_cwd: Option<String> =
+            conn.query_row("SELECT cwd FROM sessions WHERE id = ?1", params![archived.id], |r| r.get(0)).unwrap();
+        assert_eq!(archived_cwd.as_deref(), Some(source.root_path.as_str()));
+    }
+
+    #[test]
+    fn moving_a_group_keeps_the_directory_of_sessions_in_an_archived_subgroup() {
+        let conn = mem_conn();
+        let first = dir_project(&conn);
+        let second = dir_project(&conn);
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let top = create_group(&conn, &collection.id, None, "top").unwrap();
+        set_group_project(&conn, &top.id, Some(&first.id)).unwrap();
+        let other = create_group(&conn, &collection.id, None, "other").unwrap();
+        set_group_project(&conn, &other.id, Some(&second.id)).unwrap();
+        let outer = create_group(&conn, &collection.id, Some(&top.id), "outer").unwrap();
+        let inner = create_group(&conn, &collection.id, Some(&outer.id), "inner").unwrap();
+        let session = plain_session(&conn, &collection.id, &inner.id);
+        conn.execute("UPDATE sessions SET cwd = NULL WHERE id = ?1", params![session.id]).unwrap();
+        archive_group(&conn, &inner.id).unwrap();
+
+        move_node(&conn, NodeKind::Group, &outer.id, Some(&collection.id), Some(&other.id), None, 1).unwrap();
+        set_archived(&conn, &session.id, false).unwrap();
+
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(tree.bound_project(Some(&inner.id)).map(|p| p.id.as_str()), Some(second.id.as_str()));
+        assert_eq!(session_of(&tree, &session.id).cwd.as_deref(), Some(first.root_path.as_str()));
+    }
+
+    #[test]
+    fn moving_a_group_between_directory_projects_rehomes_it() {
+        let conn = mem_conn();
+        let source = dir_project(&conn);
+        let target = dir_project(&conn);
+        let group = create_group(&conn, &source.id, None, "posts").unwrap();
+        let session = plain_session(&conn, &source.id, &group.id);
+
+        move_node(&conn, NodeKind::Group, &group.id, Some(&target.id), None, None, 1).unwrap();
+
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(group_of(&tree, &group.id).bound_project_id, None);
+        let s = session_of(&tree, &session.id);
+        assert_eq!(s.project_id, target.id);
+        assert_eq!(s.cwd, None);
+    }
+
+    #[test]
+    fn moving_a_group_out_of_a_bound_parent_keeps_the_inherited_project() {
+        let conn = mem_conn();
+        let project = dir_project(&conn);
+        let collection = create_virtual_project(&conn, "Marketing").unwrap();
+        let other = create_virtual_project(&conn, "Sales").unwrap();
+        let parent = create_group(&conn, &collection.id, None, "parent").unwrap();
+        let child = create_group(&conn, &collection.id, Some(&parent.id), "child").unwrap();
+        set_group_project(&conn, &parent.id, Some(&project.id)).unwrap();
+
+        move_node(&conn, NodeKind::Group, &child.id, Some(&collection.id), None, None, 1).unwrap();
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(group_of(&tree, &child.id).bound_project_id.as_deref(), Some(project.id.as_str()));
+
+        // An explicit binding travels with the group to another collection.
+        move_node(&conn, NodeKind::Group, &parent.id, Some(&other.id), None, None, 2).unwrap();
+        let tree = list_tree(&conn).unwrap();
+        assert_eq!(group_of(&tree, &parent.id).bound_project_id.as_deref(), Some(project.id.as_str()));
     }
 
     #[test]

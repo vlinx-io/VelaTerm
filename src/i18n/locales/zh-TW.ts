@@ -1305,6 +1305,14 @@ const zhTW: typeof en = {
   "collection.workingDirInheritHint": (parentName, path) =>
     `留空將繼承「${parentName}」的路徑（${path}）。`,
   "collection.inheritedFrom": (parentName) => `繼承自 ${parentName}`,
+  "group.setProject": "設定專案…",
+  "group.setProjectTitle": "分組專案",
+  "group.project": "專案",
+  "group.projectNone": "無",
+  "group.projectDesc":
+    "在此分組以及未設定專案的子分組下新建的會話，都會在該專案的資料夾中啟動，並計為該專案的工作。",
+  "group.projectInherit": (groupName, projectName) => `繼承自「${groupName}」（${projectName}）`,
+  "group.projectInheritedFrom": (projectName, groupName) => `${projectName}（繼承自 ${groupName}）`,
   "collection.clearWorkingDir": "清除",
   "tree.cloneProject": "從 Git 複製", // Clone from Git
   "createProject.title": "建立專案",

@@ -1317,6 +1317,14 @@ const ko: typeof en = {
   "collection.workingDirInheritHint": (parentName, path) =>
     `비워 두면 “${parentName}”(${path})의 경로를 상속합니다.`,
   "collection.inheritedFrom": (parentName) => `${parentName}에서 상속`,
+  "group.setProject": "프로젝트 설정…",
+  "group.setProjectTitle": "그룹 프로젝트",
+  "group.project": "프로젝트",
+  "group.projectNone": "없음",
+  "group.projectDesc":
+    "이 그룹과 자체 프로젝트가 없는 하위 그룹에서 새로 만드는 세션은 프로젝트 폴더에서 시작되며 해당 프로젝트의 작업으로 간주됩니다.",
+  "group.projectInherit": (groupName, projectName) => `“${groupName}”에서 상속 (${projectName})`,
+  "group.projectInheritedFrom": (projectName, groupName) => `${projectName} (${groupName}에서 상속)`,
   "collection.clearWorkingDir": "지우기",
   "tree.cloneProject": "Git에서 클론", // Clone from Git
   "createProject.title": "프로젝트 만들기",

@@ -1321,6 +1321,14 @@ const de: typeof en = {
   "collection.workingDirInheritHint": (parentName, path) =>
     `Leer lassen, um das Verzeichnis von „${parentName}“ (${path}) zu übernehmen.`,
   "collection.inheritedFrom": (parentName) => `Übernommen von ${parentName}`,
+  "group.setProject": "Projekt festlegen…",
+  "group.setProjectTitle": "Projekt der Gruppe",
+  "group.project": "Projekt",
+  "group.projectNone": "Keines",
+  "group.projectDesc":
+    "Neue Sitzungen in dieser Gruppe und in Untergruppen ohne eigenes Projekt starten im Ordner des Projekts und zählen zu dessen Arbeit.",
+  "group.projectInherit": (groupName, projectName) => `Von „${groupName}“ übernehmen (${projectName})`,
+  "group.projectInheritedFrom": (projectName, groupName) => `${projectName} (übernommen von ${groupName})`,
   "collection.clearWorkingDir": "Leeren",
   "tree.cloneProject": "Von Git klonen", // Clone from Git
   "createProject.title": "Projekt erstellen",

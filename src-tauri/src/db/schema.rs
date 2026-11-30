@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS groups (
   worktree_path   TEXT,
   worktree_base_ref TEXT,
   mark            TEXT,
+  bound_project_id TEXT,
   created_at      INTEGER NOT NULL
 );
 

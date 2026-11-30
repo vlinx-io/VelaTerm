@@ -287,6 +287,17 @@ function GroupWorktreeBadge({ path }: { path: string }) {
   );
 }
 
+/** Project badge on the folder icon of a group bound to a project, in the slot the worktree badge uses. Its tooltip
+ *  names the project whose folder new sessions in the group start in. */
+function GroupProjectBadge({ project }: { project: Project }) {
+  const t = useT();
+  return (
+    <span className="wt-badge" title={`${t("group.project")}: ${project.name}\n${project.rootPath}`}>
+      <Icons.project size={8} sw={2} />
+    </span>
+  );
+}
+
 interface SessionRowProps {
   session: Session;
   /** Owning project root, used to detect worktrees when a session has no cwd. */
@@ -2221,6 +2232,9 @@ export function ProjectTree(h: TreeHandlers) {
       case "group": {
         const g = row.group;
         const renaming = renamingId === g.id;
+        const boundProject = g.boundProjectId
+          ? rawProjects.find((p) => p.id === g.boundProjectId && !isVirtualProject(p))
+          : undefined;
         const ref: TreeNodeRef = {
           kind: "group",
           id: g.id,
@@ -2260,6 +2274,7 @@ export function ProjectTree(h: TreeHandlers) {
                   position:relative. It matches the session icon badge, follows the light/dark theme,
                   takes no inline width and does not cover the group name. */}
               {g.worktreePath && <GroupWorktreeBadge path={g.worktreePath} />}
+              {!g.worktreePath && boundProject && <GroupProjectBadge project={boundProject} />}
             </span>
             {renaming ? (
               renameInput

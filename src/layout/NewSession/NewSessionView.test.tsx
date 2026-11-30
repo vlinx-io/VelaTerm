@@ -18,6 +18,7 @@ const fixture = vi.hoisted(() => ({
   setCollapse: vi.fn(),
   setChatModel: vi.fn(),
   setChatEffort: vi.fn(),
+  git: vi.fn(),
   state: {
     projects: [] as Project[],
     groups: [] as Group[],
@@ -42,7 +43,7 @@ vi.mock("../../ipc/transport", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../ipc/transport")>(),
   uploadImage: vi.fn(),
 }));
-vi.mock("../../hooks/useGitBranch", () => ({ useGitBranchInfo: () => ({ isRepo: false, branch: null }) }));
+vi.mock("../../hooks/useGitBranch", () => ({ useGitBranchInfo: (cwd: string | null) => fixture.git(cwd) }));
 vi.mock("../../components/useTaskImages", () => ({
   useTaskImages: () => ({ attachments: [], busy: false, note: null, onPaste: vi.fn(), remove: vi.fn() }),
 }));
@@ -147,6 +148,7 @@ beforeEach(() => {
     runtimes: {},
     pendingPrompts: {},
   };
+  fixture.git.mockReturnValue({ isRepo: false, branch: null });
   fixture.prepare.mockResolvedValue({ options, presets, locationNames: ["Workspace"] });
   fixture.create.mockResolvedValue({ id: "s-new", projectId: "p1", name: "New", kind: "antigravity", engine: "chat" });
   fixture.models.mockImplementation(async (kind: string) => catalogs[kind] ?? { models: [], effortLevels: [] });
@@ -290,5 +292,27 @@ describe("NewSessionView aligned controls", () => {
 
     await switchAgent("Pi");
     expect(screen.queryByRole("combobox", { name: "Permission" })).toBeNull();
+  });
+});
+
+describe("NewSessionView worktree location", () => {
+  it("probes and launches from the inherited group worktree, not the bound project's folder", async () => {
+    fixture.state.projects = [
+      { id: "c1", name: "Collection", rootPath: "" } as Project,
+      { id: "p2", name: "Plain", rootPath: "/tmp/plain" } as Project,
+    ];
+    fixture.state.groups = [
+      { id: "g1", projectId: "c1", name: "Outer", sortOrder: 0, collapsed: false, createdAt: 1, worktreePath: "/tmp/repo-wt", boundProjectId: "p2" },
+      { id: "g2", projectId: "c1", parentGroupId: "g1", name: "Inner", sortOrder: 0, collapsed: false, createdAt: 1 },
+    ];
+    fixture.git.mockImplementation((cwd: string | null) => ({ isRepo: cwd === "/tmp/repo-wt", branch: null }));
+    render(<NewSessionView tab={{ id: "tab-1", projectId: "c1", groupId: "g2", parentSessionId: null }} hidden={false} />);
+    await waitFor(() => expect(fixture.prepare).toHaveBeenCalled());
+
+    expect(fixture.git).toHaveBeenCalledWith("/tmp/repo-wt");
+    expect(fixture.git).not.toHaveBeenCalledWith("/tmp/plain");
+    await waitFor(() => expect(fixture.models).toHaveBeenCalledWith("antigravity", expect.objectContaining({ cwd: "/tmp/repo-wt" })));
+    const checkbox = screen.getByRole("checkbox", { name: "Separate worktree" }) as HTMLInputElement;
+    expect(checkbox.disabled).toBe(false);
   });
 });

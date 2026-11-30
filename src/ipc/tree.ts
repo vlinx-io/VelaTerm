@@ -278,6 +278,12 @@ export function setGroupWorktree(
   return invoke("set_group_worktree", { id, worktreePath, worktreeBaseRef });
 }
 
+/** Bind a group to the directory project its later sessions start in, or clear the binding with null. Sessions
+ * already in the group keep their own cwd. */
+export function setGroupProject(id: string, projectId: string | null): Promise<void> {
+  return invoke("set_group_project", { id, projectId });
+}
+
 export function moveNode(
   kind: NodeKind,
   id: string,

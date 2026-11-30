@@ -199,6 +199,11 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         conn.execute("ALTER TABLE groups ADD COLUMN worktree_base_ref TEXT", [])
             .map_err(|e| format!("Failed to migrate groups.worktree_base_ref: {e}"))?;
     }
+    // Add the directory project a group works in when it is filed under a collection or another project.
+    if table_exists(conn, "groups") && !column_exists(conn, "groups", "bound_project_id") {
+        conn.execute("ALTER TABLE groups ADD COLUMN bound_project_id TEXT", [])
+            .map_err(|e| format!("Failed to migrate groups.bound_project_id: {e}"))?;
+    }
     // Add how an agent session is driven. Existing sessions keep the terminal engine they were created
     // with; only a session explicitly switched to the chat engine reads anything else.
     if !column_exists(conn, "sessions", "engine") {

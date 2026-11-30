@@ -29,7 +29,7 @@ import { defaultEngineFor } from "../../store/settings";
 import { extOf } from "../../terminal/imageInput";
 import { useTermStore, type NewSessionTab } from "../../store/termStore";
 import {
-  hasTerminalInterface, isVirtualProject, resolveProjectPath, supportsChatEngine, supportsPermissionToggle,
+  hasTerminalInterface, isVirtualProject, supportsChatEngine, supportsPermissionToggle, worktreeRepoRoot,
   type AgentPreset, type SessionEngine, type SessionKind,
 } from "../../types";
 import { dataUrl, type Attachment } from "../CenterPane/session/attachments";
@@ -251,12 +251,14 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
   // An agent with only one view always opens in it; the switch shows the other one disabled.
   const view: SessionEngine = sessionType === "chat" ? "chat"
     : !canChat ? "tui" : !canTui ? "chat" : engine ?? defaultEngineFor(kind, agentDefaults);
+  // The folder the session starts in, resolved as the backend places it: the parent's, else the worktree of the group
+  // or its nearest ancestor, else the project's. Under a collection it is the folder of the project the group is bound
+  // to, else the collection's bound directory.
+  const cwd = project
+    ? worktreeRepoRoot(projects, groups, { projectId: project.id, groupId: group?.id ?? null, parentCwd: parent?.cwd })
+    : null;
   // Task and chat sessions have no project folder, so there is nothing to branch a worktree from.
-  // A collection inherits a bound directory from itself or an ancestor when configured.
-  const effectiveRoot = resolveProjectPath(projects, project);
-  const worktreeAllowed = sessionType === "project" && Boolean(effectiveRoot);
-  // The folder the session starts in: its parent's, else the project's or collection's effective directory.
-  const cwd = parent?.cwd || effectiveRoot || null;
+  const worktreeAllowed = sessionType === "project" && !!cwd;
   const git = useGitBranchInfo(cwd, !hidden);
   const location = (ready ? prepared.locationNames : []).join(" / ");
   const execPath = choice?.preset?.execPath || null;

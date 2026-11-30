@@ -643,6 +643,11 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             )?;
             Ok(Value::Null)
         }
+        // Binds a group to the directory project its later sessions start in; existing sessions are left alone.
+        "set_group_project" => {
+            core::set_group_project(app, &req_str(args, "id")?, opt_str(args, "projectId").as_deref())?;
+            Ok(Value::Null)
+        }
         "clear_node_worktree" => {
             core::clear_node_worktree(
                 app,
