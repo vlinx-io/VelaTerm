@@ -676,7 +676,9 @@ function TextDocView({ tab, hidden, artifact }: { tab: DocTab; hidden: boolean; 
     <div
       ref={rootRef}
       className="docview"
-      style={hidden ? { display: "none" } : undefined}
+      // Keep the Markdown scrollers laid out so hiding the tab preserves their offsets.
+      style={hidden ? (useMarkdownEditor ? { visibility: "hidden" } : { display: "none" }) : undefined}
+      inert={hidden && useMarkdownEditor}
       onKeyDownCapture={(e) => {
         if (!useMarkdownEditor || e.nativeEvent.isComposing || e.altKey || e.shiftKey) return;
         if (!(e.metaKey || e.ctrlKey) || (e.key !== "/" && e.code !== "Slash")) return;

@@ -450,8 +450,8 @@ export function CenterPane() {
         })}
 
         {/* Document tabs follow the terminal keep-alive model: every open view remains mounted and
-            fills the stage. Inactive views use display:none, preserving edits, scroll position,
-            and undo history until closeTab unmounts them. */}
+            fills the stage. Keeping views mounted preserves edits and undo history until closeTab
+            unmounts them. */}
         {openTabs
           .filter((tabId) => docTabs[tabId])
           .map((tabId) => (
