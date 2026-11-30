@@ -828,6 +828,27 @@ it.each(["claude", "codex"] as const)("preserves %s reply labels without model m
     .toBe(kind === "claude" ? "Claude" : "Codex"));
 });
 
+it("hides Codex memory citations as replies stream and after completion", async () => {
+  const { container } = await mountPane("codex");
+  const answer = "The work is complete.";
+  const citation = [
+    "<oai-mem-citation>",
+    "<citation_entries>",
+    "MEMORY.md:1-2|note=[prior context]",
+    "</citation_entries>",
+    "<rollout_ids>",
+    "</rollout_ids>",
+    "</oai-mem-citation>",
+  ].join("\n");
+
+  for (const length of [8, 25, citation.length]) {
+    act(() => eventCallback({ type: "rows", rows: [
+      { kind: "assistant", id: "a", text: answer + "\n\n" + citation.slice(0, length), streaming: length < citation.length },
+    ] }));
+    await waitFor(() => expect(container.querySelector(".sv-msg-body")?.textContent).toBe(answer));
+  }
+});
+
 it("keeps the confirmed model and saved default while a change waits or is rejected", async () => {
   await mountPane();
   const select = screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement;

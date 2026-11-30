@@ -40,6 +40,7 @@ import { attachImages, attachmentRejectionNote, dataUrl, MAX_IMAGES } from "./at
 import { useImageMenu } from "./useImageMenu";
 import { ChatImagePreview } from "./ChatImagePreview";
 import { Markdown } from "./markdown";
+import { hideCodexMemoryCitation } from "./codexMemoryCitation";
 import { ReplyTranslation, SentTranslation, useOriginalMessage } from "../../../translation/Message";
 import { parseAnsweredQuestions, type AnsweredQuestion } from "./questionForm";
 import { artifactPaths, ToolBody, toolSummary } from "./toolCards";
@@ -327,6 +328,7 @@ export function MessageBubble({
   durationMs,
   showHead = true,
   streaming,
+  hideMemoryCitation,
   renderText,
   footnote,
   onRewind,
@@ -353,6 +355,7 @@ export function MessageBubble({
   /** Draw the author line. Inside a marked turn the turn's own line already names the speaker. */
   showHead?: boolean;
   streaming?: boolean;
+  hideMemoryCitation?: boolean;
   /** Draw the body from the raw text instead of Markdown; the archive marks search literals in it. */
   renderText?: (text: string) => ReactNode;
   /** A muted line under the body, such as the tools an archived turn used. */
@@ -370,6 +373,7 @@ export function MessageBubble({
   onRewindMenuOpened?: (token: number) => void;
 }) {
   text = useOriginalMessage(rowId, text);
+  if (!isUser && hideMemoryCitation) text = hideCodexMemoryCitation(text, streaming);
   const t = useT();
   const [rewindMenu, setRewindMenu] = useState<"rewind" | "edit" | false>(false);
   const [editing, setEditing] = useState(false);

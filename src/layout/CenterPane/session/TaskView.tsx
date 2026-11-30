@@ -454,6 +454,7 @@ function SubagentConversation({ sessionId, taskId, live, hidden }: { sessionId: 
           <div className="sv-item" key={entry.id}>
             <Entry
               entry={entry}
+              hideMemoryCitation={kind === "codex"}
               label={label}
               icon={icon}
               openRuns={openRuns}

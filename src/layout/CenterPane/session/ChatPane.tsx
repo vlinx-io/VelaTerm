@@ -3165,6 +3165,7 @@ export function ChatPane({
                       >
                         <Entry
                           entry={entry}
+                          hideMemoryCitation={session.kind === "codex"}
                           label={label}
                           icon={kindIcon}
                           cwd={cwd}
@@ -3189,6 +3190,7 @@ export function ChatPane({
                 <div key={entry.id} data-search-id={entry.id} data-message-id={entry.id} className={"sv-item" + (searchOpen && focused && searchTarget === entry.id ? " sv-search-match" : "")}>
                   <Entry
                     entry={entry}
+                    hideMemoryCitation={session.kind === "codex"}
                     label={label}
                     icon={kindIcon}
                     cwd={cwd}

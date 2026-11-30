@@ -34,6 +34,7 @@ export interface MessageReplacement {
 /** One entry of the list: a single row, or a folded run of tool calls. */
 export const Entry = memo(function Entry({
   entry,
+  hideMemoryCitation,
   label,
   icon,
   cwd,
@@ -50,6 +51,7 @@ export const Entry = memo(function Entry({
   feedback,
 }: {
   entry: DisplayRow;
+  hideMemoryCitation?: boolean;
   label: string;
   icon: ReactNode;
   cwd?: string;
@@ -84,7 +86,7 @@ export const Entry = memo(function Entry({
         {head}
         <ToolRunCard
           calls={entry.calls}
-          renderCall={row => <Row row={row} label={label} icon={icon} cwd={cwd} />}
+          renderCall={row => <Row row={row} label={label} icon={icon} cwd={cwd} hideMemoryCitation={hideMemoryCitation} />}
           running={entry.running}
           open={openRuns.has(entry.id)}
           onToggle={() => onToggleRun(entry.id)}
@@ -98,6 +100,7 @@ export const Entry = memo(function Entry({
       {head}
       <Row
         row={entry.row}
+        hideMemoryCitation={hideMemoryCitation}
         label={label}
         icon={icon}
         cwd={cwd}
@@ -118,6 +121,7 @@ export const Entry = memo(function Entry({
 /** One row of the live conversation. */
 export function Row({
   row,
+  hideMemoryCitation,
   label,
   icon,
   cwd,
@@ -132,6 +136,7 @@ export function Row({
   feedback,
 }: {
   row: ChatRow;
+  hideMemoryCitation?: boolean;
   label: string;
   icon: ReactNode;
   cwd?: string;
@@ -155,14 +160,14 @@ export function Row({
       const steps = row.children?.length ? (
         <div className="sv-subagent">
           {row.children.map((child) => (
-            <Row key={child.id} row={child} label={label} icon={icon} cwd={cwd} />
+            <Row key={child.id} row={child} label={label} icon={icon} cwd={cwd} hideMemoryCitation={hideMemoryCitation} />
           ))}
         </div>
       ) : undefined;
       return (
         <ToolCard
           source={row}
-          renderChildren={children => <div className="sv-subagent">{children.map(child => <Row key={child.id} row={child} label={label} icon={icon} cwd={cwd} />)}</div>}
+          renderChildren={children => <div className="sv-subagent">{children.map(child => <Row key={child.id} row={child} label={label} icon={icon} cwd={cwd} hideMemoryCitation={hideMemoryCitation} />)}</div>}
           name={row.name}
           input={row.input}
           output={row.output}
@@ -224,6 +229,7 @@ export function Row({
           who={row.model ?? label}
           isUser={false}
           streaming={row.streaming}
+          hideMemoryCitation={hideMemoryCitation}
           rowId={row.id}
           icon={icon}
           text={row.text}
