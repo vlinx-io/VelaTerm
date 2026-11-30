@@ -343,3 +343,43 @@ fn cli_expands_real_errors_without_leaking_templates_or_internal_codes() {
         worker.join().unwrap();
     }
 }
+
+#[test]
+fn a_checkout_leaves_the_project_list_when_its_session_moves_away() {
+    let f=Fixture::new();
+    let wt=f.dir.join("moving-checkout");std::fs::create_dir_all(&wt).unwrap();
+    let wt=wt.canonicalize().unwrap().to_string_lossy().into_owned();
+    let other=f.dir.join("other");std::fs::create_dir_all(&other).unwrap();
+    let sid={
+        let conn=f.app.db().conn.lock().unwrap();
+        conn.execute("INSERT INTO projects(id,name,root_path,sort_order,collapsed,created_at) VALUES('q','Other',?1,2,0,0)",[other.canonicalize().unwrap().to_str().unwrap()]).unwrap();
+        crate::db::repo::create_session(&conn,"p",None,"Moving",crate::models::SessionKind::Terminal,None,Some(&wt),None,None,None).unwrap().id
+    };
+    let roots_of=|value:Value| value["indexes"].as_array().unwrap().iter().map(|i|i["root"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(roots_of(list(&f.app,"p").unwrap()),vec![wt.clone(),f.root.to_string_lossy().into_owned()]);
+    crate::db::repo::move_node(&f.app.db().conn.lock().unwrap(),crate::models::NodeKind::Session,&sid,Some("q"),None,None,1).unwrap();
+    assert_eq!(roots_of(list(&f.app,"p").unwrap()),vec![f.root.to_string_lossy().into_owned()]);
+}
+
+#[test]
+fn a_linked_departed_checkout_is_not_selected_automatically_for_its_old_project() {
+    let f=Fixture::new();let memory=f.memory();
+    let wt=f.dir.join("moving-checkout");std::fs::create_dir_all(&wt).unwrap();
+    let wt=wt.canonicalize().unwrap();let wt_str=wt.to_string_lossy().into_owned();
+    let other=f.dir.join("other");std::fs::create_dir_all(&other).unwrap();
+    let (moving,sid)={
+        let conn=f.app.db().conn.lock().unwrap();
+        conn.execute("INSERT INTO projects(id,name,root_path,sort_order,collapsed,created_at) VALUES('q','Other',?1,2,0,0)",[other.canonicalize().unwrap().to_str().unwrap()]).unwrap();
+        let m=crate::db::repo::create_session(&conn,"p",None,"Moving",crate::models::SessionKind::Terminal,None,Some(&wt_str),None,None,None).unwrap();
+        let s=crate::db::repo::create_session(&conn,"p",None,"Old",crate::models::SessionKind::Terminal,None,Some(f.root.to_str().unwrap()),None,None,None).unwrap();
+        (m.id,s.id)
+    };
+    let old=list(&f.app,"p").unwrap()["indexes"].as_array().unwrap().iter().find(|i|i["root"]==wt_str.as_str()).unwrap()["id"].as_str().unwrap().to_string();
+    f.app.db().conn.lock().unwrap().execute("INSERT INTO knowledge_links VALUES('l',?1,?2,'main.ts','module.run','function','',0)",params![memory["id"].as_str(),old]).unwrap();
+    crate::db::repo::move_node(&f.app.db().conn.lock().unwrap(),crate::models::NodeKind::Session,&moving,Some("q"),None,None,1).unwrap();
+    let kept=list(&f.app,"p").unwrap();
+    assert!(kept["indexes"].as_array().unwrap().iter().any(|i|i["id"]==old.as_str()));
+    assert!(!kept["currentRoots"].as_array().unwrap().iter().any(|r|r==wt_str.as_str()));
+    let status=agent::query(&f.app,&json!({"sessionId":sid,"cwd":wt,"action":"status"})).unwrap();
+    assert_eq!(status["index"]["projectId"],"q");
+}

@@ -91,15 +91,18 @@ fn roots(app: &AppCtx, project_id: &str) -> Result<Vec<String>> {
 fn list(app: &AppCtx, project_id: &str) -> Result<Value> {
     let roots = roots(app, project_id)?;
     let conn = app.db().conn.lock().map_err(|e| e.to_string())?;
-    for root in roots {
+    for root in &roots {
         conn.execute("INSERT OR IGNORE INTO knowledge_indexes(id,project_id,root,updated_at) VALUES(?1,?2,?3,?4)",
             params![uuid::Uuid::new_v4().to_string(),project_id,root,now()]).map_err(|e| e.to_string())?;
     }
     conn.execute("UPDATE knowledge_indexes SET status='failed',error='knowledge_interrupted',job_id='' WHERE status IN ('indexing','syncing') AND updated_at<?1", [now()-120_000]).map_err(|e| e.to_string())?;
-    let mut stmt = conn.prepare(&format!("{INDEX_SQL} WHERE project_id=?1 ORDER BY root")).map_err(|e| e.to_string())?;
-    let indexes = stmt.query_map([project_id], read_index).map_err(|e| e.to_string())?
+    // A checkout that has left the project stays listed only while saved memory links point at it, after the
+    // current ones. Automatic selection uses only `currentRoots`.
+    let mut stmt = conn.prepare(&format!("{INDEX_SQL} WHERE project_id=?1 AND (root IN (SELECT value FROM json_each(?2)) OR EXISTS (SELECT 1 FROM knowledge_links l WHERE l.index_id=knowledge_indexes.id)) ORDER BY root")).map_err(|e| e.to_string())?;
+    let mut indexes = stmt.query_map(params![project_id, json!(roots).to_string()], read_index).map_err(|e| e.to_string())?
         .collect::<std::result::Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
-    Ok(json!({"indexes":indexes,"runtime":runtime::status(app)?}))
+    indexes.sort_by_key(|i| !roots.contains(&i.root));
+    Ok(json!({"indexes":indexes,"currentRoots":roots,"runtime":runtime::status(app)?}))
 }
 // Per-directory locks also serialize projects that point at the same physical checkout.
 fn directory_lock(root: &str) -> Arc<Mutex<()>> {
