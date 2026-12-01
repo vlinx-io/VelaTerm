@@ -909,6 +909,10 @@ pub struct ClaudeExtras {
     /// A billing lookup is running, so a quick second turn does not start another.
     #[serde(skip)]
     amp_billing_busy: bool,
+    /// When the last billing poll for this conversation started, successful or not, so a turn only starts
+    /// another once `AMP_BILLING_MIN_INTERVAL` has passed. A failing poll therefore backs off like a good one.
+    #[serde(skip)]
+    amp_billing_polled_at: Option<std::time::Instant>,
     /// The `get_context_usage` answer after the last turn: categories and the compaction-aware maximum.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_usage: Option<Value>,
