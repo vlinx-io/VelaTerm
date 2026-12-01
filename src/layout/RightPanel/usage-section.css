@@ -278,6 +278,11 @@
   color: var(--text-mid);
 }
 
+/* A dollar balance instead of a percentage needs more room than the fixed percentage column. */
+.usg-pct.is-text {
+  min-width: 0;
+}
+
 /* Tone refinements: neutral ink below 70%, muted 0%, amber/red only for alert thresholds. */
 .usg-row.zero .usg-scope {
   color: var(--text-dim);

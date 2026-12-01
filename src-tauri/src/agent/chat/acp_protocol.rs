@@ -221,6 +221,12 @@ pub fn set_mode(id: &str, session: &str, mode: &str) -> Value {
     request(id, "session/set_mode", json!({"sessionId": session, "modeId": mode}))
 }
 
+/// The `amp-acp` adapter's own extension: the Amp thread (`T-...`) behind an ACP session, which is what
+/// `amp threads usage` is keyed by. The adapter advertises it in its `initialize` capabilities.
+pub fn amp_native_metadata(id: &str, session: &str) -> Value {
+    request(id, "amp-acp/session/native-metadata", json!({"sessionId": session}))
+}
+
 pub fn set_model(id: &str, session: &str, model: &str) -> Value {
     request(id, "session/set_model", json!({"sessionId": session, "modelId": model}))
 }

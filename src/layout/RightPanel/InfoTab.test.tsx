@@ -10,6 +10,17 @@ vi.mock("../../ipc/commands", () => ({
   agentTurnStats: vi.fn().mockResolvedValue({ model: "Kiro model", contextLimit: 200000, contextPercent: 37 }),
   usageRefresh: vi.fn().mockResolvedValue(null),
 }));
+let ampExtrasListener: ((event: unknown) => void) | null = null;
+vi.mock("../../ipc/chat", () => ({
+  onChatEvent: vi.fn(async (_id: string, handler: (event: unknown) => void) => {
+    ampExtrasListener = handler;
+    return () => {
+      ampExtrasListener = null;
+    };
+  }),
+  chatSnapshot: vi.fn().mockResolvedValue({}),
+  extrasOf: (snapshot: { ampBilling?: unknown }) => ({ ampBilling: snapshot.ampBilling }),
+}));
 vi.mock("../../ipc/info", () => ({
   processStats: vi.fn().mockResolvedValue(null),
   systemStats: vi.fn().mockResolvedValue(null),
@@ -297,5 +308,53 @@ describe("InfoTab sections", () => {
     expect(within(process).queryByText("shell")).toBeNull();
     expect(screen.getByText("Resources")).toBeTruthy();
     expect(useTermStore.getState().infoCollapsed).toEqual({ agent: true });
+  });
+});
+
+describe("Amp usage", () => {
+  const entry = { error: null, fetchedAt: Date.now(), errorAt: null };
+  const baseUsage = {
+    claude: { data: null, ...entry }, codex: { data: null, ...entry }, grok: { data: null, ...entry },
+    auto: true, intervalSec: 300,
+  };
+  it("shows the remaining credit as dollars with workspace balances", () => {
+    useTermStore.setState({
+      usage: {
+        ...baseUsage,
+        amp: {
+          data: {
+            tier: { name: "Amp Megawatt Tier", remainingUsd: 7.5, totalUsd: 10, remainingPercent: 75, periodEnd: "2027-01-01" },
+            workspaces: [{ name: "team-a", remainingUsd: 0 }],
+          },
+          ...entry,
+        },
+      },
+    });
+    render(<InfoTab session={{ ...session, kind: "amp", agentSessionId: "T-1", engine: "tui" } as Session} cwd="/tmp" />);
+    expect(screen.getByText("Megawatt Tier")).toBeTruthy();
+    expect(screen.getByText("$7.50")).toBeTruthy();
+    expect(screen.getByText("team-a")).toBeTruthy();
+    expect(screen.getByText("$0.00")).toBeTruthy();
+    // The terminal view has no thread to bill, so only the account credit is offered.
+    expect(screen.queryByText("Session billing")).toBeNull();
+  });
+  it("shows an unavailable hint when the balance could not be read", () => {
+    useTermStore.setState({
+      usage: { ...baseUsage, amp: { data: null, error: "Sign in to Amp (amp login) to see its usage", fetchedAt: null, errorAt: Date.now() } },
+    });
+    render(<InfoTab session={{ ...session, kind: "amp", engine: "tui" } as Session} cwd="/tmp" />);
+    expect(screen.getByText("unavailable")).toBeTruthy();
+  });
+  it("shows the conversation's recorded cost, tokens and requests once a turn is billed", async () => {
+    render(<InfoTab session={{ ...session, kind: "amp", engine: "chat" } as Session} cwd="/tmp" />);
+    expect(await screen.findByText("Appears after the first reply")).toBeTruthy();
+    const { act } = await import("@testing-library/react");
+    await act(async () => {
+      ampExtrasListener?.({ type: "extras", extras: { ampBilling: { costUsd: 0.42, totalTokens: 56099, requests: 3 } } });
+    });
+    expect(screen.getByText("Session billing")).toBeTruthy();
+    expect(screen.getByText("$0.42")).toBeTruthy();
+    expect(screen.getByText("56,099")).toBeTruthy();
+    expect(screen.getByText("3")).toBeTruthy();
   });
 });

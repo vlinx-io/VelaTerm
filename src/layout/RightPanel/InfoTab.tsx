@@ -13,6 +13,7 @@ import { processStats, systemStats, type ProcStats, type SystemStats } from "../
 import { type Session } from "../../types";
 import { useTermStore } from "../../store/termStore";
 import { KV, Section } from "./parts";
+import { AmpBillingSection } from "./AmpBillingSection";
 import { TurnSection } from "./TurnSection";
 import { KiroHistoryLink } from "../KiroHistory/navigation";
 import { UsagePanel } from "./UsageSection";
@@ -270,7 +271,9 @@ export function InfoTab({ session, cwd }: { session: Session; cwd: string | null
           ? "zcode"
           : session.kind === "antigravity"
             ? "antigravity"
-            : null;
+            : session.kind === "amp"
+              ? "amp"
+              : null;
 
   // `started` is the process start time. Leaf components own their one-second ticks so InfoTab does
   // not rerender as a whole every second.
@@ -293,6 +296,8 @@ export function InfoTab({ session, cwd }: { session: Session; cwd: string | null
       </Section>
 
       {provider && <UsagePanel sessionId={session.id} kind={session.kind} provider={provider} />}
+
+      {session.kind === "amp" && session.engine === "chat" && <AmpBillingSection sessionId={session.id} />}
 
       {hasContext && <TurnSection key={session.id} session={session} cwd={cwd} agentState={agentState} currentTool={currentTool} />}
 
