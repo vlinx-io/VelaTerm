@@ -270,6 +270,34 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
     term.loadAddon(unicode11);
     term.unicode.activeVersion = "11";
     term.open(container);
+    const optionKeyListeners = new AbortController();
+    if (isMac) {
+      let leftHeld = false;
+      let rightHeld = false;
+      const resetOptionKeys = () => {
+        leftHeld = false;
+        rightHeld = false;
+        term.options.macOptionIsMeta = false;
+      };
+      const updateOptionKeys = (event: KeyboardEvent) => {
+        if (!event.altKey) {
+          resetOptionKeys();
+          return;
+        }
+        if (event.code === "AltLeft") leftHeld = event.type === "keydown";
+        if (event.code === "AltRight") rightHeld = event.type === "keydown";
+        const { leftOptionAsMeta, rightOptionAsMeta } = useTermStore.getState();
+        // Preserve character input if either of the held Option keys is set to Normal.
+        term.options.macOptionIsMeta =
+          (leftHeld || rightHeld) &&
+          (!leftHeld || leftOptionAsMeta) &&
+          (!rightHeld || rightOptionAsMeta);
+      };
+      const options = { capture: true, signal: optionKeyListeners.signal };
+      window.addEventListener("keydown", updateOptionKeys, options);
+      window.addEventListener("keyup", updateOptionKeys, options);
+      window.addEventListener("blur", resetOptionKeys, { signal: optionKeyListeners.signal });
+    }
     const completion = session.kind === "terminal"
       ? installCompletion(term, data => ptyWrite(session.id, data), session.id) : undefined;
 
@@ -977,6 +1005,7 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
 
     return () => {
       disposed = true;
+      optionKeyListeners.abort();
       // Drop this session's scheduler backlog before disposal.
       discardTerminalOutput(session.id);
       clearTimeout(detectTimer);

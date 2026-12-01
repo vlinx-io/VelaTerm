@@ -168,6 +168,8 @@ export interface PersistedSettings {
   termFontSize: number;
   /** Line-height multiplier, independent of conversation typography. */
   termLineHeight: number;
+  leftOptionAsMeta: boolean;
+  rightOptionAsMeta: boolean;
   /** Conversation typography is saved independently of terminal preferences. */
   chatFontFamily: string | null;
   /** Conversation code and tool-output font; null follows uiMonoFontFamily. */
@@ -330,6 +332,8 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   termFontFamily: null,
   termFontSize: DEFAULT_TERMINAL_FONT_SIZE,
   termLineHeight: DEFAULT_TERMINAL_LINE_HEIGHT,
+  leftOptionAsMeta: false,
+  rightOptionAsMeta: false,
   chatFontFamily: null,
   chatCodeFontFamily: null,
   chatFontSize: DEFAULT_CONVERSATION_FONT_SIZE,
@@ -462,6 +466,8 @@ export function loadSettings(): PersistedSettings {
     merged.chatLineHeight = normalizeTextLineHeight(merged.chatLineHeight);
     merged.chatImageMaxMb = normalizeChatImageMaxMb(parsed.chatImageMaxMb);
     merged.termLineHeight = normalizeTextLineHeight(merged.termLineHeight);
+    merged.leftOptionAsMeta = merged.leftOptionAsMeta === true;
+    merged.rightOptionAsMeta = merged.rightOptionAsMeta === true;
     // A section that no longer exists would open Settings on an empty panel.
     if (!SETTINGS_TABS.includes(merged.settingsTab)) merged.settingsTab = "appearance";
     if (

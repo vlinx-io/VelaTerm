@@ -1230,6 +1230,8 @@ interface TermStore {
   /** Terminal font size in pixels, applied live to all terminals. */
   termFontSize: number;
   termLineHeight: number;
+  leftOptionAsMeta: boolean;
+  rightOptionAsMeta: boolean;
   chatFontFamily: string | null;
   /** Conversation code font, or `null` to follow `uiMonoFontFamily`. */
   chatCodeFontFamily: string | null;
@@ -1792,6 +1794,7 @@ interface TermStore {
   /** Terminal font size in pixels, clamped to 10–24. */
   setTermFontSize: (v: number) => void;
   setTermLineHeight: (v: number) => void;
+  setOptionAsMeta: (side: "left" | "right", enabled: boolean) => void;
   setChatFontFamily: (v: string | null) => void;
   setChatFontSize: (v: number) => void;
   setChatLineHeight: (v: number) => void;
@@ -1971,6 +1974,8 @@ function persistAndApplyVisual(getState: () => TermStore) {
     termFontFamily: s.termFontFamily,
     termFontSize: s.termFontSize,
     termLineHeight: s.termLineHeight,
+    leftOptionAsMeta: s.leftOptionAsMeta,
+    rightOptionAsMeta: s.rightOptionAsMeta,
     chatFontFamily: s.chatFontFamily,
     chatCodeFontFamily: s.chatCodeFontFamily,
     chatFontSize: s.chatFontSize,
@@ -5414,6 +5419,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
   setTermLineHeight: (v) => {
     set({ termLineHeight: normalizeTextLineHeight(v) });
+    persistAndApplyVisual(get);
+  },
+  setOptionAsMeta: (side, enabled) => {
+    set(side === "left" ? { leftOptionAsMeta: enabled } : { rightOptionAsMeta: enabled });
     persistAndApplyVisual(get);
   },
   setChatFontFamily: (v) => {

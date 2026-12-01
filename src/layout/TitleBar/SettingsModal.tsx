@@ -509,6 +509,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const termFontFamily = useTermStore((s) => s.termFontFamily);
   const termFontSize = useTermStore((s) => s.termFontSize);
   const termLineHeight = useTermStore((s) => s.termLineHeight);
+  const leftOptionAsMeta = useTermStore((s) => s.leftOptionAsMeta);
+  const rightOptionAsMeta = useTermStore((s) => s.rightOptionAsMeta);
+  const setOptionAsMeta = useTermStore((s) => s.setOptionAsMeta);
   const chatFontFamily = useTermStore((s) => s.chatFontFamily);
   const chatFontSize = useTermStore((s) => s.chatFontSize);
   const chatLineHeight = useTermStore((s) => s.chatLineHeight);
@@ -742,6 +745,26 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <SectionTitle>{t("settings.catTerminal")}</SectionTitle>
                 <ImagePasteModeField />
                 <CompletionModeField />
+                {env.isMac && (["left", "right"] as const).map((side) => {
+                  const label = t(side === "left" ? "settings.leftOptionKey" : "settings.rightOptionKey");
+                  const enabled = side === "left" ? leftOptionAsMeta : rightOptionAsMeta;
+                  return (
+                    <Field key={side} label={label}>
+                      <div role="group" aria-label={label}>
+                        <Seg
+                          value={enabled ? "escape" : "normal"}
+                          options={[["normal", t("settings.optionKeyNormal")], ["escape", "+Esc"]]}
+                          onChange={(mode) => setOptionAsMeta(side, mode === "escape")}
+                        />
+                      </div>
+                    </Field>
+                  );
+                })}
+                {env.isMac && (
+                  <p style={{ fontSize: 11, color: "var(--text-dim)", margin: "6px 0 12px" }}>
+                    {t("settings.optionKeyHint")}
+                  </p>
+                )}
                 <ShellSelect />
                 <Field label={t("settings.termFont")}>
                   <FontSelect

@@ -967,6 +967,10 @@ const zhTW: typeof en = {
   "settings.termFont": "終端機字型", // Terminal font
   "settings.termFontSize": "終端機字級", // Terminal size
   "settings.termLineHeight": "終端機行高",
+  "settings.optionKeyHint": "Claude Code 將 +Esc 模式稱為「Option as Meta」。將任一 Option 鍵保留在一般模式，即可用它輸入特殊字元。",
+  "settings.leftOptionKey": "左 Option 鍵",
+  "settings.rightOptionKey": "右 Option 鍵",
+  "settings.optionKeyNormal": "一般",
   "settings.chatTypography": "對話檢視",
   "settings.chatTypographyHint": "這些設定與終端機分開儲存，變更後立即生效。預設情況下，內文使用介面字型，程式碼使用介面等寬字型。",
   "settings.chatFont": "對話字型",
