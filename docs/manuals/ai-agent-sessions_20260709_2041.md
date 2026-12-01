@@ -38,6 +38,7 @@ Capabilities differ by agent:
   it in the terminal as usual. A subagent that Droid starts reports through the same hooks; VelaTerm ignores those
   reports, so the status dot follows the main conversation only, and a finished subagent keeps it on "working" until
   the main conversation's own turn ends.
+- Droid's model picker in the New Session dialog lists the models `droid exec --help` reports, your own custom models included, by display name. A model chosen there applies to the terminal view as well as the conversation view: Droid's terminal has no model option, so VelaTerm sets it through the same per-launch settings file. It applies to a new conversation only; resuming or forking keeps the conversation's own model.
 - For Copilot, Cursor, Antigravity, Kimi Code, Kiro and Grok Build, VelaTerm adds its own entries to the agent's user configuration the first time you start such a session. These entries do nothing when the agent runs outside VelaTerm.
 - Agents you start yourself in a plain terminal are not affected; status reporting applies only to agent sessions that VelaTerm starts.
 

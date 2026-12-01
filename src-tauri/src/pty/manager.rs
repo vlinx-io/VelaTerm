@@ -674,6 +674,14 @@ impl PtyManager {
         // `<data_dir>/pi/`, OMP's under `<data_dir>/omp/`. The static extension reads the session's injected
         // `VLX_*` values and reports without persisting the port or token. If installation fails, log it and let
         // the agent launch without authoritative state, matching OpenCode's screen-detection fallback.
+        // Droid's terminal has no model flag: a model chosen for a new conversation reaches it through the
+        // per-launch settings file instead. A resumed or forked conversation keeps the model it already has.
+        let droid_model: Option<String> = (kind == SessionKind::Droid && resume_id.is_none())
+            .then(|| {
+                let session = crate::agent::session_settings::session(&app, &id).ok()?;
+                crate::agent::session_settings::resolve(&app, &session).ok()?.model
+            })
+            .flatten();
         let agent_ext_path: Option<String> = match kind {
             SessionKind::Pi | SessionKind::Omp => {
                 let (label, install): (&str, fn(&std::path::Path) -> std::io::Result<std::path::PathBuf>) =
@@ -696,7 +704,7 @@ impl PtyManager {
             // Droid takes its hooks from a settings file for this launch only (`--settings`), written under VelaTerm's
             // own data directory. A failed install lets Droid launch with the activity fallback.
             SessionKind::Droid => match app.data_dir() {
-                Ok(data_dir) => match crate::agent::droid::install(&data_dir, std::path::Path::new(&exe_path)) {
+                Ok(data_dir) => match crate::agent::droid::install(&data_dir, std::path::Path::new(&exe_path), droid_model.as_deref()) {
                     Ok(p) => Some(p.to_string_lossy().to_string()),
                     Err(e) => {
                         crate::diagnostic_warn!("failed to install droid hook settings (droid status reporting unavailable): {e}");
@@ -757,6 +765,10 @@ impl PtyManager {
                 for (key, value) in values { cmd.env(key, value); }
                 Some(if opencode_v2 {crate::agent::session_settings::without_selection_args(kind,Some(&args))}else{args})
             } else { extra_args }
+        } else { extra_args };
+        // The `--model` marker the dialog stored is Droid-only bookkeeping: its terminal would reject the flag.
+        let extra_args = if kind == SessionKind::Droid {
+            Some(crate::agent::session_settings::without_selection_args(kind, extra_args.as_deref())).filter(|a| !a.trim().is_empty())
         } else { extra_args };
         let extra_args = if opencode_v2 {
             let mut args=crate::agent::session_settings::without_selection_args(kind,extra_args.as_deref());

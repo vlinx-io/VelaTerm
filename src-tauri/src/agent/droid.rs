@@ -60,8 +60,11 @@ fn hook_command(target: &Path, event: &str) -> String {
     }
 }
 
-/// The settings document that registers every rule against `target`.
-fn settings_json(target: &Path) -> String {
+/// The settings document that registers every rule against `target`, and, when a model was chosen for this launch,
+/// makes it the session's model. Droid's terminal has no model flag, but `sessionDefaultSettings.model` in a
+/// `--settings` file starts the session on it (verified against Droid 1.24.0: the TUI opened on the named model
+/// instead of the user's default).
+fn settings_json(target: &Path, model: Option<&str>) -> String {
     let mut hooks = serde_json::Map::new();
     for (source, matcher, event) in RULES {
         let mut group = serde_json::Map::new();
@@ -79,7 +82,24 @@ fn settings_json(target: &Path) -> String {
             .expect("hook groups are an array")
             .push(serde_json::Value::Object(group));
     }
-    serde_json::to_string_pretty(&serde_json::json!({ "hooks": hooks })).expect("hook settings serialize")
+    let mut doc = serde_json::json!({ "hooks": hooks });
+    if let Some(model) = model {
+        doc["sessionDefaultSettings"] = serde_json::json!({ "model": model });
+    }
+    serde_json::to_string_pretty(&doc).expect("hook settings serialize")
+}
+
+/// The settings file name for a launch: one shared file without a model, and one per distinct model with it, so
+/// sessions on the same model share a file and nothing accumulates per session.
+fn settings_file_name(model: Option<&str>) -> String {
+    match model {
+        None => "settings.json".to_string(),
+        Some(model) => {
+            // FNV-1a: stable across runs and builds, which a file name that is reused later must be.
+            let hash = model.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+            format!("settings-{hash:016x}.json")
+        }
+    }
 }
 
 fn write_if_changed(path: &Path, content: &str) -> std::io::Result<()> {
@@ -90,8 +110,8 @@ fn write_if_changed(path: &Path, content: &str) -> std::io::Result<()> {
 }
 
 /// Write the forwarder and the per-launch settings file; returns the settings path for `--settings`. `exe` is
-/// VelaTerm's own executable, used only by the Windows bridge.
-pub fn install(data_dir: &Path, exe: &Path) -> std::io::Result<PathBuf> {
+/// VelaTerm's own executable, used only by the Windows bridge. `model` starts a new conversation on that model.
+pub fn install(data_dir: &Path, exe: &Path, model: Option<&str>) -> std::io::Result<PathBuf> {
     let dir = droid_dir(data_dir);
     std::fs::create_dir_all(&dir)?;
     let script = dir.join("hook.sh");
@@ -109,8 +129,9 @@ pub fn install(data_dir: &Path, exe: &Path) -> std::io::Result<PathBuf> {
         }
         script
     };
-    let settings = dir.join("settings.json");
-    write_if_changed(&settings, &settings_json(&target))?;
+    let model = model.map(str::trim).filter(|m| !m.is_empty());
+    let settings = dir.join(settings_file_name(model));
+    write_if_changed(&settings, &settings_json(&target, model))?;
     Ok(settings)
 }
 
@@ -135,7 +156,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn settings_register_every_status_event_against_the_forwarder() {
-        let doc: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/data/droid/hook.sh"))).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/data/droid/hook.sh"), None)).unwrap();
         assert_eq!(commands(&doc, "SessionStart"), [(None, "sh '/data/droid/hook.sh' droid_boot".to_string())]);
         assert_eq!(commands(&doc, "UserPromptSubmit")[0].1, "sh '/data/droid/hook.sh' droid_working");
         assert_eq!(commands(&doc, "PreToolUse")[0].0.as_deref(), Some("*"));
@@ -150,13 +171,13 @@ mod tests {
         assert_eq!(notification[1], (Some("idle_prompt".into()), "sh '/data/droid/hook.sh' droid_idle".into()));
         // Nothing else is registered, and every command carries a timeout.
         assert_eq!(doc["hooks"].as_object().unwrap().len(), 7);
-        assert!(!settings_json(Path::new("/x")).contains("token"));
+        assert!(!settings_json(Path::new("/x"), None).contains("token"));
     }
 
     #[cfg(unix)]
     #[test]
     fn a_path_with_quotes_stays_one_shell_word() {
-        let doc: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/my data/it's/hook.sh"))).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/my data/it's/hook.sh"), None)).unwrap();
         assert_eq!(commands(&doc, "Stop")[0].1, "sh '/my data/it'\\''s/hook.sh' droid_waiting");
     }
 
@@ -172,14 +193,50 @@ mod tests {
     fn install_writes_an_executable_forwarder_and_is_idempotent() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("vlx-droid-install-{}", uuid::Uuid::new_v4()));
-        let settings = install(&dir, Path::new("/exe")).unwrap();
+        let settings = install(&dir, Path::new("/exe"), None).unwrap();
         assert_eq!(settings, dir.join("droid").join("settings.json"));
         let script = dir.join("droid").join("hook.sh");
         assert_eq!(std::fs::metadata(&script).unwrap().permissions().mode() & 0o111, 0o111);
         assert!(std::fs::read_to_string(&script).unwrap().contains("VLX_SPAWN_URL"));
         let first = std::fs::metadata(&settings).unwrap().modified().unwrap();
-        install(&dir, Path::new("/exe")).unwrap();
+        install(&dir, Path::new("/exe"), None).unwrap();
         assert_eq!(std::fs::metadata(&settings).unwrap().modified().unwrap(), first, "unchanged content is not rewritten");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chosen_model_becomes_the_sessions_default_without_touching_the_hooks() {
+        let target = Path::new("/data/droid/hook.sh");
+        let plain: serde_json::Value = serde_json::from_str(&settings_json(target, None)).unwrap();
+        assert!(plain.get("sessionDefaultSettings").is_none(), "no model chosen: Droid keeps the user's default");
+        let chosen: serde_json::Value = serde_json::from_str(&settings_json(target, Some("claude-opus-5-5"))).unwrap();
+        assert_eq!(chosen["sessionDefaultSettings"]["model"], "claude-opus-5-5");
+        assert_eq!(chosen["hooks"], plain["hooks"]);
+        // A custom model's id is carried verbatim, colons and slashes included.
+        let custom: serde_json::Value = serde_json::from_str(&settings_json(target, Some("custom:a/b-0"))).unwrap();
+        assert_eq!(custom["sessionDefaultSettings"]["model"], "custom:a/b-0");
+    }
+
+    #[test]
+    fn settings_files_are_shared_per_model_and_never_collide() {
+        assert_eq!(settings_file_name(None), "settings.json");
+        let a = settings_file_name(Some("claude-opus-5-5"));
+        assert_eq!(a, settings_file_name(Some("claude-opus-5-5")), "stable for the same model");
+        assert_ne!(a, settings_file_name(Some("claude-opus-5")));
+        assert!(a.starts_with("settings-") && a.ends_with(".json") && !a.contains('/'));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_with_a_model_writes_its_own_file_and_leaves_the_plain_one_alone() {
+        let dir = std::env::temp_dir().join(format!("vlx-droid-model-{}", uuid::Uuid::new_v4()));
+        let plain = install(&dir, Path::new("/exe"), None).unwrap();
+        let with_model = install(&dir, Path::new("/exe"), Some(" claude-opus-5-5 ")).unwrap();
+        assert_ne!(plain, with_model);
+        assert!(std::fs::read_to_string(&with_model).unwrap().contains("\"model\": \"claude-opus-5-5\""));
+        assert!(!std::fs::read_to_string(&plain).unwrap().contains("sessionDefaultSettings"));
+        // A blank choice is no choice.
+        assert_eq!(install(&dir, Path::new("/exe"), Some("  ")).unwrap(), plain);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
