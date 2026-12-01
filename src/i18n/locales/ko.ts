@@ -1363,6 +1363,7 @@ const ko: typeof en = {
   "tree.filterMarkSection": "표시", // Mark
   "tree.sortSection": "정렬", // Order
   "tree.sortByActivity": "활동순으로 정렬", // Sort by activity
+  "tree.newSessionsAtTop": "새 세션을 맨 위에 추가",
   "tree.sortByActivityHint": "최근에 활동한 프로젝트와 세션을 상단에 유지합니다. 끄면 수동 정렬 순서로 복원됩니다.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "기본",
   "tree.viewUntitled": "이름 없는 보기",

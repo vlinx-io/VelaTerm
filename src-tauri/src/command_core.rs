@@ -455,21 +455,6 @@ pub fn set_node_mark(
     Ok(())
 }
 
-/// The shared preferences block the frontend persists as JSON under this app_settings key (`SETTINGS_KEY` in
-/// src/store/settings.ts); `sortByActivity` inside it is the sidebar's activity-order switch.
-const SETTINGS_BLOCK_KEY: &str = "vlx-settings";
-
-/// Whether "Sort by activity" is switched on. Preferences are shared across shells, so this one backend copy is
-/// authoritative; a missing or unparsable block means off.
-fn sort_by_activity_enabled(conn: &rusqlite::Connection) -> bool {
-    repo::get_app_setting(conn, SETTINGS_BLOCK_KEY)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|block| block.get("sortByActivity").and_then(|v| v.as_bool()))
-        .unwrap_or(false)
-}
-
 /// Records activity on a session for the sidebar's activity order and returns whether anything was written.
 /// The repository coalesces bursts to at most one write per second per session. The stamp is always kept, so
 /// switching the mode on later shows the real history, but `tree://changed` is broadcast only while the mode
@@ -483,7 +468,7 @@ fn touch_session_activity_at(ctx: &AppCtx, id: &str, at_ms: i64) -> Result<bool,
     let (changed, broadcast) = {
         let conn = ctx.db().conn.lock().unwrap();
         let changed = repo::touch_session_activity(&conn, id, at_ms)?;
-        (changed, changed && sort_by_activity_enabled(&conn))
+        (changed, changed && repo::app_setting_enabled(&conn, "sortByActivity"))
     };
     if broadcast {
         ctx.emit(TREE_CHANGED, ());

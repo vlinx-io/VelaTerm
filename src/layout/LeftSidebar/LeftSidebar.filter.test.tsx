@@ -38,6 +38,8 @@ const storeState = vi.hoisted(() => ({
   dynamicStatusFilter: true,
   sortByActivity: false,
   setSortByActivity: vi.fn(),
+  newSessionsAtTop: false,
+  setNewSessionsAtTop: vi.fn(),
   setStatusFilter: vi.fn(),
   appendSidebarTreeViewStatusMatches: vi.fn(),
   refreshSidebarTreeViewStatusMatches: vi.fn(),
@@ -332,6 +334,8 @@ describe("LeftSidebar filter menu counts", () => {
 
       fireEvent.click(screen.getByText("tree.sortByActivity"));
       expect(storeState.setSortByActivity).toHaveBeenCalledWith(true);
+      fireEvent.click(screen.getByRole("button", { name: "tree.newSessionsAtTop", pressed: false }));
+      expect(storeState.setNewSessionsAtTop).toHaveBeenCalledWith(true);
 
       fireEvent.keyDown(document, { key: "Escape" });
       expect(document.body.querySelector(".filter-menu")).toBeNull();

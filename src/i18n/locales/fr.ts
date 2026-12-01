@@ -1370,6 +1370,7 @@ const fr: typeof en = {
   "tree.filterMarkSection": "Repère", // Mark
   "tree.sortSection": "Ordre", // Order
   "tree.sortByActivity": "Trier par activité", // Sort by activity
+  "tree.newSessionsAtTop": "Insérer les nouvelles sessions en haut",
   "tree.sortByActivityHint": "Place en haut les projets et sessions les plus récemment actifs ; désactivé, l’ordre manuel est rétabli.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Principale",
   "tree.viewUntitled": "Vue sans nom",

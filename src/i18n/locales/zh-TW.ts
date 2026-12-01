@@ -1351,6 +1351,7 @@ const zhTW: typeof en = {
   "tree.filterMarkSection": "標記", // Mark
   "tree.sortSection": "排序", // Order
   "tree.sortByActivity": "按活躍度排序", // Sort by activity
+  "tree.newSessionsAtTop": "將新工作階段加到頂端",
   "tree.sortByActivityHint": "將最近活躍的專案和會話置於頂端；關閉後恢復手動順序。", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "主分身",
   "tree.viewUntitled": "未命名分身",

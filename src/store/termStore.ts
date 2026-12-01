@@ -32,7 +32,7 @@ import {
   type SessionStateBatch,
 } from "../ipc/sessionState";
 import type { BackgroundRun } from "../ipc/runs";
-import { pushSetting } from "../ipc/settingsSync";
+import { flushNow, pushSetting } from "../ipc/settingsSync";
 import { isShareSurface } from "../ipc/shareBase";
 import { isTauri } from "../ipc/transport";
 import { env } from "../platform";
@@ -1303,6 +1303,7 @@ interface TermStore {
   showMobileRail: boolean;
   /** Sidebar order: on keeps the most recently active projects and sessions at the top, off is the manual order. */
   sortByActivity: boolean;
+  newSessionsAtTop: boolean;
   /**
    * Live copy of each persistent session's last activity in milliseconds, keyed by session id. Seeded from the
    * tree snapshot's `lastActiveAt` and advanced immediately by `noteSessionActivity`, so the sidebar reorders
@@ -1745,6 +1746,7 @@ interface TermStore {
   setComposerInlineChips: (ids: ComposerChipId[]) => void;
   /** Switches the sidebar between the activity order and the manual order, persisted like the other preferences. */
   setSortByActivity: (v: boolean) => void;
+  setNewSessionsAtTop: (v: boolean) => void;
   /**
    * Records activity on a persistent session: advances the live copy and asks the backend to persist the stamp.
    * Called by the two input paths (terminal input, chat submission) and by the agent-state observer. Reading is
@@ -2006,6 +2008,7 @@ function persistAndApplyVisual(getState: () => TermStore) {
     sidebarRailLayout: s.sidebarRailLayout,
     showMobileRail: s.showMobileRail,
     sortByActivity: s.sortByActivity,
+    newSessionsAtTop: s.newSessionsAtTop,
   };
   saveSettings(ps);
   applyVisual(visualOf(ps));
@@ -2650,7 +2653,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       return {
         projects,
         groups,
-        sessions: [...sessions, session],
+        sessions: [...sessions, session].sort((a, b) => a.sortOrder - b.sortOrder),
         runtimes,
         revealSuppressId: session.id,
         ...keepInStatusFilters(state, session.id),
@@ -4065,7 +4068,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       delete ephemeralSessions[id];
       return {
         ephemeralSessions,
-        sessions: [...state.sessions, created],
+        sessions: [...state.sessions, created].sort((a, b) => a.sortOrder - b.sortOrder),
         pinnedTabs: state.pinnedTabs.filter((t) => t !== id),
       };
     });
@@ -5304,6 +5307,11 @@ export const useTermStore = create<TermStore>((set, get) => ({
   setComposerInlineChips: (ids) => {
     set({ composerInlineChips: sanitizeComposerInlineChips(ids) });
     persistAndApplyVisual(get);
+  },
+  setNewSessionsAtTop: (v) => {
+    set({ newSessionsAtTop: v });
+    persistAndApplyVisual(get);
+    void flushNow();
   },
   setSortByActivity: (v) => {
     set({ sortByActivity: v });

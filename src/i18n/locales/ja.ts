@@ -1368,6 +1368,7 @@ const ja: typeof en = {
   "tree.filterMarkSection": "マーク", // Mark
   "tree.sortSection": "並び順", // Order
   "tree.sortByActivity": "アクティビティ順に並べ替え", // Sort by activity
+  "tree.newSessionsAtTop": "新しいセッションを先頭に追加",
   "tree.sortByActivityHint": "最近アクティブなプロジェクトとセッションを上に表示します。オフにすると手動の並び順に戻ります。", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "メイン",
   "tree.viewUntitled": "名称未設定ビュー",

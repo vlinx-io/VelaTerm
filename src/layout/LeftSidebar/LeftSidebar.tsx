@@ -160,6 +160,8 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
   const dynamicStatusFilter = useTermStore((s) => s.dynamicStatusFilter);
   const sortByActivity = useTermStore((s) => s.sortByActivity);
   const setSortByActivity = useTermStore((s) => s.setSortByActivity);
+  const newSessionsAtTop = useTermStore((s) => s.newSessionsAtTop);
+  const setNewSessionsAtTop = useTermStore((s) => s.setNewSessionsAtTop);
   const setStatusFilter = useTermStore((s) => s.setSidebarTreeViewStatusFilter);
   const appendStatusMatches = useTermStore((s) => s.appendSidebarTreeViewStatusMatches);
   const setMarkFilter = useTermStore((s) => s.setSidebarTreeViewMarkFilter);
@@ -252,7 +254,7 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
           align="start"
           sideOffset={5}
           collisionPadding={8}
-          className="filter-menu max-h-[min(480px,calc(100vh-16px))] w-[200px] overflow-y-auto p-1"
+          className="filter-menu max-h-[calc(100dvh-16px)] w-[200px] overflow-y-auto p-1"
           onOpenAutoFocus={(e) => e.preventDefault()}
           onClick={(event) => event.stopPropagation()}
         >
@@ -312,6 +314,15 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
           >
             <span className="ck">{sortByActivity && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
             <span className="lbl">{t("tree.sortByActivity")}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={newSessionsAtTop}
+            className={newSessionsAtTop ? "filter-menu-item on" : "filter-menu-item"}
+            onClick={() => setNewSessionsAtTop(!newSessionsAtTop)}
+          >
+            <span className="ck">{newSessionsAtTop && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
+            <span className="lbl">{t("tree.newSessionsAtTop")}</span>
           </button>
         </PopoverContent>
       </Popover>

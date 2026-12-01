@@ -1379,6 +1379,7 @@ const ru: typeof en = {
   "tree.filterMarkSection": "Метка", // Mark
   "tree.sortSection": "Порядок", // Order
   "tree.sortByActivity": "Сортировать по активности", // Sort by activity
+  "tree.newSessionsAtTop": "Добавлять новые сессии сверху",
   "tree.sortByActivityHint": "Отображает недавно активные проекты и сессии сверху; при выключении восстанавливается ручной порядок.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Основной",
   "tree.viewUntitled": "Безымянное представление",

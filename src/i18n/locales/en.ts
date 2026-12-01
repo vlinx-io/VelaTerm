@@ -1368,6 +1368,7 @@ const en = {
   "tree.filterMarkSection": "Mark",
   "tree.sortSection": "Order",
   "tree.sortByActivity": "Sort by activity",
+  "tree.newSessionsAtTop": "New Session on Top",
   "tree.sortByActivityHint": "Keeps the most recently active projects and sessions at the top; off restores the manual order.",
   "tree.viewMainName": "Main",
   "tree.viewUntitled": "Untitled view",

@@ -1371,6 +1371,7 @@ const es: typeof en = {
   "tree.filterMarkSection": "Marca", // Mark
   "tree.sortSection": "Orden", // Order
   "tree.sortByActivity": "Ordenar por actividad", // Sort by activity
+  "tree.newSessionsAtTop": "Insertar nuevas sesiones arriba",
   "tree.sortByActivityHint": "Mantiene arriba los proyectos y sesiones con actividad más reciente; al desactivarlo, se restaura el orden manual.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Principal",
   "tree.viewUntitled": "Vista sin nombre",

@@ -1350,6 +1350,7 @@ const zhCN: typeof en = {
   "tree.filterMarkSection": "标记",
   "tree.sortSection": "排序",
   "tree.sortByActivity": "按活跃度排序",
+  "tree.newSessionsAtTop": "将新会话添加到顶部",
   "tree.sortByActivityHint": "将最近活跃的项目和会话保持在顶部；关闭后恢复手动顺序。",
   "tree.viewMainName": "主分身",
   "tree.viewUntitled": "未命名分身",

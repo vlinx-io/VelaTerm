@@ -375,6 +375,28 @@ pub fn create_group(
     create_group_full(conn, project_id, parent_group_id, name, None, None)
 }
 
+fn new_session_sort_order(
+    conn: &Connection,
+    project_id: &str,
+    group_id: Option<&str>,
+    parent_session_id: Option<&str>,
+) -> Result<i64, String> {
+    if !app_setting_enabled(conn, "newSessionsAtTop") {
+        return Ok(now_millis());
+    }
+
+    let first: Option<i64> = conn
+        .query_row(
+            "SELECT MIN(sort_order) FROM sessions
+             WHERE project_id = ?1 AND group_id IS ?2 AND parent_session_id IS ?3
+               AND archived_at IS NULL",
+            params![project_id, group_id, parent_session_id.filter(|id| !id.is_empty())],
+            |row| row.get(0),
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(first.map_or_else(now_millis, |order| order.saturating_sub(1000)))
+}
+
 /// Create session configuration under a group or at project root.
 ///
 /// Test-only legacy wrapper without custom agent arguments; production uses `create_session_full`.
@@ -515,7 +537,7 @@ pub fn create_session_identified(
             Some("chat") => "chat".to_string(),
             _ => "tui".to_string(),
         },
-        sort_order: now_millis(),
+        sort_order: new_session_sort_order(conn, project_id, group_id, parent_session_id)?,
         created_at: now_secs(),
     };
 
@@ -693,7 +715,7 @@ pub fn persist_session(
         browser_url: None,
         mark: None,
         last_active_at: None,
-        sort_order: now_millis(),
+        sort_order: new_session_sort_order(conn, project_id, group_id, parent_session_id)?,
         created_at: now_secs(),
     };
 
@@ -1093,6 +1115,15 @@ pub fn get_app_settings(conn: &Connection) -> Result<HashMap<String, String>, St
 }
 
 /// Read one app preference, or `None` when it was never written.
+pub fn app_setting_enabled(conn: &Connection, key: &str) -> bool {
+    get_app_setting(conn, "vlx-settings")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|block| block.get(key).and_then(|value| value.as_bool()))
+        .unwrap_or(false)
+}
+
 pub fn get_app_setting(conn: &Connection, key: &str) -> Result<Option<String>, String> {
     conn.query_row(
         "SELECT value FROM app_settings WHERE key = ?1",
@@ -1454,7 +1485,12 @@ pub fn fork_session(conn: &Connection, source_id: &str) -> Result<Session, Strin
         // A fork continues the same line of work, so it keeps the source's marker.
         mark: source.mark.clone(),
         last_active_at: None,
-        sort_order: now_millis(),
+        sort_order: new_session_sort_order(
+            conn,
+            &source.project_id,
+            source.group_id.as_deref(),
+            source.parent_session_id.as_deref(),
+        )?,
         created_at: now_secs(),
     };
 
@@ -2927,6 +2963,40 @@ mod tests {
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         conn.execute_batch(crate::db::schema::SCHEMA).unwrap();
         conn
+    }
+
+    #[test]
+    fn new_sessions_at_top_preserves_existing_sibling_order() {
+        let conn = mem_conn();
+        let project = create_virtual_project(&conn, "Project").unwrap();
+        let group = create_group(&conn, &project.id, None, "Group").unwrap();
+        let create = |group_id, name| {
+            create_session(
+                &conn, &project.id, group_id, name, SessionKind::Claude,
+                None, None, None, None, None,
+            )
+            .unwrap()
+        };
+        let outside = create(None, "Outside");
+        let first = create(Some(group.id.as_str()), "First");
+        let second = create(Some(group.id.as_str()), "Second");
+        conn.execute("UPDATE sessions SET sort_order = 10 WHERE id = ?1", [&second.id]).unwrap();
+        conn.execute("UPDATE sessions SET sort_order = -5000 WHERE id = ?1", [&outside.id]).unwrap();
+        let bottom = create(Some(group.id.as_str()), "Bottom");
+        assert!(bottom.sort_order >= first.sort_order);
+
+        set_app_settings(
+            &conn,
+            &HashMap::from([("vlx-settings".to_string(), r#"{"newSessionsAtTop":true}"#.to_string())]),
+        )
+        .unwrap();
+        let top = create(Some(group.id.as_str()), "Top");
+        assert_eq!(top.sort_order, -990);
+        assert!(create(Some(group.id.as_str()), "New top").sort_order < top.sort_order);
+        let stored_order: i64 = conn.query_row(
+            "SELECT sort_order FROM sessions WHERE id = ?1", [&second.id], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(stored_order, 10);
     }
 
     /// Build a `SessionBrief` list for resolution tests without touching a database.
