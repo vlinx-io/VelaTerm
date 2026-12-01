@@ -611,6 +611,22 @@ fn resume_id_after_check(
 
 // Pre-resume existence verification.
 
+/// Droid's sessions root: `~/.factory/sessions`.
+fn droid_sessions_root() -> Option<std::path::PathBuf> {
+    crate::host::home_dir().map(|h| h.join(".factory").join("sessions"))
+}
+
+/// Whether no folder under Droid's sessions root holds `<id>.jsonl`. An unreadable root cannot prove absence.
+pub(crate) fn droid_session_missing(id: &str) -> bool {
+    droid_session_missing_in(droid_sessions_root().as_deref(), id)
+}
+
+fn droid_session_missing_in(root: Option<&std::path::Path>, id: &str) -> bool {
+    let Some(root) = root.filter(|r| r.is_dir()) else { return false };
+    let Ok(entries) = std::fs::read_dir(root) else { return false };
+    !entries.flatten().any(|folder| folder.path().join(format!("{id}.jsonl")).is_file())
+}
+
 /// Whether a conversation is **confirmed absent**. Only true triggers fallback to a fresh launch.
 ///
 /// Best-effort semantics: absence requires an accessible root with no matching file. An inaccessible root cannot be
@@ -651,6 +667,9 @@ pub fn confirmed_missing(kind: SessionKind, id: &str) -> bool {
         SessionKind::Deepseek => opencode_session_missing(id),
         // Kimi Code manages internal storage; let `--session` handle IDs when reliable verification is unavailable.
         SessionKind::Kimi => false,
+        // Droid writes `<id>.jsonl` under `~/.factory/sessions/<folder>/`, so a readable sessions root with no
+        // such file means the conversation is gone and a fresh session starts instead of a failing `-r`.
+        SessionKind::Droid => droid_session_missing(id),
         // ZCode keeps sessions in SQLite under ~/.zcode/cli/db. An unknown or soft-deleted ID fails only once its
         // server is asked to open it, so confirm absence from a readable database and start a new session instead.
         SessionKind::Zcode => crate::agent::zcode::session_missing(id),
@@ -1666,5 +1685,19 @@ mod tests {
             got.is_some(),
             "at least one session id should be parsed out of the real rollout files"
         );
+    }
+
+    #[test]
+    fn droid_resume_is_missing_only_when_a_readable_root_lacks_the_session() {
+        let dir = std::env::temp_dir().join(format!("vlx-droid-resume-{}", uuid::Uuid::new_v4()));
+        let folder = dir.join("-some-project");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("abc-123.jsonl"), "{}\n").unwrap();
+        assert!(!droid_session_missing_in(Some(&dir), "abc-123"));
+        assert!(droid_session_missing_in(Some(&dir), "other-id"));
+        // An unreadable or absent root cannot prove the conversation is gone.
+        assert!(!droid_session_missing_in(Some(&dir.join("nope")), "abc-123"));
+        assert!(!droid_session_missing_in(None, "abc-123"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

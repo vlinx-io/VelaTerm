@@ -24,6 +24,6 @@ describe("chat capabilities", () => {
 
   it("keeps DeepSeek, which has no terminal interface, out of the terminal view", () => {
     for (const kind of ["deepseek", "zcode"] as const) expect(hasTerminalInterface(kind)).toBe(false);
-    for (const kind of ["claude", "codex", "copilot", "terminal"] as const) expect(hasTerminalInterface(kind)).toBe(true);
+    for (const kind of ["claude", "codex", "copilot", "droid", "terminal"] as const) expect(hasTerminalInterface(kind)).toBe(true);
   });
 });

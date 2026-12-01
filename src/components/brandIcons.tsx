@@ -217,6 +217,22 @@ export function crushMarkEl(size = 14) {
   return <CrushMark size={size} />;
 }
 
+/** Factory's brand colour. */
+export const DROID_BRAND_COLOR = "#EE6018";
+
+/** Factory Droid asterisk mark, drawn in the caller's currentColor. */
+function DroidMark({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" role="img" aria-label="Droid">
+      <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" />
+    </svg>
+  );
+}
+
+export function droidMarkEl(size = 14) {
+  return <DroidMark size={size} />;
+}
+
 /** Kimi Code crescent-and-star mark reflecting the Kimi/Moonshot identity. */
 function KimiMark({ size = 14 }: { size?: number }) {
   return (

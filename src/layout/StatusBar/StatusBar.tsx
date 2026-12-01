@@ -55,6 +55,7 @@ function kindLabel(kind: SessionKind): string {
   if (kind === "kimi") return "Kimi Code";
   if (kind === "kiro") return "Kiro";
   if (kind === "grok") return "Grok Build";
+  if (kind === "droid") return "Droid";
   if (kind === "zoo") return "Zoo Code";
   if (kind === "zcode") return "ZCode";
   if (kind === "deepseek") return "DeepSeek";

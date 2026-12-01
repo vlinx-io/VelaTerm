@@ -42,6 +42,10 @@ pub enum SessionKind {
     Grok,
     /// Zoo Code headless CLI, currently executable as `roo`, using screen/activity state fallbacks.
     Zoo,
+    /// Factory Droid (`droid`). One binary serves both views: the terminal runs the TUI and the conversation
+    /// view runs `droid exec --output-format acp`. Status comes from Droid's lifecycle hooks, injected per
+    /// launch through `--settings`.
+    Droid,
     /// Z.ai ZCode (`zcode`). Its agent ships inside the ZCode desktop release rather than as a terminal CLI
     /// users can install, so it runs only in the conversation view, driven by `zcode app-server --stdio`.
     Zcode,
@@ -112,6 +116,7 @@ impl SessionKind {
             SessionKind::Kimi => "kimi",
             SessionKind::Kiro => "kiro",
             SessionKind::Grok => "grok",
+            SessionKind::Droid => "droid",
             SessionKind::Zoo => "zoo",
             SessionKind::Zcode => "zcode",
             SessionKind::Crush => "crush",
@@ -135,6 +140,7 @@ impl SessionKind {
             "kimi" => SessionKind::Kimi,
             "kiro" => SessionKind::Kiro,
             "grok" => SessionKind::Grok,
+            "droid" => SessionKind::Droid,
             "zoo" => SessionKind::Zoo,
             "zcode" => SessionKind::Zcode,
             "crush" => SessionKind::Crush,

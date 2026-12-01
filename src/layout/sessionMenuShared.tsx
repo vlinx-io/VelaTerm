@@ -28,6 +28,7 @@ export const AGENT_ARGS_KINDS: SessionKind[] = [
   "kiro",
   "grok",
   "zoo",
+  "droid",
 ];
 export function supportsAgentArgs(kind: SessionKind): boolean {
   return AGENT_ARGS_KINDS.includes(kind);
@@ -50,6 +51,7 @@ export const RESUMABLE_KINDS: { kind: SessionKind; label: string }[] = [
   { kind: "kimi", label: "Kimi Code" },
   { kind: "kiro", label: "Kiro" },
   { kind: "grok", label: "Grok Build" },
+  { kind: "droid", label: "Droid" },
   { kind: "zoo", label: "Zoo Code" },
 ];
 
@@ -76,6 +78,7 @@ export function kindLabel(kind: SessionKind): string {
   if (kind === "kimi") return "Kimi Code";
   if (kind === "kiro") return "Kiro";
   if (kind === "grok") return "Grok Build";
+  if (kind === "droid") return "Droid";
   if (kind === "zcode") return "ZCode";
   if (kind === "deepseek") return "DeepSeek";
   return "Zoo Code";

@@ -554,6 +554,7 @@ impl PtyManager {
                 | SessionKind::Kiro
                 | SessionKind::Grok
                 | SessionKind::Zoo
+                | SessionKind::Droid
         );
         if is_agent_session {
             cmd.env("TERM_PROGRAM", "vlx-term");
@@ -1474,6 +1475,24 @@ impl PtyManager {
             }
             // Zoo Code has no injectable lifecycle hooks yet; mark its type and combine TUI detection with
             // PTY activity monitoring for long-running tools.
+            // Droid is marked immediately and relies on the lifecycle hooks injected through `--settings`; the
+            // activity monitor is only a fallback until the first hook arrives.
+            SessionKind::Droid => {
+                app_extra.emit(
+                    &status_event_extra,
+                    StatusSignal::Agent {
+                        agent: Some("droid".to_string()),
+                        state_source: None,
+                    },
+                );
+                spawn_status_monitor(
+                    app_extra,
+                    status_event_extra,
+                    Arc::clone(&last_activity),
+                    Arc::clone(&alive),
+                    None,
+                );
+            }
             SessionKind::Zoo => {
                 app_extra.emit(
                     &status_event_extra,

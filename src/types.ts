@@ -5,7 +5,7 @@ export type SessionId = string;
 export type SessionStatus = "idle" | "running" | "exited" | "error";
 
 /** AI agent kind detected within a session. */
-export type AgentKind = "claude" | "codex" | "opencode" | "copilot" | "cursor" | "antigravity" | "cline" | "pi" | "omp" | "crush" | "kimi" | "kiro" | "grok" | "zoo" | "zcode" | "deepseek";
+export type AgentKind = "claude" | "codex" | "opencode" | "copilot" | "cursor" | "antigravity" | "cline" | "pi" | "omp" | "crush" | "kimi" | "kiro" | "grok" | "zoo" | "droid" | "zcode" | "deepseek";
 
 /**
  * Session kind, which determines launch behavior.
@@ -20,11 +20,11 @@ export type AgentKind = "claude" | "codex" | "opencode" | "copilot" | "cursor" |
  * - deepseek: DeepSeek, which runs through OpenCode's local server but keeps its own session type.
  *   It has no terminal interface and runs only in the conversation view.
  */
-export type SessionKind = "terminal" | "claude" | "codex" | "opencode" | "copilot" | "cursor" | "antigravity" | "cline" | "pi" | "omp" | "crush" | "kimi" | "kiro" | "grok" | "zoo" | "zcode" | "deepseek" | "browser";
+export type SessionKind = "terminal" | "claude" | "codex" | "opencode" | "copilot" | "cursor" | "antigravity" | "cline" | "pi" | "omp" | "crush" | "kimi" | "kiro" | "grok" | "zoo" | "droid" | "zcode" | "deepseek" | "browser";
 
 /** Agents with permission controls. Claude/Codex/OpenCode obtain their choices from the backend;
  * other supported agents expose a bypass switch. OpenCode injects configuration rather than a flag. */
-export const PERMISSION_TOGGLE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "copilot", "cursor", "antigravity", "cline", "omp", "crush", "kimi", "kiro", "grok", "zoo", "zcode", "deepseek"];
+export const PERMISSION_TOGGLE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "copilot", "cursor", "antigravity", "cline", "omp", "crush", "kimi", "kiro", "grok", "zoo", "droid", "zcode", "deepseek"];
 export function supportsPermissionToggle(kind: SessionKind): boolean {
   return PERMISSION_TOGGLE_KINDS.includes(kind);
 }

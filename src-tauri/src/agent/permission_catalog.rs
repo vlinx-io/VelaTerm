@@ -27,7 +27,7 @@ pub fn modes(kind: SessionKind) -> &'static [&'static str] {
         SessionKind::Kimi => &["default", "auto", "bypassPermissions"],
         // ACP agents ask the client before acting; bypass is the client answering for the user. Their terminal
         // interface maps the same two choices to its own skip flag.
-        SessionKind::Copilot | SessionKind::Cursor | SessionKind::Grok => &["default", "bypassPermissions"],
+        SessionKind::Copilot | SessionKind::Cursor | SessionKind::Grok | SessionKind::Droid => &["default", "bypassPermissions"],
         // Terminal agents that map default and bypass to CLI approval flags (e.g. Cline `--auto-approve`,
         // Crush `--yolo`, Kiro `--trust-all-tools`, Zoo `--require-approval`).
         SessionKind::Cline | SessionKind::Crush | SessionKind::Kiro | SessionKind::Zoo => &["default", "bypassPermissions"],
@@ -68,6 +68,7 @@ fn kind(agent: &str) -> Result<SessionKind, String> {
         "kiro" => Ok(SessionKind::Kiro),
         "zoo" => Ok(SessionKind::Zoo),
         "grok" => Ok(SessionKind::Grok),
+        "droid" => Ok(SessionKind::Droid),
         "deepseek" => Ok(SessionKind::Deepseek),
         _ => Err(format!("Unsupported permission agent: {agent}")),
     }

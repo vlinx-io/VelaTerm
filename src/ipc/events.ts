@@ -95,6 +95,7 @@ export type StatusSignal =
         | "kiro"
         | "grok"
         | "zoo"
+        | "droid"
         | "zcode"
         | null;
       stateSource?: "hooks" | "legacy" | "chat";

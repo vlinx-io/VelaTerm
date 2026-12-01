@@ -500,6 +500,8 @@ pub fn permission_flag(kind: SessionKind, mode: Option<&str>) -> Option<&'static
         SessionKind::Kiro => Some("--trust-all-tools"),
         // Grok Build's documented always-approve mode bypasses tool confirmations.
         SessionKind::Grok => Some("--always-approve"),
+        // Droid's highest autonomy level auto-approves every action.
+        SessionKind::Droid => Some("--auto high"),
         // OpenCode has no equivalent flag, Pi has no confirmation mechanism, and Terminal/Browser do not apply.
         // DeepSeek and ZCode never run in a terminal; their conversation view sends the mode itself.
         SessionKind::Opencode | SessionKind::Pi | SessionKind::Deepseek | SessionKind::Zcode | SessionKind::Terminal
@@ -1350,6 +1352,30 @@ pub fn prepare_with_args_capabilities(
             let launch = launch(shell, "kimi", bin_path, &args.join(" "));
             AgentSpawn {
                 env: Vec::new(),
+                launch: Some(launch),
+            }
+        }
+        SessionKind::Droid => {
+            // Factory Droid: `droid [-r <id> | --fork <id>] [--auto high + custom args] ["$VLX_INIT_PROMPT"]`.
+            // The positional prompt starts an interactive session with that first message, and only applies to a
+            // new session. Resume and fork name the session by the id Droid's own hooks reported.
+            let mut env = Vec::new();
+            let mut args: Vec<String> = Vec::new();
+            if let Some(rid) = resume {
+                args.push(if fork { format!("--fork {rid}") } else { format!("-r {rid}") });
+            }
+            if let Some(extra) = normalize_extra_args(extra_args) {
+                args.push(extra);
+            }
+            if resume.is_none() {
+                if let Some(p) = init_prompt.map(str::trim).filter(|s| !s.is_empty()) {
+                    env.push((INIT_PROMPT_ENV.to_string(), p.to_string()));
+                    args.push(prompt_ref(shell, INIT_PROMPT_ENV));
+                }
+            }
+            let launch = launch(shell, "droid", bin_path, &args.join(" "));
+            AgentSpawn {
+                env,
                 launch: Some(launch),
             }
         }
@@ -3503,6 +3529,37 @@ mod tests {
             &resumed.launch.unwrap(),
             &format!("grok --resume {sid} --no-alt-screen"),
         );
+    }
+
+    #[test]
+    fn prepare_droid_resumes_forks_and_takes_the_first_prompt() {
+        let fresh = prepare_with_args(
+            SessionKind::Droid, "/bin/zsh", "/exe", &ep(), "s", None, false,
+            Some("fix the build"), Some("--auto high"), None, None,
+        );
+        assert_launch_inner(&fresh.launch.unwrap(), "droid --auto high \"$VLX_INIT_PROMPT\"");
+        assert_eq!(
+            fresh.env.iter().find(|(k, _)| k == INIT_PROMPT_ENV).map(|(_, v)| v.as_str()),
+            Some("fix the build")
+        );
+        let id = "1a87b792-4ddd-4c45-9121-9ef2c65ebcc5";
+        let resumed = prepare(SessionKind::Droid, "/bin/zsh", "/exe", &ep(), "s", Some(id), false, None);
+        assert_launch_inner(&resumed.launch.unwrap(), &format!("droid -r {id}"));
+        let forked = prepare(SessionKind::Droid, "/bin/zsh", "/exe", &ep(), "s", Some(id), true, None);
+        assert_launch_inner(&forked.launch.unwrap(), &format!("droid --fork {id}"));
+        // A resumed conversation never receives the first prompt again.
+        let resumed_with_prompt = prepare_with_args(
+            SessionKind::Droid, "/bin/zsh", "/exe", &ep(), "s", Some(id), false,
+            Some("ignored"), None, None, None,
+        );
+        assert!(resumed_with_prompt.env.iter().all(|(k, _)| k != INIT_PROMPT_ENV));
+    }
+
+    #[test]
+    fn droid_skip_permissions_uses_its_highest_autonomy_level() {
+        assert_eq!(permission_flag(SessionKind::Droid, Some("skip")), Some("--auto high"));
+        assert_eq!(permission_flag(SessionKind::Droid, None), None);
+        assert_eq!(permission_flag(SessionKind::Droid, Some("default")), None);
     }
 
     /// Splitting keeps a quoted path together and drops the quotes, the way a shell would.

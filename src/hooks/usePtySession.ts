@@ -613,6 +613,8 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
                             ? "kiro"
                           : session.kind === "grok"
                             ? "grok"
+                          : session.kind === "droid"
+                            ? "droid"
                           : session.kind === "zoo"
                             ? "zoo"
                         : null;

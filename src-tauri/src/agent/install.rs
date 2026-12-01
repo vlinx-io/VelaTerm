@@ -192,6 +192,20 @@ pub fn install_recipe(agent: &str) -> Option<InstallRecipe> {
                 "Run `kimi`, then `/login` to sign in with Kimi Code or configure an API key."
                     .into(),
         },
+        "droid" => InstallRecipe {
+            label: "Droid".into(),
+            bin: "droid".into(),
+            // Factory's official installers: a shell script on macOS and Linux, PowerShell on Windows. Neither
+            // needs Node.
+            command: if win {
+                "irm https://app.factory.ai/cli/windows | iex".into()
+            } else {
+                "curl -fsSL https://app.factory.ai/cli | sh".into()
+            },
+            needs_node: false,
+            docs_url: "https://docs.factory.com/droid-cli/quickstart".into(),
+            auth_hint: "Run `droid` and sign in when it asks.".into(),
+        },
         "kiro" => InstallRecipe {
             // The official installer is a POSIX shell script. Windows support is unconfirmed and VelaTerm's
             // Windows sessions default to PowerShell, so hide one-click installation there while keeping the
@@ -717,6 +731,12 @@ fn agent_layout_at(agent: &str, home: &std::path::Path) -> Option<(&'static str,
             candidates.push(home.join(".local").join("bin").join(exe_name("kimi", win)));
             ("kimi", false)
         }
+        // The Droid installer puts `droid` in ~/.local/bin (`%USERPROFILE%\bin` on Windows via its own PATH entry).
+        "droid" => {
+            candidates.push(home.join(".local").join("bin").join(exe_name("droid", win)));
+            candidates.push(home.join("bin").join(exe_name("droid", win)));
+            ("droid", false)
+        }
         // The Kiro installer drops the binary in ~/.local/bin; honor KIRO_HOME/bin when it is set.
         "kiro" => {
             if let Some(root) = std::env::var_os("KIRO_HOME") {
@@ -1068,7 +1088,7 @@ mod tests {
             fixture_executable(&path, &script);
             kinds.push(option.id);
         }
-        assert_eq!(kinds.len(), 16);
+        assert_eq!(kinds.len(), 17);
         probes.set(0);
         let binaries = locate_installed_bins_with(layout, prefixes);
         assert_eq!(probes.get(), 1, "all npm agents share one prefix lookup");
@@ -1172,6 +1192,7 @@ mod tests {
             ("omp", false),
             ("antigravity", false),
             ("kimi", false),
+            ("droid", false),
             ("deepseek", win),
             ("kiro", false),
             ("zoo", false),

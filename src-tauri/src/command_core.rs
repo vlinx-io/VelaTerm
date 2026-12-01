@@ -69,6 +69,7 @@ fn next_chat_session_name(
         SessionKind::Cursor => "Cursor",
         SessionKind::Kimi => "Kimi Code",
         SessionKind::Grok => "Grok Build",
+        SessionKind::Droid => "Droid",
         _ => return Err("Only chat sessions can be cleared".to_string()),
     };
     let prefix = format!("{label} ");
