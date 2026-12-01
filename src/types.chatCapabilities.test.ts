@@ -6,13 +6,13 @@ import { acceptsChatImages, hasTerminalInterface, supportsChatEngine, supportsSt
 
 describe("chat capabilities", () => {
   it("opens the conversation view for protocol-driven agents", () => {
-    for (const kind of ["copilot", "cursor", "cline", "kimi", "grok", "deepseek"] as const) expect(supportsChatEngine(kind)).toBe(true);
+    for (const kind of ["copilot", "cursor", "cline", "kimi", "grok", "droid", "deepseek"] as const) expect(supportsChatEngine(kind)).toBe(true);
     for (const kind of ["kiro", "crush", "zoo"] as const) expect(supportsChatEngine(kind)).toBe(false);
   });
 
   it("offers steering only where the protocol can join a running turn", () => {
     for (const kind of ["claude", "codex", "opencode", "pi", "omp", "zcode", "antigravity"] as const) expect(supportsSteering(kind)).toBe(true);
-    for (const kind of ["copilot", "cursor", "cline", "kimi", "grok"] as const) expect(supportsSteering(kind)).toBe(false);
+    for (const kind of ["copilot", "cursor", "cline", "kimi", "grok", "droid"] as const) expect(supportsSteering(kind)).toBe(false);
     for (const kind of ["opencode", "deepseek", "claude"] as const) expect(supportsSteering(kind)).toBe(true);
   });
 

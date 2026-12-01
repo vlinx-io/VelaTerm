@@ -42,7 +42,7 @@ export function supportsPermissionToggle(kind: SessionKind): boolean {
 export type SessionEngine = "tui" | "chat";
 
 /** Agent kinds the chat engine can drive. The backend refuses the rest, so nothing may offer them. */
-export const CHAT_ENGINE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "pi", "omp", "antigravity", "zcode", "copilot", "cursor", "cline", "kimi", "grok", "deepseek"];
+export const CHAT_ENGINE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "pi", "omp", "antigravity", "zcode", "copilot", "cursor", "cline", "kimi", "grok", "droid", "deepseek"];
 export function supportsChatEngine(kind: SessionKind): boolean {
   return CHAT_ENGINE_KINDS.includes(kind);
 }
@@ -61,7 +61,7 @@ export function hasTerminalInterface(kind: SessionKind): boolean {
 }
 
 /** Agents driven over the Agent Client Protocol. ACP has no way to add a message to a running turn. */
-export const ACP_CHAT_KINDS: SessionKind[] = ["antigravity", "copilot", "cursor", "cline", "kimi", "grok"];
+export const ACP_CHAT_KINDS: SessionKind[] = ["antigravity", "copilot", "cursor", "cline", "kimi", "grok", "droid"];
 
 /** Whether a message can be added to the turn already running, rather than waiting behind it. Most ACP
  * agents queue a message sent mid-turn; Antigravity's server accepts another prompt and delivers it at the

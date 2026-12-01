@@ -73,7 +73,7 @@ impl SessionKind {
     pub fn uses_acp(self) -> bool {
         matches!(
             self,
-            Self::Antigravity | Self::Copilot | Self::Cursor | Self::Cline | Self::Kimi | Self::Grok
+            Self::Antigravity | Self::Copilot | Self::Cursor | Self::Cline | Self::Kimi | Self::Grok | Self::Droid
         )
     }
 
