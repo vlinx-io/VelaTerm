@@ -1380,6 +1380,8 @@ const ru: typeof en = {
   "tree.sortSection": "Порядок", // Order
   "tree.sortByActivity": "Сортировать по активности", // Sort by activity
   "tree.newSessionsAtTop": "Добавлять новые сессии сверху",
+  "tree.limitSidebarSessions": "Ограничить до 5 сессий",
+  "tree.showMoreSessions": "Показать ещё",
   "tree.sortByActivityHint": "Отображает недавно активные проекты и сессии сверху; при выключении восстанавливается ручной порядок.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Основной",
   "tree.viewUntitled": "Безымянное представление",

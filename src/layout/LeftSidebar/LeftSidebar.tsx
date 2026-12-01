@@ -160,6 +160,8 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
   const dynamicStatusFilter = useTermStore((s) => s.dynamicStatusFilter);
   const sortByActivity = useTermStore((s) => s.sortByActivity);
   const setSortByActivity = useTermStore((s) => s.setSortByActivity);
+  const limitSidebarSessions = useTermStore((s) => s.limitSidebarSessions);
+  const setLimitSidebarSessions = useTermStore((s) => s.setLimitSidebarSessions);
   const newSessionsAtTop = useTermStore((s) => s.newSessionsAtTop);
   const setNewSessionsAtTop = useTermStore((s) => s.setNewSessionsAtTop);
   const setStatusFilter = useTermStore((s) => s.setSidebarTreeViewStatusFilter);
@@ -323,6 +325,15 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
           >
             <span className="ck">{newSessionsAtTop && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
             <span className="lbl">{t("tree.newSessionsAtTop")}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={limitSidebarSessions}
+            className={limitSidebarSessions ? "filter-menu-item on" : "filter-menu-item"}
+            onClick={() => setLimitSidebarSessions(!limitSidebarSessions)}
+          >
+            <span className="ck">{limitSidebarSessions && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
+            <span className="lbl">{t("tree.limitSidebarSessions")}</span>
           </button>
         </PopoverContent>
       </Popover>

@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Group, Project, Session } from "../../types";
 import type { TreeHandlers } from "./ProjectTree";
@@ -210,5 +210,53 @@ describe("nodes created while filtering", () => {
     mocks.state.projects = [...(mocks.state.projects as Project[]), collection("c1", "Archive")];
     rerender(<ProjectTree {...filtered("api")} />);
     expect(names(container)).toEqual(["app", "Feature", "api"]);
+  });
+});
+
+describe("sidebar session limit", () => {
+  it("resets a group's expanded page when the group is closed", () => {
+    mocks.state.limitSidebarSessions = true;
+    const ids = Array.from({ length: 8 }, (_, i) => `session-${i}`);
+    mocks.state.sessions = ids.map((id, i) => session(id, i));
+    const { container, rerender } = render(<ProjectTree {...handlers()} />);
+    const initialNames = names(container);
+
+    fireEvent.click(screen.getByRole("button", { name: "tree.showMoreSessions" }));
+    expect(names(container)).toEqual(["app", "Feature", ...ids]);
+    fireEvent.click(container.querySelector(".row.group .tw")!);
+    expect(mocks.state.toggleCollapsed).toHaveBeenCalledWith("group", "g1");
+    mocks.state.groups = [{ ...group("g1", "Feature"), collapsed: true }];
+    rerender(<ProjectTree {...handlers()} />);
+    expect(names(container)).toEqual(["app", "Feature"]);
+    mocks.state.groups = [group("g1", "Feature")];
+    rerender(<ProjectTree {...handlers()} />);
+    expect(names(container)).toEqual(initialNames);
+  });
+
+  it.each([
+    { sortByActivity: false, newSessionsAtTop: false, fromTop: false },
+    { sortByActivity: false, newSessionsAtTop: true, fromTop: true },
+    { sortByActivity: true, newSessionsAtTop: false, fromTop: true },
+  ])("pages from the expected end with %o", ({ fromTop, ...order }) => {
+    Object.assign(mocks.state, order, { limitSidebarSessions: true });
+    const ids = Array.from({ length: 11 }, (_, i) => `session-${i}`);
+    mocks.state.sessions = ids.map((id, i) => session(id, i, { groupId: null }));
+    if (order.sortByActivity) {
+      mocks.state.sessionActivity = Object.fromEntries(ids.map((id, i) => [id, i + 1]));
+      ids.reverse();
+    }
+    const { container, rerender } = render(<ProjectTree {...handlers()} />);
+    const shown = () => names(container).slice(2);
+    const more = "tree.showMoreSessions";
+
+    expect(shown()).toEqual(fromTop ? [...ids.slice(0, 5), more] : [more, ...ids.slice(-5)]);
+    rerender(<ProjectTree {...filtered("session-")} />);
+    expect(names(container)).toEqual(["app", ...ids]);
+    rerender(<ProjectTree {...handlers()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: more }));
+    expect(shown()).toEqual(fromTop ? [...ids.slice(0, 10), more] : [more, ...ids.slice(-10)]);
+    fireEvent.click(screen.getByRole("button", { name: more }));
+    expect(shown()).toEqual(ids);
   });
 });

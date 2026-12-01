@@ -259,6 +259,7 @@ export interface PersistedSettings {
    * manual order. Off by default; the manual order is never changed by the mode. */
   sortByActivity: boolean;
   newSessionsAtTop: boolean;
+  limitSidebarSessions: boolean;
 }
 
 /** Every composer chip the toolbar can show, in the order the toolbar used before the list became
@@ -367,6 +368,7 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   showMobileRail: true,
   sortByActivity: false,
   newSessionsAtTop: false,
+  limitSidebarSessions: false,
 };
 
 /** Keeps only known chip ids, once each and in the saved order. A missing or malformed value falls back
@@ -508,6 +510,7 @@ export function loadSettings(): PersistedSettings {
     // Only an explicit boolean true switches the activity order on; anything else keeps the manual order.
     merged.sortByActivity = parsed.sortByActivity === true;
     merged.newSessionsAtTop = parsed.newSessionsAtTop === true;
+    merged.limitSidebarSessions = parsed.limitSidebarSessions === true;
     // Migrate boolean gpuRender to termRenderer only when the new key is absent, preserving WebGL for
     // existing users. Future saves write only the new structure and naturally discard the old field.
     if (parsed.termRenderer === undefined && typeof parsed.gpuRender === "boolean") {

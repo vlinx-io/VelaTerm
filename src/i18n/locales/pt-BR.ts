@@ -1369,6 +1369,8 @@ const ptBR: typeof en = {
   "tree.sortSection": "Ordem", // Order
   "tree.sortByActivity": "Ordenar por atividade", // Sort by activity
   "tree.newSessionsAtTop": "Inserir novas sessões no topo",
+  "tree.limitSidebarSessions": "Limitar a 5 sessões",
+  "tree.showMoreSessions": "Mostrar mais",
   "tree.sortByActivityHint": "Mantém no topo os projetos e sessões com atividade mais recente; ao desativar, restaura a ordem manual.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Principal",
   "tree.viewUntitled": "Visualização sem nome",

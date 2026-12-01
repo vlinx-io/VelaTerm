@@ -1351,6 +1351,8 @@ const zhCN: typeof en = {
   "tree.sortSection": "排序",
   "tree.sortByActivity": "按活跃度排序",
   "tree.newSessionsAtTop": "将新会话添加到顶部",
+  "tree.limitSidebarSessions": "仅显示 5 个会话",
+  "tree.showMoreSessions": "显示更多",
   "tree.sortByActivityHint": "将最近活跃的项目和会话保持在顶部；关闭后恢复手动顺序。",
   "tree.viewMainName": "主分身",
   "tree.viewUntitled": "未命名分身",

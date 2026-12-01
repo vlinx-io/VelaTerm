@@ -1304,6 +1304,7 @@ interface TermStore {
   /** Sidebar order: on keeps the most recently active projects and sessions at the top, off is the manual order. */
   sortByActivity: boolean;
   newSessionsAtTop: boolean;
+  limitSidebarSessions: boolean;
   /**
    * Live copy of each persistent session's last activity in milliseconds, keyed by session id. Seeded from the
    * tree snapshot's `lastActiveAt` and advanced immediately by `noteSessionActivity`, so the sidebar reorders
@@ -1747,6 +1748,7 @@ interface TermStore {
   /** Switches the sidebar between the activity order and the manual order, persisted like the other preferences. */
   setSortByActivity: (v: boolean) => void;
   setNewSessionsAtTop: (v: boolean) => void;
+  setLimitSidebarSessions: (v: boolean) => void;
   /**
    * Records activity on a persistent session: advances the live copy and asks the backend to persist the stamp.
    * Called by the two input paths (terminal input, chat submission) and by the agent-state observer. Reading is
@@ -2009,6 +2011,7 @@ function persistAndApplyVisual(getState: () => TermStore) {
     showMobileRail: s.showMobileRail,
     sortByActivity: s.sortByActivity,
     newSessionsAtTop: s.newSessionsAtTop,
+    limitSidebarSessions: s.limitSidebarSessions,
   };
   saveSettings(ps);
   applyVisual(visualOf(ps));
@@ -5306,6 +5309,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
   setComposerInlineChips: (ids) => {
     set({ composerInlineChips: sanitizeComposerInlineChips(ids) });
+    persistAndApplyVisual(get);
+  },
+  setLimitSidebarSessions: (v) => {
+    set({ limitSidebarSessions: v });
     persistAndApplyVisual(get);
   },
   setNewSessionsAtTop: (v) => {

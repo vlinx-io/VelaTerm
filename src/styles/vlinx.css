@@ -548,6 +548,9 @@ svg { display: block; }
 .tree.drop-root { background: var(--accent-soft); }
 .row { display: flex; align-items: center; gap: 6px; height: var(--row-h); padding-right: 6px; border-radius: var(--r-sm); cursor: pointer; position: relative; color: var(--text-mid); white-space: nowrap; user-select: none; -webkit-user-select: none; }
 .row:hover { background: var(--bg-hover); }
+.row.tree-show-more { width: 100%; text-align: left; color: var(--text-dim); }
+.row.tree-show-more:hover,
+.tree:focus [data-cursor] .row.tree-show-more { color: var(--text); }
 .row.sel { background: var(--accent-soft); color: var(--text); }
 /* A context-menu target is temporary, not tree selection. Use neutral fill and a border distinct from
    accent selection; remove it with the menu. Real multiselection retains its fill plus the border. */

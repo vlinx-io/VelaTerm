@@ -121,10 +121,13 @@ export interface TreeHandlers {
   onNewCollection: () => void;
 }
 
+const SESSION_PAGE_SIZE = 5;
+
 /** One-dimensional virtualized row model flattening the project/group/session recursion. useVirtualizer renders only
  *  visible rows and reuses nodes while scrolling. This is separate from `flat`, which contains only persistent nodes
  *  for Shift-range selection. */
 type TreeRow =
+  | { kind: "showMore"; id: string; containerId: string; depth: number; visibleCount: number }
   | { kind: "section"; id: string }
   | { kind: "project"; id: string; project: Project; expanded: boolean; indent: number }
   | { kind: "group"; id: string; group: Group; depth: number; expanded: boolean }
@@ -465,6 +468,10 @@ export function ProjectTree(h: TreeHandlers) {
   const rawGroups = useTermStore((s) => s.groups);
   const rawSessions = useTermStore((s) => s.sessions);
   const sortByActivity = useTermStore((s) => s.sortByActivity);
+  const newSessionsAtTop = useTermStore((s) => s.newSessionsAtTop);
+  const limitSidebarSessions = useTermStore((s) => s.limitSidebarSessions);
+  const showFromTop = sortByActivity || newSessionsAtTop;
+  const [sessionLimits, setSessionLimits] = useState<Record<string, number>>({});
   // Subscribe to the live activity map only while the mode is on, so recording activity costs no rerender
   // in the manual order.
   const sessionActivity = useTermStore((s) => (s.sortByActivity ? s.sessionActivity : null));
@@ -647,11 +654,19 @@ export function ProjectTree(h: TreeHandlers) {
   const nodeCollapsed = (id: string, shared: boolean | undefined) =>
     collapsedOverrides && id in collapsedOverrides ? collapsedOverrides[id] : !startsExpanded && !!shared;
   const toggleNodeCollapsed = (kind: NodeKind, id: string, shared: boolean | undefined) => {
+    const willCollapse = !nodeCollapsed(id, shared);
+    if (willCollapse && kind !== "session" && sessionLimits[id] !== undefined) {
+      setSessionLimits((limits) => {
+        const next = { ...limits };
+        delete next[id];
+        return next;
+      });
+    }
     if (!collapsedOverrides) {
       void toggleCollapsed(kind, id);
       return;
     }
-    setViewCollapsed(view.id, id, !nodeCollapsed(id, shared));
+    setViewCollapsed(view.id, id, willCollapse);
   };
   // Worktree nodes have no database row: the primary pane keeps their state in localStorage, split-off panes in
   // their own override map like every other node.
@@ -963,8 +978,14 @@ export function ProjectTree(h: TreeHandlers) {
     sessions.some((c) => c.parentSessionId === s.id && sessionSubtreeVisible(c));
   const sessionVisible = (s: Session) => !filtering || sessionSubtreeVisible(s);
 
+  const activeRootSessionId = useMemo(() => {
+    let session = activeSessionId ? sessionsById.get(activeSessionId) : undefined;
+    while (session?.parentSessionId) session = sessionsById.get(session.parentSessionId);
+    return session?.id;
+  }, [activeSessionId, sessionsById]);
+
   // Visible groups followed by top-level sessions of one project or group level.
-  const levelItems = (projectId: string, parentGroupId: string | null, ancestorMatched: boolean): TreeItem[] => {
+  const levelItems = (projectId: string, parentGroupId: string | null, ancestorMatched: boolean) => {
     let childGroups = groups.filter(
       (g) =>
         g.projectId === projectId &&
@@ -982,7 +1003,20 @@ export function ProjectTree(h: TreeHandlers) {
     if (filtering && !ancestorMatched) {
       childSessions = childSessions.filter((s) => sessionVisible(s));
     }
-    return [...childGroups.map(groupItem), ...childSessions.map(sessionItem)];
+    let visibleCount = childSessions.length;
+    if (limitSidebarSessions && !filtering) {
+      const activeIndex = childSessions.findIndex((session) => session.id === activeRootSessionId);
+      const activePosition = activeIndex < 0 ? 0 : showFromTop ? activeIndex + 1 : childSessions.length - activeIndex;
+      visibleCount = Math.max(
+        sessionLimits[parentGroupId ?? projectId] ?? SESSION_PAGE_SIZE,
+        Math.ceil(activePosition / SESSION_PAGE_SIZE) * SESSION_PAGE_SIZE,
+      );
+    }
+    const hasMore = visibleCount < childSessions.length;
+    const visibleSessions = hasMore
+      ? showFromTop ? childSessions.slice(0, visibleCount) : childSessions.slice(-visibleCount)
+      : childSessions;
+    return { items: [...childGroups.map(groupItem), ...visibleSessions.map(sessionItem)], visibleCount, hasMore };
   };
 
   // Flattened visible order for Shift-range selection.
@@ -1031,7 +1065,7 @@ export function ProjectTree(h: TreeHandlers) {
       ancestorMatched: boolean,
     ) => {
       levelWalk(
-        levelItems(projectId, parentGroupId, ancestorMatched), parentGroupId || projectId, projectId, inWorktree,
+        levelItems(projectId, parentGroupId, ancestorMatched).items, parentGroupId || projectId, projectId, inWorktree,
         ancestorMatched,
       );
     };
@@ -1054,6 +1088,7 @@ export function ProjectTree(h: TreeHandlers) {
   }, [
     projectsOnly, projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
     visGroups, visProjects, collapsedOverrides, projectEntries, worktreeCollapsed, otherProjects,
+    limitSidebarSessions, showFromTop, sessionLimits, activeRootSessionId,
   ]);
 
   // Flatten the visible tree, including pinned temporary draft types, into virtualized render rows matching the old
@@ -1120,11 +1155,17 @@ export function ProjectTree(h: TreeHandlers) {
       depth: number,
       ancestorMatched: boolean,
     ) => {
-      levelWalk(
-        levelItems(projectId, parentGroupId, ancestorMatched),
-        { projectId, groupId: parentGroupId, parentSessionId: null },
-        inWorktree, depth, ancestorMatched,
-      );
+      const { items, visibleCount, hasMore } = levelItems(projectId, parentGroupId, ancestorMatched);
+      const containerId = parentGroupId ?? projectId;
+      const moreRow: TreeRow = { kind: "showMore", id: `show-more:${containerId}`, containerId, depth, visibleCount };
+      const start = out.length;
+      levelWalk(items, { projectId, groupId: parentGroupId, parentSessionId: null }, inWorktree, depth, ancestorMatched);
+      if (hasMore) {
+        const firstSession = showFromTop ? -1 : out.slice(start).findIndex(
+          (row) => (row.kind === "session" || row.kind === "worktree") && row.depth === depth,
+        );
+        out.splice(firstSession === -1 ? out.length : start + firstSession, 0, moreRow);
+      }
     };
 
     // The Terminals section holds two runtime lists: running terminals, then the agents started in them. The
@@ -1224,6 +1265,7 @@ export function ProjectTree(h: TreeHandlers) {
   }, [
     projectsOnly, filesMode, fileExpanded, dirCache, dirLoading, dirError, projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
     visGroups, visProjects, filtering, collapsedOverrides, projectEntries, worktreeCollapsed, liveLists, liveSection, otherProjects,
+    limitSidebarSessions, showFromTop, sessionLimits, activeRootSessionId,
   ]);
 
   // Exact row heights are compact 24, regular 28, or comfy 32, reduced by 3 in compact navigation. Supplying this
@@ -1548,6 +1590,8 @@ export function ProjectTree(h: TreeHandlers) {
             return { depth: 1, expandable: false, expanded: false };
           case "fileEntry":
             return { depth: r.depth, expandable: r.isDir, expanded: r.expanded };
+          case "showMore":
+            return { depth: r.depth, expandable: false, expanded: false };
           case "fileStatus":
             return { depth: r.depth, expandable: false, expanded: false, focusable: false };
         }
@@ -1584,6 +1628,10 @@ export function ProjectTree(h: TreeHandlers) {
       return;
     }
     const row = rows[action.index];
+    if (row.kind === "showMore") {
+      showMoreSessions(row);
+      return;
+    }
     if (row.kind === "section" || row.kind === "fileStatus") return;
     if (action.kind === "toggle") {
       if (row.kind === "live") {
@@ -2118,6 +2166,10 @@ export function ProjectTree(h: TreeHandlers) {
   );
 
   // Render one flattened row by kind, centralizing JSX formerly spread across three recursive render paths.
+  const showMoreSessions = ({ containerId, visibleCount }: Extract<TreeRow, { kind: "showMore" }>) => {
+    setSessionLimits((limits) => ({ ...limits, [containerId]: visibleCount + SESSION_PAGE_SIZE }));
+  };
+
   const renderRow = (row: TreeRow): React.ReactNode => {
     switch (row.kind) {
       case "section":
@@ -2370,6 +2422,20 @@ export function ProjectTree(h: TreeHandlers) {
           </div>
         );
       }
+      case "showMore":
+        return (
+          <button
+            type="button"
+            className="row tree-show-more"
+            style={{ paddingLeft: 6 + row.depth * 13 }}
+            onClick={() => showMoreSessions(row)}
+            tabIndex={-1}
+          >
+            <span className="tw leaf" aria-hidden="true" />
+            <span className="ic" aria-hidden="true" />
+            <span className="nm">{t("tree.showMoreSessions")}</span>
+          </button>
+        );
       case "fileStatus": {
         return (
           <div

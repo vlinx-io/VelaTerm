@@ -1372,6 +1372,8 @@ const es: typeof en = {
   "tree.sortSection": "Orden", // Order
   "tree.sortByActivity": "Ordenar por actividad", // Sort by activity
   "tree.newSessionsAtTop": "Insertar nuevas sesiones arriba",
+  "tree.limitSidebarSessions": "Limitar a 5 sesiones",
+  "tree.showMoreSessions": "Mostrar más",
   "tree.sortByActivityHint": "Mantiene arriba los proyectos y sesiones con actividad más reciente; al desactivarlo, se restaura el orden manual.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Principal",
   "tree.viewUntitled": "Vista sin nombre",
