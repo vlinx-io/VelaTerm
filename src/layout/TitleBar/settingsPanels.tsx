@@ -279,6 +279,7 @@ const AGENT_DEFAULT_KINDS: AgentMeta[] = [
   { kind: "kimi", label: "Kimi Code", yolo: "--yolo", permVia: "flag" },
   { kind: "kiro", label: "Kiro", yolo: "--trust-all-tools", permVia: "flag" },
   { kind: "grok", label: "Grok Build", yolo: "--always-approve", permVia: "flag" },
+  { kind: "amp", label: "Amp", yolo: "--dangerously-allow-all", permVia: "flag" },
   // Zoo auto-approves natively; VelaTerm injects --require-approval in default mode and no skip flag.
   { kind: "zoo", label: "Zoo Code", yolo: "", permVia: "inverse" },
   // DeepSeek and ZCode run only in the conversation view, where YOLO means the view approves their

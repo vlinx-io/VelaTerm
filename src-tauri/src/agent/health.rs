@@ -39,6 +39,14 @@ pub(crate) enum Outcome {
 
 /// Run `bin --version` with nothing on its input and at most `limit` to answer.
 pub(crate) fn run_version(bin: &str, limit: Duration) -> Outcome {
+    // `amp-acp` has no `--version`: it starts its server and waits on stdin until killed, so asking would only
+    // stall every conversation start. Existing and executable is all that can be told about it.
+    if super::executable::is_amp_acp(bin) {
+        return match std::fs::metadata(bin) {
+            Ok(_) => Outcome::Exited { success: true, stdout: String::new() },
+            Err(_) => Outcome::NotStarted,
+        };
+    }
     // The ZCode desktop app's binary opens its window when run bare; its bundled agent answers instead.
     let mut command = if super::zcode::desktop_resources(Path::new(bin)).is_some() {
         super::zcode::command(bin)

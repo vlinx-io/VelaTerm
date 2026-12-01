@@ -23,7 +23,7 @@ and brings them to your browser and your phone.
 
 ### Every major coding agent
 
-Claude Code, Codex, OpenCode, Copilot, Cursor, Antigravity, Cline, Pi and more. Each one runs as a
+Claude Code, Codex, OpenCode, Copilot, Cursor, Antigravity, Cline, Pi, Amp and more. Each one runs as a
 managed session, with live status, resume and custom launch arguments.
 
 <img src="docs/assets/readme/window.webp" alt="Claude Code, Codex, a dev server and a shell side by side in one VelaTerm window" width="100%">

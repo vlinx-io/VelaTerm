@@ -966,6 +966,10 @@ pub fn read(kind: SessionKind, agent_session_id: &str) -> Result<Vec<TranscriptM
         SessionKind::Kimi => {
             Err("Transcript view is not supported for kimi sessions yet".to_string())
         }
+        // Amp threads live on Amp's servers; archives fall back to recording playback.
+        SessionKind::Amp => {
+            Err("Transcript view is not supported for amp sessions yet".to_string())
+        }
         SessionKind::Kiro => {
             Ok(super::kiro_store::read(agent_session_id)?.messages?.into_iter().map(|message| TranscriptMessage {
                 role: message.role.into(), text: message.text, timestamp: message.timestamp, tools: Vec::new(),

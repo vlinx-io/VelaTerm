@@ -8,7 +8,7 @@ Updated: 2026-11-14 12:26
 
 ## 1. Supported agents
 
-VelaTerm can start these agents: **Claude Code** (shown as "Claude"), **Codex**, **OpenCode**, **Copilot**, **Cursor**, **Antigravity**, **Cline**, **Pi**, **OMP**, **Crush**, **Kimi Code**, **Kiro**, **Grok Build** and **Zoo Code**. Each agent's own CLI must be installed and signed in.
+VelaTerm can start these agents: **Claude Code** (shown as "Claude"), **Codex**, **OpenCode**, **Copilot**, **Cursor**, **Antigravity**, **Cline**, **Pi**, **OMP**, **Crush**, **Kimi Code**, **Kiro**, **Grok Build**, **Amp** and **Zoo Code**. Each agent's own CLI must be installed and signed in. Amp's conversation view also needs the `amp-acp` adapter (`npm install -g amp-acp`), which VelaTerm's install card sets up together with the `amp` CLI.
 
 Capabilities differ by agent:
 
@@ -27,6 +27,7 @@ Capabilities differ by agent:
 | Kimi Code | Reported by the agent | ✅ | ✅ | ✗ | Skip switch | ✗ |
 | Kiro | Reported by the agent | ✗ | ✅ | ✗ | Skip switch | ✗ |
 | Grok Build | Reported by the agent | ✅ | ✅ | ✗ | Skip switch | ✗ |
+| Amp | Read from the screen | ✗ | ✗ | ✗ | Skip switch | ✅ |
 | Zoo Code | Read from the screen | ✅ | ✅ | ✗ | Skip switch | ✗ |
 
 - **Reported by the agent** means the agent itself tells VelaTerm when it starts working, needs you and finishes, so the status is exact. Codex reports every stage when its version supports lifecycle hooks; older Codex versions only report when a turn ends. Where a column shows ✗ under "Needs you", the agent does not report questions or permission prompts, so the session shows "working" until the turn ends.

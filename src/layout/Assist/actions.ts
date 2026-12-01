@@ -47,7 +47,7 @@ const SETTING_VALUES: Record<string, I18nKey> = {
 /** Product names stay untranslated; only the plain terminal has a translated name. */
 const SESSION_NAMES: Record<string, string> = {
   claude: "Claude", codex: "Codex", opencode: "OpenCode", copilot: "Copilot", cursor: "Cursor", antigravity: "Antigravity", cline: "Cline", pi: "Pi", omp: "OMP",
-  crush: "Crush", kimi: "Kimi", kiro: "Kiro", grok: "Grok", zoo: "Zoo", zcode: "ZCode", deepseek: "DeepSeek",
+  crush: "Crush", kimi: "Kimi", kiro: "Kiro", grok: "Grok", amp: "Amp", zoo: "Zoo", zcode: "ZCode", deepseek: "DeepSeek",
 };
 const LANGUAGE_NAMES: Record<string, string> = { en: "English", "zh-CN": "简体中文", "zh-TW": "繁體中文", ja: "日本語", ko: "한국어", fr: "Français", de: "Deutsch", es: "Español", "pt-BR": "Português (Brasil)", ru: "Русский", vi: "Tiếng Việt" };
 

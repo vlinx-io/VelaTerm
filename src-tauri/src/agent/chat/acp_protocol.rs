@@ -55,6 +55,7 @@ pub fn label(kind: SessionKind) -> &'static str {
         SessionKind::Cline => "Cline",
         SessionKind::Kimi => "Kimi",
         SessionKind::Grok => "Grok",
+        SessionKind::Amp => "Amp",
         _ => "Agent",
     }
 }
@@ -76,6 +77,8 @@ pub fn launch_args(kind: SessionKind, model: Option<&str>, effort: Option<&str>,
         SessionKind::Cline => vec!["--acp".into()],
         SessionKind::Kimi => vec!["acp".into()],
         SessionKind::Grok => vec!["agent".into(), "stdio".into()],
+        // The `amp-acp` adapter is itself the ACP server: it takes no subcommand, and its arguments belong to Amp.
+        SessionKind::Amp => Vec::new(),
         other => return Err(format!("The chat engine does not support {} sessions", other.as_str())),
     };
     if kind == SessionKind::Copilot {
@@ -3536,6 +3539,10 @@ mod tests {
         assert!(launch_args(SessionKind::Antigravity, None, None, &["--conversation=old".into()]).is_err());
         assert_eq!(launch_args(SessionKind::Cursor, None, None, &["--force".into()]).unwrap(), ["--disable-auto-update", "acp"]);
         assert_eq!(launch_args(SessionKind::Cline, None, None, &["--auto-approve=true".into()]).unwrap(), ["--acp"]);
+        // The `amp-acp` adapter is the server itself; terminal-era arguments never reach it.
+        assert!(launch_args(SessionKind::Amp, None, None, &["--dangerously-allow-all".into()]).unwrap().is_empty());
+        assert_eq!(label(SessionKind::Amp), "Amp");
+        assert!(supported(SessionKind::Amp));
         assert_eq!(launch_args(SessionKind::Copilot, Some("gpt-5"), Some("high"), &["--allow-all-paths".into()]).unwrap(),
             ["--acp", "--model", "gpt-5", "--effort", "high", "--allow-all-paths"]);
         assert!(launch_args(SessionKind::Copilot, None, None, &["--resume=abc".into()]).is_err());

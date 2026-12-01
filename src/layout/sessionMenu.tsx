@@ -105,6 +105,7 @@ const QUICK_AGENT_KINDS: SessionKind[] = [
   "kiro",
   "grok",
   "zoo",
+  "amp",
 ];
 
 /**
@@ -511,6 +512,8 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
                             ? "Kiro"
                           : kind === "grok"
                             ? "Grok Build"
+                          : kind === "amp"
+                            ? "Amp"
                           : kind === "zoo"
                             ? "Zoo Code"
                           : kind === "zcode"
@@ -854,6 +857,11 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
           label: t("tree.newAgentSession", "Grok Build"),
           icon: kindIconEl("grok"),
           onClick: () => void handleNewSession(projectId, groupId, "grok", parentSessionId),
+        },
+        {
+          label: t("tree.newAgentSession", "Amp"),
+          icon: kindIconEl("amp"),
+          onClick: () => void handleNewSession(projectId, groupId, "amp", parentSessionId),
         },
         {
           label: t("tree.newAgentSession", "Zoo Code"),

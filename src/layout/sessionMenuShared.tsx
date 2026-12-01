@@ -28,6 +28,7 @@ export const AGENT_ARGS_KINDS: SessionKind[] = [
   "kiro",
   "grok",
   "zoo",
+  "amp",
 ];
 export function supportsAgentArgs(kind: SessionKind): boolean {
   return AGENT_ARGS_KINDS.includes(kind);
@@ -76,6 +77,7 @@ export function kindLabel(kind: SessionKind): string {
   if (kind === "kimi") return "Kimi Code";
   if (kind === "kiro") return "Kiro";
   if (kind === "grok") return "Grok Build";
+  if (kind === "amp") return "Amp";
   if (kind === "zcode") return "ZCode";
   if (kind === "deepseek") return "DeepSeek";
   return "Zoo Code";

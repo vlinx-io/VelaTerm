@@ -10,6 +10,8 @@ import {
   DEEPSEEK_BRAND_COLOR,
   GROK_BRAND_COLOR,
   grokMarkEl,
+  ampMarkEl,
+  AMP_BRAND_COLOR,
   kimiMarkEl,
   kiroMarkEl,
   openAiMarkEl,
@@ -48,6 +50,7 @@ const KIND_COLOR: Partial<Record<SessionKind, string>> = {
   omp: "#F97316",
   antigravity: "#4285F4", // Google blue; the arch mark supplies the official gradient in dark mode
   crush: "#EC4899", // Pink, echoing Crush's love theme and remaining clear in both themes
+  amp: AMP_BRAND_COLOR, // Amp's orange-red; the bolt mark tells it apart from Claude's terracotta and OMP's orange
   kimi: "#7C6CF2", // Moon purple, distinct from the Codex blue and Copilot purple
   grok: GROK_BRAND_COLOR, // Official black mark in light mode, reversed to white in dark mode
   zoo: "#16A085", // Teal, distinct from the existing colors and paired with the Z-shaped mark
@@ -73,6 +76,7 @@ export const AGENT_KIND_LABEL: Partial<Record<SessionKind, string>> = {
   kimi: "Kimi Code",
   kiro: "Kiro",
   grok: "Grok Build",
+  amp: "Amp",
   zoo: "Zoo Code",
   zcode: "ZCode",
   deepseek: "DeepSeek",
@@ -126,6 +130,8 @@ function rawKindIcon(kind: SessionKind, size: number) {
       return crushMarkEl(size);
     case "kimi":
       return kimiMarkEl(size);
+    case "amp":
+      return ampMarkEl(size);
     case "grok":
       return grokMarkEl(size);
     case "zoo":
@@ -298,6 +304,7 @@ export function assistantLabel(kind: Session["kind"]): string {
   if (kind === "kimi") return "Kimi Code";
   if (kind === "kiro") return "Kiro";
   if (kind === "grok") return "Grok Build";
+  if (kind === "amp") return "Amp";
   if (kind === "zoo") return "Zoo Code";
   if (kind === "zcode") return "ZCode";
   if (kind === "deepseek") return "DeepSeek";

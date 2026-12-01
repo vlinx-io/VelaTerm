@@ -651,6 +651,8 @@ pub fn confirmed_missing(kind: SessionKind, id: &str) -> bool {
         SessionKind::Deepseek => opencode_session_missing(id),
         // Kimi Code manages internal storage; let `--session` handle IDs when reliable verification is unavailable.
         SessionKind::Kimi => false,
+        // Amp keeps threads on its server, so there is no local file to verify; never downgrade a resume.
+        SessionKind::Amp => false,
         // ZCode keeps sessions in SQLite under ~/.zcode/cli/db. An unknown or soft-deleted ID fails only once its
         // server is asked to open it, so confirm absence from a readable database and start a new session instead.
         SessionKind::Zcode => crate::agent::zcode::session_missing(id),

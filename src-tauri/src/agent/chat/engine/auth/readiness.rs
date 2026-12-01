@@ -81,7 +81,7 @@ pub(in crate::agent::chat::engine) fn check(app: &AppCtx, session_id: &str) -> R
         }
         cmd
     };
-    let bin = match executable::resolve_launch_binary(app, session_id, kind)? {
+    let bin = match executable::resolve_chat_launch_binary(app, session_id, kind)? {
         LaunchBinary::Broken => return Ok(missing),
         LaunchBinary::Path(path) => {
             if Path::new(&path).is_absolute() && !Path::new(&path).exists() {
@@ -96,7 +96,7 @@ pub(in crate::agent::chat::engine) fn check(app: &AppCtx, session_id: &str) -> R
         }
         // Discovery found nothing, but the engine still starts the bare name, so only that attempt can say.
         LaunchBinary::Unresolved => {
-            let name = executable::command_name(kind);
+            let name = executable::chat_command_name(kind);
             if !starts(prepared(name)) {
                 return Ok(missing);
             }

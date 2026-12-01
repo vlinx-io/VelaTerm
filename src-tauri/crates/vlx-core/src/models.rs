@@ -42,6 +42,9 @@ pub enum SessionKind {
     Grok,
     /// Zoo Code headless CLI, currently executable as `roo`, using screen/activity state fallbacks.
     Zoo,
+    /// Sourcegraph Amp (`amp`). The terminal runs `amp`; the conversation view speaks ACP through the
+    /// separate `amp-acp` adapter (npm `amp-acp`), which the agent module resolves as its own executable.
+    Amp,
     /// Z.ai ZCode (`zcode`). Its agent ships inside the ZCode desktop release rather than as a terminal CLI
     /// users can install, so it runs only in the conversation view, driven by `zcode app-server --stdio`.
     Zcode,
@@ -69,7 +72,7 @@ impl SessionKind {
     pub fn uses_acp(self) -> bool {
         matches!(
             self,
-            Self::Antigravity | Self::Copilot | Self::Cursor | Self::Cline | Self::Kimi | Self::Grok
+            Self::Antigravity | Self::Copilot | Self::Cursor | Self::Cline | Self::Kimi | Self::Grok | Self::Amp
         )
     }
 
@@ -113,6 +116,7 @@ impl SessionKind {
             SessionKind::Kiro => "kiro",
             SessionKind::Grok => "grok",
             SessionKind::Zoo => "zoo",
+            SessionKind::Amp => "amp",
             SessionKind::Zcode => "zcode",
             SessionKind::Crush => "crush",
             SessionKind::Deepseek => "deepseek",
@@ -136,6 +140,7 @@ impl SessionKind {
             "kiro" => SessionKind::Kiro,
             "grok" => SessionKind::Grok,
             "zoo" => SessionKind::Zoo,
+            "amp" => SessionKind::Amp,
             "zcode" => SessionKind::Zcode,
             "crush" => SessionKind::Crush,
             "deepseek" => SessionKind::Deepseek,

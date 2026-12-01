@@ -77,6 +77,8 @@ export function detectAgentScreen(
       return detectCrush(text);
     case "kimi":
       return detectKimi(text);
+    case "amp":
+      return detectAmp(text);
     case "kiro":
       return detectKiro(text);
     case "grok":
@@ -142,6 +144,20 @@ function detectPi(_text: string): ScreenDetection {
 // OMP's command-line extension reports authoritative input/agent_start working, tool_approval_requested asking,
 // and agent_end waiting events, so screen state stays neutral.
 function detectOmp(_text: string): ScreenDetection {
+  return { state: "working", visibleBlocker: false, visibleIdle: false, visibleWorking: false, skip: false };
+}
+
+// Amp exposes no lifecycle hooks VelaTerm can inject, so state comes from the screen. Only stable markers are
+// used: an approval prompt means asking, and an active turn shows an "esc to cancel" hint. Anything else stays
+// neutral so a redraw never invents a state.
+export function detectAmp(text: string): ScreenDetection {
+  const lower = text.toLowerCase();
+  if (lower.includes("waiting for approval") || lower.includes("allow this command")) {
+    return { state: "asking", visibleBlocker: true, visibleIdle: false, visibleWorking: false, skip: false };
+  }
+  if (lower.includes("esc to cancel") || lower.includes("esc to interrupt")) {
+    return { state: "working", visibleBlocker: false, visibleIdle: false, visibleWorking: true, skip: false };
+  }
   return { state: "working", visibleBlocker: false, visibleIdle: false, visibleWorking: false, skip: false };
 }
 

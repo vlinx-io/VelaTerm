@@ -554,6 +554,7 @@ impl PtyManager {
                 | SessionKind::Kiro
                 | SessionKind::Grok
                 | SessionKind::Zoo
+                | SessionKind::Amp
         );
         if is_agent_session {
             cmd.env("TERM_PROGRAM", "vlx-term");
@@ -1479,6 +1480,24 @@ impl PtyManager {
                     &status_event_extra,
                     StatusSignal::Agent {
                         agent: Some("zoo".to_string()),
+                        state_source: None,
+                    },
+                );
+                spawn_status_monitor(
+                    app_extra,
+                    status_event_extra,
+                    Arc::clone(&last_activity),
+                    Arc::clone(&alive),
+                    None,
+                );
+            }
+            // Amp has no lifecycle hooks VelaTerm can inject, so it is marked immediately and relies on
+            // activity-based busy/idle plus the frontend's screen detection.
+            SessionKind::Amp => {
+                app_extra.emit(
+                    &status_event_extra,
+                    StatusSignal::Agent {
+                        agent: Some("amp".to_string()),
                         state_source: None,
                     },
                 );
