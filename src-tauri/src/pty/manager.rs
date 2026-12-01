@@ -693,6 +693,18 @@ impl PtyManager {
                     Err(_) => None,
                 }
             }
+            // Droid takes its hooks from a settings file for this launch only (`--settings`), written under VelaTerm's
+            // own data directory. A failed install lets Droid launch with the activity fallback.
+            SessionKind::Droid => match app.data_dir() {
+                Ok(data_dir) => match crate::agent::droid::install(&data_dir, std::path::Path::new(&exe_path)) {
+                    Ok(p) => Some(p.to_string_lossy().to_string()),
+                    Err(e) => {
+                        crate::diagnostic_warn!("failed to install droid hook settings (droid status reporting unavailable): {e}");
+                        None
+                    }
+                },
+                Err(_) => None,
+            },
             _ => None,
         };
         // Refresh the Kiro shadow agent before building the launch command. It re-clones the user's default

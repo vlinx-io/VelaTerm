@@ -348,6 +348,7 @@ fn serve_loop(server: tiny_http::Server, app: AppCtx, token: String) {
                                 | crate::models::SessionKind::Kimi
                                 | crate::models::SessionKind::Kiro
                                 | crate::models::SessionKind::Grok
+                                | crate::models::SessionKind::Droid
                         ) =>
                     {
                         if kind == crate::models::SessionKind::Codex {
@@ -622,6 +623,7 @@ struct HookContext {
     on_session_id: Arc<dyn Fn(String, String) -> bool + Send + Sync>,
     turn_guard: Arc<Mutex<CodexTurnGuard>>,
     agy_named: Arc<Mutex<HashSet<String>>>,
+    droid: Arc<Mutex<DroidScopes>>,
 }
 
 enum HookJob {
@@ -699,6 +701,58 @@ fn handle_hook_job(ctx: &HookContext, job: HookJob) {
     }
 }
 
+/// Which Droid session id is the main conversation of each VelaTerm terminal session.
+///
+/// Droid runs a Task subagent as a separate session and reports its `SessionStart`, tool events and `Stop` through
+/// the same hooks, stamped with the subagent's own id. Applied as they come, the subagent's `Stop` would mark the
+/// main conversation waiting while it is still working, and its id would replace the stored conversation id that
+/// resume and fork rely on. So only events of the main conversation are admitted:
+/// - a `SessionStart` without `calling_session_id` names the main conversation (startup, resume, `/clear`);
+/// - a `SessionStart` with it is a subagent, remembered and dropped;
+/// - every other event must carry the main id, and a remembered subagent id never does.
+#[derive(Default)]
+struct DroidScopes {
+    main: HashMap<String, String>,
+    subagents: HashMap<String, HashSet<String>>,
+}
+
+/// Ids kept per terminal session; a conversation that spawns more subagents than this forgets the oldest ones, which
+/// have long finished.
+const DROID_SUBAGENTS_KEPT: usize = 512;
+
+impl DroidScopes {
+    fn admit(&mut self, sid: &str, event: &str, body: &str) -> bool {
+        let Some(id) = parse_session_id(body) else { return true };
+        let calling = serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v.get("calling_session_id").and_then(|c| c.as_str()).map(|c| !c.trim().is_empty()))
+            .unwrap_or(false);
+        if event == "droid_boot" {
+            if calling {
+                let subagents = self.subagents.entry(sid.to_string()).or_default();
+                if subagents.len() >= DROID_SUBAGENTS_KEPT {
+                    subagents.clear();
+                }
+                subagents.insert(id);
+                return false;
+            }
+            self.main.insert(sid.to_string(), id);
+            return true;
+        }
+        if self.subagents.get(sid).is_some_and(|ids| ids.contains(&id)) {
+            return false;
+        }
+        match self.main.get(sid) {
+            Some(main) => *main == id,
+            // The hooks attached after the conversation began: the first id seen is the main one.
+            None => {
+                self.main.insert(sid.to_string(), id);
+                true
+            }
+        }
+    }
+}
+
 fn is_chat_ignored(app: Option<&AppCtx>, sid: &str) -> bool {
     app.is_some_and(|app| app.chat().is_alive(sid) || crate::session_state::has_chat_source(sid))
 }
@@ -771,6 +825,13 @@ fn handle_hook_request(
     if is_chat_ignored(ctx.app.as_ref(), sid) {
         let _ = request.respond(tiny_http::Response::empty(200));
         return;
+    }
+    // A Droid subagent's events describe that subagent, not the conversation this terminal shows.
+    if let Some((_, _, event)) = parse_url(url).filter(|(_, _, event)| event.starts_with("droid_")) {
+        if !ctx.droid.lock().unwrap().admit(sid, &event, &body) {
+            let _ = request.respond(tiny_http::Response::empty(200));
+            return;
+        }
     }
     if parse_url(url).is_some_and(|(_, _, event)| event == "cleared") {
         if ctx.respond_before_persistence {
@@ -997,6 +1058,7 @@ fn serve_with_app(
         on_session_id,
         turn_guard: Arc::new(Mutex::new(CodexTurnGuard::default())),
         agy_named: Arc::new(Mutex::new(HashSet::new())),
+        droid: Arc::new(Mutex::new(DroidScopes::default())),
     }));
     // Keep the accept loop free of TCP body reads, file IO, and database locks so one stalled
     // caller or contended lock never delays unrelated hook callbacks.
@@ -1307,6 +1369,7 @@ pub(crate) fn is_auto_name(name: &str) -> bool {
         // which is not a number, so every prefix gets its own attempt below.
         "Grok Build",
         "Grok",
+        "Droid",
         "ZCode",
         "DeepSeek",
         // Localized common.session values used as default terminal-session name prefixes.
@@ -2497,6 +2560,29 @@ fn handle(url: &str, expected_token: &str) -> Option<(String, Option<StatusSigna
             silent: true,
             authoritative: true,
         }),
+        // Droid's hooks cover the full lifecycle, so its events lock authoritative mode. `droid_boot` only carries the
+        // conversation id (SessionStart); Esc (`idle_prompt`) corrects to waiting without a notification.
+        "droid_working" => Some(StatusSignal::State {
+            state: AgentState::Working,
+            silent: false,
+            authoritative: true,
+        }),
+        "droid_asking" => Some(StatusSignal::State {
+            state: AgentState::Asking,
+            silent: false,
+            authoritative: true,
+        }),
+        "droid_waiting" => Some(StatusSignal::State {
+            state: AgentState::Waiting,
+            silent: false,
+            authoritative: true,
+        }),
+        "droid_idle" => Some(StatusSignal::State {
+            state: AgentState::Waiting,
+            silent: true,
+            authoritative: true,
+        }),
+        "droid_boot" => None,
         // Kiro hooks cover prompt submission, both tool phases, and turn end. There is no permission-request
         // hook, so Kiro never reports asking; the status dot stays working while it waits for approval.
         "kiro_working" => Some(StatusSignal::State {
@@ -2943,6 +3029,8 @@ mod tests {
             "Pi7",
             "Grok 1",
             "Grok Build 2",
+            "Droid 3",
+            "Droid4",
             "Session 4",
             "会话 4",
             "Claude1",
@@ -4187,5 +4275,84 @@ mod tests {
         assert_eq!(final_id.as_deref(), Some("grok-native-1"));
         crate::session_state::forget(sid);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A Droid hook body as the CLI sends it: its own session id, and `calling_session_id` for a subagent's start.
+    fn droid_body(id: &str, calling: Option<&str>) -> String {
+        match calling {
+            Some(parent) => format!(r#"{{"session_id":"{id}","calling_session_id":"{parent}","hook_event_name":"SessionStart"}}"#),
+            None => format!(r#"{{"session_id":"{id}","hook_event_name":"x"}}"#),
+        }
+    }
+
+    #[test]
+    fn droid_subagent_events_never_reach_the_main_conversation() {
+        // The order captured from a real Droid 1.24 run that launched one Task subagent.
+        let mut scopes = DroidScopes::default();
+        let (main, sub) = ("4ab45e1f", "293b4c2c");
+        let steps: &[(&str, String, bool)] = &[
+            ("droid_boot", droid_body(main, None), true),
+            ("droid_working", droid_body(main, None), true),
+            ("droid_boot", droid_body(sub, Some(main)), false),
+            ("droid_working", droid_body(main, None), true),
+            ("droid_working", droid_body(sub, None), false),
+            // The subagent's own Stop must not mark the main conversation waiting.
+            ("droid_waiting", droid_body(sub, None), false),
+            // The parent's SubagentStop is reported as working and carries the main id.
+            ("droid_working", droid_body(main, None), true),
+            ("droid_waiting", droid_body(main, None), true),
+        ];
+        for (index, (event, body, admitted)) in steps.iter().enumerate() {
+            assert_eq!(scopes.admit("t1", event, body), *admitted, "step {index}: {event}");
+        }
+    }
+
+    #[test]
+    fn droid_main_id_follows_clear_and_resume_but_not_subagents() {
+        let mut scopes = DroidScopes::default();
+        assert!(scopes.admit("t1", "droid_boot", &droid_body("old", None)));
+        // `/clear` starts a replacement conversation: a SessionStart without a calling session.
+        assert!(scopes.admit("t1", "droid_boot", &droid_body("new", None)));
+        assert!(!scopes.admit("t1", "droid_waiting", &droid_body("old", None)), "the replaced conversation is no longer main");
+        assert!(scopes.admit("t1", "droid_waiting", &droid_body("new", None)));
+        // Two subagents running at once.
+        assert!(!scopes.admit("t1", "droid_boot", &droid_body("a", Some("new"))));
+        assert!(!scopes.admit("t1", "droid_boot", &droid_body("b", Some("new"))));
+        assert!(!scopes.admit("t1", "droid_working", &droid_body("a", None)));
+        assert!(!scopes.admit("t1", "droid_waiting", &droid_body("b", None)));
+        assert!(scopes.admit("t1", "droid_working", &droid_body("new", None)));
+        // Terminals are independent.
+        assert!(scopes.admit("t2", "droid_working", &droid_body("other", None)));
+    }
+
+    #[test]
+    fn droid_filter_adopts_the_first_id_when_hooks_attach_late_and_ignores_unparseable_bodies() {
+        let mut scopes = DroidScopes::default();
+        assert!(scopes.admit("t1", "droid_working", &droid_body("m", None)), "no SessionStart seen yet: first id wins");
+        assert!(!scopes.admit("t1", "droid_waiting", &droid_body("stray", None)));
+        assert!(scopes.admit("t1", "droid_waiting", "not json"), "nothing to filter on");
+        assert!(scopes.admit("t1", "droid_working", r#"{"no_id":true}"#));
+    }
+
+    #[test]
+    fn droid_events_map_to_authoritative_states() {
+        let state = |event: &str| match handle(&format!("/hook/s?t=tok&e={event}"), "tok") {
+            Some((_, Some(StatusSignal::State { state, silent, authoritative }))) => Some((state, silent, authoritative)),
+            _ => None,
+        };
+        assert_eq!(state("droid_working"), Some((AgentState::Working, false, true)));
+        assert_eq!(state("droid_waiting"), Some((AgentState::Waiting, false, true)));
+        assert_eq!(state("droid_asking"), Some((AgentState::Asking, false, true)));
+        // Esc: back to waiting without a notification.
+        assert_eq!(state("droid_idle"), Some((AgentState::Waiting, true, true)));
+        // SessionStart only carries the conversation id.
+        assert!(matches!(handle("/hook/s?t=tok&e=droid_boot", "tok"), Some((_, None))));
+    }
+
+    #[test]
+    fn droid_first_prompt_names_the_session() {
+        let body = r#"{"session_id":"1a87","hook_event_name":"UserPromptSubmit","prompt":"  Reply with exactly: ok  ","has_images":false}"#;
+        assert_eq!(parse_first_prompt(body).as_deref(), Some("Reply with exactly: ok"));
+        assert_eq!(parse_session_id(body).as_deref(), Some("1a87"));
     }
 }

@@ -35,6 +35,8 @@ pub const OPENCODE_CONFIG_ENV: &str = "OPENCODE_CONFIG_CONTENT";
 /// and adds it to the injected environment (see `agent/pi.rs`); the extension reads the injected `VLX_*`
 /// values to report events.
 pub const PI_EXT_ENV: &str = "VLX_PI_EXT";
+/// The environment variable that carries the path of Droid's per-launch hook settings.
+pub const DROID_SETTINGS_ENV: &str = "VLX_DROID_SETTINGS";
 /// Holds the absolute path to OMP's state-bridge extension, loaded through `omp -e "$VLX_OMP_EXT"`.
 /// OMP is a fork of Pi and takes the same `-e` option, but its extension contract differs, so it gets its
 /// own source (`resources/vlx-omp-notify.ts`, extracted by `agent/omp.rs`) and its own variable rather than
@@ -1356,13 +1358,20 @@ pub fn prepare_with_args_capabilities(
             }
         }
         SessionKind::Droid => {
-            // Factory Droid: `droid [-r <id> | --fork <id>] [--auto high + custom args] ["$VLX_INIT_PROMPT"]`.
+            // Factory Droid: `droid [-r <id> | --fork <id>] [--settings "$VLX_DROID_SETTINGS"] [--auto high + custom args]
+            // ["$VLX_INIT_PROMPT"]`.
             // The positional prompt starts an interactive session with that first message, and only applies to a
             // new session. Resume and fork name the session by the id Droid's own hooks reported.
             let mut env = Vec::new();
             let mut args: Vec<String> = Vec::new();
             if let Some(rid) = resume {
                 args.push(if fork { format!("--fork {rid}") } else { format!("-r {rid}") });
+            }
+            // The per-launch hook settings. Referenced through an environment variable so a path with spaces
+            // survives every shell; without them Droid runs with the activity fallback.
+            if let Some(settings) = agent_ext_path {
+                env.push((DROID_SETTINGS_ENV.to_string(), settings.to_string()));
+                args.push(format!("--settings {}", prompt_ref(shell, DROID_SETTINGS_ENV)));
             }
             if let Some(extra) = normalize_extra_args(extra_args) {
                 args.push(extra);
@@ -3553,6 +3562,24 @@ mod tests {
             Some("ignored"), None, None, None,
         );
         assert!(resumed_with_prompt.env.iter().all(|(k, _)| k != INIT_PROMPT_ENV));
+    }
+
+    #[test]
+    fn droid_hooks_are_passed_as_a_per_launch_settings_file() {
+        let id = "1a87b792-4ddd-4c45-9121-9ef2c65ebcc5";
+        let spawn = prepare_with_args(
+            SessionKind::Droid, "/bin/zsh", "/exe", &ep(), "s", Some(id), false, None, None, None,
+            Some("/data dir/droid/settings.json"),
+        );
+        // The path travels in the environment, so a space or quote cannot split the argument.
+        assert_launch_inner(&spawn.launch.unwrap(), &format!("droid -r {id} --settings \"$VLX_DROID_SETTINGS\""));
+        assert_eq!(
+            spawn.env.iter().find(|(k, _)| k == DROID_SETTINGS_ENV).map(|(_, v)| v.as_str()),
+            Some("/data dir/droid/settings.json")
+        );
+        // Without the file Droid still launches, on the activity fallback.
+        let bare = prepare(SessionKind::Droid, "/bin/zsh", "/exe", &ep(), "s", None, false, None);
+        assert!(!bare.launch.unwrap().contains("--settings"));
     }
 
     #[test]
