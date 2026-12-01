@@ -32,13 +32,7 @@ Capabilities differ by agent:
 
 - **Reported by the agent** means the agent itself tells VelaTerm when it starts working, needs you and finishes, so the status is exact. Codex reports every stage when its version supports lifecycle hooks; older Codex versions only report when a turn ends. Where a column shows ✗ under "Needs you", the agent does not report questions or permission prompts, so the session shows "working" until the turn ends.
 - **Read from the screen** means VelaTerm recognizes the agent's state from its terminal interface.
-- For Droid, VelaTerm passes its status hooks to each Droid launch only (through Droid's `--settings` option, from a
-  file in VelaTerm's own data folder). Nothing is written to Droid's own `~/.factory` settings, and the hooks do
-  nothing when Droid runs outside VelaTerm. Droid asks "Trust this folder?" the first time it opens a folder; answer
-  it in the terminal as usual. A subagent that Droid starts reports through the same hooks; VelaTerm ignores those
-  reports, so the status dot follows the main conversation only, and a finished subagent keeps it on "working" until
-  the main conversation's own turn ends.
-- Droid's model picker in the New Session dialog lists the models `droid exec --help` reports, your own custom models included, by display name. A model chosen there applies to the terminal view as well as the conversation view: Droid's terminal has no model option, so VelaTerm sets it through the same per-launch settings file. It applies to a new conversation only; resuming or forking keeps the conversation's own model.
+- For Droid, the status hooks and the model you pick in the New Session dialog apply to that launch only, so your `~/.factory` settings are never changed; Droid still asks "Trust this folder?" the first time it opens a folder.
 - For Copilot, Cursor, Antigravity, Kimi Code, Kiro and Grok Build, VelaTerm adds its own entries to the agent's user configuration the first time you start such a session. These entries do nothing when the agent runs outside VelaTerm.
 - Agents you start yourself in a plain terminal are not affected; status reporting applies only to agent sessions that VelaTerm starts.
 
@@ -126,7 +120,7 @@ With an agent session open, the Info tab of the right panel shows:
 
 - **Agent**: the agent type, session name, working directory, Git branch, start time and uptime. For Kiro sessions it also links to a read-only view of the conversation history.
 - **Usage** (Claude, Codex, Grok Build): account quota usage, for example the five-hour and seven-day windows, with their reset times. The ↻ button refreshes immediately. Automatic refresh and its interval are set in Settings ▸ Behavior ("Usage auto-refresh", "Usage refresh"). When a refresh fails, the last values stay visible with a "stale" mark.
-- **Session usage (Droid):** the Factory credits and the total tokens this conversation has used, subagents included, in both the terminal and the conversation view. It updates when a turn ends. Credits are Factory's own unit and are not converted to dollars. A conversation on your own (BYOK) model records 0 credits, while its tokens still count. Droid shows its account limits only inside its own interactive terminal (`/limits`), so VelaTerm does not show account-level quota for it.
+- **Session usage (Droid):** the Factory credits and tokens this conversation has used, updated when a turn ends; custom (BYOK) models record 0 credits, and there is no account-level quota.
 - **This turn** (Claude, Codex, Grok Build, OpenCode, Pi, OMP, Kiro, ZCode, DeepSeek, Antigravity): the model, how full the context window is, and the current turn's token counts and tools.
 - **Resources**: CPU and memory of the session's processes; the "system" option adds figures for the whole computer.
 
