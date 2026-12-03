@@ -94,7 +94,7 @@ import { attachChatInputGuard } from "./inputGuard";
 import { useTextFieldMenu } from "./useTextFieldMenu";
 import { attachInputLatencyLog } from "./inputLatency";
 import { registerComposer } from "./composerFocus";
-import { buildSuggestions, findFileMention, mentionDir, type Suggestion } from "./completion";
+import { buildSuggestions, findCommandMention, findFileMention, mentionDir, type Suggestion } from "./completion";
 import { env } from "../../../platform/env";
 import { platform } from "../../../platform";
 import {
@@ -2597,7 +2597,8 @@ export function ChatPane({
   const mentionAt = useMemo(() => findFileMention(draft, caret), [draft, caret]);
   const files = useMentionFiles(cwd, mentionAt ? mentionDir(mentionAt.query) : null);
 
-  const wantsCatalogue = /^[/\$][^\s]*$/.test(draft) || /(?:^|\s)\$[^\s$]*$/.test(draft.slice(0, caret));
+  const inlineSlash = session.kind === "claude" || session.kind === "codex";
+  const wantsCatalogue = findCommandMention(draft, caret, inlineSlash) !== null;
   useEffect(() => {
     if (!wantsCatalogue || hidden || !supportsChatEngine(session.kind)) return;
     let disposed = false;
@@ -2657,8 +2658,8 @@ export function ChatPane({
     () =>
       draft === dismissed
         ? null
-        : buildSuggestions({ draft, caret, commands: completionCommands, configKeys, files }),
-    [draft, caret, completionCommands, configKeys, files, dismissed],
+        : buildSuggestions({ draft, caret, commands: completionCommands, configKeys, files, inlineSlash }),
+    [draft, caret, completionCommands, configKeys, files, inlineSlash, dismissed],
   );
   // The suggestion Tab and Enter take. Arrow keys move it; a new list starts again from its first entry.
   const [activeSuggestion, setActiveSuggestion] = useState(0);

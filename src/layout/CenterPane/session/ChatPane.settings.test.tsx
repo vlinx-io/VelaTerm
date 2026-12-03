@@ -1239,6 +1239,8 @@ it("searches the focused session and closes without interrupting a running turn"
 it.each([
   ["codex", "/vsp", "$vspawn "], ["codex", "$vsp", "$vspawn "],
   ["claude", "/vsp", "/vspawn "], ["claude", "$vsp", "/vspawn "],
+  ["claude", "Use /vsp", "Use /vspawn "],
+  ["codex", "Use /vsp", "Use $vspawn "], ["codex", "Use $vsp", "Use $vspawn "],
 ] as const)("loads skills before the first message: %s %s", async (kind, draft, native) => {
   snapshotOverrides = { running: false, commands: [] };
   const fallback = vi.mocked(invoke).getMockImplementation()!;

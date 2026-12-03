@@ -58,6 +58,31 @@ describe("provider skill completion", () => {
     expect(suggest("$vspawn task")).toBeNull();
   });
 
+  it.each(["/", "$"] as const)("completes an inline Codex skill triggered by %s", (prefix) => {
+    const draft = `use ${prefix}vsp-old later`;
+    const hits = buildSuggestions({ draft, caret: 8, commands: catalogue, configKeys: [], inlineSlash: true });
+    expect(hits?.[0].insert).toBe("use $vspawn later");
+    expect(hits?.[0].caret).toBe(12);
+  });
+
+  it("completes Claude commands anywhere in a prompt using their native prefix", () => {
+    const commands: ChatCommand[] = [{ name: "clear" }, { name: "vspawn", invocation: "/" }];
+    const suggest = (draft: string, caret = draft.length) =>
+      buildSuggestions({ draft, caret, commands, configKeys: [], inlineSlash: true });
+    expect(suggest("Please /")?.map((s) => s.label)).toEqual(["/vspawn"]);
+    expect(suggest("Please /vsp")?.[0].insert).toBe("Please /vspawn ");
+    expect(suggest("Please /vsp-old later", 11)?.[0].insert).toBe("Please /vspawn later");
+    expect(suggest("Please\n/vsp")?.[0].insert).toBe("Please\n/vspawn ");
+    expect(suggest("/vsp later", 4)?.[0].insert).toBe("/vspawn later");
+    expect(suggest("Please /clear")).toBeNull();
+    expect(suggest("Please /vspawn later")).toBeNull();
+    expect(suggest("path/vsp")).toBeNull();
+    expect(suggest("read /vsp/path", 9)).toBeNull();
+    expect(suggest("/usr/local/bin")).toBeNull();
+    expect(suggest("//vsp")).toBeNull();
+    expect(buildSuggestions({ draft: "Please /vsp", commands, configKeys: [] })).toBeNull();
+  });
+
   it("reaches a plugin skill by its own name, after names that match outright", () => {
     const commands: ChatCommand[] = [
       { name: "spreadsheets:excel-live-control", invocation: "$" },
