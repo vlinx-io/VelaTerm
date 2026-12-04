@@ -1,11 +1,27 @@
 # Changelog
 
-> Created: 2026-07-09 16:10 · Updated: 2026-11-29
+> Created: 2026-07-09 16:10 · Updated: 2026-12-04
 
 All notable changes to VelaTerm are documented here, newest first.
 v0.1.91 is the first public release; earlier version numbers were internal iterations and are not covered.
 
 ---
+
+## v0.3.9 — 2026-12-04
+
+- 🚀 Added a 4-step Setup Wizard for new workspaces to pick themes and accents, adjust fonts and sizes, auto-discover and batch-import projects and sessions from existing AI agents, and launch right into work (reopen anytime in Settings ▸ General), with dark mode as the new default theme.
+- 🔀 Added one-click AI Create PR/MR in the Git panel—staging, drafting commit messages and PR details from repository templates, pushing, and opening pull requests with optional confirmation—with Antigravity joining Claude and Codex for drafting, while Git helper actions now open in dedicated sibling sessions.
+- 📁 You can now attach and remove multiple extra root folders in the Files panel for projects and standalone sessions, toggle hidden files directly from the sidebar project file tree, and let file-tree plugins choose single-click or double-click file opening.
+- 📑 Added a searchable open-tabs dropdown menu on the right side of the tab bar with keyboard navigation and inline close, unified `Cmd+W` pane and tab closing across desktop shells, and preserved Markdown document scroll positions when switching tabs.
+- 🎨 Unified typography scaling across the entire interface and refined default proportions across menus, checkboxes, sidebars, and panels, kept Compact/Regular/Comfy density independent from font sizes alongside status-bar zoom, and centered spawn and orchestration dialogs.
+- 🗂️ Added sidebar options to place new sessions at the top and limit visible sessions per project while keeping worktree groups intact, moved Sort by activity to the sidebar footer for one-click toggling, and made dragging a parent session carry all of its child sessions along.
+- 🖼️ Sped up copying and pasting screenshots and images into terminals, conversations, and saved Markdown documents on desktop, and added pending attachment placeholders in the conversation input to prevent sending before images finish attaching.
+- 🔎 In-session and global search now reflect newly completed turns right away (including Antigravity), prioritize recently active sessions, and highlight and scroll directly to matches inside Markdown table cells.
+- ⚡ Added live connection, sync, and history indexing progress indicators in conversations with cleaner error messages, and kept New Session controls mounted and stable without flicker when switching between Project, Task, and Chat.
+- ⌨️ Added independent left and right macOS Option key settings in Settings ▸ Terminal, fixed Cyrillic font spacing and IME `Enter`/`Escape` composition handling in search bars and dialogs, and prevented Linux Electron fcitx4 candidate digits from leaking into terminals.
+- 🪟 Windows: Claude Code sessions now automatically locate bundled Git Bash without requiring a separate Git for Windows install, CLI discovery covers Scoop, WinGet, Cargo, and Node paths, and Settings ▸ Terminal offers one-click Full Git Bash download.
+- 🛡️ Fixed Antigravity sessions getting stuck in Working after background tasks and kept Smart Rename resilient to retired models, isolated per-session engine restarts with accurate Kill Process state, opted macOS builds out of App Nap, and improved responsiveness under heavy multi-session load.
+- ✨ Removed the duplicate cursor in the visual Markdown editor, hid Codex memory citation blocks in conversations and archived transcripts, moved archived session titles back to the Knowledge breadcrumb bar, stopped Code Graph from selecting folders that left a project, and auto-dismissed floating popovers on tab switches.
 
 ## v0.3.8 — 2026-11-29
 

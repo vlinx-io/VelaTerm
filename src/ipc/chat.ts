@@ -1184,7 +1184,8 @@ export async function downloadCompleteChatDetail(row: ChatRow,field: ChatDetailF
   if (!context || context.protocolVersion!==2) throw new Error(t("chat.history.unavailable"));
   const request={sessionId:context.sessionId,childPath:context.childPath,detailRef:field.detailRef,expectedRevision:field.contentRevision};
   const imageExtensions:Record<string,string>={"image/png":"png","image/jpeg":"jpg","image/gif":"gif","image/webp":"webp"};
-  const extension=field.kind==="image" ? (imageExtensions[field.mimeType ?? ""] ?? "bin") : field.kind==="json" ? "json" : field.kind==="diff" ? "diff" : "txt";
+  const mime = field.mimeType ?? "";
+  const extension=field.kind==="image" ? (Object.prototype.hasOwnProperty.call(imageExtensions, mime) ? imageExtensions[mime] : "bin") : field.kind==="json" ? "json" : field.kind==="diff" ? "diff" : "txt";
   const fileName=`history-detail.${extension}`;
   const { platform } = await import("../platform");
   if ((platform.env.isTauri || platform.env.isElectron) && !platform.env.isRemoteWindow) {

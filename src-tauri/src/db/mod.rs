@@ -32,10 +32,12 @@ impl Db {
         // Connection PRAGMAs are ordered deliberately. busy_timeout waits up to five seconds on locks so
         // multiple processes sharing a development database queue writes rather than immediately returning
         // SQLITE_BUSY. WAL allows concurrent readers and a serialized writer and requires local storage;
-        // it persists in the database file. foreign_keys must be enabled per connection for cascades.
+        // it persists in the database file. synchronous=NORMAL is corruption-safe under WAL and avoids
+        // per-commit F_FULLFSYNC stalls inside the database mutex. foreign_keys must be enabled per
+        // connection for cascades.
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| format!("Failed to set busy_timeout: {e}"))?;
-        conn.execute_batch("PRAGMA journal_mode = WAL;\nPRAGMA foreign_keys = ON;")
+        conn.execute_batch("PRAGMA journal_mode = WAL;\nPRAGMA synchronous = NORMAL;\nPRAGMA foreign_keys = ON;")
             .map_err(|e| format!("Failed to set pragmas: {e}"))?;
         conn.execute_batch(schema::SCHEMA)
             .map_err(|e| format!("Failed to initialize schema: {e}"))?;
@@ -280,6 +282,14 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         conn.execute("ALTER TABLE projects ADD COLUMN working_dir TEXT", [])
             .map_err(|e| format!("Failed to migrate projects.working_dir: {e}"))?;
     }
+    if table_exists(conn, "projects") && !column_exists(conn, "projects", "extra_roots") {
+        conn.execute("ALTER TABLE projects ADD COLUMN extra_roots TEXT", [])
+            .map_err(|e| format!("Failed to migrate projects.extra_roots: {e}"))?;
+    }
+    if !column_exists(conn, "sessions", "extra_roots") {
+        conn.execute("ALTER TABLE sessions ADD COLUMN extra_roots TEXT", [])
+            .map_err(|e| format!("Failed to migrate sessions.extra_roots: {e}"))?;
+    }
     migrate_project_folders(conn)?;
     // Create the parent index only after migration adds parent_session_id. Putting it in SCHEMA would fail
     // on old databases before ALTER runs; IF NOT EXISTS remains safe and idempotent for new databases.
@@ -475,6 +485,14 @@ mod tests {
         let _db = Db::open(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+        let sync_mode: i64 = _db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("PRAGMA synchronous;", [], |r| r.get(0))
+            .unwrap();
+        // PRAGMA synchronous = NORMAL reports 1.
+        assert_eq!(sync_mode, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

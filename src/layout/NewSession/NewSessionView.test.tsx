@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../i18n/locales/en";
 import type { LaunchModelCatalog, LaunchOption } from "../../ipc/launch";
@@ -290,5 +290,51 @@ describe("NewSessionView aligned controls", () => {
 
     await switchAgent("Pi");
     expect(screen.queryByRole("combobox", { name: "Permission" })).toBeNull();
+  });
+
+  it("keeps fields mounted, enabled, and labeled while switching between Project, Task, and Chat", async () => {
+    const tasksCollection = { id: "vlx-system-tasks", name: "Tasks", rootPath: "" } as Project;
+    const chatCollection = { id: "vlx-system-chat", name: "Chats", rootPath: "" } as Project;
+    fixture.state.projects = [project, tasksCollection, chatCollection];
+    fixture.state.chatModelByKind = { antigravity: "gemini-4-carbon" };
+
+    let resolveTaskPrepare!: (value: { options: LaunchOption[]; presets: AgentPreset[]; locationNames: string[] }) => void;
+    let resolveProjectPrepare!: (value: { options: LaunchOption[]; presets: AgentPreset[]; locationNames: string[] }) => void;
+    fixture.prepare
+      .mockResolvedValueOnce({ options, presets, locationNames: ["Workspace"] })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveTaskPrepare = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveProjectPrepare = resolve; }));
+
+    const { rerender } = render(
+      <NewSessionView tab={{ id: "tab-1", projectId: "p1", groupId: null, parentSessionId: null }} hidden={false} />,
+    );
+    await waitFor(() => expect(selectCombobox("Model").textContent).toContain("Gemini 4 Carbon"));
+
+    // Switch Project -> Task while the new prepare request is still pending.
+    rerender(
+      <NewSessionView tab={{ id: "tab-1", projectId: "vlx-system-tasks", groupId: null, parentSessionId: null }} hidden={false} />,
+    );
+    expect(selectCombobox("Agent").disabled).toBe(false);
+    expect(selectCombobox("Agent").textContent).toContain("Antigravity");
+    expect(selectCombobox("Model").disabled).toBe(false);
+    expect(selectCombobox("Model").textContent).toContain("Gemini 4 Carbon");
+    expect(selectCombobox("Reasoning effort")).toBeTruthy();
+    expect(selectCombobox("Permission")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(false);
+
+    // Submitting before prepare finishes waits for the pending prepare and then creates the session.
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(fixture.create).not.toHaveBeenCalled();
+    resolveTaskPrepare({ options, presets, locationNames: ["Tasks"] });
+    await waitFor(() => expect(fixture.create).toHaveBeenCalledOnce());
+
+    // Switch Task -> Project while prepare is still pending: target label immediately shows the project name.
+    rerender(
+      <NewSessionView tab={{ id: "tab-1", projectId: "p1", groupId: null, parentSessionId: null }} hidden={false} />,
+    );
+    expect(screen.getByText("Create in Workspace.")).toBeTruthy();
+    await act(async () => {
+      resolveProjectPrepare({ options, presets, locationNames: ["Workspace"] });
+    });
   });
 });

@@ -59,6 +59,10 @@ mac:
   category: public.app-category.developer-tools
   icon: src-tauri/icons/icon.icns
   hardenedRuntime: true
+  extendInfo:
+    # Keep VelaTerm responsive when its window is hidden or the display sleeps while hosting
+    # active terminals, agents, and remote WebSocket clients.
+    NSAppSleepDisabled: true
   target:
     - dmg
     - zip

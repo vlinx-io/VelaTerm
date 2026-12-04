@@ -13,6 +13,7 @@ import {
   pluginNavigate,
   pluginUrl,
   readPluginRoute,
+  requestClosePluginTab,
   usePluginTab,
 } from "./navigation";
 
@@ -243,6 +244,23 @@ describe("plugin tab switching and isolation", () => {
     expect(new URLSearchParams(window.location.search).get("memory")).toBe("collections");
     expect(useTermStore.getState().activeTabId).toBeNull();
     expect(screen.queryByTestId("colab-workbench")).toBeNull();
+  });
+
+  it("unpins PluginTab and restores the prior tab when closed via requestClosePluginTab", () => {
+    render(<TabHost />);
+
+    act(() => {
+      pluginNavigate(pluginUrl("colab", "overview"));
+    });
+    expect(useTermStore.getState().activeTabId).toBeNull();
+    expect(document.querySelector(".tab.on")).not.toBeNull();
+
+    act(() => {
+      requestClosePluginTab("colab");
+    });
+    expect(readPluginRoute(window.location.search)).toBeNull();
+    expect(useTermStore.getState().activeTabId).toBe("tab-a");
+    expect(document.querySelector(".tab")).toBeNull();
   });
 
   it("contains a plugin render crash inside the plugin surface instead of covering the whole window", () => {

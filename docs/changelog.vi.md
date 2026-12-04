@@ -1,3 +1,19 @@
+## v0.3.9 — 2026-12-04
+
+- 🚀 Bổ sung Trình hướng dẫn thiết lập 4 bước cho không gian làm việc mới để chọn chủ đề và màu nhấn, điều chỉnh phông và cỡ chữ, tự động phát hiện rồi nhập hàng loạt dự án cùng phiên từ các AI agent sẵn có và bắt đầu làm việc ngay (có thể mở lại bất cứ lúc nào trong Cài đặt ▸ Chung), đồng thời đặt chế độ tối làm chủ đề mặc định mới.
+- 🔀 Thêm tính năng tạo PR/MR bằng AI chỉ với một cú nhấp trong bảng Git — tự động stage, soạn thông điệp commit và nội dung PR theo mẫu của kho lưu trữ, push và mở yêu cầu gộp với tùy chọn xác nhận trước — hỗ trợ Antigravity ngang hàng với Claude và Codex, trong khi các tác vụ hỗ trợ Git nay mở trong phiên ngang hàng riêng biệt.
+- 📁 Giờ đây bạn có thể gắn và gỡ nhiều thư mục gốc bổ sung trong bảng Tệp cho cả dự án lẫn phiên độc lập, bật/tắt tệp ẩn trực tiếp ngay trên cây tệp dự án ở thanh bên và cho phép plugin cây tệp chọn mở tệp bằng một nhấp hoặc nhấp đúp.
+- 📑 Bổ sung trình đơn thả xuống có tìm kiếm cho các thẻ đang mở ở phía phải thanh thẻ kèm điều hướng bàn phím và đóng ngay trên dòng, thống nhất thao tác đóng khung và thẻ bằng `Cmd+W` giữa các vỏ máy tính, đồng thời giữ nguyên vị trí cuộn của tài liệu Markdown khi chuyển thẻ.
+- 🎨 Thống nhất thang cỡ chữ trên toàn giao diện và tinh chỉnh tỷ lệ mặc định cho trình đơn, hộp kiểm, thanh bên và các bảng; giữ mật độ Gọn/Tiêu chuẩn/Thoáng độc lập với cỡ chữ song song với thu phóng ở thanh trạng thái và căn giữa hộp thoại sinh phiên cũng như điều phối.
+- 🗂️ Thêm tùy chọn thanh bên để đưa phiên mới lên đầu và giới hạn số phiên hiển thị mỗi dự án nhưng vẫn giữ nguyên vẹn nhóm worktree, chuyển nút Sắp xếp theo mức độ hoạt động xuống chân thanh bên để bật/tắt một chạm, và kéo thả phiên cha nay mang theo toàn bộ phiên con.
+- 🖼️ Tăng tốc rõ rệt việc sao chép và dán ảnh chụp màn hình cùng hình ảnh vào terminal, hội thoại và tài liệu Markdown đã lưu trên máy tính, đồng thời hiển thị ô chờ đính kèm trong khung nhập hội thoại để tránh gửi trước khi ảnh xử lý xong.
+- 🔎 Tìm kiếm trong phiên và tìm kiếm toàn cục nay phản ánh tức thì các lượt vừa hoàn tất (bao gồm Antigravity), ưu tiên lập chỉ mục các phiên hoạt động gần đây, đồng thời tô sáng và cuộn trực tiếp đến kết quả khớp trong ô bảng Markdown.
+- ⚡ Bổ sung chỉ báo tiến độ kết nối, đồng bộ và lập chỉ mục lịch sử theo thời gian thực trong hội thoại với thông báo lỗi rõ ràng hơn, đồng thời giữ các trường trên màn hình Phiên mới ổn định không nhấp nháy hay giật bố cục khi chuyển giữa Dự án, Tác vụ và Trò chuyện.
+- ⌨️ Thêm cài đặt độc lập cho phím Option trái và phải trên macOS trong Cài đặt ▸ Terminal, sửa khoảng cách chữ Kirin và xử lý tổ hợp bộ gõ IME với `Enter`/`Escape` trong thanh tìm kiếm cùng hộp thoại, và chặn chữ số chọn ứng viên fcitx4 bị lọt vào terminal trên Linux Electron.
+- 🪟 Windows: các phiên Claude Code nay tự động dùng Git Bash tích hợp mà không cần cài riêng Git for Windows, khả năng phát hiện CLI mở rộng sang Scoop, WinGet, Cargo và Node, còn Cài đặt ▸ Terminal cung cấp nút tải bản Git Bash đầy đủ chỉ với một cú nhấp.
+- 🛡️ Khắc phục tình trạng phiên Antigravity bị kẹt ở Đang chạy sau tác vụ nền và giúp Đổi tên thông minh tự thích ứng khi mô hình cũ ngừng hỗ trợ; cô lập khởi động lại engine theo từng phiên với trạng thái Dừng tiến trình chính xác, tắt App Nap cho bản macOS và cải thiện độ mượt khi mở nhiều phiên.
+- ✨ Loại bỏ con trỏ trùng lặp trong trình soạn thảo Markdown trực quan, ẩn khối trích dẫn bộ nhớ Codex trong hội thoại và bản lưu trữ, đưa tiêu đề phiên lưu trữ trở lại thanh đường dẫn Tri thức, ngừng để Đồ thị mã chọn mặc định các thư mục đã rời dự án và tự đóng popover nổi khi chuyển thẻ.
+
 ## v0.3.8 — 2026-11-29
 
 - 🎨 Làm mới giao diện máy tính với hệ thống thành phần gọn gàng hơn, thanh tiêu đề tích hợp kèm ô tìm kiếm căn giữa, tùy chọn màu nhấn riêng biệt cho chế độ sáng và tối trong Cài đặt ▸ Giao diện, cùng độ tương phản được cải thiện trên cả hai chủ đề.

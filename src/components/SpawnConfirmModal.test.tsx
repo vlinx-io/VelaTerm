@@ -874,3 +874,37 @@ describe("optional independent review", () => {
     expect(mocks.planExecuteDefaults).not.toHaveBeenCalled();
   });
 });
+
+describe("centered modal shell", () => {
+  it("renders inside a centered backdrop and closes on Escape or backdrop click", async () => {
+    window.history.replaceState(null, "", "/?planExecute=centered-1&planProject=project");
+    mocks.preparePlanExecute.mockResolvedValue({
+      config: { plan: { agent: "claude" }, exec: { agent: "codex" } },
+      cwd: "/repo",
+      worktree: false,
+      locationNames: ["Project"],
+    });
+    const { container } = render(<SpawnConfirmModal />);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    const backdrop = container.firstElementChild as HTMLElement;
+    expect(backdrop.style.display).toBe("flex");
+    expect(backdrop.style.alignItems).toBe("center");
+    expect(backdrop.style.justifyContent).toBe("center");
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(new URL(window.location.href).searchParams.has("planExecute")).toBe(false);
+
+    cleanup();
+    window.history.replaceState(null, "", "/?planExecute=centered-2&planProject=project");
+    const second = render(<SpawnConfirmModal />);
+    await screen.findByRole("dialog");
+    const secondBackdrop = second.container.firstElementChild as HTMLElement;
+    fireEvent.mouseDown(secondBackdrop);
+    fireEvent.mouseUp(secondBackdrop);
+    fireEvent.click(secondBackdrop);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(new URL(window.location.href).searchParams.has("planExecute")).toBe(false);
+  });
+});

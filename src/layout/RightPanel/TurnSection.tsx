@@ -1,6 +1,6 @@
 //! Turn accounting is owned by the backend. This component only formats the current snapshot.
 import { useEffect, useRef, useState } from "react";
-import Icons from "../../components/Icons";
+import Icons, { lookupIcon } from "../../components/Icons";
 import { fmtTokens } from "../../format";
 import { useT } from "../../i18n";
 import { agentTurnStats, gitChangedFiles, type AgentTurnStats, type TurnChangedFile } from "../../ipc/commands";
@@ -104,7 +104,7 @@ function ChangedFiles({ files, cwd, onBack }: { files: TurnChangedFile[]; cwd?: 
       : <ul className="turn-file-list">
         {rows.map((file) => {
           const spec = fileIcon(file.name, false);
-          const FileIcon = Icons[spec.icon];
+          const FileIcon = lookupIcon(spec.icon);
           return <li key={file.absolute ?? file.path}>
             <button type="button" className="turn-file" title={file.absolute ?? file.path}
               disabled={!file.absolute} onClick={() => file.absolute && void openChangedFile(file.absolute)}>

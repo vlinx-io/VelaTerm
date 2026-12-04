@@ -433,6 +433,9 @@ fn has_sibling_node(dir: &Path) -> bool {
 /// on the child `PATH` so script wrappers preserve their native-module ABI and Windows `PATH`
 /// entries stay unquoted and case-normalized.
 pub fn prepare_command(command: &mut std::process::Command, bin: &str) {
+    #[cfg(windows)]
+    super::gitbash::inject_claude_git_bash(command, None);
+
     let bin_path = Path::new(bin);
     let Some(parent) = bin_path.parent().filter(|p| p.is_absolute()) else {
         return;
@@ -846,6 +849,41 @@ pub(crate) fn nvm_windows_version_dirs_in(nvm_home: &Path) -> Vec<std::path::Pat
     installed.into_iter().map(|ver| nvm_home.join(ver)).collect()
 }
 
+/// Windows package-manager and CLI tool directories ordered with user-scoped installs ahead of
+/// system-wide prefixes. Separated so cross-platform tests can verify the directory list on macOS/Linux.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_common_cli_dirs_at(
+    home: &Path,
+    appdata: Option<&Path>,
+    local: &Path,
+    program_files: Option<&Path>,
+) -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(appdata) = appdata {
+        dirs.push(appdata.join("fnm").join("aliases").join("default"));
+        dirs.push(appdata.join("npm"));
+    } else {
+        dirs.push(home.join("AppData").join("Roaming").join("npm"));
+    }
+    dirs.push(home.join("scoop").join("shims"));
+    dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
+    dirs.push(local.join("Programs").join("OpenAI").join("Codex").join("bin"));
+    dirs.push(local.join("agy").join("bin"));
+    dirs.push(local.join("cursor-agent"));
+    dirs.push(local.join("omp"));
+    dirs.push(local.join("Kiro-Cli"));
+    dirs.push(local.join("pnpm"));
+    dirs.push(local.join("Yarn").join("bin"));
+    dirs.push(home.join(".bun").join("bin"));
+    dirs.push(home.join(".cargo").join("bin"));
+    if let Some(pf) = program_files {
+        dirs.push(pf.join("nodejs"));
+    } else {
+        dirs.push(std::path::PathBuf::from(r"C:\Program Files\nodejs"));
+    }
+    dirs
+}
+
 /// Common user and system package/version-manager directories ordered with user managers ahead of
 /// system prefixes, mirroring Orca's cold-GUI fallback table.
 pub(crate) fn common_cli_dirs_at(home: &Path) -> Vec<std::path::PathBuf> {
@@ -859,23 +897,22 @@ pub(crate) fn common_cli_dirs_at(home: &Path) -> Vec<std::path::PathBuf> {
     ]);
     #[cfg(windows)]
     {
-        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()).map(std::path::PathBuf::from) {
-            dirs.push(appdata.join("fnm").join("aliases").join("default"));
-            dirs.push(appdata.join("npm"));
-        } else {
-            dirs.push(home.join("AppData").join("Roaming").join("npm"));
-        }
+        let appdata = std::env::var_os("APPDATA")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from);
         let local = std::env::var_os("LOCALAPPDATA")
             .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| home.join("AppData").join("Local"));
-        dirs.push(local.join("Programs").join("OpenAI").join("Codex").join("bin"));
-        dirs.push(local.join("agy").join("bin"));
-        dirs.push(local.join("cursor-agent"));
-        dirs.push(local.join("omp"));
-        dirs.push(local.join("Kiro-Cli"));
-        dirs.push(local.join("pnpm"));
-        dirs.push(local.join("Yarn").join("bin"));
+        let program_files = std::env::var_os("ProgramFiles")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from);
+        dirs.extend(windows_common_cli_dirs_at(
+            home,
+            appdata.as_deref(),
+            &local,
+            program_files.as_deref(),
+        ));
     }
     #[cfg(target_os = "macos")]
     {
@@ -899,8 +936,6 @@ pub(crate) fn common_cli_dirs_at(home: &Path) -> Vec<std::path::PathBuf> {
         dirs.push(home.join(".nix-profile").join("bin"));
         dirs.push(std::path::PathBuf::from("/nix/var/nix/profiles/default/bin"));
     }
-    #[cfg(windows)]
-    dirs.push(home.join(".bun").join("bin"));
     dirs
 }
 
@@ -1702,5 +1737,24 @@ mod tests {
         assert_eq!(entries[1], sys_bin);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_common_cli_dirs_cover_scoop_winget_cargo_and_nodejs() {
+        let home = Path::new("/users/dev");
+        let appdata = Path::new("/users/dev/AppData/Roaming");
+        let local = Path::new("/users/dev/AppData/Local");
+        let pf = Path::new("/Program Files");
+        let dirs = windows_common_cli_dirs_at(home, Some(appdata), local, Some(pf));
+        assert!(dirs.contains(&appdata.join("npm")));
+        assert!(dirs.contains(&home.join("scoop").join("shims")));
+        assert!(dirs.contains(&local.join("Microsoft").join("WinGet").join("Links")));
+        assert!(dirs.contains(&local.join("agy").join("bin")));
+        assert!(dirs.contains(&home.join(".cargo").join("bin")));
+        assert!(dirs.contains(&pf.join("nodejs")));
+        // User-scoped managers must precede system Program Files.
+        let scoop_pos = dirs.iter().position(|d| d == &home.join("scoop").join("shims")).unwrap();
+        let node_pos = dirs.iter().position(|d| d == &pf.join("nodejs")).unwrap();
+        assert!(scoop_pos < node_pos);
     }
 }

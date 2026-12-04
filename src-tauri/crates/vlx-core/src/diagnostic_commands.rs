@@ -220,6 +220,8 @@ const COMMANDS: &[&str] = &[
     "list_shells",
     "list_tree",
     "list_worktrees",
+    "add_extra_root",
+    "remove_extra_root",
     "memory_cancel",
     "memory_delete",
     "memory_get",

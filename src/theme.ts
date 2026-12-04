@@ -77,7 +77,8 @@ export interface VisualSettings {
   chatFontFamily: string | null;
   /** Code blocks and tool output in conversations; null follows the interface monospace font. */
   chatCodeFontFamily: string | null;
-  chatFontSize: number;
+  /** Conversation font size in pixels; null follows the active display-size preset. */
+  chatFontSize: number | null;
   chatLineHeight: number;
   /** Conversation letter spacing in pixels; null picks the spacing tuned for the active face. */
   chatLetterSpacing: number | null;
@@ -89,12 +90,12 @@ export const DEFAULT_MONO_FONT_NAME = "JetBrains Mono";
 
 /** Interface font size in pixels for each density preset, matching --ui-fs in vlinx.css. */
 export const DEFAULT_UI_FONT_SIZE: Record<Density, number> = {
-  compact: 12,
-  regular: 12.5,
-  comfy: 13,
+  compact: 12.5,
+  regular: 13,
+  comfy: 13.5,
 };
 
-/** Initial typography; terminal and conversation preferences are saved independently. */
+/** Initial typography; terminal and conversation preferences are saved independently of density. */
 export const DEFAULT_TERMINAL_FONT_SIZE = 13;
 export const DEFAULT_CONVERSATION_FONT_SIZE = 13.5;
 export const DEFAULT_TERMINAL_LINE_HEIGHT = 1.2;
@@ -166,7 +167,7 @@ export function fontStack(family: string | null | undefined): string {
 
 /** Proportional fallbacks after a chosen interface face, matching --font-ui in vlinx.css minus Inter. */
 const UI_FALLBACK =
-  '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji"';
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif, "Apple Color Emoji", "Segoe UI Emoji"';
 
 /**
  * Build the interface font-family string. Same rules as fontStack, but a single name falls back to proportional
@@ -218,13 +219,14 @@ function refreshConversationLineHeight() {
 export function applyConversationTypography(s: VisualSettings) {
   // Line height is measured from this stack. Without a chosen font the text uses Inter from the stylesheet, while
   // the measurement stays on the monospace default so text and code keep one line rhythm.
-  const family = fontStack(s.chatFontFamily);
-  const size = normalizeTextSize(s.chatFontSize, DEFAULT_CONVERSATION_FONT_SIZE);
-  const next = { family, size, multiplier: normalizeTextLineHeight(s.chatLineHeight) };
+  const customStack = uiFontStack(s.chatFontFamily);
+  const measureFamily = customStack ?? DEFAULT_MONO_STACK;
+  const size = s.chatFontSize == null ? DEFAULT_CONVERSATION_FONT_SIZE : normalizeTextSize(s.chatFontSize, DEFAULT_CONVERSATION_FONT_SIZE);
+  const next = { family: measureFamily, size, multiplier: normalizeTextLineHeight(s.chatLineHeight) };
   chatTypography = next;
   const root = document.documentElement.style;
-  const customText = !!s.chatFontFamily?.trim();
-  if (customText) root.setProperty("--chat-font", family);
+  const customText = !!customStack;
+  if (customStack) root.setProperty("--chat-font", customStack);
   else root.removeProperty("--chat-font");
   // Without a chosen code face, --chat-code-font follows --font-mono, which the interface monospace setting drives.
   if (s.chatCodeFontFamily?.trim()) root.setProperty("--chat-code-font", fontStack(s.chatCodeFontFamily));
@@ -238,7 +240,7 @@ export function applyConversationTypography(s: VisualSettings) {
   root.setProperty("--chat-fs", `${size}px`);
   refreshConversationLineHeight();
   // A bundled webfont may finish loading after initial appearance settings have been applied.
-  document.fonts?.load(`${size}px ${family}`, "W").then(() => {
+  document.fonts?.load(`${size}px ${measureFamily}`, "W").then(() => {
     if (chatTypography === next) refreshConversationLineHeight();
   }).catch(() => {});
   if (!chatResizeListenerInstalled) {
@@ -334,7 +336,7 @@ export function resolveTheme(mode: ThemeMode): ResolvedTheme {
 
 export function loadTheme(): ThemeMode {
   const v = localStorage.getItem(STORAGE_KEY);
-  return v === "dark" || v === "light" ? v : "system";
+  return v === "dark" || v === "light" || v === "system" ? v : "dark";
 }
 
 /** Resolve the 'auto' accent from the current scheme: dark→green, light→blue. */

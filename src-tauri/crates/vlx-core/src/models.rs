@@ -199,6 +199,9 @@ pub struct Project {
     /// Always None for folder projects (which use `root_path`) and fixed system collections.
     #[serde(default)]
     pub working_dir: Option<String>,
+    /// Additional root directories attached to this project for multi-root file browsing.
+    #[serde(default)]
+    pub extra_roots: Vec<String>,
     pub created_at: i64,
 }
 
@@ -296,6 +299,9 @@ pub struct Session {
     /// usable as a sidebar filter. The stored value is the emoji itself rather than an enumerated code, so
     /// markers written by a newer build survive round-trips here. None or empty means unmarked.
     pub mark: Option<String>,
+    /// Additional root directories attached to this session when it lives in a collection rather than a folder project.
+    #[serde(default)]
+    pub extra_roots: Vec<String>,
     pub sort_order: i64,
     pub created_at: i64,
 }

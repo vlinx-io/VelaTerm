@@ -5,14 +5,16 @@
 //! scratch terminals add inline renaming, and browser and task tabs expose close actions only. StatusBar
 //! lists background liveTabs.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import Icons from "../../components/Icons";
 import { StatusIndicator } from "../../components/StatusIndicator";
+import { Button } from "../../components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { changesTitle } from "../../components/diff/changesTitle";
 import { useT } from "../../i18n";
 import { DOC_EXPORT_PDF_EVENT } from "../../hooks/useKeyboardShortcuts";
-import { stripControlChars, useCtrlCharGuard } from "../../hooks/textInputGuards";
+import { isImeComposing, stripControlChars, useCtrlCharGuard } from "../../hooks/textInputGuards";
 import { isTauri } from "../../ipc/transport";
 import { isShareSurface } from "../../ipc/shareBase";
 import { env } from "../../platform";
@@ -21,7 +23,8 @@ import { useTermStore } from "../../store/termStore";
 import { effectiveStatus, type Session } from "../../types";
 import { type TreeNodeRef } from "../LeftSidebar/ProjectTree";
 import { useSessionMenu } from "../sessionMenu";
-import { MemoryTab } from "../Memory/MemoryTab";
+import { MemoryIcon } from "../Memory/MemoryIcon";
+import { MemoryTab, type MemoryTabDescriptor } from "../Memory/MemoryTab";
 import {
   openTabKey,
   parseTabKey,
@@ -31,7 +34,7 @@ import {
 } from "./tabOrder";
 import { useLoadedPlugin, usePlugins, usePluginTabs } from "../../plugins/host";
 import { readPluginRoute, usePluginLocation } from "../../plugins/navigation";
-import { PluginIcon, PluginTab } from "../../plugins/PluginViews";
+import { PluginIcon, PluginTab, type PluginTabDescriptor } from "../../plugins/PluginViews";
 import { SessionKindIcon } from "../sessionViewers/sessionMeta";
 import { taskUrl } from "./session/taskNavigation";
 import { newSessionUrl, openNewSessionHere } from "../NewSession/navigation";
@@ -121,6 +124,13 @@ export function TabBar() {
 
   // Shared session operations, temporary-session actions, shell switching, and supporting dialogs.
   const { buildSessionItems, buildScratchItems, shellSwitchItems, dialogs } = useSessionMenu();
+
+  // Open-tabs dropdown state for quickly locating tabs when many sessions or documents are open.
+  const [tabListOpen, setTabListOpen] = useState(false);
+  const [tabFilter, setTabFilter] = useState("");
+  const [tabListIdx, setTabListIdx] = useState(0);
+  const [extraMemoryTab, setExtraMemoryTab] = useState<MemoryTabDescriptor | null>(null);
+  const [extraPluginTab, setExtraPluginTab] = useState<PluginTabDescriptor | null>(null);
 
   // Tab context menu assembled by tab type during rendering.
   const [menu, setMenu] = useState<{ x: number; y: number; tabKey: string } | null>(null);
@@ -491,6 +501,196 @@ export function TabBar() {
     (scrolling ? " scrolling" : "") +
     (thumbDragging ? " thumb-dragging" : "");
 
+  // Unified descriptors for the open-tabs dropdown, matching the visible tab bar order.
+  // Built lazily only while the popover is open so normal tab-bar renders do zero extra work.
+  interface OpenTabItem {
+    key: string;
+    label: string;
+    subtitle?: string;
+    active: boolean;
+    icon: ReactNode;
+    trailing?: ReactNode;
+    onActivate: () => void;
+    onClose: () => void;
+  }
+  const hasAnyOpenTab =
+    orderedKeys.length > 0 || extraMemoryTab !== null || extraPluginTab !== null;
+  const overlayTabActive = Boolean(extraMemoryTab?.active || extraPluginTab?.active);
+
+  const buildOpenTabItems = (): OpenTabItem[] => {
+    const items: OpenTabItem[] = [];
+    for (const tabKey of orderedKeys) {
+      const parsed = parseTabKey(tabKey);
+      if (!parsed) continue;
+      if (parsed.kind === "plugin") {
+        const entry = pluginTabsByKey.get(tabKey);
+        if (!entry) continue;
+        const { pluginId, tab } = entry;
+        const pluginMeta = plugins.find((p) => p.id === pluginId) ?? null;
+        items.push({
+          key: tabKey,
+          label: tab.label,
+          subtitle: tab.tooltip && tab.tooltip !== tab.label ? tab.tooltip : undefined,
+          active: tab.active,
+          icon:
+            tab.icon === "folder" ? (
+              <Icons.folder size={16} />
+            ) : tab.icon === "trash" ? (
+              <Icons.trash size={16} />
+            ) : (
+              <PluginIcon plugin={pluginMeta} size={15} />
+            ),
+          onActivate: () => tab.onActivate(),
+          onClose: () => tab.onClose(),
+        });
+        continue;
+      }
+      const tabId = parsed.id;
+      const isRegularActive = !overlayTabActive && tabId === activeTabId;
+      const doc = docTabs[tabId];
+      if (doc) {
+        const label = doc.changes ? `${changesTitle(t, doc.changes)} · ${doc.title}` : doc.title;
+        items.push({
+          key: tabKey,
+          label,
+          subtitle: doc.path && doc.path !== label ? doc.path : undefined,
+          active: isRegularActive,
+          icon:
+            doc.kind === "image" ? (
+              <Icons.image size={15} />
+            ) : doc.kind === "artifact" ? (
+              <Icons.appWindow size={15} />
+            ) : doc.kind === "diff" || doc.kind === "changes" ? (
+              <Icons.git size={15} />
+            ) : (
+              <Icons.file size={15} />
+            ),
+          trailing: doc.dirty ? (
+            <span
+              title={t("tab.unsavedDot")}
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: "var(--accent)",
+                flex: "none",
+              }}
+            />
+          ) : undefined,
+          onActivate: () => setActiveTab(tabId),
+          onClose: () => requestCloseDocTab(tabId),
+        });
+        continue;
+      }
+      const browser = browserTabs[tabId];
+      if (browser) {
+        const label = browser.title || (browser.url === "about:blank" ? t("tab.newBrowserTab") : browser.url);
+        items.push({
+          key: tabKey,
+          label,
+          subtitle: browser.url && browser.url !== "about:blank" && browser.url !== label ? browser.url : undefined,
+          active: isRegularActive,
+          icon: <Icons.globe size={15} />,
+          onActivate: () => setActiveTab(tabId),
+          onClose: () => closeTab(tabId),
+        });
+        continue;
+      }
+      const task = taskTabs[tabId];
+      if (task) {
+        const TaskIcon = taskIcon(task.taskType);
+        items.push({
+          key: tabKey,
+          label: task.title,
+          active: isRegularActive,
+          icon: <TaskIcon size={15} />,
+          onActivate: () => {
+            setActiveTab(tabId);
+            const href = taskUrl(task.sessionId, task.taskId);
+            if (href !== window.location.href) memoryNavigate(href);
+          },
+          onClose: () => closeTab(tabId),
+        });
+        continue;
+      }
+      const draft = newSessionTabs[tabId];
+      if (draft) {
+        items.push({
+          key: tabKey,
+          label: t("tree.newSession"),
+          active: isRegularActive,
+          icon: <Icons.plus size={15} />,
+          onActivate: () => setActiveTab(tabId),
+          onClose: () => closeTab(tabId),
+        });
+        continue;
+      }
+      const session = sessions.find((s) => s.id === tabId) ?? ephemeralSessions[tabId];
+      if (!session) continue;
+      const pathTitle = sessionPathTitle(session);
+      items.push({
+        key: tabKey,
+        label: session.name,
+        subtitle: pathTitle !== session.name ? pathTitle : undefined,
+        active: isRegularActive,
+        icon: (
+          <SessionKindIcon
+            session={session}
+            size={15}
+            rootPath={projects.find((pr) => pr.id === session.projectId)?.rootPath ?? null}
+          />
+        ),
+        trailing: <SessionTabStatus tabId={tabId} />,
+        onActivate: () => setActiveTab(tabId),
+        onClose: () => closeTab(tabId),
+      });
+    }
+    if (!isShareSurface && extraMemoryTab) {
+      items.push({
+        key: "memory:open",
+        label: extraMemoryTab.label,
+        active: extraMemoryTab.active,
+        icon: extraMemoryTab.archive ? <Icons.archive size={15} /> : <MemoryIcon size={15} />,
+        onActivate: () => extraMemoryTab.activate(),
+        onClose: () => extraMemoryTab.close(),
+      });
+    }
+    if (!isShareSurface && extraPluginTab) {
+      items.push({
+        key: "plugin:open",
+        label: extraPluginTab.label,
+        active: extraPluginTab.active,
+        icon: <PluginIcon plugin={extraPluginTab.plugin} size={15} />,
+        onActivate: () => extraPluginTab.activate(),
+        onClose: () => extraPluginTab.close(),
+      });
+    }
+    return items;
+  };
+
+  const openTabItems = tabListOpen ? buildOpenTabItems() : [];
+
+  const normalizedTabFilter = tabFilter.trim().toLowerCase();
+  const filteredTabItems = normalizedTabFilter
+    ? openTabItems.filter(
+        (item) =>
+          item.label.toLowerCase().includes(normalizedTabFilter) ||
+          (item.subtitle?.toLowerCase().includes(normalizedTabFilter) ?? false),
+      )
+    : openTabItems;
+  const clampedTabListIdx =
+    filteredTabItems.length > 0 ? Math.min(tabListIdx, filteredTabItems.length - 1) : 0;
+
+  const activateFromDropdown = (item: OpenTabItem) => {
+    setTabListOpen(false);
+    setTabFilter("");
+    item.onActivate();
+    const el = tabRefs.current[item.key];
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  };
+
   return (
     <div
       className="tabbar"
@@ -537,11 +737,11 @@ export function TabBar() {
                 }}
               >
                 {tab.icon === "folder" ? (
-                  <Icons.folder size={16} />
+                  <Icons.folder size={17} />
                 ) : tab.icon === "trash" ? (
-                  <Icons.trash size={15} />
+                  <Icons.trash size={16} />
                 ) : (
-                  <PluginIcon plugin={pluginMeta} size={13} />
+                  <PluginIcon plugin={pluginMeta} size={15} />
                 )}
                 <span className="tnm">{tab.label}</span>
               </a>
@@ -555,7 +755,7 @@ export function TabBar() {
                   tab.onClose();
                 }}
               >
-                <Icons.x size={12} />
+                <Icons.x size={14} />
               </button>
             </div>
           );
@@ -579,8 +779,8 @@ export function TabBar() {
               {...middleCloseProps(tabKey)}
             >
               <span style={{ color: "var(--text-dim)", display: "grid", flex: "none" }}>
-                {doc.kind === "image" ? <Icons.image size={13} /> : doc.kind === "artifact" ? <Icons.appWindow size={13} />
-                  : doc.kind === "diff" || doc.kind === "changes" ? <Icons.git size={13} /> : <Icons.file size={13} />}
+                {doc.kind === "image" ? <Icons.image size={15} /> : doc.kind === "artifact" ? <Icons.appWindow size={15} />
+                  : doc.kind === "diff" || doc.kind === "changes" ? <Icons.git size={15} /> : <Icons.file size={15} />}
               </span>
               <span className="tnm">
                 {doc.changes ? `${changesTitle(t, doc.changes)} · ${doc.title}` : doc.title}
@@ -605,7 +805,7 @@ export function TabBar() {
                   requestCloseDocTab(tabId);
                 }}
               >
-                <Icons.x size={12} />
+                <Icons.x size={14} />
               </span>
             </div>
           );
@@ -629,7 +829,7 @@ export function TabBar() {
               {...middleCloseProps(tabKey)}
             >
               <span style={{ color: "var(--text-dim)", display: "grid", flex: "none" }}>
-                <Icons.globe size={13} />
+                <Icons.globe size={15} />
               </span>
               <span className="tnm">{label}</span>
               {browser.loading && (
@@ -652,7 +852,7 @@ export function TabBar() {
                   closeTab(tabId);
                 }}
               >
-                <Icons.x size={12} />
+                <Icons.x size={14} />
               </span>
             </div>
           );
@@ -684,7 +884,7 @@ export function TabBar() {
                 if (href !== window.location.href) memoryNavigate(href);
               }}>
               <span style={{ color: "var(--text-dim)", display: "grid", flex: "none" }}>
-                <TaskIcon size={13} />
+                <TaskIcon size={15} />
               </span>
               <span className="tnm">{task.title}</span>
               </a>
@@ -696,7 +896,7 @@ export function TabBar() {
                   closeTab(tabId);
                 }}
               >
-                <Icons.x size={12} />
+                <Icons.x size={14} />
               </span>
             </div>
           );
@@ -725,7 +925,7 @@ export function TabBar() {
                 setActiveTab(tabId);
               }}>
               <span style={{ color: "var(--text-dim)", display: "grid", flex: "none" }}>
-                <Icons.plus size={13} />
+                <Icons.plus size={15} />
               </span>
               <span className="tnm">{title}</span>
               </a>
@@ -736,7 +936,7 @@ export function TabBar() {
                   closeTab(tabId);
                 }}
               >
-                <Icons.x size={12} />
+                <Icons.x size={14} />
               </span>
             </div>
           );
@@ -770,7 +970,7 @@ export function TabBar() {
             >
               <SessionKindIcon
                 session={session}
-                size={13}
+                size={15}
                 rootPath={projects.find((pr) => pr.id === session.projectId)?.rootPath ?? null}
               />
             </span>
@@ -783,6 +983,7 @@ export function TabBar() {
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => setRenameVal(stripControlChars(e.target.value))}
                 onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
                   if (e.key === "Enter") commitTabRename();
                   if (e.key === "Escape") setRenamingTabId(null);
                 }}
@@ -799,18 +1000,28 @@ export function TabBar() {
                 closeTab(tabId);
               }}
             >
-              <Icons.x size={12} />
+              <Icons.x size={14} />
             </span>
           </div>
         );
       })}
       <MemoryTab
-        otherTabCount={orderedKeys.length}
-        onCloseOthers={() => { for (const key of orderedKeys) closeTabByKey(key); }}
+        otherTabCount={orderedKeys.length + (extraPluginTab ? 1 : 0)}
+        onCloseOthers={() => {
+          for (const key of orderedKeys) closeTabByKey(key);
+          extraPluginTab?.close();
+        }}
+        onTabChange={setExtraMemoryTab}
+        tabRef={(el) => { tabRefs.current["memory:open"] = el; }}
       />
       <PluginTab
-        otherTabCount={orderedKeys.length}
-        onCloseOthers={() => { for (const key of orderedKeys) closeTabByKey(key); }}
+        otherTabCount={orderedKeys.length + (extraMemoryTab ? 1 : 0)}
+        onCloseOthers={() => {
+          for (const key of orderedKeys) closeTabByKey(key);
+          extraMemoryTab?.close();
+        }}
+        onTabChange={setExtraPluginTab}
+        tabRef={(el) => { tabRefs.current["plugin:open"] = el; }}
       />
       {!isShareSurface && (activePluginRuntime?.registration?.onNewTab ? (
         <button
@@ -820,11 +1031,11 @@ export function TabBar() {
           aria-label={t("explorer.newTab")}
           onClick={() => activePluginRuntime.registration?.onNewTab?.()}
         >
-          <Icons.plus size={14} />
+          <Icons.plus size={16} />
         </button>
       ) : (
         <button className="tab-add" title={t("tab.newTerminal")} onClick={() => newScratchTab()}>
-          <Icons.plus size={14} />
+          <Icons.plus size={16} />
         </button>
       ))}
         </div>
@@ -846,20 +1057,149 @@ export function TabBar() {
           </div>
         )}
       </div>
-      {/* Permanent entries on the right, separated from the scrollable strip: new session, new terminal, new document, built-in browser tab. */}
-      {!isShareSurface && <div className="tabbar-actions">
+      {/* Permanent entries on the right, separated from the scrollable strip: open-tabs dropdown plus create actions. */}
+      {(!isShareSurface || hasAnyOpenTab) && <div className="tabbar-actions">
+        {hasAnyOpenTab && (
+          <Popover
+            open={tabListOpen}
+            onOpenChange={(next) => {
+              setTabListOpen(next);
+              if (next) {
+                const items = buildOpenTabItems();
+                const activeIdx = items.findIndex((item) => item.active);
+                setTabListIdx(activeIdx >= 0 ? activeIdx : 0);
+              } else {
+                setTabFilter("");
+              }
+            }}
+          >
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={"tab-add" + (tabListOpen ? " on" : "")}
+                title={t("tab.listTabs")}
+                aria-label={t("tab.listTabs")}
+                data-tabbar-list-trigger
+              >
+                <Icons.chevDown size={16} />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              side="bottom"
+              align="end"
+              sideOffset={4}
+              collisionPadding={8}
+              className="w-[320px] max-w-[90vw] overflow-hidden p-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="border-b border-border p-1.5">
+                <input
+                  type="text"
+                  autoFocus
+                  className="vlx-input h-7 w-full px-2 text-ui-xs"
+                  placeholder={t("tab.filterPlaceholder")}
+                  aria-label={t("tab.filterPlaceholder")}
+                  value={tabFilter}
+                  onChange={(e) => {
+                    setTabFilter(e.target.value);
+                    setTabListIdx(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      if (filteredTabItems.length > 0) {
+                        setTabListIdx((i) => (i + 1) % filteredTabItems.length);
+                      }
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      if (filteredTabItems.length > 0) {
+                        setTabListIdx((i) => (i - 1 + filteredTabItems.length) % filteredTabItems.length);
+                      }
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      const chosen = filteredTabItems[clampedTabListIdx];
+                      if (chosen) activateFromDropdown(chosen);
+                    }
+                  }}
+                />
+              </div>
+              <div
+                className="flex max-h-[360px] flex-col gap-0.5 overflow-y-auto p-1"
+                role="listbox"
+                aria-label={t("tab.listTabs")}
+              >
+                {filteredTabItems.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-ui-xs text-muted-foreground">
+                    {t("tab.noMatchingTabs")}
+                  </div>
+                ) : (
+                  filteredTabItems.map((item, idx) => {
+                    const highlighted = idx === clampedTabListIdx;
+                    return (
+                      <div
+                        key={item.key}
+                        role="option"
+                        aria-selected={item.active}
+                        title={item.subtitle || item.label}
+                        className={
+                          "relative flex cursor-pointer items-center gap-2 rounded-sm px-2.5 py-1.5 text-ui-sm text-popover-foreground transition-colors " +
+                          (highlighted ? "bg-accent" : "hover:bg-accent/70")
+                        }
+                        onMouseEnter={() => setTabListIdx(idx)}
+                        onClick={() => activateFromDropdown(item)}
+                      >
+                        {item.active && (
+                          <span
+                            className="pointer-events-none absolute bottom-1.5 left-0 top-1.5 w-[2px] bg-[var(--accent)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="grid flex-none text-[var(--text-dim)]">{item.icon}</span>
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className={"truncate" + (item.active ? " font-medium" : "")}>{item.label}</span>
+                          {item.subtitle && (
+                            <span className="truncate text-ui-2xs text-muted-foreground">{item.subtitle}</span>
+                          )}
+                        </span>
+                        {item.trailing}
+                        {!isShareSurface && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            title={t("common.close")}
+                            aria-label={t("common.close")}
+                            className="flex-none text-muted-foreground"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              item.onClose();
+                            }}
+                          >
+                            <Icons.x size={14} />
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
+        {!isShareSurface && <>
         {/* New Session tab for the current location: beside the active session, else the selected project or group. */}
         <button className="tab-add" title={t("tree.newSession")} aria-label={t("tree.newSession")} onClick={openNewSessionHere}>
-          <Icons.sparkle size={14} />
+          <Icons.sparkle size={16} />
         </button>
         <button className="tab-add" title={t("tab.newTerminal")} onClick={() => newScratchTab()}>
-          <Icons.terminal size={14} />
+          <Icons.terminal size={16} />
         </button>
         {/* New document, available in every shell. The desktop uses the native Save As dialog to write
             the file; a plain browser or remote window has no native dialog, so saving a draft opens the
             server-side path picker instead (store.promptSaveAs → SaveAsModal); see DocView.save. */}
         <button className="tab-add" title={t("tab.newDocument")} onClick={newDocTab}>
-          <Icons.filePlus size={14} />
+          <Icons.filePlus size={16} />
         </button>
         {(isTauri || env.isElectron) && (
           <button
@@ -867,9 +1207,10 @@ export function TabBar() {
             title={labelWithCombo(t("titlebar.browser"), "newBrowserTab", shortcutOverrides)}
             onClick={() => useTermStore.getState().openBrowserTab()}
           >
-            <Icons.compass size={14} />
+            <Icons.compass size={16} />
           </button>
         )}
+        </>}
       </div>}
       {tip && (
         // Early tooltip uses fixed positioning, ignores pointer events, and uses theme raised-panel color.
@@ -886,7 +1227,7 @@ export function TabBar() {
             color: "var(--text)",
             border: "1px solid var(--border)",
             boxShadow: "0 6px 20px rgba(0,0,0,0.35)",
-            fontSize: 12,
+            fontSize: "var(--ui-fs-sm)",
             lineHeight: 1.5,
             wordBreak: "break-word",
             pointerEvents: "none",

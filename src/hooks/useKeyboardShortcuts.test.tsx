@@ -8,11 +8,21 @@ const state = vi.hoisted(() => ({
   browserTabs: {} as Record<string, unknown>,
   taskTabs: {} as Record<string, unknown>,
   newSessionTabs: {} as Record<string, unknown>,
+  paneTrees: {} as Record<string, unknown>,
   shortcutOverrides: {} as Record<string, string>,
   splitNew: vi.fn(),
   newScratchTab: vi.fn(),
+  closeTab: vi.fn(),
+  closePane: vi.fn(),
+  requestCloseDocTab: vi.fn(),
   projects: [], groups: [], sessions: [], inspectTarget: null, selection: [],
 }));
+
+const pluginHost = vi.hoisted(() => ({
+  getPluginTabs: vi.fn(() => [] as Array<{ pluginId: string; tab: { id: string; active: boolean; onClose: () => void } }>),
+  pluginHasManagedTabs: vi.fn((_pluginId: string) => false),
+}));
+vi.mock("../plugins/host", () => pluginHost);
 
 const terminalRegistry = vi.hoisted(() => ({
   getTerminal: vi.fn(), selectAll: vi.fn(), hasSelection: vi.fn(), getSelection: vi.fn(),
@@ -33,7 +43,10 @@ beforeEach(async () => {
   state.browserTabs = {};
   state.taskTabs = {};
   state.newSessionTabs = {};
+  state.paneTrees = {};
   state.shortcutOverrides = {};
+  pluginHost.getPluginTabs.mockReset().mockReturnValue([]);
+  pluginHost.pluginHasManagedTabs.mockReset().mockReturnValue(false);
   terminalRegistry.getTerminal.mockReset();
   terminalRegistry.hasSelection.mockReset();
   terminalRegistry.getSelection.mockReset();
@@ -237,4 +250,76 @@ it("switches tabs with mod+digit but leaves mod+Alt+digit to editors", () => {
   setActiveTab.mockClear();
   expect(digit({ ctrlKey: true, altKey: true }).defaultPrevented).toBe(false);
   expect(setActiveTab).not.toHaveBeenCalled();
+});
+
+it("closes active Memory and single-tab Plugin tabs with the closePane shortcut", () => {
+  state.activeTabId = null;
+  state.activeSessionId = null;
+
+  // Memory / Collections tab closes via URL clearing.
+  window.history.replaceState(null, "", "/?memory=library");
+  expect(press("w", { ctrlKey: true, altKey: true }).defaultPrevented).toBe(true);
+  expect(new URLSearchParams(window.location.search).get("memory")).toBeNull();
+
+  // Single-tab plugin (e.g. Git Workbench, Colab, Code Audit) clears URL params and dispatches unpin event.
+  const closeEvents: string[] = [];
+  const onClose = (event: Event) => {
+    const id = (event as CustomEvent<{ pluginId?: string }>).detail?.pluginId;
+    if (id) closeEvents.push(id);
+  };
+  window.addEventListener("plugin:closeTab", onClose);
+  try {
+    window.history.replaceState(null, "", "/?plugin=git&git=%2Ftmp%2Frepo");
+    expect(press("w", { ctrlKey: true, altKey: true }).defaultPrevented).toBe(true);
+    expect(new URLSearchParams(window.location.search).get("plugin")).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("git")).toBeNull();
+    expect(closeEvents).toEqual(["git"]);
+  } finally {
+    window.removeEventListener("plugin:closeTab", onClose);
+  }
+});
+
+it("closes active managed multi-tab plugin tabs and lets File Manager handle split panes first", () => {
+  state.activeTabId = null;
+  state.activeSessionId = null;
+  const onClose = vi.fn();
+  pluginHost.pluginHasManagedTabs.mockImplementation((id) => id === "explorer");
+  pluginHost.getPluginTabs.mockReturnValue([
+    { pluginId: "explorer", tab: { id: "tab-1", active: true, onClose } },
+  ]);
+  window.history.replaceState(null, "", "/?plugin=explorer&explorerId=tab-1");
+
+  // Inside .explorer, File Manager gets first chance (e.g. to close a split pane).
+  const surface = document.createElement("div");
+  surface.className = "explorer";
+  const list = document.createElement("div");
+  const search = document.createElement("input");
+  surface.append(list, search);
+  document.body.append(surface);
+  const explorerHandler = vi.fn((ev: KeyboardEvent) => {
+    if (ev.target === list) ev.preventDefault();
+  });
+  surface.addEventListener("keydown", explorerHandler);
+
+  // Handled by Explorer itself: host fallback must not also close the whole tab.
+  expect(press("w", { ctrlKey: true, altKey: true }, list).defaultPrevented).toBe(true);
+  expect(explorerHandler).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
+
+  // Ignored by Explorer (e.g. focus in search input): bubble fallback closes the active tab.
+  expect(press("w", { ctrlKey: true, altKey: true }, search).defaultPrevented).toBe(true);
+  expect(onClose).toHaveBeenCalledOnce();
+
+  // Focus outside .explorer (e.g. TabBar / Sidebar): host closes the active Explorer tab immediately.
+  onClose.mockClear();
+  expect(press("w", { ctrlKey: true, altKey: true }, document.body).defaultPrevented).toBe(true);
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("falls back to closePane when activeTabId has a paneTree even if activeSessionId is null", () => {
+  state.activeTabId = "sess-1";
+  state.activeSessionId = null;
+  state.paneTrees = { "sess-1": { kind: "leaf", paneId: "p-1", sessionId: "sess-1" } };
+  expect(press("w", { ctrlKey: true, altKey: true }).defaultPrevented).toBe(true);
+  expect(state.closePane).toHaveBeenCalledOnce();
 });

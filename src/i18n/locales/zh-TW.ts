@@ -432,7 +432,10 @@ const zhTW: typeof en = {
   "common.selectAll": "全選", // Select All
   "common.copied": "已複製", // Copied
   "common.copyFailed": "複製失敗，請重試。",
+  "chat.sync.connecting": "正在連線至主機…",
   "chat.sync.loading": "正在同步對話…",
+  "chat.sync.slow": "正在等待主機回應",
+  "chat.sync.retryingIn": (seconds: number) => `${seconds} 秒後重試…`,
   "chat.sync.failed": "同步失敗，仍可查看已載入的訊息。",
   "chat.sync.history": "載入更早的訊息",
   "chat.rail.title": "使用者訊息",
@@ -631,8 +634,11 @@ const zhTW: typeof en = {
   "settings.maxLiveTabs": "背景保活上限", // Background limit
   "settings.maxLiveTabsHint": "單一分頁模式下可在背景保持執行的工作階段數量。超過上限時會關閉閒置最久的工作階段；正在執行、等待你處理或有未讀通知者則會保留。", // How many sessions keep running in the background in single-tab mode. Beyond the limit the oldest idle session is closed; ones that are working, waiting for you, or holding an unread notification are kept.
   "settings.defaultShell": "預設 Shell", // Default shell
+  "settings.gitbashMinimalHint": "目前內建的精簡版 Git Bash 不包含 git、ssh 與 curl，下載完整版即可使用。",
   "settings.spawnConfirm": "派生前確認", // Confirm before spawn
   "settings.spawnConfirmHint": "適用於代理透過 vspawn 衍生的工作階段，而非你自己開啟的分頁。開啟後，可在工作階段啟動前檢視並編輯提示。", // Applies to sessions an agent derives with vspawn, not to tabs you open yourself. When on, you can review and edit the prompt before the session starts.
+  "settings.prConfirmBeforeCreate": "建立 PR 前確認",
+  "settings.prConfirmBeforeCreateHint": "開啟後，自動建立 PR 會先開啟預覽視窗，供你檢視並調整 AI 產生的標題與說明；關閉則略過視窗直接建立。",
   "settings.usageAuto": "額度自動刷新", // Usage auto-refresh
   "settings.usageRefresh": "額度刷新", // Usage refresh
   "settings.autoContinue": "額度重設後自動繼續", // Continue after limit resets
@@ -850,6 +856,28 @@ const zhTW: typeof en = {
   "git.pr.cleanupForce": "強制刪除未提交的變更",
   "git.pr.cleanupSubmit": "立即清理",
   "git.pr.cleanupSubmitting": "正在清理…",
+  "git.pr.baseField": "目標分支",
+  "git.pr.generateAi": "AI 產生",
+  "git.pr.generating": "正在產生…",
+  "git.pr.autoCreate": "建立 PR",
+  "git.pr.autoCreateMr": "建立 MR",
+  "git.pr.autoCreateTitle": "自動暫存、提交、推送並由 AI 產生內容，預覽確認後建立提取要求",
+  "git.pr.autoCreateMrTitle": "自動暫存、提交、推送並由 AI 產生內容，預覽確認後建立合併要求",
+  "git.pr.autoCreateDirectTitle": "自動暫存、提交、推送並由 AI 產生內容，直接建立提取要求",
+  "git.pr.autoCreateDirectMrTitle": "自動暫存、提交、推送並由 AI 產生內容，直接建立合併要求",
+  "git.pr.step.pull": "正在更新分支…",
+  "git.pr.step.stage": "正在暫存變更…",
+  "git.pr.step.commitMessage": "正在產生提交說明…",
+  "git.pr.step.commit": "正在提交變更…",
+  "git.pr.step.push": "正在推送分支…",
+  "git.pr.step.draftPr": "正在產生 PR 內容…",
+  "git.pr.step.creating": "正在建立 PR…",
+  "git.pr.autoBranchChanged": "準備期間目前分支已切換，請重試。",
+  "git.pr.autoOperationInProgress": "請先完成或中止目前進行中的 Git 操作，再建立 PR。",
+  "git.pr.autoConflicts": "請先解決合併衝突，再建立 PR。",
+  "git.pr.autoDiverged": "目前分支與上游已分歧，請先拉取或變基後再建立 PR。",
+  "git.pr.autoEmptyCommitMessage": "無法產生提交說明，請手動輸入後重試。",
+  "git.pr.autoNoCommits": "目前分支相對於目標分支沒有新的提交。",
   "git.push": "推送",
   "git.pushTitle": (u: string) => `推送到 ${u}`,
   "git.publish": "發佈分支",
@@ -900,6 +928,10 @@ const zhTW: typeof en = {
   "git.ask.commitPrompt": "請檢查已暫存的變更（git diff --cached），並以清楚、簡潔且符合本存放庫慣例的提交說明提交。只提交已暫存的內容，不要暫存、取消暫存或修改任何檔案。",
   "git.ask.explain": (agent: string) => `請 ${agent} 解釋`,
   "git.ask.explainPrompt": (hash: string, subject: string) => `請使用 git show ${hash} 解釋提交 ${hash}（「${subject}」）改了什麼、為什麼這樣改。不要修改任何內容。`,
+  "git.ask.session.resolve": "解決衝突",
+  "git.ask.session.fix": "修復 Git 錯誤",
+  "git.ask.session.commit": "提交變更",
+  "git.ask.session.explain": (hash: string) => `解釋提交 ${hash}`,
   "tree.merge": "合併…",
   "tree.copyWorktreePath": "複製 worktree 路徑",
   "tree.openWorktreeDir": "開啟 worktree 目錄",
@@ -967,6 +999,10 @@ const zhTW: typeof en = {
   "settings.termFont": "終端機字型", // Terminal font
   "settings.termFontSize": "終端機字級", // Terminal size
   "settings.termLineHeight": "終端機行高",
+  "settings.optionKeyHint": "Claude Code 將 +Esc 模式稱為「Option as Meta」。將任一 Option 鍵保留在一般模式，即可用它輸入特殊字元。",
+  "settings.leftOptionKey": "左 Option 鍵",
+  "settings.rightOptionKey": "右 Option 鍵",
+  "settings.optionKeyNormal": "一般",
   "settings.chatTypography": "對話檢視",
   "settings.chatTypographyHint": "這些設定與終端機分開儲存，變更後立即生效。預設情況下，內文使用介面字型，程式碼使用介面等寬字型。",
   "settings.chatFont": "對話字型",
@@ -1351,6 +1387,9 @@ const zhTW: typeof en = {
   "tree.filterMarkSection": "標記", // Mark
   "tree.sortSection": "排序", // Order
   "tree.sortByActivity": "按活躍度排序", // Sort by activity
+  "tree.newSessionsAtTop": "將新會話加到頂端",
+  "tree.limitSidebarSessions": "僅顯示 5 個會話",
+  "tree.showMoreSessions": "顯示更多",
   "tree.sortByActivityHint": "將最近活躍的專案和會話置於頂端；關閉後恢復手動順序。", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "主分身",
   "tree.viewUntitled": "未命名分身",
@@ -1606,6 +1645,9 @@ const zhTW: typeof en = {
   "center.startHint": "從左欄選擇一個會話，或新增一個。", // Pick one from the sidebar, or start something new.
   "tab.unsavedDot": "有未儲存的修改", // Unsaved changes
   "tab.newTerminal": "新增終端機", // New terminal
+  "tab.listTabs": "已開啟的分頁",
+  "tab.filterPlaceholder": "篩選已開啟的分頁…",
+  "tab.noMatchingTabs": "沒有符合的分頁",
   "tab.newDocument": "新增文件", // New document
   "tab.bgTitle": (n) => `背景保活分頁：${n} 個（處理程序仍在執行）`, // Background keep-alive tabs: {n}…
   "tab.bgLabel": (n) => `背景 ${n}`, // Background {n}
@@ -1849,6 +1891,11 @@ const zhTW: typeof en = {
   // ── File-tree actions (Files context menu and header add button) ──
   "files.newFile": "新增檔案", // New File
   "files.newFolder": "新增資料夾", // New Folder
+  "files.addFolder": "將資料夾加入工作區", // Add Folder to Workspace
+  "files.addFolderConfirm": "加入資料夾", // Add Folder
+  "files.removeFolder": "從工作區移除資料夾", // Remove Folder from Workspace
+  "files.folderAlreadyAdded": "此資料夾已在檔案樹中開啟。", // This folder is already open in the file tree.
+  "files.folderMissing": "不存在", // Missing
   "files.nameLabel": "名稱", // Name
   "files.newTooltip": "新增檔案或資料夾", // New file or folder
   "files.openInTerminal": "在終端機中開啟", // Open in Terminal
@@ -3219,6 +3266,99 @@ const zhTW: typeof en = {
   "explorer.search.remove": "移除已儲存的搜尋",
   "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} 處相符`,
   "explorer.search.moreFiles": (n: number) => `另有 ${n.toLocaleString()} 個檔案未顯示。`,
+
+  "settings.setupWizard": "初始設定精靈",
+  "settings.setupWizardHint": "重新開啟引導頁，快速調整主題、字型並匯入其他智慧體專案。",
+  "settings.setupWizardOpen": "開啟設定精靈",
+
+  "onboarding.ariaLabel": "VelaTerm 初始設定精靈",
+  "onboarding.stepsAria": "設定步驟",
+  "onboarding.skip": "略過精靈",
+  "onboarding.stepTheme": "主題",
+  "onboarding.stepTypography": "字型",
+  "onboarding.stepProjects": "匯入專案",
+  "onboarding.stepReady": "開始使用",
+  "onboarding.themeTitle": "歡迎使用 VelaTerm",
+  "onboarding.themeSubtitle": "在單一專注的工作台集中管理終端機與多款 AI 開發智慧體。先挑選一套適合長時間撰寫程式碼的介面風格。",
+  "onboarding.colorMode": "外觀模式",
+  "onboarding.modeSystem": "跟隨系統",
+  "onboarding.modeLight": "淺色",
+  "onboarding.modeDark": "深色",
+  "onboarding.themePalette": "主題配色",
+  "onboarding.accentColor": "強調色",
+  "onboarding.typographyTitle": "調整字型與字級",
+  "onboarding.typographySubtitle": "依照個人習慣調整介面、終端機與對話檢視的字型和字級。",
+  "onboarding.densityCompactDesc": "文字、圖示與欄位更精簡，同一畫面顯示更多內容",
+  "onboarding.densityRegularDesc": "均衡清晰的預設尺寸，適合多數桌面螢幕",
+  "onboarding.densityComfyDesc": "更大的文字、圖示與控制項，閱讀更輕鬆",
+  "onboarding.fontsHeading": "字型與字級",
+  "onboarding.uiFontHint": "用於選單、側欄、分頁與對話框",
+  "onboarding.monoFont": "終端機與程式碼字型",
+  "onboarding.monoFontHint": "用於終端機輸出、差異比對與程式碼區塊",
+  "onboarding.typographyFootnote": "之後隨時可在「設定」中為介面、終端機與對話檢視分別微調排版。",
+  "onboarding.projectsTitle": "匯入其他智慧體專案",
+  "onboarding.projectsSubtitle": "自動探索你在其他 AI 開發智慧體中使用過的本機專案與歷史會話，不必從空白工作區重新開始。",
+  "onboarding.importSessionsToggle": "一併匯入原生歷史會話",
+  "onboarding.importSessionsHint": "將先前的對話脈絡直接帶入 VelaTerm，隨時接續工作。",
+  "onboarding.sessionsScopeAria": "每個專案要匯入的會話數量",
+  "onboarding.sessionsRecent10": "每個專案最近 10 筆",
+  "onboarding.sessionsRecent5": "每個專案最近 5 筆",
+  "onboarding.sessionsAll": "全部歷史會話",
+  "onboarding.discoveredCount": ({ count }: { count: number }) => `找到 ${count} 個專案`,
+  "onboarding.addLocalFolder": "加入本機資料夾…",
+  "onboarding.searchProjects": "依名稱、路徑或智慧體篩選專案",
+  "onboarding.scanningProjects": "正在掃描本機智慧體歷史記錄…",
+  "onboarding.noMatchingProjects": "找不到符合篩選條件的專案。",
+  "onboarding.noDiscoveredProjects": "目前未在本機偵測到其他智慧體的專案歷史記錄。你可以直接加入本機資料夾開始使用。",
+  "onboarding.alreadyImported": "已匯入",
+  "onboarding.projectSessionsBadge": ({ count }: { count: number }) => `${count} 筆會話`,
+  "onboarding.latestSessionPreview": (title: string) => `最近會話：${title}`,
+  "onboarding.discoveryBoundaryNote": "自動探索支援掃描 Claude Code、Codex、OpenCode、Kiro、Pi、OMP、ZCode 與 DeepSeek 的原生歷史記錄。對於未提供本機工作區索引的智慧體（例如 Antigravity、Cursor、Copilot），加入任意本機資料夾後即可直接使用。",
+  "onboarding.readyTitle": "工作台已準備就緒",
+  "onboarding.readySubtitle": "你的個人化偏好已儲存完成。選擇起步方式，立即開啟第一個會話。",
+  "onboarding.importSummaryWithSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `已將 ${projects} 個專案與 ${sessions} 筆歷史會話匯入側欄。`,
+  "onboarding.importSummaryProjectsOnly": ({ projects }: { projects: number }) =>
+    `已將 ${projects} 個專案加入側欄。`,
+  "onboarding.detectedAgentsTitle": "本機已偵測到的智慧體",
+  "onboarding.detectedAgentsCount": ({ count }: { count: number }) => `${count} 個就緒`,
+  "onboarding.noAgentsDetected": "目前尚未偵測到已安裝的智慧體 CLI。",
+  "onboarding.agentsInstallHint": "之後可隨時在「設定 → 智慧體」一鍵安裝、更新或設定 Antigravity、Claude Code、Codex 等智慧體。",
+  "onboarding.launchpadTitle": "選擇開始方式",
+  "onboarding.actionResumeLatest": "接續最近匯入的會話",
+  "onboarding.actionNewSession": "新增智慧體會話",
+  "onboarding.actionNewSessionDesc": "選擇智慧體、模型並輸入任務，立即展開協作",
+  "onboarding.actionEnterWorkspace": "進入工作台",
+  "onboarding.actionEnterWorkspaceDesc": "依自己的步調瀏覽專案樹、終端機與資訊面板",
+  "onboarding.back": "上一步",
+  "onboarding.stepProgress": ({ current, total }: { current: number; total: number }) =>
+    `第 ${current} / ${total} 步`,
+  "onboarding.nextTypography": "下一步：字型",
+  "onboarding.nextProjects": "下一步：匯入專案",
+  "onboarding.importing": "正在匯入…",
+  "onboarding.importAndContinue": ({ count }: { count: number }) => `匯入 ${count} 個專案並繼續`,
+  "onboarding.importProjectsAndSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `匯入 ${projects} 個專案 · ${sessions} 筆會話`,
+  "onboarding.agentFilterLabel": "依智慧體類型選取",
+  "onboarding.agentFilterAll": "全部",
+  "onboarding.sessionsSelectedBadge": ({ selected, total }: { selected: number; total: number }) =>
+    `已選 ${selected} / ${total} 筆會話`,
+  "onboarding.sessionsDrawerTitle": ({ selected, total }: { selected: number; total: number }) =>
+    `待匯入會話（已選 ${selected} / ${total}）`,
+  "onboarding.selectAllSessions": "全選",
+  "onboarding.clearSessions": "清除",
+  "onboarding.noAgentsSelected": "請先在上方至少勾選一個智慧體類型，以檢視對應的專案與會話。",
+  "onboarding.continueWithoutImport": "繼續",
+  "onboarding.finish": "進入 VelaTerm",
+  "onboarding.previewAria": "即時工作台預覽",
+  "onboarding.previewLabel": "即時預覽",
+  "onboarding.previewSearch": "搜尋會話與指令…",
+  "onboarding.previewProjectsHeading": "專案",
+  "onboarding.previewSessionOne": "修正驗證中介軟體",
+  "onboarding.previewSessionTwo": "檢視 API 結構",
+  "onboarding.previewUserPrompt": "整理失敗的測試項目，並提出簡潔的修正方案。",
+  "onboarding.previewAssistantReply": "已找出權杖更新邏輯的問題，套用修正後所有測試皆已通過：",
+  "onboarding.previewFootnote": "所有變更都會即時生效，並在不同視窗間自動同步。",
 };
 
 export default zhTW;

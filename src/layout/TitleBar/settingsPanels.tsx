@@ -120,7 +120,7 @@ function ShortcutRow({
           color: recording ? "var(--accent)" : "var(--text)",
           border: `1px solid ${recording ? "var(--accent)" : "var(--border)"}`,
           borderRadius: 6,
-          fontSize: 11.5,
+          fontSize: "var(--ui-fs-sm)",
           fontVariantNumeric: "tabular-nums",
           cursor: "pointer",
         }}
@@ -186,7 +186,7 @@ export function ShortcutsPanel() {
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div>
         <SectionTitle>{t("settings.catShortcuts")}</SectionTitle>
-        <div style={{ marginBottom: 10, fontSize: 11, lineHeight: 1.5, color: "var(--text-dim)" }}>
+        <div style={{ marginBottom: 10, fontSize: "var(--ui-fs-xs)", lineHeight: 1.5, color: "var(--text-dim)" }}>
           {t("settings.scHint")}
         </div>
         {actions.map((a) => (
@@ -203,7 +203,7 @@ export function ShortcutsPanel() {
             onCapture={(c) => capture(a, c)}
           />
         ))}
-        {err && <div style={{ marginTop: 6, fontSize: 11, lineHeight: 1.5, color: "#e5484d" }}>{err}</div>}
+        {err && <div style={{ marginTop: 6, fontSize: "var(--ui-fs-xs)", lineHeight: 1.5, color: "#e5484d" }}>{err}</div>}
       </div>
       {shot?.supported && (
         <div>
@@ -226,7 +226,7 @@ export function ShortcutsPanel() {
           <div
             style={{
               marginTop: 6,
-              fontSize: 11,
+              fontSize: "var(--ui-fs-xs)",
               lineHeight: 1.5,
               color: shotErr || shot.error ? "#e5484d" : "var(--text-dim)",
             }}
@@ -314,10 +314,10 @@ export function ReferenceContextPanel() {
       }}
     >
       <div>
-        <div style={{ color: "var(--text)", fontSize: 13, fontWeight: 600 }}>
+        <div style={{ color: "var(--text)", fontSize: "var(--ui-fs-md)", fontWeight: 600 }}>
           {t("settings.referSummaryTitle")}
         </div>
-        <div style={{ marginTop: 5, color: "var(--text-dim)", fontSize: 11, lineHeight: 1.5 }}>
+        <div style={{ marginTop: 5, color: "var(--text-dim)", fontSize: "var(--ui-fs-xs)", lineHeight: 1.5 }}>
           {t("settings.referSummaryHint")}
         </div>
       </div>
@@ -440,7 +440,7 @@ export function GiteaIntegrationPanel() {
   return (
     <>
       <SectionTitle>{t("gitea.title")}</SectionTitle>
-      <div style={{ fontSize: 11, lineHeight: 1.5, color: "var(--text-dim)", marginBottom: 4 }}>
+      <div style={{ fontSize: "var(--ui-fs-xs)", lineHeight: 1.5, color: "var(--text-dim)", marginBottom: 4 }}>
         {t("gitea.desc")}
       </div>
       <Field label={t("gitea.baseUrl")}>
@@ -485,7 +485,7 @@ export function GiteaIntegrationPanel() {
         <div
           style={{
             marginTop: 8,
-            fontSize: 11.5,
+            fontSize: "var(--ui-fs-sm)",
             lineHeight: 1.5,
             whiteSpace: "pre-wrap",
             color: msgOk ? "var(--text-dim)" : "var(--danger, #e05252)",

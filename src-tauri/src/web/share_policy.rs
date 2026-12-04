@@ -405,6 +405,7 @@ fn filtered_tree(app: &AppCtx, scope: &ShareScope) -> Result<Value, String> {
         value["rootPath"] = json!("");
         value["collectionId"] = Value::Null;
         value["workingDir"] = Value::Null;
+        value["extraRoots"] = json!([]);
         projects.push(value);
     }
     let mut groups = Vec::new();
@@ -430,6 +431,7 @@ fn filtered_tree(app: &AppCtx, scope: &ShareScope) -> Result<Value, String> {
         ] {
             value[key] = Value::Null;
         }
+        value["extraRoots"] = json!([]);
         sessions.push(value);
     }
     Ok(json!({"projects": projects, "groups": groups, "sessions": sessions}))
@@ -617,7 +619,7 @@ mod tests {
             "explorer_favorite", "explorer_create", "explorer_diff", "explorer_changes",
             "explorer_search", "explorer_saved_search", "explorer_start", "explorer_jobs",
             "explorer_cancel", "explorer_trash",
-            "git_draft_message", "git_session_changes",
+            "git_draft_message", "git_draft_pull_request", "git_session_changes",
         ] {
             assert!(!allowed_command(cmd), "Public share must deny {cmd}");
             assert!(!app_command(cmd), "Public share app shell must deny {cmd}");

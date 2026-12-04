@@ -158,8 +158,10 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
   const runtimes = useTermStore((s) => s.runtimes);
   const notifications = useTermStore((s) => s.notifications);
   const dynamicStatusFilter = useTermStore((s) => s.dynamicStatusFilter);
-  const sortByActivity = useTermStore((s) => s.sortByActivity);
-  const setSortByActivity = useTermStore((s) => s.setSortByActivity);
+  const limitSidebarSessions = useTermStore((s) => s.limitSidebarSessions);
+  const setLimitSidebarSessions = useTermStore((s) => s.setLimitSidebarSessions);
+  const newSessionsAtTop = useTermStore((s) => s.newSessionsAtTop);
+  const setNewSessionsAtTop = useTermStore((s) => s.setNewSessionsAtTop);
   const setStatusFilter = useTermStore((s) => s.setSidebarTreeViewStatusFilter);
   const appendStatusMatches = useTermStore((s) => s.appendSidebarTreeViewStatusMatches);
   const setMarkFilter = useTermStore((s) => s.setSidebarTreeViewMarkFilter);
@@ -231,7 +233,7 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
             aria-expanded={filterOpen}
             onClick={(event) => event.stopPropagation()}
           >
-            <Icons.sliders size={14} />
+            <Icons.sliders size={16} />
             {/* A single status filter keeps its color dot; anything else shows how many filters are on. */}
             {selectedStatus ? (
               <span
@@ -252,7 +254,7 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
           align="start"
           sideOffset={5}
           collisionPadding={8}
-          className="filter-menu max-h-[min(480px,calc(100vh-16px))] w-[200px] overflow-y-auto p-1"
+          className="filter-menu max-h-[calc(100dvh-16px)] w-[200px] overflow-y-auto p-1"
           onOpenAutoFocus={(e) => e.preventDefault()}
           onClick={(event) => event.stopPropagation()}
         >
@@ -302,16 +304,25 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
             );
           })}
           <Separator className="my-1" />
-          {/* The order is a global preference rather than a per-view filter, so it does not count toward the badge. */}
+          {/* Sidebar order preferences are global rather than per-view filters, so they do not count toward the badge. */}
           <div className="filter-menu-title">{t("tree.sortSection")}</div>
           <button
             type="button"
-            className={sortByActivity ? "filter-menu-item on" : "filter-menu-item"}
-            title={t("tree.sortByActivityHint")}
-            onClick={() => setSortByActivity(!sortByActivity)}
+            aria-pressed={newSessionsAtTop}
+            className={newSessionsAtTop ? "filter-menu-item on" : "filter-menu-item"}
+            onClick={() => setNewSessionsAtTop(!newSessionsAtTop)}
           >
-            <span className="ck">{sortByActivity && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
-            <span className="lbl">{t("tree.sortByActivity")}</span>
+            <span className="ck">{newSessionsAtTop && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
+            <span className="lbl">{t("tree.newSessionsAtTop")}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={limitSidebarSessions}
+            className={limitSidebarSessions ? "filter-menu-item on" : "filter-menu-item"}
+            onClick={() => setLimitSidebarSessions(!limitSidebarSessions)}
+          >
+            <span className="ck">{limitSidebarSessions && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
+            <span className="lbl">{t("tree.limitSidebarSessions")}</span>
           </button>
         </PopoverContent>
       </Popover>
@@ -346,6 +357,10 @@ function SidebarTreePane({
   const t = useT();
   const setTreeFilter = useTermStore((s) => s.setSidebarTreeViewFilter);
   const refreshStatusMatches = useTermStore((s) => s.refreshSidebarTreeViewStatusMatches);
+  const sortByActivity = useTermStore((s) => s.sortByActivity);
+  const setSortByActivity = useTermStore((s) => s.setSortByActivity);
+  const showHiddenProjectFiles = useTermStore((s) => s.showHiddenProjectFiles);
+  const setShowHiddenProjectFiles = useTermStore((s) => s.setShowHiddenProjectFiles);
   // Mirror what the Dock badge counts, not just the session dots: when an unanswered spawn card is the
   // only thing left, the badge shows a number while the button that clears it stays hidden.
   const hasBadges = useTermStore(
@@ -365,7 +380,7 @@ function SidebarTreePane({
         onClose();
       }}
     >
-      <Icons.x size={13} />
+      <Icons.x size={15} />
     </button>
   );
   const splitButton = (
@@ -378,7 +393,7 @@ function SidebarTreePane({
         onSplitDown();
       }}
     >
-      <Icons.splitH size={14} />
+      <Icons.splitH size={16} />
     </button>
   );
 
@@ -386,6 +401,7 @@ function SidebarTreePane({
   const activePluginId = pluginIdFromSection(section);
   const activePlugin = activePluginId ? plugins.find((p) => p.id === activePluginId && p.enabled) ?? null : null;
   const activeSidebarMode = activePlugin?.ui?.rail?.sidebarMode ?? null;
+  const activeFileOpenMode = activePlugin?.ui?.rail?.fileOpenMode ?? undefined;
   const projectsOnlyPlugin = Boolean(activePlugin && isProjectsSidebarMode(activeSidebarMode));
   const childMode: "sessions" | "files" | "none" =
     activeSidebarMode === "project-files"
@@ -429,7 +445,7 @@ function SidebarTreePane({
     >
       <div className="searchbar sidebar-tree-search">
         <div className="box">
-          <Icons.search size={13} />
+          <Icons.search size={15} />
           <input
             placeholder={t("tree.searchPlaceholder")}
             value={view.treeFilter}
@@ -442,10 +458,28 @@ function SidebarTreePane({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => setTreeFilter(view.id, "")}
             >
-              <Icons.x size={12} />
+              <Icons.x size={14} />
             </button>
           )}
         </div>
+        {childMode === "files" && (
+          <button
+            type="button"
+            className={
+              "icon-btn sm sidebar-tree-show-hidden" +
+              (showHiddenProjectFiles ? " on" : "")
+            }
+            title={showHiddenProjectFiles ? t("panel.hideHidden") : t("panel.showHidden")}
+            aria-label={showHiddenProjectFiles ? t("panel.hideHidden") : t("panel.showHidden")}
+            aria-pressed={showHiddenProjectFiles}
+            onClick={(event) => {
+              event.stopPropagation();
+              setShowHiddenProjectFiles(!showHiddenProjectFiles);
+            }}
+          >
+            {showHiddenProjectFiles ? <Icons.eye size={16} /> : <Icons.eyeOff size={16} />}
+          </button>
+        )}
         <TreeFilter view={view} section={section} />
         {closeButton}
       </div>
@@ -454,6 +488,8 @@ function SidebarTreePane({
           view={view}
           section={section}
           childMode={childMode}
+          fileOpenMode={activeFileOpenMode}
+          showHiddenFiles={showHiddenProjectFiles}
           isPrimary={isPrimary}
           active={active}
           onNewCollection={onNewCollection}
@@ -462,21 +498,41 @@ function SidebarTreePane({
         <TreeScrollbar wrapRef={treeWrapRef} />
       </div>
       <div className="sidebar-tree-footer">
-        {!projectsOnlyPlugin && hasBadges && (
+        <div className="sidebar-tree-footer-left">
           <button
-            className="icon-btn sm sidebar-tree-clear-badges"
-            title={t("tree.clearAllNotifications")}
-            aria-label={t("tree.clearAllNotifications")}
+            type="button"
+            className={
+              "icon-btn sm sidebar-tree-sort-activity" +
+              (sortByActivity ? " on" : "")
+            }
+            title={`${t("tree.sortByActivity")}\n${t("tree.sortByActivityHint")}`}
+            aria-label={t("tree.sortByActivity")}
+            aria-pressed={sortByActivity}
             onClick={(event) => {
               event.stopPropagation();
-              clearAllBadges();
+              setSortByActivity(!sortByActivity);
             }}
           >
-            <Icons.bellOff size={13} />
+            <Icons.sortActivity size={16} />
           </button>
-        )}
+          {!projectsOnlyPlugin && hasBadges && (
+            <button
+              type="button"
+              className="icon-btn sm sidebar-tree-clear-badges"
+              title={t("tree.clearAllNotifications")}
+              aria-label={t("tree.clearAllNotifications")}
+              onClick={(event) => {
+                event.stopPropagation();
+                clearAllBadges();
+              }}
+            >
+              <Icons.bellOff size={15} />
+            </button>
+          )}
+        </div>
         {!projectsOnlyPlugin && (
           <button
+            type="button"
             className="icon-btn sm sidebar-tree-refresh"
             title={t("tree.refreshStatusFilter")}
             aria-label={t("tree.refreshStatusFilter")}
@@ -486,7 +542,7 @@ function SidebarTreePane({
               refreshStatusMatches(view.id);
             }}
           >
-            <Icons.restart size={14} />
+            <Icons.restart size={16} />
           </button>
         )}
         {splitButton}
@@ -851,7 +907,7 @@ export function LeftSidebar() {
         if (statusView?.statusFilter) {
           items.push({
             label: t("tree.refreshStatusMatch"),
-            icon: <Icons.restart size={14} />,
+            icon: <Icons.restart size={16} />,
             onClick: () => {
               const st = useTermStore.getState();
               selection
@@ -1265,7 +1321,7 @@ export function LeftSidebar() {
     <aside className="col col-left" style={{ width, borderRight: "none" }} {...folderDropProps}>
       {treeMutationError && <div className="sidebar-tree-error" role="alert">
         <span>{treeMutationError}</span>
-        <button className="icon-btn sm" aria-label={t("common.close")} onClick={() => useTermStore.setState({ treeMutationError: null })}><Icons.x size={12} /></button>
+        <button className="icon-btn sm" aria-label={t("common.close")} onClick={() => useTermStore.setState({ treeMutationError: null })}><Icons.x size={14} /></button>
       </div>}
       {folderDropOver && <div className="sidebar-folder-drop">{t("tree.dropFoldersHint")}</div>}
       <div className="col-head">
@@ -1278,19 +1334,19 @@ export function LeftSidebar() {
         <span className="sp" />
         {knowledgeSection && <>
         <button className="icon-btn sm" title={t("nb.openVault")} aria-label={t("nb.openVault")} onClick={() => showVaultAction("open")}>
-          <Icons.folderOpen size={14} />
+          <Icons.folderOpen size={16} />
         </button>
         <button className="icon-btn sm" title={t("nb.createVault")} aria-label={t("nb.createVault")} onClick={() => showVaultAction("new")}>
-          <Icons.folderPlus size={14} />
+          <Icons.folderPlus size={16} />
         </button>
         </>}
         {/* One "+" per section: Tasks and Chat create a session of their own type; the others open the generic new-session page. */}
         {archiveSection && <>
         <button className="icon-btn sm" title={t("archive.collapseAll")} aria-label={t("archive.collapseAll")} onClick={() => window.dispatchEvent(new Event(COLLECTIONS_COLLAPSE))}>
-          <Icons.collapse size={14} />
+          <Icons.collapse size={16} />
         </button>
         <button className="icon-btn sm" title={t("common.refresh")} aria-label={t("common.refresh")} onClick={() => window.dispatchEvent(new Event(COLLECTIONS_CHANGED))}>
-          <Icons.restart size={14} />
+          <Icons.restart size={16} />
         </button>
         </>}
         {pluginSectionId && <PluginSidebarHeaderActions pluginId={pluginSectionId} />}
@@ -1306,7 +1362,7 @@ export function LeftSidebar() {
             else openNewSessionHere();
           }}
         >
-          <Icons.plus size={14} />
+          <Icons.plus size={16} />
         </a>}
         {typedRoot && <a
           href={newGroupDialogUrl(typedRoot)}
@@ -1319,7 +1375,7 @@ export function LeftSidebar() {
             openDialog({ type: "newGroup", projectId: typedRoot, parentGroupId: null });
           }}
         >
-          <Icons.newGroup size={14} />
+          <Icons.newGroup size={16} />
         </a>}
         {showProjectActions && <>
         <a
@@ -1333,20 +1389,20 @@ export function LeftSidebar() {
             navigateCollectionDialog("create");
           }}
         >
-          <Icons.collection size={14} />
+          <Icons.collection size={16} />
         </a>
         <button
           className="icon-btn sm"
           title={t("tree.createProject")}
           onClick={() => useTermStore.getState().setCreateProjectModalOpen(true)}
         >
-          <Icons.projectPlus size={14} />
+          <Icons.projectPlus size={16} />
         </button>
         <button className="icon-btn sm" title={t("tree.importProject")} onClick={() => void importProject()}>
-          <Icons.projectOpen size={14} />
+          <Icons.projectOpen size={16} />
         </button>
         <button className="icon-btn sm" title={t("tree.cloneProject")} onClick={() => setCloneModalOpen(true)}>
-          <Icons.projectClone size={14} />
+          <Icons.projectClone size={16} />
         </button>
         </>}
         {!knowledgeSection && !archiveSection && !pluginSection && <button
@@ -1354,7 +1410,7 @@ export function LeftSidebar() {
           title={labelWithCombo(t("tree.globalSearch"), "globalSearch", shortcutOverrides)}
           onClick={() => setGlobalSearchOpen(true)}
         >
-          <Icons.search size={14} />
+          <Icons.search size={16} />
         </button>}
       </div>
 

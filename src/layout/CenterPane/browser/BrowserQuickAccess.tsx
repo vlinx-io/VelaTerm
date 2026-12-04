@@ -91,7 +91,7 @@ export function BrowserQuickAccess({
             borderRadius: 6,
             background: "transparent",
             color: "var(--text-dim)",
-            fontSize: 11.5,
+            fontSize: "var(--ui-fs-sm)",
             fontFamily: "inherit",
             cursor: "pointer",
             whiteSpace: "nowrap",

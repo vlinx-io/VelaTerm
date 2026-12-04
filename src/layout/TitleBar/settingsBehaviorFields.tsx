@@ -81,7 +81,7 @@ export function CleanImagesField() {
           gap: 12,
         }}
       >
-        <span style={{ flex: 1, fontSize: 11, lineHeight: 1.5, color: "var(--text-dim)" }}>
+        <span style={{ flex: 1, fontSize: "var(--ui-fs-xs)", lineHeight: 1.5, color: "var(--text-dim)" }}>
           {msg ?? t("settings.cleanImagesHint")}
         </span>
         <button
@@ -90,7 +90,7 @@ export function CleanImagesField() {
           style={{
             flex: "none",
             padding: "5px 14px",
-            fontSize: 11.5,
+            fontSize: "var(--ui-fs-sm)",
             borderRadius: 5,
             border: "1px solid var(--border)",
             background: "var(--bg-active)",
@@ -132,7 +132,7 @@ export function ImagePasteModeField() {
         />
       </Field>
       <div style={{ marginTop: 8 }}>
-        <span style={{ fontSize: 11, lineHeight: 1.5, color: "var(--text-dim)" }}>
+        <span style={{ fontSize: "var(--ui-fs-xs)", lineHeight: 1.5, color: "var(--text-dim)" }}>
           {t(nativeAvailable ? "settings.imagePasteHint" : "settings.imagePasteRemoteHint")}
         </span>
       </div>
@@ -195,7 +195,7 @@ export function NotificationField() {
     <>
       <Field label={t("settings.notify")}>
         {perm === "unsupported" ? (
-          <span style={{ fontSize: 11.5, color: "var(--text-dim)" }}>
+          <span style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-dim)" }}>
             {t("settings.notifyUnsupported")}
           </span>
         ) : (
@@ -218,7 +218,7 @@ export function NotificationField() {
             flexDirection: "column",
             alignItems: "flex-start",
             gap: 8,
-            fontSize: 11,
+            fontSize: "var(--ui-fs-xs)",
             lineHeight: 1.5,
             color: "var(--text-dim)",
           }}
@@ -235,7 +235,7 @@ export function NotificationField() {
               disabled={busy}
               style={{
                 padding: "4px 14px",
-                fontSize: 11.5,
+                fontSize: "var(--ui-fs-sm)",
                 borderRadius: 5,
                 border: "1px solid var(--accent)",
                 background: "var(--accent)",

@@ -549,7 +549,7 @@ export function ConnectRemotePanel({
                   borderRadius: "var(--r-sm, 6px)",
                   background: mode === m ? "var(--accent)" : "var(--bg-0)",
                   color: mode === m ? "var(--bg-0)" : "var(--text-dim)",
-                  fontSize: 12,
+                  fontSize: "var(--ui-fs-sm)",
                   textAlign: "center",
                   textDecoration: "none",
                   fontWeight: 600,
@@ -718,7 +718,7 @@ export function ConnectRemotePanel({
             </>
           )}
 
-          {mode === "wsl" && wslUpgrade && <p className="wsl-connect-hint" style={{ marginTop: "var(--connect-gap)", fontSize: 12 }}>{t("connect.wslUpgrade")}</p>}
+          {mode === "wsl" && wslUpgrade && <p className="wsl-connect-hint" style={{ marginTop: "var(--connect-gap)", fontSize: "var(--ui-fs-sm)" }}>{t("connect.wslUpgrade")}</p>}
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
           <button
             onClick={onPrimary}
@@ -731,7 +731,7 @@ export function ConnectRemotePanel({
               borderRadius: "var(--r-sm, 6px)",
               background: danger ? "var(--danger, #ff6b6b)" : "var(--accent)",
               color: "var(--bg-0)",
-              fontSize: 12.5,
+              fontSize: "var(--ui-fs)",
               fontWeight: 600,
               cursor: busy ? "default" : "pointer",
               opacity: busy || !canStart ? 0.6 : 1,
@@ -835,7 +835,7 @@ export function ConnectRemotePanel({
             <div
               style={{
                 fontFamily: "var(--font-mono, monospace)",
-                fontSize: 12,
+                fontSize: "var(--ui-fs-sm)",
                 color: "var(--text)",
                 margin: "0 0 8px",
                 wordBreak: "break-all",
@@ -911,7 +911,7 @@ function KeyGlyph() {
 }
 
 const sectionLabelStyle: React.CSSProperties = {
-  fontSize: 10.5,
+  fontSize: "var(--ui-fs-xs)",
   letterSpacing: "1px",
   textTransform: "uppercase",
   color: "var(--text-dim)",
@@ -920,7 +920,7 @@ const sectionLabelStyle: React.CSSProperties = {
 };
 
 const hintStyle: React.CSSProperties = {
-  fontSize: 11,
+  fontSize: "var(--ui-fs-xs)",
   color: "var(--text-dim)",
   lineHeight: 1.5,
   margin: "4px 0 0",
@@ -928,7 +928,7 @@ const hintStyle: React.CSSProperties = {
 
 const errorStyle: React.CSSProperties = {
   marginTop: 10,
-  fontSize: 11,
+  fontSize: "var(--ui-fs-xs)",
   color: "var(--danger, #ff6b6b)",
   lineHeight: 1.4,
 };
@@ -940,7 +940,7 @@ const fpBoxStyle = (danger: boolean): React.CSSProperties => ({
   background: "var(--bg-active)",
   color: "var(--text)",
   fontFamily: "var(--font-mono, monospace)",
-  fontSize: 11,
+  fontSize: "var(--ui-fs-xs)",
   lineHeight: 1.5,
   wordBreak: "break-all",
 });
@@ -959,7 +959,7 @@ const showAllBtnStyle: React.CSSProperties = {
   borderRadius: "var(--r-sm, 6px)",
   background: "transparent",
   color: "var(--text-dim)",
-  fontSize: 11.5,
+  fontSize: "var(--ui-fs-sm)",
   fontWeight: 600,
   cursor: "pointer",
 };
@@ -969,7 +969,7 @@ const rememberRowStyle: React.CSSProperties = {
   alignItems: "center",
   gap: 7,
   marginTop: 8,
-  fontSize: 12,
+  fontSize: "var(--ui-fs-sm)",
   color: "var(--text-dim)",
   cursor: "pointer",
 };
@@ -990,7 +990,7 @@ const modalPrimaryBtnStyle: React.CSSProperties = {
   borderRadius: "var(--r-sm, 6px)",
   background: "var(--accent)",
   color: "var(--bg-0)",
-  fontSize: 12.5,
+  fontSize: "var(--ui-fs)",
   fontWeight: 600,
 };
 
@@ -1000,7 +1000,7 @@ const modalSecondaryBtnStyle: React.CSSProperties = {
   borderRadius: "var(--r-sm, 6px)",
   background: "var(--bg-0)",
   color: "var(--text-dim)",
-  fontSize: 12.5,
+  fontSize: "var(--ui-fs)",
   fontWeight: 600,
   cursor: "pointer",
 };

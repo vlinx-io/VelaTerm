@@ -157,4 +157,56 @@ describe("TabBar horizontal overflow and overlay scrollbar", () => {
     });
     expect(wrap.classList.contains("thumb-dragging")).toBe(false);
   });
+
+  it("opens the tabs dropdown, filters open tabs, ignores IME Enter, and switches on Enter", () => {
+    storeState.setActiveTab.mockClear();
+    storeState.closeTab.mockClear();
+    const { container, getByPlaceholderText, getAllByRole } = render(<TabBar />);
+    const trigger = container.querySelector("[data-tabbar-list-trigger]") as HTMLButtonElement;
+    expect(trigger).not.toBeNull();
+    fireEvent.click(trigger);
+
+    const filter = getByPlaceholderText("tab.filterPlaceholder") as HTMLInputElement;
+    expect(getAllByRole("option")).toHaveLength(2);
+
+    fireEvent.change(filter, { target: { value: "Two" } });
+    expect(getAllByRole("option")).toHaveLength(1);
+
+    // WebKit confirming Enter during IME composition must not activate the tab prematurely.
+    fireEvent.keyDown(filter, { key: "Enter", keyCode: 229 });
+    expect(storeState.setActiveTab).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(filter, { key: "Enter" });
+    expect(storeState.setActiveTab).toHaveBeenCalledWith("sess-2");
+  });
+
+  it("includes MemoryTab in the open-tabs dropdown and closes a tab from the row button without activating it", () => {
+    storeState.setActiveTab.mockClear();
+    storeState.closeTab.mockClear();
+    const originalUrl = window.location.href;
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set("memory", "overview");
+    window.history.replaceState(null, "", nextUrl.href);
+
+    try {
+      const { container, getAllByRole } = render(<TabBar />);
+      const trigger = container.querySelector("[data-tabbar-list-trigger]") as HTMLButtonElement;
+      fireEvent.click(trigger);
+
+      const options = getAllByRole("option");
+      expect(options).toHaveLength(3);
+      expect(options[2].textContent).toContain("memory.title");
+      expect(options[2].getAttribute("aria-selected")).toBe("true");
+      expect(options[0].getAttribute("aria-selected")).toBe("false");
+
+      // Clicking the close button on Session Two closes it without switching activeTabId.
+      const closeBtn = options[1].querySelector("button[aria-label='common.close']") as HTMLButtonElement;
+      expect(closeBtn).not.toBeNull();
+      fireEvent.click(closeBtn);
+      expect(storeState.closeTab).toHaveBeenCalledWith("sess-2");
+      expect(storeState.setActiveTab).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
 });

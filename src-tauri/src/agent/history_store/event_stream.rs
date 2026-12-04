@@ -123,7 +123,7 @@ pub(crate) fn read_record(source:&RegisteredSource,start:u64) -> Result<(Record,
     let mut checkpoints=Vec::new();
     let mut record=super::store::reproject(source,start,&mut |piece| {if super::adapter::addressed(&piece.path) {checkpoints.push(piece);}Ok(())})?;
     let bytes=source.virtual_bytes();
-    let scanned=super::adapter::Scanned {source,checkpoints:&checkpoints,bytes:bytes.as_ref()};
+    let scanned=super::adapter::Scanned {source,checkpoints:&checkpoints,bytes:bytes.as_ref(),file:None,agy_user:None};
     let mut refs=super::adapter::refs(source,&record);
     if record.error.is_none() {super::adapter::expand_arguments(&scanned,&mut record,&mut refs)?;}
     Ok((record,refs))

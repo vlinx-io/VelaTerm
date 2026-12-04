@@ -332,7 +332,7 @@ export function BrowserView({ tab, hidden }: { tab: BrowserTab; hidden: boolean 
                 minWidth: 0,
                 height: 26,
                 padding: "0 10px",
-                fontSize: 12.5,
+                fontSize: "var(--ui-fs)",
                 color: "var(--text)",
                 background: "var(--bg-2)",
                 border: "1px solid var(--border-strong)",

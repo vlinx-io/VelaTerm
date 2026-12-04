@@ -576,14 +576,14 @@ export function FileDiffView({
 
   if (err) {
     return (
-      <div style={{ padding: 16, fontSize: 12.5, color: "var(--danger, #e05252)", whiteSpace: "pre-wrap" }}>
+      <div style={{ padding: 16, fontSize: "var(--ui-fs)", color: "var(--danger, #e05252)", whiteSpace: "pre-wrap" }}>
         {err}
       </div>
     );
   }
   if (!diff) {
     return (
-      <div style={{ padding: 16, fontSize: 12.5, color: "var(--text-muted)" }}>
+      <div style={{ padding: 16, fontSize: "var(--ui-fs)", color: "var(--text-muted)" }}>
         {t("changes.loadingDiff")}
       </div>
     );
@@ -591,7 +591,7 @@ export function FileDiffView({
   if (diff.tooLarge) return <div className="changes-message">{t("changes.tooLarge")}</div>;
   if (diff.binary) {
     return (
-      <div style={{ padding: 16, fontSize: 12.5, color: "var(--text-muted)" }}>
+      <div style={{ padding: 16, fontSize: "var(--ui-fs)", color: "var(--text-muted)" }}>
         {t("changes.binary")}
       </div>
     );

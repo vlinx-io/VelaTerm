@@ -39,6 +39,24 @@ function isCodexActiveWriterError(text: string): boolean {
   return /\bthread-store conflict\b|\balready has an active writer\b/i.test(text);
 }
 
+/** History error codes whose machine prefix stays on thrown errors for recovery checks. */
+const HISTORY_ERROR_KEY = {
+  source_changed: "chat.history.contentChanged",
+  cursor_expired: "chat.history.contentChanged",
+  resync_required: "chat.history.contentChanged",
+  source_missing: "chat.history.sourceMissing",
+  index_incomplete: "chat.history.incomplete",
+  index_busy: "chat.history.indexBusy",
+  unsupported_record: "chat.history.unsupported",
+  detail_unavailable: "chat.history.unavailable",
+  storage_pressure: "chat.history.storagePressure",
+  read_canceled: "chat.history.canceled",
+  detail_requires_paging: "chat.history.pagedRequired",
+  detail_requires_download: "chat.history.clipboardLimit",
+  image_requires_download: "chat.history.imageDownloadRequired",
+  history_protocol_unsupported: "chat.history.updateServer",
+} as const;
+
 /**
  * Map a backend invoke error to a localized message. Stable codes carry their detail after the
  * first colon (`remote_cmd_forbidden:web_server_start`); anything unrecognized is returned as-is
@@ -48,23 +66,9 @@ export function mapBackendError(raw: string): string {
   const clean = stripAnsi(raw);
   const idx = clean.indexOf(":");
   const code = idx > 0 ? clean.slice(0, idx) : clean;
-  const historyKey = {
-    source_changed: "chat.history.contentChanged",
-    cursor_expired: "chat.history.contentChanged",
-    resync_required: "chat.history.contentChanged",
-    source_missing: "chat.history.sourceMissing",
-    index_incomplete: "chat.history.incomplete",
-    index_busy: "chat.history.indexBusy",
-    unsupported_record: "chat.history.unsupported",
-    detail_unavailable: "chat.history.unavailable",
-    storage_pressure: "chat.history.storagePressure",
-    read_canceled: "chat.history.canceled",
-    detail_requires_paging: "chat.history.pagedRequired",
-    detail_requires_download: "chat.history.clipboardLimit",
-    image_requires_download: "chat.history.imageDownloadRequired",
-    history_protocol_unsupported: "chat.history.updateServer",
-  } as const;
-  if (Object.prototype.hasOwnProperty.call(historyKey, code)) return `${code}: ${t(historyKey[code as keyof typeof historyKey])}`;
+  if (Object.prototype.hasOwnProperty.call(HISTORY_ERROR_KEY, code)) {
+    return `${code}: ${t(HISTORY_ERROR_KEY[code as keyof typeof HISTORY_ERROR_KEY])}`;
+  }
   // DeepSeek's API panel validates the endpoint and key, with no detail worth echoing.
   if (clean === "deepseek_invalid_url" || clean === "deepseek_invalid_key") return t("settings.deepseekInvalid");
   const installErrorKey = {
@@ -98,7 +102,7 @@ export function mapBackendError(raw: string): string {
       return t("transport.remotePathForbidden", detail);
     // An ACP agent refused to open the conversation until its user signs in.
     case "agent_sign_in_required":
-      return t("chat.signInRequired", SIGN_IN_AGENT_LABEL[detail] ?? detail);
+      return t("chat.signInRequired", Object.prototype.hasOwnProperty.call(SIGN_IN_AGENT_LABEL, detail) ? SIGN_IN_AGENT_LABEL[detail] : detail);
     // The agent has no API key to call its model with; DeepSeek through OpenCode is the one that reports this.
     case "agent_api_key_required":
       return t("chat.apiKeyRequired");
@@ -143,13 +147,21 @@ export function mapBackendError(raw: string): string {
 }
 
 /**
- * Format an outbox submission failure for inline display. Strips ANSI control codes and drops the
- * JS `Error: ` wrapper whenever the underlying message matches a localized backend error.
+ * Format an error string for inline conversation display. Strips ANSI control codes, drops the JS
+ * `Error: ` wrapper whenever the underlying message matches a localized backend error, and removes
+ * internal history machine-code prefixes kept on thrown errors for cursor/source recovery checks.
  */
 export function formatSubmissionError(raw: string): string {
   const clean = stripAnsi(raw);
   const unwrapped = clean.startsWith("Error: ") ? clean.slice("Error: ".length) : clean;
   const mapped = mapBackendError(unwrapped);
+  const sep = mapped.indexOf(": ");
+  if (sep > 0) {
+    const code = mapped.slice(0, sep);
+    if (Object.prototype.hasOwnProperty.call(HISTORY_ERROR_KEY, code)) {
+      return mapped.slice(sep + 2);
+    }
+  }
   return mapped !== unwrapped ? mapped : clean;
 }
 

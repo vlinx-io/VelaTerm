@@ -7,7 +7,7 @@
   min-height: 32px;
   padding: 4px 10px;
   border-radius: var(--r-sm);
-  font-size: 13px;
+  font-size: var(--ui-fs);
   white-space: nowrap;
   text-decoration: none;
 }

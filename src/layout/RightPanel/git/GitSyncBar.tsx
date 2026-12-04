@@ -23,6 +23,13 @@ const RUNNING = {
   publish: "git.running.publish",
 } as const;
 
+export interface SyncCreatePrAction {
+  label: string;
+  title: string;
+  disabled: boolean;
+  onClick: () => void;
+}
+
 export function GitSyncBar({
   status,
   running,
@@ -30,6 +37,7 @@ export function GitSyncBar({
   onFetch,
   onPull,
   onPush,
+  createPr,
 }: {
   status: GitStatus;
   /** Remote action in flight, shown on its button. */
@@ -38,6 +46,8 @@ export function GitSyncBar({
   onFetch: () => void;
   onPull: (mode: GitPullMode) => void;
   onPush: (force: boolean) => void;
+  /** Optional one-click Auto Create PR/MR action rendered alongside sync buttons. */
+  createPr?: SyncCreatePrAction | null;
 }) {
   const t = useT();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -95,7 +105,7 @@ export function GitSyncBar({
                 title={t("git.pullTitle", upstream)}
                 onClick={() => onPull("ff-only")}
               >
-                <Icons.download size={12} />
+                <Icons.download size={14} />
                 {label("pull", t("git.pull"))}
                 {status.behind > 0 && running !== "pull" && <span className="cnt">{status.behind}</span>}
               </button>
@@ -106,7 +116,7 @@ export function GitSyncBar({
                 title={t("git.pushTitle", upstream)}
                 onClick={() => onPush(false)}
               >
-                <Icons.upload size={12} />
+                <Icons.upload size={14} />
                 {label("push", t("git.push"))}
                 {status.ahead > 0 && running !== "push" && <span className="cnt">{status.ahead}</span>}
               </button>
@@ -119,8 +129,20 @@ export function GitSyncBar({
               title={t("git.publishTitle")}
               onClick={() => onPush(false)}
             >
-              <Icons.upload size={12} />
+              <Icons.upload size={14} />
               {label("publish", t("git.publish"))}
+            </button>
+          )}
+          {createPr && (
+            <button
+              type="button"
+              className="vlx-btn git-sync-btn git-sync-pr-btn"
+              disabled={blocked || createPr.disabled}
+              title={createPr.title}
+              onClick={createPr.onClick}
+            >
+              <Icons.git size={14} />
+              {createPr.label}
             </button>
           )}
           {running === "fetch" && <span className="git-sync-note">{t(RUNNING.fetch)}</span>}
@@ -136,7 +158,7 @@ export function GitSyncBar({
               setMenu({ x: r.left, y: r.bottom + 4 });
             }}
           >
-            <Icons.more size={13} />
+            <Icons.more size={15} />
           </button>
         </div>
       )}

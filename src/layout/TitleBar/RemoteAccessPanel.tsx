@@ -409,14 +409,14 @@ export function RemoteAccessContent({
         className="mt-0.5 flex-none"
       />
       <span style={{ minWidth: 0 }}>
-        <span style={{ display: "block", fontSize: 12.5, color: "var(--text)" }}>
+        <span style={{ display: "block", fontSize: "var(--ui-fs)", color: "var(--text)" }}>
           {t("remote.mirror")}
         </span>
         <span
           style={{
             display: "block",
             marginTop: 2,
-            fontSize: 11,
+            fontSize: "var(--ui-fs-xs)",
             lineHeight: 1.4,
             color: "var(--text-dim)",
           }}
@@ -488,7 +488,7 @@ export function RemoteAccessContent({
     <>
       <div
         style={{
-          fontSize: 11,
+          fontSize: "var(--ui-fs-xs)",
           color: "var(--text-dim)",
           lineHeight: 1.5,
           marginBottom: 8,
@@ -517,7 +517,7 @@ export function RemoteAccessContent({
           {!pairingHost.trim() && (
             <div
               style={{
-                fontSize: 11,
+                fontSize: "var(--ui-fs-xs)",
                 color: "var(--text-dim)",
                 lineHeight: 1.5,
                 marginBottom: 8,
@@ -568,7 +568,7 @@ export function RemoteAccessContent({
           <>
             <div
               style={{
-                fontSize: 10.5,
+                fontSize: "var(--ui-fs-xs)",
                 letterSpacing: "1px",
                 textTransform: "uppercase",
                 color: "var(--text-dim)",
@@ -580,7 +580,7 @@ export function RemoteAccessContent({
             </div>
             <div
               style={{
-                fontSize: 11,
+                fontSize: "var(--ui-fs-xs)",
                 color: "var(--text-dim)",
                 lineHeight: 1.5,
                 marginBottom: 12,
@@ -610,7 +610,7 @@ export function RemoteAccessContent({
                   boxShadow: "0 0 6px var(--accent)",
                 }}
               />
-              <span style={{ fontSize: 12, color: "var(--text)" }}>
+              <span style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text)" }}>
                 {t("remote.running", status?.port ?? 0)}
               </span>
             </div>
@@ -620,7 +620,7 @@ export function RemoteAccessContent({
 
             <div
               style={{
-                fontSize: 11,
+                fontSize: "var(--ui-fs-xs)",
                 color: "var(--text-dim)",
                 lineHeight: 1.5,
                 marginBottom: 8,
@@ -634,7 +634,7 @@ export function RemoteAccessContent({
                 <div style={{ height: 4 }} />
                 <div
                   style={{
-                    fontSize: 10.5,
+                    fontSize: "var(--ui-fs-xs)",
                     letterSpacing: "0.5px",
                     textTransform: "uppercase",
                     color: "var(--text-dim)",
@@ -661,7 +661,7 @@ export function RemoteAccessContent({
                     background: "var(--bg-active)",
                     color: "var(--text)",
                     fontFamily: "var(--font-mono, monospace)",
-                    fontSize: 11,
+                    fontSize: "var(--ui-fs-xs)",
                     lineHeight: 1.5,
                     wordBreak: "break-all",
                     cursor: "pointer",
@@ -673,7 +673,7 @@ export function RemoteAccessContent({
                       display: "block",
                       marginTop: 4,
                       color: "var(--text-dim)",
-                      fontSize: 10.5,
+                      fontSize: "var(--ui-fs-xs)",
                     }}
                   >
                     {copiedFp ? t("common.copied") : t("common.copy")}
@@ -681,7 +681,7 @@ export function RemoteAccessContent({
                 </button>
                 <div
                   style={{
-                    fontSize: 11,
+                    fontSize: "var(--ui-fs-xs)",
                     color: "var(--text-dim)",
                     lineHeight: 1.5,
                     marginBottom: 4,
@@ -710,7 +710,7 @@ export function RemoteAccessContent({
               <>
                 <div
                   style={{
-                    fontSize: 11,
+                    fontSize: "var(--ui-fs-xs)",
                     color: "var(--text-dim)",
                     lineHeight: 1.5,
                     margin: "8px 0 4px",
@@ -740,7 +740,7 @@ export function RemoteAccessContent({
                       background: "var(--bg-active)",
                       color: "var(--accent)",
                       fontFamily: "var(--font-mono, monospace)",
-                      fontSize: 11,
+                      fontSize: "var(--ui-fs-xs)",
                       lineHeight: 1.5,
                       wordBreak: "break-all",
                       cursor: "pointer",
@@ -752,7 +752,7 @@ export function RemoteAccessContent({
                         display: "block",
                         marginTop: 4,
                         color: "var(--text-dim)",
-                        fontSize: 10.5,
+                        fontSize: "var(--ui-fs-xs)",
                       }}
                     >
                       {copiedUrl === pu ? t("common.copied") : t("common.copy")}
@@ -770,7 +770,7 @@ export function RemoteAccessContent({
                       border: "none",
                       background: "transparent",
                       color: "var(--text-dim)",
-                      fontSize: 11.5,
+                      fontSize: "var(--ui-fs-sm)",
                       cursor: "pointer",
                     }}
                   >
@@ -804,7 +804,7 @@ export function RemoteAccessContent({
                     </div>
                     <div
                       style={{
-                        fontSize: 11,
+                        fontSize: "var(--ui-fs-xs)",
                         color: "var(--text-dim)",
                         lineHeight: 1.5,
                         marginBottom: 6,
@@ -832,7 +832,7 @@ export function RemoteAccessContent({
                 borderRadius: "var(--r-sm, 6px)",
                 background: "var(--bg-active)",
                 color: "var(--text)",
-                fontSize: 12.5,
+                fontSize: "var(--ui-fs)",
                 cursor: "pointer",
               }}
             >
@@ -911,7 +911,7 @@ export function RemoteAccessContent({
           <div
             style={{
               marginTop: 10,
-              fontSize: 11,
+              fontSize: "var(--ui-fs-xs)",
               color: "var(--danger, #ff6b6b)",
               lineHeight: 1.4,
             }}
@@ -924,7 +924,7 @@ export function RemoteAccessContent({
           <div
             style={{
               marginTop: 10,
-              fontSize: 11,
+              fontSize: "var(--ui-fs-xs)",
               color: "var(--danger, #ff6b6b)",
               lineHeight: 1.4,
             }}
@@ -967,7 +967,7 @@ export function RemoteAccessContent({
           >
             <div
               style={{
-                fontSize: 10.5,
+                fontSize: "var(--ui-fs-xs)",
                 letterSpacing: "1px",
                 textTransform: "uppercase",
                 color: "var(--text-dim)",
@@ -979,7 +979,7 @@ export function RemoteAccessContent({
             </div>
             <div
               style={{
-                fontSize: 11,
+                fontSize: "var(--ui-fs-xs)",
                 color: "var(--text-dim)",
                 lineHeight: 1.5,
                 marginBottom: 12,
@@ -991,7 +991,7 @@ export function RemoteAccessContent({
             {devices.length === 0 ? (
               <div
                 style={{
-                  fontSize: 12,
+                  fontSize: "var(--ui-fs-sm)",
                   color: "var(--text-dim)",
                   padding: "16px 0",
                   textAlign: "center",
@@ -1014,7 +1014,7 @@ export function RemoteAccessContent({
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div
                       style={{
-                        fontSize: 12.5,
+                        fontSize: "var(--ui-fs)",
                         color: "var(--text)",
                         whiteSpace: "nowrap",
                         overflow: "hidden",
@@ -1023,7 +1023,7 @@ export function RemoteAccessContent({
                     >
                       {d.name}
                     </div>
-                    <div style={{ fontSize: 10.5, color: "var(--text-dim)" }}>
+                    <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-dim)" }}>
                       {t("remote.lastSeen")}:{" "}
                       {new Date(d.lastSeenAt * 1000).toLocaleString()}
                     </div>
@@ -1039,7 +1039,7 @@ export function RemoteAccessContent({
                           borderRadius: "var(--r-sm, 6px)",
                           background: "var(--danger, #ff6b6b)",
                           color: "var(--bg-0)",
-                          fontSize: 11.5,
+                          fontSize: "var(--ui-fs-sm)",
                           fontWeight: 600,
                           cursor: blockBusy ? "default" : "pointer",
                           opacity: blockBusy ? 0.6 : 1,
@@ -1056,7 +1056,7 @@ export function RemoteAccessContent({
                           borderRadius: "var(--r-sm, 6px)",
                           background: "transparent",
                           color: "var(--text-dim)",
-                          fontSize: 11.5,
+                          fontSize: "var(--ui-fs-sm)",
                           cursor: "pointer",
                         }}
                       >
@@ -1073,7 +1073,7 @@ export function RemoteAccessContent({
                         borderRadius: "var(--r-sm, 6px)",
                         background: "transparent",
                         color: "var(--danger, #ff6b6b)",
-                        fontSize: 11.5,
+                        fontSize: "var(--ui-fs-sm)",
                         cursor: "pointer",
                       }}
                     >
@@ -1088,7 +1088,7 @@ export function RemoteAccessContent({
               <div
                 style={{
                   marginTop: 10,
-                  fontSize: 11,
+                  fontSize: "var(--ui-fs-xs)",
                   color: "var(--danger, #ff6b6b)",
                   lineHeight: 1.4,
                 }}
@@ -1110,7 +1110,7 @@ export function RemoteAccessContent({
                 borderRadius: "var(--r-sm, 6px)",
                 background: "transparent",
                 color: "var(--text)",
-                fontSize: 12.5,
+                fontSize: "var(--ui-fs)",
                 cursor: "pointer",
               }}
             >
@@ -1138,7 +1138,7 @@ const fieldBoxStyle: React.CSSProperties = {
 
 const fieldCaptionStyle: React.CSSProperties = {
   padding: "8px 10px",
-  fontSize: 13,
+  fontSize: "var(--ui-fs)",
   color: "var(--text-dim)",
   whiteSpace: "nowrap",
   borderRight: "1px solid var(--border)",
@@ -1156,7 +1156,7 @@ function btnStyle(
     background:
       kind === "danger" ? "var(--danger, #ff6b6b)" : "var(--accent)",
     color: "var(--bg-0)",
-    fontSize: 12.5,
+    fontSize: "var(--ui-fs)",
     fontWeight: 600,
     cursor: busy ? "default" : "pointer",
     opacity: busy ? 0.6 : 1,

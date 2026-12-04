@@ -266,7 +266,7 @@ describe("requests in the session view", () => {
     render(<AssistRequestListener />);
     await waitFor(() => expect(changes.length).toBeGreaterThan(0));
     act(() => changes[changes.length - 1]({ id: "plan-1", sessionId: "s1", killedSessions: ["s2"] }));
-    expect(setRuntime).toHaveBeenCalledWith("s2", { status: "exited", pid: undefined });
+    expect(setRuntime).toHaveBeenCalledWith("s2", { status: "exited", alive: false, pid: undefined });
     expect(closeSession).toHaveBeenCalledWith("s2");
   });
 });

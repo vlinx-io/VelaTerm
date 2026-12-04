@@ -157,6 +157,11 @@ export function reconcileChat(snapshot: ChatSnapshot, current: ChatRow[], events
     if (epoch !== undefined && epoch !== result.startedAt) {
       result = { ...result, userMessages: [], auth: undefined, startedAt: epoch, rows: [], queue: [], rowsRevision: 0, queueRevision: 0, hasMore: false, hasNewer: false };
     }
+    if (event.type !== "queued" && event.protocolVersion !== undefined && event.protocolVersion !== result.protocolVersion) {
+      result = event.protocolVersion === 2
+        ? { ...result, protocolVersion: 2 }
+        : { ...result, protocolVersion: event.protocolVersion, historyGeneration: undefined, readJobId: undefined, hasNewer: false };
+    }
     if (event.type === "reset") {
       result = { ...result, auth: undefined, turnStartedAt: undefined };
       if (event.rows && (event.revision === undefined || event.revision > (result.rowsRevision ?? -1))) {

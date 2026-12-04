@@ -455,21 +455,6 @@ pub fn set_node_mark(
     Ok(())
 }
 
-/// The shared preferences block the frontend persists as JSON under this app_settings key (`SETTINGS_KEY` in
-/// src/store/settings.ts); `sortByActivity` inside it is the sidebar's activity-order switch.
-const SETTINGS_BLOCK_KEY: &str = "vlx-settings";
-
-/// Whether "Sort by activity" is switched on. Preferences are shared across shells, so this one backend copy is
-/// authoritative; a missing or unparsable block means off.
-fn sort_by_activity_enabled(conn: &rusqlite::Connection) -> bool {
-    repo::get_app_setting(conn, SETTINGS_BLOCK_KEY)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|block| block.get("sortByActivity").and_then(|v| v.as_bool()))
-        .unwrap_or(false)
-}
-
 /// Records activity on a session for the sidebar's activity order and returns whether anything was written.
 /// The repository coalesces bursts to at most one write per second per session. The stamp is always kept, so
 /// switching the mode on later shows the real history, but `tree://changed` is broadcast only while the mode
@@ -483,7 +468,7 @@ fn touch_session_activity_at(ctx: &AppCtx, id: &str, at_ms: i64) -> Result<bool,
     let (changed, broadcast) = {
         let conn = ctx.db().conn.lock().unwrap();
         let changed = repo::touch_session_activity(&conn, id, at_ms)?;
-        (changed, changed && sort_by_activity_enabled(&conn))
+        (changed, changed && repo::app_setting_enabled(&conn, "sortByActivity"))
     };
     if broadcast {
         ctx.emit(TREE_CHANGED, ());
@@ -658,6 +643,36 @@ pub fn set_collection_working_dir(
     };
     ctx.emit(TREE_CHANGED, ());
     Ok(resolved)
+}
+
+/// Attach an additional root directory to a project or standalone session and broadcast the tree update.
+pub fn add_extra_root(
+    ctx: &AppCtx,
+    kind: NodeKind,
+    id: &str,
+    path: &str,
+) -> Result<Vec<String>, String> {
+    let roots = {
+        let conn = ctx.db().conn.lock().unwrap();
+        repo::add_extra_root(&conn, kind, id, path)?
+    };
+    ctx.emit(TREE_CHANGED, ());
+    Ok(roots)
+}
+
+/// Detach an additional root directory from a project or standalone session and broadcast the tree update.
+pub fn remove_extra_root(
+    ctx: &AppCtx,
+    kind: NodeKind,
+    id: &str,
+    path: &str,
+) -> Result<Vec<String>, String> {
+    let roots = {
+        let conn = ctx.db().conn.lock().unwrap();
+        repo::remove_extra_root(&conn, kind, id, path)?
+    };
+    ctx.emit(TREE_CHANGED, ());
+    Ok(roots)
 }
 
 /// Remembers the last URL visited by a browser node (architecture section 17). Frontend navigation writes back
@@ -1094,7 +1109,7 @@ pub fn set_session_engine(ctx: &AppCtx, session_id: &str, engine: &str) -> Resul
             ctx.chat().prepare_terminal(session_id, &selection)?;
         }
     }
-    let _transition=ctx.chat().engine_guard();
+    let _transition=ctx.chat().engine_guard(session_id);
     let current=session_settings::session(ctx,session_id)?;
     if current.engine==engine { return Ok(()); }
     let _owner=if engine=="tui" {
@@ -2123,10 +2138,38 @@ pub fn chat_commands(ctx: &AppCtx, session_id: &str) -> Result<Vec<serde_json::V
 /// The fresh host declares dormant chat facts before returning a reconnect snapshot.
 pub fn session_states(ctx: &AppCtx) -> Result<std::collections::HashMap<String,crate::session_state::SessionState>,String> {
     let known=crate::session_state::snapshot();
-    let sessions=repo::list_all_sessions(&ctx.db().conn.lock().unwrap())?;
-    for session in sessions.into_iter().filter(|s|s.engine=="chat" && s.archived_at.is_none() && !known.contains_key(&s.id)) {
-        if !ctx.chat().is_alive(&session.id) && crate::agent::chat::ownership::idle_guard(ctx,&session.id).is_ok() {
-            crate::session_state::restore_stopped_chat(ctx,&session.id,session.kind.as_str());
+    let (sessions,owner_rows)={
+        let conn=ctx.db().conn.lock().unwrap();
+        let sessions=repo::list_all_sessions(&conn)?;
+        let mut owners=std::collections::HashSet::new();
+        if let Ok(mut stmt)=conn.prepare("SELECT session_id FROM chat_process_owners") {
+            if let Ok(rows)=stmt.query_map([],|r|r.get::<_,String>(0)) {
+                for id in rows.flatten() { owners.insert(id); }
+            }
+        }
+        (sessions,owners)
+    };
+    for session in sessions.into_iter().filter(|s|s.engine=="chat" && s.archived_at.is_none()) {
+        if ctx.chat().is_alive(&session.id) { continue; }
+        if !known.contains_key(&session.id) {
+            if !owner_rows.contains(&session.id)
+                && !crate::agent::chat::ownership::has_any_lock_file(
+                    ctx,
+                    &session.id,
+                    session.kind.as_str(),
+                    session.agent_session_id.as_deref(),
+                )
+            {
+                crate::session_state::restore_stopped_chat(ctx,&session.id,session.kind.as_str());
+            } else if crate::agent::chat::ownership::has_live_previous_process(ctx,&session.id) {
+                crate::session_state::restore_lingering_chat(ctx,&session.id,session.kind.as_str());
+            } else if crate::agent::chat::ownership::idle_guard(ctx,&session.id).is_ok() {
+                crate::session_state::restore_stopped_chat(ctx,&session.id,session.kind.as_str());
+            }
+        } else if known.get(&session.id).is_some_and(|s|s.alive)
+            && !ctx.chat().has_process(ctx,&session.id)
+        {
+            crate::session_state::set_alive(ctx,&session.id,false);
         }
     }
     Ok(crate::session_state::snapshot())
@@ -2149,6 +2192,13 @@ pub fn chat_snapshot_control(
     let mut session_kind = None;
     if !snapshot.running {
         let session = session_settings::session(ctx, session_id)?;
+        if !ctx.chat().is_alive(session_id) && session.engine == "chat" && session.archived_at.is_none() {
+            if ctx.chat().has_process(ctx, session_id) {
+                crate::session_state::restore_lingering_chat(ctx, session_id, session.kind.as_str());
+            } else if crate::session_state::snapshot().get(session_id).is_some_and(|s| s.alive) {
+                crate::session_state::set_alive(ctx, session_id, false);
+            }
+        }
         session_kind = Some(session.kind);
         let selection = session_settings::resolve(ctx, &session)?;
         snapshot.model = selection.model.clone();
@@ -2343,7 +2393,7 @@ pub fn chat_detach(ctx: &AppCtx, session_id: &str) -> Result<(), String> {
 /// End the conversation and let its process go.
 pub fn chat_stop(ctx: &AppCtx, session_id: &str) -> Result<(), String> {
     crate::security::cancel_session(ctx, session_id)?;
-    ctx.chat().stop(ctx, session_id)
+    ctx.chat().kill_process(ctx, session_id)
 }
 
 /// Reads an agent conversation for the session view — the chat-style second view of a live session.

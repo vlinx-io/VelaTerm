@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   buildSearchTree,
   directoriesToRefresh,
+  filterSearchRoots,
   flattenVisibleNodes,
   isNodeOpen,
   matchesFileQuery,
   openFilterDescendants,
   reconcileChildren,
+  rootDisambiguationHints,
   shouldRefreshSearch,
   toNode,
   updateFileNode,
@@ -118,5 +120,33 @@ describe("recursive file filtering helpers", () => {
     expect(shouldRefreshSearch([".claude/hooks"], false, true)).toBe(true);
     expect(shouldRefreshSearch(["src/utils"], false, false)).toBe(true);
     expect(shouldRefreshSearch([], true, false)).toBe(true);
+  });
+
+  it("disambiguates colliding root folder names using the shortest distinct ancestor segment", () => {
+    const hints = rootDisambiguationHints([
+      { path: "/work/app-a/src", name: "src" },
+      { path: "/work/app-b/src", name: "src" },
+      { path: "/work/docs", name: "docs" },
+    ]);
+    expect(hints.get("/work/app-a/src")).toBe("app-a");
+    expect(hints.get("/work/app-b/src")).toBe("app-b");
+    expect(hints.has("/work/docs")).toBe(false);
+
+    const deepHints = rootDisambiguationHints([
+      { path: "/org-1/shared/pkg", name: "pkg" },
+      { path: "/org-2/shared/pkg", name: "pkg" },
+    ]);
+    expect(deepHints.get("/org-1/shared/pkg")).toBe("org-1/shared");
+    expect(deepHints.get("/org-2/shared/pkg")).toBe("org-2/shared");
+  });
+
+  it("hides unmatched roots during multi-root search while preserving single-root fallback", () => {
+    const primary = buildSearchTree("/repo", "repo", null, []);
+    const extra = buildSearchTree("/ext", "ext", null, [
+      { path: "target.ts", isDir: false, isHidden: false, gitBadge: null },
+    ]);
+    expect(filterSearchRoots([primary, extra], false, "target").map((r) => r.path)).toEqual(["/ext"]);
+    const emptyExtra = buildSearchTree("/ext", "ext", null, []);
+    expect(filterSearchRoots([primary, emptyExtra], false, "nope").map((r) => r.path)).toEqual(["/repo"]);
   });
 });

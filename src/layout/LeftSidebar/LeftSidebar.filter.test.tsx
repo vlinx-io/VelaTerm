@@ -38,6 +38,12 @@ const storeState = vi.hoisted(() => ({
   dynamicStatusFilter: true,
   sortByActivity: false,
   setSortByActivity: vi.fn(),
+  newSessionsAtTop: false,
+  setNewSessionsAtTop: vi.fn(),
+  limitSidebarSessions: false,
+  setLimitSidebarSessions: vi.fn(),
+  showHiddenProjectFiles: false,
+  setShowHiddenProjectFiles: vi.fn(),
   setStatusFilter: vi.fn(),
   appendSidebarTreeViewStatusMatches: vi.fn(),
   refreshSidebarTreeViewStatusMatches: vi.fn(),
@@ -229,6 +235,8 @@ describe("LeftSidebar filter menu counts", () => {
     storeState.activeSidebarTreeViewId = "main";
     storeState.sortByActivity = false;
     storeState.setSortByActivity.mockReset();
+    storeState.showHiddenProjectFiles = false;
+    storeState.setShowHiddenProjectFiles.mockReset();
   });
 
   it("shows only Tasks counts when the Tasks view is active", () => {
@@ -330,13 +338,43 @@ describe("LeftSidebar filter menu counts", () => {
       const popperWrapper = menu?.closest("[data-radix-popper-content-wrapper]") as HTMLElement | null;
       expect(popperWrapper?.style.position).toBe("fixed");
 
-      fireEvent.click(screen.getByText("tree.sortByActivity"));
-      expect(storeState.setSortByActivity).toHaveBeenCalledWith(true);
+      expect(screen.queryByText("tree.sortByActivity")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "tree.newSessionsAtTop", pressed: false }));
+      expect(storeState.setNewSessionsAtTop).toHaveBeenCalledWith(true);
+      fireEvent.click(screen.getByRole("button", { name: "tree.limitSidebarSessions", pressed: false }));
+      expect(storeState.setLimitSidebarSessions).toHaveBeenCalledWith(true);
 
       fireEvent.keyDown(document, { key: "Escape" });
       expect(document.body.querySelector(".filter-menu")).toBeNull();
     } finally {
       if (innerHeightDesc) Object.defineProperty(window, "innerHeight", innerHeightDesc);
     }
+  });
+
+  it("places the sort-by-activity toggle on the left of the sidebar footer and switches its active state", () => {
+    const { rerender } = render(<LeftSidebar />);
+    const toggle = screen.getByLabelText("tree.sortByActivity");
+
+    expect(toggle.closest(".sidebar-tree-footer")).not.toBeNull();
+    expect(toggle.closest(".sidebar-tree-footer-left")).not.toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.classList.contains("on")).toBe(false);
+
+    fireEvent.click(toggle);
+    expect(storeState.setSortByActivity).toHaveBeenCalledWith(true);
+
+    storeState.sortByActivity = true;
+    rerender(<LeftSidebar />);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.classList.contains("on")).toBe(true);
+
+    fireEvent.click(toggle);
+    expect(storeState.setSortByActivity).toHaveBeenCalledWith(false);
+  });
+
+  it("does not show the hidden-files toggle outside project-files mode", () => {
+    render(<LeftSidebar />);
+    expect(screen.queryByLabelText("panel.showHidden")).toBeNull();
+    expect(screen.queryByLabelText("panel.hideHidden")).toBeNull();
   });
 });

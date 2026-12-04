@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // exercised without any xterm instances.
 vi.mock("./terminal/registry", () => ({ setXtermTheme: vi.fn() }));
 
-import { applyConversationTypography, applyTheme, DEFAULT_MONO_STACK, XTERM_THEME, xtermTheme, type VisualSettings } from "./theme";
+import { applyConversationTypography, applyTheme, DEFAULT_MONO_STACK, loadTheme, uiFontStack, XTERM_THEME, xtermTheme, type VisualSettings } from "./theme";
 import { setXtermTheme } from "./terminal/registry";
 
 /** jsdom has no matchMedia; report the OS as the given scheme so 'system' resolves predictably. */
@@ -59,6 +59,16 @@ describe("applyTheme", () => {
     expect(setXtermTheme).toHaveBeenCalledWith(XTERM_THEME.light);
   });
 
+  it("defaults loadTheme to dark when no theme preference is stored yet, while preserving saved modes", () => {
+    expect(loadTheme()).toBe("dark");
+    localStorage.setItem("vlx-theme", "light");
+    expect(loadTheme()).toBe("light");
+    localStorage.setItem("vlx-theme", "system");
+    expect(loadTheme()).toBe("system");
+    localStorage.setItem("vlx-theme", "dark");
+    expect(loadTheme()).toBe("dark");
+  });
+
   it("restores classic dark when the system returns to dark", () => {
     mockSystemScheme("light");
     applyTheme("system");
@@ -86,5 +96,18 @@ describe("conversation typography", () => {
     expect(style.getPropertyValue("--chat-font")).toContain("Menlo");
     expect(style.getPropertyValue("--chat-font")).not.toBe(DEFAULT_MONO_STACK);
     expect(style.getPropertyValue("--chat-tracking")).toBe("0px");
+  });
+
+  it("places platform proportional fonts ahead of CJK fallbacks so Cyrillic avoids wide CJK metrics on macOS", () => {
+    const stack = uiFontStack("Agave Nerd Font Propo") ?? "";
+    expect(stack.indexOf("-apple-system")).toBeGreaterThan(-1);
+    expect(stack.indexOf("system-ui")).toBeGreaterThan(-1);
+    expect(stack.indexOf('"PingFang SC"')).toBeGreaterThan(stack.indexOf("system-ui"));
+
+    // Custom conversation font must also use proportional system fallbacks rather than monospace Menlo.
+    apply("Agave Nerd Font Propo");
+    const chatFont = style.getPropertyValue("--chat-font");
+    expect(chatFont).toBe(stack);
+    expect(chatFont).not.toContain("Menlo");
   });
 });

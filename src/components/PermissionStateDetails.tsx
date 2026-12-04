@@ -27,7 +27,7 @@ export function PermissionStateDetails({ state, error }: { state?: SessionPermis
   const t = useT();
   const unknown = !!state?.running && !effectivePermission(state);
   if (state && (!state.running || (!unknown && !state.pending))) return null;
-  return <span role="status" aria-label={t("info.permission")} style={{ display: "inline-flex", flexWrap: "wrap", gap: "6px 10px", alignItems: "center", fontSize: 11 }}>
+  return <span role="status" aria-label={t("info.permission")} style={{ display: "inline-flex", flexWrap: "wrap", gap: "6px 10px", alignItems: "center", fontSize: "var(--ui-fs-xs)" }}>
     {state ? <>
       {unknown && <span>{t("permission.currentUnknown")}</span>}
       {state.pending && <span>{pendingPermissionLabel(state)}</span>}

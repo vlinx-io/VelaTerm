@@ -442,7 +442,10 @@ const ru: typeof en = {
   "common.selectAll": "Выделить все", // Select All
   "common.copied": "Скопировано", // Copied
   "common.copyFailed": "Не удалось скопировать. Повторите попытку.",
+  "chat.sync.connecting": "Подключение к хосту…",
   "chat.sync.loading": "Синхронизация переписки…",
+  "chat.sync.slow": "Ожидание ответа хоста",
+  "chat.sync.retryingIn": (seconds: number) => `Повтор через ${seconds} с…`,
   "chat.sync.failed": "Не удалось синхронизировать. Загруженные сообщения по-прежнему доступны.",
   "chat.sync.history": "Загрузить более ранние сообщения",
   "chat.rail.title": "Ваши сообщения",
@@ -644,8 +647,11 @@ const ru: typeof en = {
   "settings.maxLiveTabs": "Background limit", // Background limit
   "settings.maxLiveTabsHint": "Сколько сессий продолжают работать в фоне в режиме одной вкладки. Сверх лимита закрывается самая давняя неактивная сессия; работающие, ожидающие вашего ответа и с непрочитанным уведомлением сохраняются.", // How many sessions keep running in the background in single-tab mode. Beyond the limit the oldest idle session is closed; ones that are working, waiting for you, or holding an unread notification are kept.
   "settings.defaultShell": "Shell по умолчанию", // Default shell
+  "settings.gitbashMinimalHint": "Встроенный минимальный Git Bash не включает git, ssh и curl. Скачайте полную сборку, чтобы ими пользоваться.",
   "settings.spawnConfirm": "Confirm before spawn", // Confirm before spawn
   "settings.spawnConfirmHint": "Относится к сессиям, которые агент порождает через vspawn, а не к вкладкам, открытым вами. Если включено, запрос можно просмотреть и отредактировать до запуска сессии.", // Applies to sessions an agent derives with vspawn, not to tabs you open yourself. When on, you can review and edit the prompt before the session starts.
+  "settings.prConfirmBeforeCreate": "Подтверждать перед созданием PR",
+  "settings.prConfirmBeforeCreateHint": "Если включено, автосоздание PR сначала открывает окно предпросмотра с заголовком и описанием от ИИ. Если выключено, PR или MR создаётся сразу без подтверждения.",
   "settings.usageAuto": "Usage auto-refresh", // Usage auto-refresh
   "settings.usageRefresh": "Usage refresh", // Usage refresh
   "settings.autoContinue": "Продолжать после сброса лимита", // Continue after limit resets
@@ -863,6 +869,28 @@ const ru: typeof en = {
   "git.pr.cleanupForce": "Принудительно удалить незакоммиченные изменения",
   "git.pr.cleanupSubmit": "Очистить",
   "git.pr.cleanupSubmitting": "Очистка…",
+  "git.pr.baseField": "Целевая ветка",
+  "git.pr.generateAi": "Создать с ИИ",
+  "git.pr.generating": "Генерация…",
+  "git.pr.autoCreate": "Создать PR",
+  "git.pr.autoCreateMr": "Создать MR",
+  "git.pr.autoCreateTitle": "Индексирует изменения, делает коммит и push, готовит описание с ИИ и открывает предпросмотр перед созданием pull request",
+  "git.pr.autoCreateMrTitle": "Индексирует изменения, делает коммит и push, готовит описание с ИИ и открывает предпросмотр перед созданием merge request",
+  "git.pr.autoCreateDirectTitle": "Индексирует изменения, делает коммит и push, готовит описание с ИИ и сразу создаёт pull request",
+  "git.pr.autoCreateDirectMrTitle": "Индексирует изменения, делает коммит и push, готовит описание с ИИ и сразу создаёт merge request",
+  "git.pr.step.pull": "Обновление ветки…",
+  "git.pr.step.stage": "Индексация изменений…",
+  "git.pr.step.commitMessage": "Создание сообщения коммита…",
+  "git.pr.step.commit": "Создание коммита…",
+  "git.pr.step.push": "Отправка ветки…",
+  "git.pr.step.draftPr": "Подготовка описания PR…",
+  "git.pr.step.creating": "Создание pull request…",
+  "git.pr.autoBranchChanged": "Текущая ветка изменилась во время подготовки. Повторите попытку.",
+  "git.pr.autoOperationInProgress": "Завершите или отмените текущую операцию Git перед созданием pull request.",
+  "git.pr.autoConflicts": "Разрешите конфликты слияния перед созданием pull request.",
+  "git.pr.autoDiverged": "Ветка разошлась с удалённой. Выполните pull или rebase перед созданием pull request.",
+  "git.pr.autoEmptyCommitMessage": "Не удалось сгенерировать сообщение коммита. Введите его вручную и повторите попытку.",
+  "git.pr.autoNoCommits": "В этой ветке нет новых коммитов относительно целевой ветки.",
   "git.push": "Отправить",
   "git.pushTitle": (u: string) => `Отправить в ${u}`,
   "git.publish": "Опубликовать ветку",
@@ -913,6 +941,10 @@ const ru: typeof en = {
   "git.ask.commitPrompt": "Просмотри изменения в индексе (git diff --cached) и закоммить их с понятным и кратким сообщением, соответствующим соглашениям этого репозитория. Коммить только то, что в индексе; не добавляй файлы в индекс, не убирай их оттуда и не редактируй.",
   "git.ask.explain": (agent: string) => `Попросить ${agent} объяснить`,
   "git.ask.explainPrompt": (hash: string, subject: string) => `Объясни с помощью git show ${hash}, что меняет коммит ${hash} («${subject}») и зачем. Ничего не изменяй.`,
+  "git.ask.session.resolve": "Разрешить конфликты",
+  "git.ask.session.fix": "Исправить ошибку Git",
+  "git.ask.session.commit": "Создать коммит",
+  "git.ask.session.explain": (hash: string) => `Объяснить ${hash}`,
   "tree.merge": "Merge…", // TODO translate
   "tree.copyWorktreePath": "Copy worktree path",
   "tree.openWorktreeDir": "Open worktree folder",
@@ -985,6 +1017,10 @@ const ru: typeof en = {
   "settings.termFont": "Шрифт терминала",
   "settings.termFontSize": "Размер шрифта терминала",
   "settings.termLineHeight": "Высота строки в терминале",
+  "settings.optionKeyHint": "В Claude Code режим +Esc называется «Option as Meta». Оставьте одну клавишу Option в обычном режиме, чтобы вводить ею специальные символы.",
+  "settings.leftOptionKey": "Левая клавиша Option",
+  "settings.rightOptionKey": "Правая клавиша Option",
+  "settings.optionKeyNormal": "Обычный режим",
   "settings.chatTypography": "Просмотр диалога",
   "settings.chatTypographyHint": "Эти настройки не зависят от терминала и применяются сразу. По умолчанию текст использует шрифт интерфейса, а код — моноширинный шрифт интерфейса.",
   "settings.chatFont": "Шрифт диалога",
@@ -1379,6 +1415,9 @@ const ru: typeof en = {
   "tree.filterMarkSection": "Метка", // Mark
   "tree.sortSection": "Порядок", // Order
   "tree.sortByActivity": "Сортировать по активности", // Sort by activity
+  "tree.newSessionsAtTop": "Добавлять новые сессии сверху",
+  "tree.limitSidebarSessions": "Ограничить до 5 сессий",
+  "tree.showMoreSessions": "Показать ещё",
   "tree.sortByActivityHint": "Отображает недавно активные проекты и сессии сверху; при выключении восстанавливается ручной порядок.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Основной",
   "tree.viewUntitled": "Безымянное представление",
@@ -1652,6 +1691,9 @@ const ru: typeof en = {
   "center.startHint": "Выберите сессию в боковой панели или начните новую.", // Pick one from the sidebar, or start something new.
   "tab.unsavedDot": "Несохранённые изменения", // Unsaved changes
   "tab.newTerminal": "Новый терминал", // New terminal
+  "tab.listTabs": "Список открытых вкладок",
+  "tab.filterPlaceholder": "Фильтр открытых вкладок…",
+  "tab.noMatchingTabs": "Подходящих вкладок нет",
   "tab.newDocument": "Новый документ", // New document
   "tab.bgTitle": (n) => `Фоновые вкладки: ${n} (процессы продолжают работать)`, // Background keep-alive tabs: {n}…
   "tab.bgLabel": (n) => `Фон ${n}`, // Background {n}
@@ -1908,6 +1950,11 @@ const ru: typeof en = {
   // ── File-tree actions (Files context menu and header add button) ──
   "files.newFile": "Новый файл", // New File
   "files.newFolder": "Новая папка", // New Folder
+  "files.addFolder": "Добавить папку в рабочее пространство", // Add Folder to Workspace
+  "files.addFolderConfirm": "Добавить папку", // Add Folder
+  "files.removeFolder": "Убрать папку из рабочего пространства", // Remove Folder from Workspace
+  "files.folderAlreadyAdded": "Эта папка уже открыта в дереве файлов.", // This folder is already open in the file tree.
+  "files.folderMissing": "Отсутствует", // Missing
   "files.nameLabel": "Имя", // Name
   "files.newTooltip": "Новый файл или папка", // New file or folder
   "files.openInTerminal": "Open in Terminal",
@@ -3302,6 +3349,103 @@ const ru: typeof en = {
   "explorer.search.remove": "Удалить сохранённый поиск",
   "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} ${plural(n, "совпадение", "совпадения", "совпадений")}`,
   "explorer.search.moreFiles": (n: number) => `Не показано ещё ${n.toLocaleString()} ${plural(n, "файл", "файла", "файлов")}.`,
+
+  "settings.setupWizard": "Мастер начальной настройки",
+  "settings.setupWizardHint": "Повторно открыть пошаговую настройку темы, шрифтов и импорта проектов агентов.",
+  "settings.setupWizardOpen": "Открыть мастер",
+
+  "onboarding.ariaLabel": "Мастер настройки VelaTerm",
+  "onboarding.stepsAria": "Шаги настройки",
+  "onboarding.skip": "Пропустить",
+  "onboarding.stepTheme": "Тема",
+  "onboarding.stepTypography": "Шрифты",
+  "onboarding.stepProjects": "Проекты",
+  "onboarding.stepReady": "Готово",
+  "onboarding.themeTitle": "Добро пожаловать в VelaTerm",
+  "onboarding.themeSubtitle": "Единое рабочее пространство для терминалов и ИИ-агентов разработки. Выберите оформление, комфортное для долгой работы.",
+  "onboarding.colorMode": "Цветовой режим",
+  "onboarding.modeSystem": "Системный",
+  "onboarding.modeLight": "Светлый",
+  "onboarding.modeDark": "Тёмный",
+  "onboarding.themePalette": "Палитра темы",
+  "onboarding.accentColor": "Акцентный цвет",
+  "onboarding.typographyTitle": "Настройте шрифты и размеры",
+  "onboarding.typographySubtitle": "Подберите удобные шрифты и размеры текста для интерфейса, терминала и режима диалога.",
+  "onboarding.densityCompactDesc": "Компактные текст, значки и панели, чтобы на экране помещалось больше",
+  "onboarding.densityRegularDesc": "Сбалансированный масштаб для большинства настольных экранов",
+  "onboarding.densityComfyDesc": "Крупные текст, значки и элементы управления для комфортного чтения",
+  "onboarding.fontsHeading": "Шрифты и размеры",
+  "onboarding.uiFontHint": "Меню, боковая панель, вкладки и диалоги",
+  "onboarding.monoFont": "Шрифт терминала и кода",
+  "onboarding.monoFontHint": "Вывод терминала, diff и блоки кода",
+  "onboarding.typographyFootnote": "Шрифты интерфейса, терминала и диалога можно в любой момент отдельно настроить в разделе «Настройки».",
+  "onboarding.projectsTitle": "Импорт проектов агентов",
+  "onboarding.projectsSubtitle": "Перенесите локальные репозитории, с которыми вы уже работаете в других ИИ-агентах, чтобы не начинать с пустого окна.",
+  "onboarding.importSessionsToggle": "Также импортировать нативные диалоги агентов",
+  "onboarding.importSessionsHint": "Продолжайте прошлые обсуждения прямо в VelaTerm без потери контекста.",
+  "onboarding.sessionsScopeAria": "Количество диалогов на проект",
+  "onboarding.sessionsRecent10": "10 последних на проект",
+  "onboarding.sessionsRecent5": "5 последних на проект",
+  "onboarding.sessionsAll": "Все диалоги",
+  "onboarding.discoveredCount": ({ count }: { count: number }) =>
+    `${plural(count, "Найден", "Найдено", "Найдено")} ${count} ${plural(count, "проект", "проекта", "проектов")}`,
+  "onboarding.addLocalFolder": "Добавить локальную папку…",
+  "onboarding.searchProjects": "Фильтр по названию, пути или агенту",
+  "onboarding.scanningProjects": "Сканирование локальной истории агентов…",
+  "onboarding.noMatchingProjects": "Подходящие проекты не найдены.",
+  "onboarding.noDiscoveredProjects": "На этом устройстве не найдено локальной истории проектов агентов. Добавьте любую папку, чтобы начать работу.",
+  "onboarding.alreadyImported": "Импортирован",
+  "onboarding.projectSessionsBadge": ({ count }: { count: number }) =>
+    `${count} ${plural(count, "сессия", "сессии", "сессий")}`,
+  "onboarding.latestSessionPreview": (title: string) => `Последняя: ${title}`,
+  "onboarding.discoveryBoundaryNote": "Автопоиск сканирует локальные истории Claude Code, Codex, OpenCode, Kiro, Pi, OMP, ZCode и DeepSeek. Агенты без локального индекса рабочих областей (например, Antigravity, Cursor и Copilot) работают сразу с любой добавленной папкой.",
+  "onboarding.readyTitle": "Рабочее пространство готово",
+  "onboarding.readySubtitle": "Все параметры сохранены. Выберите, как начать первую сессию.",
+  "onboarding.importSummaryWithSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `В боковую панель импортировано ${projects} ${plural(projects, "проект", "проекта", "проектов")} и ${sessions} ${plural(sessions, "диалог", "диалога", "диалогов")}.`,
+  "onboarding.importSummaryProjectsOnly": ({ projects }: { projects: number }) =>
+    `В боковую панель добавлено ${projects} ${plural(projects, "проект", "проекта", "проектов")}.`,
+  "onboarding.detectedAgentsTitle": "Обнаруженные ИИ-агенты",
+  "onboarding.detectedAgentsCount": ({ count }: { count: number }) =>
+    `${count} ${plural(count, "готов", "готовы", "готовы")}`,
+  "onboarding.noAgentsDetected": "Локальные CLI-агенты пока не обнаружены.",
+  "onboarding.agentsInstallHint": "Вы можете в любой момент установить, обновить или настроить Antigravity, Claude Code, Codex и других агентов в разделе Настройки → Агенты.",
+  "onboarding.launchpadTitle": "С чего начать",
+  "onboarding.actionResumeLatest": "Продолжить последний импортированный диалог",
+  "onboarding.actionNewSession": "Начать новую ИИ-сессию",
+  "onboarding.actionNewSessionDesc": "Выберите агента, модель и задачу, чтобы сразу приступить к работе",
+  "onboarding.actionEnterWorkspace": "Перейти в рабочее пространство",
+  "onboarding.actionEnterWorkspaceDesc": "Изучите дерево проектов, терминалы и панели в удобном темпе",
+  "onboarding.back": "Назад",
+  "onboarding.stepProgress": ({ current, total }: { current: number; total: number }) =>
+    `Шаг ${current} из ${total}`,
+  "onboarding.nextTypography": "Далее: Шрифты",
+  "onboarding.nextProjects": "Далее: Импорт проектов",
+  "onboarding.importing": "Импорт…",
+  "onboarding.importAndContinue": ({ count }: { count: number }) =>
+    `Импортировать ${count} ${plural(count, "проект", "проекта", "проектов")} и продолжить`,
+  "onboarding.importProjectsAndSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `Импортировать ${projects} ${plural(projects, "проект", "проекта", "проектов")} · ${sessions} ${plural(sessions, "сессию", "сессии", "сессий")}`,
+  "onboarding.agentFilterLabel": "Выбор по типу агента",
+  "onboarding.agentFilterAll": "Все",
+  "onboarding.sessionsSelectedBadge": ({ selected, total }: { selected: number; total: number }) =>
+    `${selected} / ${total} ${plural(total, "сессия", "сессии", "сессий")}`,
+  "onboarding.sessionsDrawerTitle": ({ selected, total }: { selected: number; total: number }) =>
+    `Сессии для импорта (${selected} / ${total})`,
+  "onboarding.selectAllSessions": "Выбрать все",
+  "onboarding.clearSessions": "Очистить",
+  "onboarding.noAgentsSelected": "Выберите выше хотя бы одного ИИ-агента, чтобы увидеть соответствующие проекты и сессии.",
+  "onboarding.continueWithoutImport": "Продолжить",
+  "onboarding.finish": "Открыть VelaTerm",
+  "onboarding.previewAria": "Предпросмотр рабочего пространства",
+  "onboarding.previewLabel": "Предпросмотр",
+  "onboarding.previewSearch": "Поиск сессий и команд…",
+  "onboarding.previewProjectsHeading": "Проекты",
+  "onboarding.previewSessionOne": "Исправить auth middleware",
+  "onboarding.previewSessionTwo": "Проверить схему API",
+  "onboarding.previewUserPrompt": "Собери сводку по упавшим тестам и предложи аккуратное исправление.",
+  "onboarding.previewAssistantReply": "Причина найдена в обновлении токена. После правки все проверки проходят:",
+  "onboarding.previewFootnote": "Изменения применяются сразу и автоматически синхронизируются между окнами.",
 };
 
 export default ru;

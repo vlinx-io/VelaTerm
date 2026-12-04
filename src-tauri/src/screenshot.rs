@@ -532,10 +532,16 @@ fn request_png(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
 /// Copy the edited screenshot (raw PNG body) to the clipboard and close the overlay.
 #[tauri::command]
 pub async fn screenshot_copy(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
     let png = request_png(&request)?;
     close_overlay(&app);
     tauri::async_runtime::spawn_blocking(move || {
+        // On macOS write `public.png` directly (matching `screencapture -c`) so copy avoids decoding
+        // PNG to RGBA/TIFF and later pastes hit the zero-decode PNG fast path.
+        #[cfg(target_os = "macos")]
+        if crate::file_clipboard::write_native_png(&png).is_ok() {
+            return Ok(());
+        }
+        use tauri_plugin_clipboard_manager::ClipboardExt;
         let image = tauri::image::Image::from_bytes(&png)
             .map_err(|e| format!("Failed to decode the screenshot: {e}"))?;
         app.clipboard()

@@ -35,7 +35,7 @@ export function SearchBar() {
     <div className="absolute right-3.5 top-2 z-20 flex items-center gap-1.5 rounded-lg border border-border bg-popover p-1.5 shadow-[var(--sh-shadow-md)]">
       <Input
         ref={inputRef}
-        className="h-[var(--sh-ctrl-h-sm,26px)] w-[186px] px-2 text-[12px]"
+        className="h-[var(--sh-ctrl-h-sm,26px)] w-[186px] px-2 text-ui-sm"
         placeholder={t("search.placeholder")}
         value={query}
         onChange={(e) => {
@@ -44,6 +44,7 @@ export function SearchBar() {
           if (activeSessionId && v) findNext(activeSessionId, v);
         }}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter") {
             e.preventDefault();
             e.shiftKey ? doPrev() : doNext();

@@ -25,7 +25,7 @@ const MIME_OVERRIDES: Record<string, string> = {
 function mimeOf(path: string): string {
   const name = path.split("/").pop() || path;
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-  return MIME_OVERRIDES[ext] ?? `image/${ext}`;
+  return Object.prototype.hasOwnProperty.call(MIME_OVERRIDES, ext) ? MIME_OVERRIDES[ext] : `image/${ext}`;
 }
 
 /** Format byte counts for progress and header metadata. */

@@ -17,7 +17,7 @@
   background: var(--suggest-bg);
   color: var(--suggest-text);
   box-shadow: 0 2px 5px #00000014;
-  font-size: 13px;
+  font-size: var(--ui-fs);
   line-height: 20px;
 }
 [data-theme="dark"][data-dark-style="classic"] .terminal-completion {
@@ -45,7 +45,7 @@
 .terminal-completion-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .terminal-completion-label mark { background: transparent; color: var(--suggest-match); font-weight: 600; }
 .terminal-completion-row[aria-selected="true"] mark { color: var(--suggest-selected-match); }
-.terminal-completion-description { flex: 1 1 0; min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; opacity: .7; font-size: 12px; }
+.terminal-completion-description { flex: 1 1 0; min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; opacity: .7; font-size: var(--ui-fs-sm); }
 .terminal-completion-description:empty { display: none; }
 /* Monaco keeps its status bar and expanded documentation closed by default. Full text remains in row titles. */
 .terminal-completion-detail, .terminal-completion-footer { display: none; }
@@ -62,7 +62,7 @@
   gap: 5px;
   overflow: hidden;
   color: var(--text-dim);
-  font-size: 10.5px;
+  font-size: var(--ui-fs-xs);
   white-space: nowrap;
 }
 .completion-tip > span { overflow: hidden; text-overflow: ellipsis; }
@@ -70,7 +70,7 @@
 .completion-tip .hint-kbd {
   flex: none;
   padding: 0 5px;
-  font-size: 10px;
+  font-size: var(--ui-fs-2xs);
   line-height: 14px;
   letter-spacing: normal;
   color: var(--text-mid);

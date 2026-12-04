@@ -245,19 +245,29 @@ export function FormModal({
               e.preventDefault(); (first ?? dialogRef.current)?.focus();
             }
           }
-          if (e.key === "Enter" && !e.shiftKey && !(e.target as HTMLElement).closest("button, textarea, a")) {
+          if (
+            e.key === "Enter" &&
+            !e.shiftKey &&
+            !e.nativeEvent.isComposing &&
+            e.keyCode !== 229 &&
+            !(e.target as HTMLElement).closest("button, textarea, a")
+          ) {
             e.preventDefault();
             void submit();
           }
-          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); }
+          if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            e.preventDefault();
+            e.stopPropagation();
+            cancel();
+          }
         }}
       >
         <div className="flex flex-col gap-1">
-          <div className="text-[14px] font-semibold leading-snug tracking-tight text-foreground">
+          <div className="text-ui-lg font-semibold leading-snug tracking-tight text-foreground">
             {title}
           </div>
           {description && (
-            <p id={descriptionId} className="m-0 text-[12px] leading-relaxed text-muted-foreground">
+            <p id={descriptionId} className="m-0 text-ui-sm leading-relaxed text-muted-foreground">
               {description}
             </p>
           )}
@@ -271,7 +281,7 @@ export function FormModal({
               const checked = values[f.key] === on;
               return (
                 <div key={f.key} className="flex flex-col gap-1">
-                  <label className="flex items-center gap-2 text-[length:var(--ui-fs,12.5px)] text-foreground cursor-pointer select-none">
+                  <label className="flex items-center gap-2 text-ui text-foreground cursor-pointer select-none">
                     <Checkbox
                       disabled={busy}
                       checked={checked}
@@ -282,7 +292,7 @@ export function FormModal({
                     <span>{f.label}</span>
                   </label>
                   {f.hint && (
-                    <div className="ml-6 text-[11px] leading-relaxed text-muted-foreground">
+                    <div className="ml-6 text-ui-xs leading-relaxed text-muted-foreground">
                       {f.hint}
                     </div>
                   )}
@@ -324,7 +334,7 @@ export function FormModal({
         </FieldStack>
 
         {error && (
-          <Alert variant="destructive" className="whitespace-pre-wrap break-words py-2 text-[12px]">
+          <Alert variant="destructive" className="whitespace-pre-wrap break-words py-2 text-ui-sm">
             {error}
           </Alert>
         )}

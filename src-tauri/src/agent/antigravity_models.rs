@@ -22,7 +22,7 @@ const CACHE_KEY: &str = "model-catalog.antigravity.v1";
 const SCHEMA_VERSION: u32 = 1;
 /// Bump whenever `bundled()` changes so older persisted caches are refreshed from the bundled list
 /// until a live refresh replaces them.
-const BUNDLED_REVISION: u32 = 1;
+const BUNDLED_REVISION: u32 = 2;
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
 pub const EVENT: &str = "antigravity://models-changed";
@@ -71,7 +71,6 @@ pub fn bundled() -> Vec<AntigravityModel> {
         ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", &[]),
         ("gemini-pro-orchestrator", "Orchestrator (Carbon)", &[]),
         ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)", &[]),
-        ("gemini-3.8-flash", "Gemini 3.8 Flash", &["low", "medium", "high"]),
         ("claude-opus-5-5", "Claude Opus 5.5", &["low", "medium", "high"]),
         ("claude-sonnet-5-5", "Claude Sonnet 5.5", &["low", "medium", "high"]),
         ("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)", &[]),
@@ -648,6 +647,7 @@ gpt-oss-120b-medium                GPT-OSS 120B (Medium)
             && m.label == "Gemini 4 Neon"
             && m.effort_levels == ["low", "medium", "high", "xhigh"]));
         assert!(cold.iter().any(|m| m.id == "gemini-pro-orchestrator-neon"));
+        assert!(!cold.iter().any(|m| m.id == "gemini-3.8-flash"));
 
         // A legacy persisted entry lacking `bundledRevision` is superseded by the bundled list.
         {

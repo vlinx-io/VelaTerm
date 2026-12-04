@@ -1,8 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 vi.mock("../../../ipc/chat", async original => ({ ...await original<typeof import("../../../ipc/chat")>(), loadChatTool: vi.fn() }));
 import { loadChatTool } from "../../../ipc/chat";
 import { ChatSearch } from "./ChatSearch";
+import { Markdown } from "./markdown";
 
 afterEach(cleanup);
 it("finds literal matches across history, tool inputs and nested output, and wraps navigation", () => {
@@ -86,4 +88,64 @@ it("searches deferred tool output and nested details without expanding cards", a
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "needle" } });
   await waitFor(() => expect(screen.getByRole("status").textContent).toBe("2/2"));
   expect(loadChatTool).toHaveBeenCalledTimes(2);
+});
+
+it("finds, highlights, and scrolls to inline code inside a 66-row Markdown table cell", async () => {
+  const tableLines = ["| # | Channel | Email |", "|---:|---|---|"];
+  for (let i = 1; i <= 66; i++) {
+    const email = i === 9 ? "papasound@gmail.com" : `user${i}@example.com`;
+    tableLines.push(`| ${i} | \`p4j-support-${i}\` | \`${email}\` |`);
+  }
+  const markdown = tableLines.join("\n");
+  const scrollRef = createRef<HTMLDivElement>();
+  const highlighted = new Map<string, { ranges: Range[] }>();
+  const origHighlight = (globalThis as { Highlight?: unknown }).Highlight;
+  const origCss = (globalThis as { CSS?: unknown }).CSS;
+  class FakeHighlight {
+    ranges: Range[];
+    constructor(...ranges: Range[]) { this.ranges = ranges; }
+  }
+  (globalThis as { Highlight?: unknown }).Highlight = FakeHighlight;
+  (globalThis as { CSS?: unknown }).CSS = {
+    highlights: {
+      set: (name: string, h: { ranges: Range[] }) => highlighted.set(name, h),
+      delete: (name: string) => highlighted.delete(name),
+    },
+  };
+  const origRangeRect = Range.prototype.getBoundingClientRect;
+  Range.prototype.getBoundingClientRect = () => ({ top: -240, bottom: -220, height: 20, width: 120, left: 0, right: 120, x: 0, y: -240, toJSON: () => ({}) } as DOMRect);
+  try {
+    render(
+      <div>
+        <ChatSearch
+          entries={[{ kind: "row", id: "table-msg", row: { kind: "assistant", id: "table-msg", text: markdown, streaming: false } }]}
+          scrollRef={scrollRef}
+          onLocate={vi.fn()}
+          onClose={vi.fn()}
+        />
+        <div ref={scrollRef} style={{ height: 400 }}>
+          <div data-search-id="table-msg">
+            <Markdown text={markdown} />
+          </div>
+        </div>
+      </div>,
+    );
+    Object.defineProperty(scrollRef.current!, "clientHeight", { value: 400, configurable: true });
+    scrollRef.current!.scrollTop = 600;
+    scrollRef.current!.getBoundingClientRect = () => ({ top: 0, bottom: 400, height: 400, width: 600, left: 0, right: 600, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "papasound@gmail.com" } });
+    expect(screen.getByRole("status").textContent).toBe("1/1");
+    await waitFor(() => {
+      const entry = [...highlighted.values()][0];
+      expect(entry?.ranges).toHaveLength(1);
+      expect(entry.ranges[0].startContainer.parentElement?.tagName).toBe("CODE");
+      expect(entry.ranges[0].toString()).toBe("papasound@gmail.com");
+      expect(scrollRef.current!.scrollTop).toBe(160);
+    });
+  } finally {
+    Range.prototype.getBoundingClientRect = origRangeRect;
+    (globalThis as { Highlight?: unknown }).Highlight = origHighlight;
+    (globalThis as { CSS?: unknown }).CSS = origCss;
+  }
 });

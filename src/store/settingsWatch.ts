@@ -14,6 +14,10 @@ import {
   CONVERSATION_VIEW_HINT_KEY,
   notifyConversationViewHintChanged,
 } from "../ipc/conversationViewHint";
+import {
+  notifyOnboardingChanged,
+  ONBOARDING_COMPLETED_KEY,
+} from "../ipc/onboarding";
 import { onSettingsChanged } from "../ipc/events";
 import { notifyServerRegionChanged, SERVER_REGION_KEY } from "../ipc/serverRegion";
 import { flushNow, reconcileSettings } from "../ipc/settingsSync";
@@ -74,6 +78,7 @@ export async function refreshSettingsFromBackend(): Promise<void> {
     if (changed.has("vlx-lang")) setLang(loadLangChoice());
     if (changed.has(SERVER_REGION_KEY)) notifyServerRegionChanged();
     if (changed.has(CONVERSATION_VIEW_HINT_KEY)) notifyConversationViewHintChanged();
+    if (changed.has(ONBOARDING_COMPLETED_KEY)) notifyOnboardingChanged();
     if (
       changed.has("vlx-theme") ||
       changed.has("vlx-sound") ||

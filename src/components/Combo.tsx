@@ -278,7 +278,7 @@ export default function Combo<T extends string>({
                 onClick={() => !option.disabled && commit(option.value, option.label)}
                 onMouseEnter={() => !option.disabled && setActive(i)}
                 className={cn(
-                  "flex select-none items-center gap-1.5 rounded-sm px-2 py-1.5 text-[length:var(--ui-fs,12.5px)] transition-colors",
+                  "flex select-none items-center gap-1.5 rounded-sm px-2 py-1.5 text-ui transition-colors",
                   mono && "font-[family-name:var(--font-mono)]",
                   option.disabled ? "cursor-default opacity-45" : "cursor-pointer",
                   selected
@@ -291,7 +291,7 @@ export default function Combo<T extends string>({
                 {option.icon}
                 <span className="flex-1 truncate">{option.label}</span>
                 {option.hint && (
-                  <span className="flex-none text-[11.5px] text-muted-foreground">{option.hint}</span>
+                  <span className="flex-none text-ui-sm text-muted-foreground">{option.hint}</span>
                 )}
                 {selected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" />}
               </div>

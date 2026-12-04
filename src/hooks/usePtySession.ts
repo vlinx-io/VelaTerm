@@ -74,6 +74,8 @@ import {
   writeTerminalOutput,
 } from "../terminal/outputScheduler";
 import { installWebkitImeFix, isWebkitEngine } from "../terminal/imeWebkitFix";
+import { installChromiumImeFix, needsChromiumImeFix } from "../terminal/imeChromiumFix";
+import { installMacOptionKeyHandler } from "../terminal/macOptionKey";
 import { installImeAnchor } from "../terminal/imeAnchor";
 import { installImeCaret } from "../terminal/imeCaret";
 import { detectAgentScreen, readScreenTail } from "../terminal/screenDetect";
@@ -270,6 +272,9 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
     term.loadAddon(unicode11);
     term.unicode.activeVersion = "11";
     term.open(container);
+    const optionKeyHandler = isMac
+      ? installMacOptionKeyHandler(term, () => useTermStore.getState())
+      : null;
     const completion = session.kind === "terminal"
       ? installCompletion(term, data => ptyWrite(session.id, data), session.id) : undefined;
 
@@ -888,6 +893,16 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
         })
       : null;
 
+    // Chromium on Linux forwards a candidate-selection digit as ordinary input while the IME also commits the
+    // chosen character through a direct insertion xterm never reads (fcitx4). The guard holds the digit until the
+    // commit arrives and forwards that commit, which is what puts the character in the PTY instead of the digit.
+    const chromiumImeFix = !imeFix && needsChromiumImeFix()
+      ? installChromiumImeFix(term, (data) => {
+          completion?.input(data);
+          ptyWrite(session.id, data).catch(() => {});
+        })
+      : null;
+
     const writeParsedSub = term.onWriteParsed(() => {
       if (performance.now() > followBottomUntil) return;
       const buffer = term.buffer.active;
@@ -977,6 +992,7 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
 
     return () => {
       disposed = true;
+      optionKeyHandler?.dispose();
       // Drop this session's scheduler backlog before disposal.
       discardTerminalOutput(session.id);
       clearTimeout(detectTimer);
@@ -994,6 +1010,7 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
       imeCaret.dispose();
       imeAnchor?.dispose();
       imeFix?.dispose();
+      chromiumImeFix?.dispose();
       writeParsedSub.dispose();
       dataSub.dispose();
       completion?.dispose();

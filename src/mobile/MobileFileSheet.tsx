@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Backdrop } from "../components/Backdrop";
-import Icons from "../components/Icons";
+import Icons, { lookupIcon } from "../components/Icons";
 import { useT } from "../i18n";
 import { copyText, readFilePreview, readTextFile } from "../ipc/info";
 import { DocView } from "../layout/CenterPane/doc/DocView";
@@ -84,7 +84,7 @@ function MobileFileSheetContent({
   const fileName = baseName(tab.path, flavor) || tab.path;
   const parentDir = tab.path ? parentPath(tab.path, flavor) || undefined : undefined;
   const { icon, color } = fileIcon(fileName, false, false);
-  const FileIconCmp = Icons[icon] ?? Icons.file;
+  const FileIconCmp = lookupIcon(icon);
 
   useEffect(() => {
     if (tab.kind === "image" || tab.kind === "artifact" || !tab.path) return;

@@ -25,6 +25,7 @@ export function CommitBox({
   busy,
   onCommit,
   agentLabel,
+  agentBusy,
   onAskAgent,
 }: {
   loadTemplate?: () => Promise<string>;
@@ -35,8 +36,9 @@ export function CommitBox({
   busy: boolean;
   /** Resolves to true when the commit succeeded, which is when the message box clears. */
   onCommit: (message: string, amend: boolean, expectHead: string | null) => Promise<boolean>;
-  /** Agent of the shown session that can be asked to write the message and commit; null when none. */
+  /** Agent that will be launched in a new session to write the message and commit; null when none. */
   agentLabel?: string | null;
+  agentBusy?: boolean;
   onAskAgent?: () => void;
 }) {
   const t = useT();
@@ -144,7 +146,7 @@ export function CommitBox({
           {t("gw.commitTemplate")}
         </Button>
       )}
-      {templateError && <Alert variant="destructive" className="py-1.5 text-[11.5px]">{templateError}</Alert>}
+      {templateError && <Alert variant="destructive" className="py-1.5 text-ui-sm">{templateError}</Alert>}
       {amend && target && (
         <div className="git-amend-target" title={target.message}>
           {t("git.amendTarget", target.hash, target.subject)}
@@ -161,12 +163,12 @@ export function CommitBox({
             variant="ghost"
             size="icon-xs"
             className="git-commit-ask"
-            disabled={busy || stagedCount === 0}
+            disabled={busy || Boolean(agentBusy) || stagedCount === 0}
             title={t("git.ask.commit", agentLabel)}
             aria-label={t("git.ask.commit", agentLabel)}
             onClick={onAskAgent}
           >
-            <Icons.sparkle size={13} />
+            <Icons.sparkle size={15} />
           </Button>
         )}
         <Button type="button" variant="default" size="sm" className="git-commit-btn" disabled={!canCommit} onClick={() => void submit()}>

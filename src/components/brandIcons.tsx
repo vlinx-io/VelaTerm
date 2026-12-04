@@ -3,8 +3,17 @@
 //! and accent colors. simple-icons excludes OpenAI, so OPENAI_PATH embeds the official Codex mark.
 //! Session-tree and Usage source icons share these assets; Claude Usage uses its orange siClaude star
 //! while the session tree retains the robot icon.
+import type { CSSProperties } from "react";
 import { siClaude, siCline, siCursor, siDeepseek, siGithubcopilot, siOpencode } from "simple-icons";
 import type { SimpleIcon } from "simple-icons";
+
+/** Scale brand SVG dimensions with the active interface-size preset (`--icon-scale`). */
+function scaledIconStyle(size: number): CSSProperties {
+  return {
+    width: `calc(${size}px * var(--icon-scale, 1))`,
+    height: `calc(${size}px * var(--icon-scale, 1))`,
+  };
+}
 
 /**
  * VelaTerm's sail without the app-icon tile. Because the artwork is tall and narrow, callers use a
@@ -15,6 +24,7 @@ function VelaSailMark({ size = 14 }: { size?: number }) {
     <svg
       width={size}
       height={size}
+      style={scaledIconStyle(size)}
       viewBox="20 12 66 82"
       fill="currentColor"
       aria-hidden="true"
@@ -59,6 +69,7 @@ function BrandIcon({ icon, size = 14 }: { icon: SimpleIcon; size?: number }) {
     <svg
       width={size}
       height={size}
+      style={scaledIconStyle(size)}
       viewBox="0 0 24 24"
       fill={brandFill(icon.hex)}
       role="img"
@@ -93,7 +104,7 @@ export const DEEPSEEK_BRAND_COLOR = `#${siDeepseek.hex}`;
 
 /** Return an official agent brand icon, or null for the caller's fallback. */
 export function brandIconEl(name: string, size = 14) {
-  const icon = BRAND[name];
+  const icon = Object.prototype.hasOwnProperty.call(BRAND, name) ? BRAND[name] : undefined;
   return icon ? <BrandIcon icon={icon} size={size} /> : null;
 }
 
@@ -106,7 +117,7 @@ const OPENAI_PATH =
 
 function OpenAiMark({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="OpenAI">
+    <svg width={size} height={size} style={scaledIconStyle(size)} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="OpenAI">
       <path d={OPENAI_PATH} />
     </svg>
   );
@@ -125,7 +136,7 @@ export function openAiMarkEl(size = 14) {
  */
 function PiMark({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Pi">
+    <svg width={size} height={size} style={scaledIconStyle(size)} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Pi">
       <text
         x="12"
         y="19"
@@ -153,7 +164,7 @@ export function piMarkEl(size = 14) {
  */
 function OmpMark({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 120 120" fill="currentColor" role="img" aria-label="OMP">
+    <svg width={size} height={size} style={scaledIconStyle(size)} viewBox="0 0 120 120" fill="currentColor" role="img" aria-label="OMP">
       <rect x="10" y="23" width="100" height="12" rx="2" />
       <rect x="25" y="35" width="12" height="62" rx="2" />
       <rect x="75" y="35" width="12" height="45" rx="2" />
@@ -177,7 +188,7 @@ export function ompMarkEl(size = 14) {
  */
 function AntigravityMark({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" role="img" aria-label="Antigravity">
+    <svg width={size} height={size} style={scaledIconStyle(size)} viewBox="0 0 24 24" role="img" aria-label="Antigravity">
       <defs>
         <linearGradient id="antigravity-mark-gradient" x1="0.2" y1="1" x2="0.75" y2="0">
           <stop offset="0" stopColor="var(--antigravity-stop-1)" />
@@ -206,7 +217,7 @@ export function antigravityMarkEl(size = 14) {
  */
 function CrushMark({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Crush">
+    <svg width={size} height={size} style={scaledIconStyle(size)} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Crush">
       <path d="M12 21C12 21 3 14.5 3 8.5C3 5.46 5.24 3.5 7.8 3.5C9.6 3.5 11.1 4.6 12 6C12.9 4.6 14.4 3.5 16.2 3.5C18.76 3.5 21 5.46 21 8.5C21 14.5 12 21 12 21Z" />
     </svg>
   );
@@ -220,7 +231,7 @@ export function crushMarkEl(size = 14) {
 /** Kimi Code crescent-and-star mark reflecting the Kimi/Moonshot identity. */
 function KimiMark({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Kimi Code">
+    <svg width={size} height={size} style={scaledIconStyle(size)} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Kimi Code">
       <path d="M15.8 2.7A9.6 9.6 0 1 0 21.3 17 8.15 8.15 0 1 1 15.8 2.7Z" />
       <path d="m18.1 5 .65 1.55L20.3 7.2l-1.55.65-.65 1.55-.65-1.55-1.55-.65 1.55-.65Z" />
     </svg>
@@ -242,6 +253,7 @@ function GrokMark({ size = 14 }: { size?: number }) {
     <svg
       width={size}
       height={size}
+      style={scaledIconStyle(size)}
       viewBox="0 0 34 33"
       fill="currentColor"
       role="img"
@@ -262,7 +274,7 @@ export function grokMarkEl(size = 14) {
 /** Zoo Code mark using a bold Z and two nodes instead of the discontinued Roo artwork. */
 function ZooMark({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Zoo Code">
+    <svg width={size} height={size} style={scaledIconStyle(size)} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Zoo Code">
       <path d="M5 4h14v3L10.2 17H19v3H5v-3L13.8 7H5V4Z" />
       <circle cx="5" cy="4" r="2" />
       <circle cx="19" cy="20" r="2" />
@@ -277,7 +289,7 @@ export function zooMarkEl(size = 14) {
 /** ZCode mark: the notched Z from Z.ai's own logo artwork, cropped to the glyph without its tile. */
 function ZcodeMark({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="2.25 2.27 13 13" fill="currentColor" role="img" aria-label="ZCode">
+    <svg width={size} height={size} style={scaledIconStyle(size)} viewBox="2.25 2.27 13 13" fill="currentColor" role="img" aria-label="ZCode">
       <path d="M9.03854 3.86902L8.2306 5.01755C8.1036 5.19645 7.89598 5.306 7.67092 5.306H3.26767V3.86902H9.03854Z" />
       <path d="M14.5209 3.86328L7.59573 13.6741H2.97913L9.90426 3.86328H14.5209Z" />
       <path d="M8.46146 13.6732L9.27514 12.5189C9.40214 12.34 9.60975 12.2305 9.83482 12.2305H14.2323V13.6732H8.46146Z" />
@@ -295,7 +307,7 @@ export function zcodeMarkEl(size = 14) {
  */
 function KiroMark({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Kiro">
+    <svg width={size} height={size} style={scaledIconStyle(size)} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Kiro">
       <path d="M12 2a8 8 0 0 0-8 8v11.1c0 .7.8 1.1 1.4.7l2.1-1.6 2.1 1.6c.4.3.9.3 1.2 0l2.1-1.6 2.1 1.6c.6.4 1.4 0 1.4-.7V10a8 8 0 0 0-8-8Zm-2.8 8.4a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6Zm5.6 0a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6Z" />
     </svg>
   );

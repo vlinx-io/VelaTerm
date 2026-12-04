@@ -90,14 +90,14 @@ export function QuitConfirmModal() {
         }}
       >
         <div className="flex flex-col gap-1.5">
-          <div className="text-[14px] font-semibold leading-snug text-foreground">
+          <div className="text-ui-lg font-semibold leading-snug text-foreground">
             {t(closeWindow ? "quit.closeWindowTitle" : "quit.title")}
           </div>
-          <div className="text-[12px] leading-relaxed text-muted-foreground">
+          <div className="text-ui-sm leading-relaxed text-muted-foreground">
             {t("quit.body")}
           </div>
           {!closeWindow && remoteWindows > 0 && (
-            <div className="text-[12px] leading-relaxed text-muted-foreground">
+            <div className="text-ui-sm leading-relaxed text-muted-foreground">
               {t("quit.remoteWindows")}
             </div>
           )}
@@ -117,10 +117,10 @@ export function QuitConfirmModal() {
             className="mt-0.5"
           />
           <span className="flex flex-col gap-0.5">
-            <span className="text-[12.5px] font-medium text-foreground">
+            <span className="text-ui font-medium text-foreground">
               {t("quit.saveWorkspace")}
             </span>
-            <span className="text-[11.5px] leading-snug text-muted-foreground">
+            <span className="text-ui-sm leading-snug text-muted-foreground">
               {t("quit.saveWorkspaceHint")}
             </span>
           </span>

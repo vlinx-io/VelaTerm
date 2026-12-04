@@ -14,7 +14,7 @@
 // The Electron shell stays thin: all business logic remains in the shared Rust backend and frontend. This file
 // handles only process orchestration specific to the Electron edition.
 
-const { app, BrowserWindow, WebContentsView, Menu, dialog, shell, ipcMain, net, screen } =
+const { app, BrowserWindow, WebContentsView, Menu, dialog, shell, ipcMain, net, screen, powerSaveBlocker } =
   require("electron");
 const { spawn, execFile } = require("node:child_process");
 const { Readable } = require("node:stream");
@@ -42,6 +42,8 @@ const state = {
   password: "",
   /** Bearer token issued by the sidecar after auto-login; handed only to the main window's own origin. */
   token: "",
+  /** macOS App Nap blocker ID so hidden/display-asleep hosts stay responsive for remote clients. */
+  appNapBlockerId: null,
   /** Last few hundred characters of sidecar stderr, for the startup error dialog only. */
   stderrTail: "",
   /** Whether an intentional shutdown is in progress; do not restart the sidecar during shutdown. */
@@ -836,10 +838,18 @@ function buildMenu() {
           ],
         }]
       : []),
-    { role: "fileMenu" },
+    // Omit File / native closeWindow so Cmd+W reaches the renderer's close-pane/tab shortcut, matching Tauri.
     { role: "editMenu" },
     { role: "viewMenu" },
-    { role: "windowMenu" },
+    {
+      label: "Window",
+      submenu: [
+        { role: "minimize" },
+        { role: "zoom" },
+        { type: "separator" },
+        { role: "front" },
+      ],
+    },
   ];
   // Windows and Linux show the Alt-triggered menu bar drawn by the page, and Chromium handles the standard
   // editing shortcuts without a native menu, which would otherwise claim Alt and Ctrl+W/R for itself.
@@ -1180,6 +1190,11 @@ if (!app.requestSingleInstanceLock()) {
   app.setAppUserModelId("io.vlinx.vlxterm.electron");
 
   app.whenReady().then(async () => {
+    // Prevent macOS App Nap from throttling the Electron shell and its Rust sidecar when the
+    // window is occluded or the display sleeps during remote/background sessions.
+    if (process.platform === "darwin" && state.appNapBlockerId === null) {
+      state.appNapBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+    }
     // Like VS Code, macOS installs only after an explicit menu/settings action. Packaged Windows/Linux builds
     // retain the installer/system-package style automatic setup.
     if (process.platform !== "darwin" && app.isPackaged) {
@@ -1221,6 +1236,10 @@ if (!app.requestSingleInstanceLock()) {
       return;
     }
     state.quitting = true;
+    if (state.appNapBlockerId !== null && powerSaveBlocker.isStarted(state.appNapBlockerId)) {
+      powerSaveBlocker.stop(state.appNapBlockerId);
+      state.appNapBlockerId = null;
+    }
     killSidecar();
   });
   // Last-resort process cleanup: attempt to terminate the sidecar even after a crash or forced termination.

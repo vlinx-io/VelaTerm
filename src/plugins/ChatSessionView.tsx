@@ -64,7 +64,7 @@ export function ChatSessionView({
           alignItems: "center",
           justifyContent: "center",
           color: "var(--text-dim)",
-          fontSize: 13,
+          fontSize: "var(--ui-fs)",
         }}
       >
         {t("common.loading")}
@@ -98,7 +98,7 @@ export function ChatSessionView({
                 alignItems: "center",
                 justifyContent: "center",
                 color: "var(--text-dim)",
-                fontSize: 13,
+                fontSize: "var(--ui-fs)",
               }}
             >
               {t("common.loading")}

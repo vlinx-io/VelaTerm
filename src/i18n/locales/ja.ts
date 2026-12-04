@@ -432,7 +432,10 @@ const ja: typeof en = {
   "common.selectAll": "すべて選択", // Select All
   "common.copied": "コピーしました", // Copied
   "common.copyFailed": "コピーできませんでした。もう一度お試しください。",
+  "chat.sync.connecting": "ホストに接続中…",
   "chat.sync.loading": "会話を同期中…",
+  "chat.sync.slow": "ホストの応答を待っています",
+  "chat.sync.retryingIn": (seconds: number) => `${seconds}秒後に再試行します…`,
   "chat.sync.failed": "同期できませんでした。読み込み済みのメッセージは引き続き表示できます。",
   "chat.sync.history": "以前のメッセージを読み込む",
   "chat.rail.title": "自分のメッセージ",
@@ -634,8 +637,11 @@ const ja: typeof en = {
   "settings.maxLiveTabs": "Background limit", // Background limit
   "settings.maxLiveTabsHint": "単一タブモードでバックグラウンド実行を維持するセッション数です。上限を超えると最も古いアイドル状態のセッションが閉じられます。作業中・応答待ち・未読通知のあるセッションは保持されます。", // How many sessions keep running in the background in single-tab mode. Beyond the limit the oldest idle session is closed; ones that are working, waiting for you, or holding an unread notification are kept.
   "settings.defaultShell": "既定のシェル", // Default shell
+  "settings.gitbashMinimalHint": "同梱の最小版 Git Bash には git・ssh・curl が含まれていません。完全版をダウンロードすると利用できます。",
   "settings.spawnConfirm": "Confirm before spawn", // Confirm before spawn
   "settings.spawnConfirmHint": "自分で開くタブではなく、エージェントが vspawn で派生させるセッションに適用されます。オンにすると、セッション開始前にプロンプトを確認・編集できます。", // Applies to sessions an agent derives with vspawn, not to tabs you open yourself. When on, you can review and edit the prompt before the session starts.
+  "settings.prConfirmBeforeCreate": "PR 作成前に確認",
+  "settings.prConfirmBeforeCreateHint": "オンにすると、自動 PR 作成時に AI が作成したタイトルと説明をプレビューダイアログで確認・編集してから送信します。オフにすると確認なしで直接作成します。",
   "settings.usageAuto": "Usage auto-refresh", // Usage auto-refresh
   "settings.usageRefresh": "Usage refresh", // Usage refresh
   "settings.autoContinue": "上限リセット後に自動再開", // Continue after limit resets
@@ -853,6 +859,28 @@ const ja: typeof en = {
   "git.pr.cleanupForce": "未コミットの変更を強制削除",
   "git.pr.cleanupSubmit": "整理を実行",
   "git.pr.cleanupSubmitting": "整理中…",
+  "git.pr.baseField": "ベースブランチ",
+  "git.pr.generateAi": "AI で生成",
+  "git.pr.generating": "生成中…",
+  "git.pr.autoCreate": "PR を作成",
+  "git.pr.autoCreateMr": "MR を作成",
+  "git.pr.autoCreateTitle": "ステージ・コミット・プッシュと AI 下書きを実行し、確認後にプルリクエストを作成します",
+  "git.pr.autoCreateMrTitle": "ステージ・コミット・プッシュと AI 下書きを実行し、確認後にマージリクエストを作成します",
+  "git.pr.autoCreateDirectTitle": "ステージ・コミット・プッシュと AI 下書きを実行し、そのままプルリクエストを作成します",
+  "git.pr.autoCreateDirectMrTitle": "ステージ・コミット・プッシュと AI 下書きを実行し、そのままマージリクエストを作成します",
+  "git.pr.step.pull": "ブランチを更新中…",
+  "git.pr.step.stage": "変更をステージ中…",
+  "git.pr.step.commitMessage": "コミットメッセージを作成中…",
+  "git.pr.step.commit": "変更をコミット中…",
+  "git.pr.step.push": "ブランチをプッシュ中…",
+  "git.pr.step.draftPr": "PR の内容を作成中…",
+  "git.pr.step.creating": "PR を作成中…",
+  "git.pr.autoBranchChanged": "準備中にブランチが切り替わりました。もう一度お試しください。",
+  "git.pr.autoOperationInProgress": "進行中の Git 操作を完了または中止してから PR を作成してください。",
+  "git.pr.autoConflicts": "マージ競合を解決してから PR を作成してください。",
+  "git.pr.autoDiverged": "このブランチはアップストリームと分岐しています。プルまたはリベースしてから PR を作成してください。",
+  "git.pr.autoEmptyCommitMessage": "コミットメッセージを生成できませんでした。手動で入力して再試行してください。",
+  "git.pr.autoNoCommits": "ベースブランチに対する新しいコミットがありません。",
   "git.push": "プッシュ",
   "git.pushTitle": (u: string) => `${u} へプッシュ`,
   "git.publish": "ブランチを公開",
@@ -903,6 +931,10 @@ const ja: typeof en = {
   "git.ask.commitPrompt": "ステージ済みの変更（git diff --cached）を確認し、このリポジトリの慣例に沿った簡潔でわかりやすいコミットメッセージでコミットしてください。コミットするのはステージ済みの内容だけにし、ファイルのステージ、ステージ解除、編集は行わないでください。",
   "git.ask.explain": (agent: string) => `${agent} に説明を依頼`,
   "git.ask.explainPrompt": (hash: string, subject: string) => `git show ${hash} を使って、コミット ${hash}（「${subject}」）で何がなぜ変更されたのかを説明してください。何も変更しないでください。`,
+  "git.ask.session.resolve": "競合を解決",
+  "git.ask.session.fix": "Git エラーを修正",
+  "git.ask.session.commit": "変更をコミット",
+  "git.ask.session.explain": (hash: string) => `コミット ${hash} を説明`,
   "tree.merge": "Merge…", // TODO translate
   "tree.copyWorktreePath": "Copy worktree path",
   "tree.openWorktreeDir": "Open worktree folder",
@@ -975,6 +1007,10 @@ const ja: typeof en = {
   "settings.termFont": "ターミナルのフォント",
   "settings.termFontSize": "ターミナルの文字サイズ",
   "settings.termLineHeight": "ターミナルの行の高さ",
+  "settings.optionKeyHint": "Claude Code では +Esc モードを「Option as Meta」と呼びます。特殊文字の入力には、通常モードの Option キーを使えます。",
+  "settings.leftOptionKey": "左 Option キー",
+  "settings.rightOptionKey": "右 Option キー",
+  "settings.optionKeyNormal": "通常",
   "settings.chatTypography": "会話ビュー",
   "settings.chatTypographyHint": "これらの設定はターミナルとは別に保存され、変更はすぐに反映されます。デフォルトでは、本文にはインターフェースのフォント、コードにはインターフェースの等幅フォントが使われます。",
   "settings.chatFont": "会話のフォント",
@@ -1368,6 +1404,9 @@ const ja: typeof en = {
   "tree.filterMarkSection": "マーク", // Mark
   "tree.sortSection": "並び順", // Order
   "tree.sortByActivity": "アクティビティ順に並べ替え", // Sort by activity
+  "tree.newSessionsAtTop": "新しいセッションを先頭に追加",
+  "tree.limitSidebarSessions": "セッションを5件に制限",
+  "tree.showMoreSessions": "さらに表示",
   "tree.sortByActivityHint": "最近アクティブなプロジェクトとセッションを上に表示します。オフにすると手動の並び順に戻ります。", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "メイン",
   "tree.viewUntitled": "名称未設定ビュー",
@@ -1631,6 +1670,9 @@ const ja: typeof en = {
   "center.startHint": "サイドバーからセッションを選ぶか、新しく始めてください。", // Pick one from the sidebar, or start something new.
   "tab.unsavedDot": "未保存の変更あり", // Unsaved changes
   "tab.newTerminal": "新規ターミナル", // New terminal
+  "tab.listTabs": "開いているタブ一覧",
+  "tab.filterPlaceholder": "開いているタブを絞り込み…",
+  "tab.noMatchingTabs": "一致するタブがありません",
   "tab.newDocument": "新規ドキュメント", // New document
   "tab.bgTitle": (n) => `バックグラウンド常駐タブ: ${n} 件（プロセスは実行中）`, // Background keep-alive tabs: {n}…
   "tab.bgLabel": (n) => `バックグラウンド ${n}`, // Background {n}
@@ -1890,6 +1932,11 @@ const ja: typeof en = {
   // ── File-tree actions (Files context menu and header add button) ──
   "files.newFile": "新規ファイル", // New File
   "files.newFolder": "新規フォルダ", // New Folder
+  "files.addFolder": "ワークスペースにフォルダを追加", // Add Folder to Workspace
+  "files.addFolderConfirm": "フォルダを追加", // Add Folder
+  "files.removeFolder": "ワークスペースからフォルダを取り除く", // Remove Folder from Workspace
+  "files.folderAlreadyAdded": "このフォルダはすでにファイルツリーで開かれています。", // This folder is already open in the file tree.
+  "files.folderMissing": "見つかりません", // Missing
   "files.nameLabel": "名前", // Name
   "files.newTooltip": "新規ファイル / フォルダ", // New file or folder
   "files.openInTerminal": "Open in Terminal",
@@ -3273,6 +3320,99 @@ const ja: typeof en = {
   "explorer.search.remove": "保存した検索を削除",
   "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} 件一致`,
   "explorer.search.moreFiles": (n: number) => `ほかに ${n.toLocaleString()} ファイルが表示されていません。`,
+
+  "settings.setupWizard": "セットアップウィザード",
+  "settings.setupWizardHint": "テーマ、フォント、エージェントプロジェクトのインポートを行う初回ガイドを再度開きます。",
+  "settings.setupWizardOpen": "ウィザードを開く",
+
+  "onboarding.ariaLabel": "VelaTerm セットアップウィザード",
+  "onboarding.stepsAria": "セットアップ手順",
+  "onboarding.skip": "スキップ",
+  "onboarding.stepTheme": "テーマ",
+  "onboarding.stepTypography": "フォント",
+  "onboarding.stepProjects": "プロジェクト",
+  "onboarding.stepReady": "完了",
+  "onboarding.themeTitle": "VelaTerm へようこそ",
+  "onboarding.themeSubtitle": "ターミナルと複数の AI コーディングエージェントを一つのワークスペースで管理できます。長時間の作業でも見やすい外観を選びましょう。",
+  "onboarding.colorMode": "カラーモード",
+  "onboarding.modeSystem": "システムに従う",
+  "onboarding.modeLight": "ライト",
+  "onboarding.modeDark": "ダーク",
+  "onboarding.themePalette": "テーマパレット",
+  "onboarding.accentColor": "アクセントカラー",
+  "onboarding.typographyTitle": "フォントと文字サイズの設定",
+  "onboarding.typographySubtitle": "インターフェース、ターミナル、会話ビューのフォントと文字サイズを好みに合わせて調整できます。",
+  "onboarding.densityCompactDesc": "文字やアイコンをコンパクトにし、一画面により多く表示",
+  "onboarding.densityRegularDesc": "標準的なデスクトップ画面に適したバランスのよいサイズ",
+  "onboarding.densityComfyDesc": "文字・アイコン・操作要素を大きくし、より見やすく表示",
+  "onboarding.fontsHeading": "フォントとサイズ",
+  "onboarding.uiFontHint": "メニュー、サイドバー、タブ、ダイアログに適用",
+  "onboarding.monoFont": "ターミナル・コード用フォント",
+  "onboarding.monoFontHint": "ターミナル出力、差分、コードブロックに適用",
+  "onboarding.typographyFootnote": "インターフェース、ターミナル、会話ビューのフォントは、いつでも「設定」から個別に微調整できます。",
+  "onboarding.projectsTitle": "エージェントプロジェクトをインポート",
+  "onboarding.projectsSubtitle": "他の AI コーディングエージェントで使用している既存リポジトリを取り込み、空の画面ではなく使い慣れた環境から始められます。",
+  "onboarding.importSessionsToggle": "ネイティブの会話履歴もあわせてインポート",
+  "onboarding.importSessionsHint": "これまでの文脈を保ったまま VelaTerm 上で会話を再開できます。",
+  "onboarding.sessionsScopeAria": "プロジェクトごとのインポート件数",
+  "onboarding.sessionsRecent10": "各プロジェクト最新 10 件",
+  "onboarding.sessionsRecent5": "各プロジェクト最新 5 件",
+  "onboarding.sessionsAll": "すべての会話",
+  "onboarding.discoveredCount": ({ count }: { count: number }) => `${count} 件のプロジェクトを検出`,
+  "onboarding.addLocalFolder": "ローカルフォルダーを追加…",
+  "onboarding.searchProjects": "プロジェクト名、パス、エージェントで絞り込む",
+  "onboarding.scanningProjects": "ローカルのエージェント履歴をスキャンしています…",
+  "onboarding.noMatchingProjects": "条件に一致するプロジェクトが見つかりませんでした。",
+  "onboarding.noDiscoveredProjects": "この端末では既存のエージェント履歴が見つかりませんでした。ローカルフォルダーを追加して開始できます。",
+  "onboarding.alreadyImported": "インポート済み",
+  "onboarding.projectSessionsBadge": ({ count }: { count: number }) => `${count} 件のセッション`,
+  "onboarding.latestSessionPreview": (title: string) => `最新：${title}`,
+  "onboarding.discoveryBoundaryNote": "自動検出は Claude Code、Codex、OpenCode、Kiro、Pi、OMP、ZCode、DeepSeek のネイティブ履歴に対応しています。ローカルワークスペース索引を持たないエージェント（Antigravity、Cursor、Copilot など）も、フォルダーを追加すればそのまま利用できます。",
+  "onboarding.readyTitle": "ワークスペースの準備が整いました",
+  "onboarding.readySubtitle": "設定は保存されました。最初のアクションを選んで作業を始めましょう。",
+  "onboarding.importSummaryWithSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `${projects} 件のプロジェクトと ${sessions} 件の会話をサイドバーにインポートしました。`,
+  "onboarding.importSummaryProjectsOnly": ({ projects }: { projects: number }) =>
+    `${projects} 件のプロジェクトをサイドバーに追加しました。`,
+  "onboarding.detectedAgentsTitle": "検出された AI エージェント",
+  "onboarding.detectedAgentsCount": ({ count }: { count: number }) => `${count} 件利用可能`,
+  "onboarding.noAgentsDetected": "インストール済みのエージェント CLI はまだ検出されていません。",
+  "onboarding.agentsInstallHint": "Antigravity、Claude Code、Codex などのインストールや更新は、いつでも「設定 → エージェント」から行えます。",
+  "onboarding.launchpadTitle": "どこから始めますか",
+  "onboarding.actionResumeLatest": "最新インポート済みの会話を再開",
+  "onboarding.actionNewSession": "新しい AI セッションを開始",
+  "onboarding.actionNewSessionDesc": "エージェントとモデルを選び、最初のタスクを入力してすぐ開始",
+  "onboarding.actionEnterWorkspace": "ワークスペースに入る",
+  "onboarding.actionEnterWorkspaceDesc": "プロジェクトツリー、ターミナル、パネルを自由に確認",
+  "onboarding.back": "戻る",
+  "onboarding.stepProgress": ({ current, total }: { current: number; total: number }) =>
+    `ステップ ${current} / ${total}`,
+  "onboarding.nextTypography": "次へ：フォント",
+  "onboarding.nextProjects": "次へ：プロジェクトをインポート",
+  "onboarding.importing": "インポート中…",
+  "onboarding.importAndContinue": ({ count }: { count: number }) => `${count} 件をインポートして続行`,
+  "onboarding.importProjectsAndSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `${projects} 件のプロジェクト・${sessions} 件のセッションをインポート`,
+  "onboarding.agentFilterLabel": "エージェントで選択",
+  "onboarding.agentFilterAll": "すべて",
+  "onboarding.sessionsSelectedBadge": ({ selected, total }: { selected: number; total: number }) =>
+    `${selected} / ${total} 件のセッション`,
+  "onboarding.sessionsDrawerTitle": ({ selected, total }: { selected: number; total: number }) =>
+    `インポートするセッション（${selected} / ${total}）`,
+  "onboarding.selectAllSessions": "すべて選択",
+  "onboarding.clearSessions": "解除",
+  "onboarding.noAgentsSelected": "対象のエージェントを 1 つ以上選択すると、該当するプロジェクトとセッションが表示されます。",
+  "onboarding.continueWithoutImport": "続行",
+  "onboarding.finish": "VelaTerm を開く",
+  "onboarding.previewAria": "ワークスペースのリアルタイムプレビュー",
+  "onboarding.previewLabel": "ライブプレビュー",
+  "onboarding.previewSearch": "セッションやコマンドを検索…",
+  "onboarding.previewProjectsHeading": "プロジェクト",
+  "onboarding.previewSessionOne": "認証ミドルウェアを修正",
+  "onboarding.previewSessionTwo": "API スキーマをレビュー",
+  "onboarding.previewUserPrompt": "失敗しているテストを整理し、簡潔な修正案を提示してください。",
+  "onboarding.previewAssistantReply": "トークン更新処理に原因が見つかりました。修正後、すべてのテストが通過しています：",
+  "onboarding.previewFootnote": "変更は即座に適用され、すべてのウィンドウ間で自動的に同期されます。",
 };
 
 export default ja;

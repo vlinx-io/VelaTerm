@@ -4,15 +4,17 @@ import { Backdrop } from "../../components/Backdrop";
 import { Field, FieldStack } from "../../components/Field";
 import { FormModal } from "../../components/FormModal";
 import Icons from "../../components/Icons";
-import { LaunchLoadState, ModelEffortFields } from "../../components/LaunchFields";
+import { LaunchLoadState, ModelEffortFields, useLaunchModels } from "../../components/LaunchFields";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useT, type I18nKey } from "../../i18n";
+import type { LaunchModelContext } from "../../ipc/launch";
 import {
   cancelSessionTitle,
   renameSessionWithAgent,
   sessionTitleOptions,
   sessionTitleOptionsMany,
   type BatchSessionTitleOptions,
+  type SessionTitleOptions,
 } from "../../ipc/tree";
 import { genId } from "../../genId";
 import { useTermStore } from "../../store/termStore";
@@ -33,6 +35,92 @@ const ERROR_KEYS: Record<string, I18nKey> = {
 };
 export function titleErrorKey(error: unknown): I18nKey {
   return ERROR_KEYS[String(error).match(/session_title:([a-z_]+)/)?.[1] ?? ""] ?? "sessionTitle.failed";
+}
+
+type SmartRenameAgentOption = SessionTitleOptions["agents"][number];
+
+function SmartRenameModelFields({
+  spec,
+  model,
+  effort,
+  disabled,
+  context,
+  onChange,
+  onModelCommit,
+  onEffortCommit,
+}: {
+  spec: SmartRenameAgentOption;
+  model: string;
+  effort: string;
+  disabled: boolean;
+  context: LaunchModelContext;
+  onChange: (model: string, effort: string) => void;
+  onModelCommit: (model: string) => void;
+  onEffortCommit: (effort: string) => void;
+}) {
+  const models = useLaunchModels(spec.id, context);
+  const manualModelRef = useRef<string | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    manualModelRef.current = null;
+  }, [spec.id]);
+
+  useEffect(() => {
+    // Antigravity's live catalogue is authoritative: fall back when a remembered or session model
+    // has been retired (or its effort is unsupported) instead of failing on submit.
+    if (spec.id !== "antigravity" || disabled) return;
+    const catalog = models.catalog;
+    if (!catalog || models.current?.error || catalog.models.length === 0) return;
+    if (model && manualModelRef.current === model) return;
+
+    const currentEntry = model ? catalog.models.find(entry => entry.id === model) : undefined;
+    let nextModel = model;
+    let nextEffort = effort;
+    if (model && !currentEntry) {
+      const fallbackEntry = spec.model ? catalog.models.find(entry => entry.id === spec.model) : undefined;
+      nextModel = fallbackEntry ? fallbackEntry.id : "";
+      if (fallbackEntry) {
+        if (effort && fallbackEntry.effortLevels.includes(effort)) nextEffort = effort;
+        else if (spec.effort && fallbackEntry.effortLevels.includes(spec.effort)) nextEffort = spec.effort;
+        else nextEffort = "";
+      } else {
+        nextEffort = "";
+      }
+    } else if (currentEntry && effort && !currentEntry.effortLevels.includes(effort)) {
+      nextEffort = "";
+    }
+
+    if (nextModel === model && nextEffort === effort) return;
+    onChangeRef.current(nextModel, nextEffort);
+    const saved = useTermStore.getState().sessionTitlePrefs.antigravity;
+    if (saved && ((model && saved.model === model) || (effort && saved.effort === effort))) {
+      const patch: { model?: string; effort?: string } = {};
+      if (nextModel !== model && saved.model === model) patch.model = nextModel;
+      if (nextEffort !== effort && saved.effort === effort) patch.effort = nextEffort;
+      if ("model" in patch || "effort" in patch) {
+        useTermStore.getState().setSessionTitlePrefs("antigravity", patch);
+      }
+    }
+  }, [spec.id, spec.model, spec.effort, disabled, models.catalog, models.current?.error, model, effort]);
+
+  return (
+    <ModelEffortFields
+      spec={spec}
+      model={model}
+      effort={effort}
+      disabled={disabled}
+      context={context}
+      models={models}
+      onChange={onChange}
+      onModelCommit={next => {
+        manualModelRef.current = next;
+        onModelCommit(next);
+      }}
+      onEffortCommit={onEffortCommit}
+    />
+  );
 }
 
 export function SmartRenameRoute() {
@@ -99,7 +187,7 @@ function AgentChoice({ route }: { route: Route }) {
       { key: "model", label: "", render: (_value, _change, { values, changeValues, disabled }) => {
         const spec = data.agents.find(option => option.id === values.agent && option.available);
         // ZCode has no per-run model or reasoning switch, so those fields would be a promise it cannot keep.
-        return spec && spec.modelSelectable ? <FieldStack><ModelEffortFields spec={spec} model={values.model} effort={values.effort}
+        return spec && spec.modelSelectable ? <FieldStack><SmartRenameModelFields spec={spec} model={values.model} effort={values.effort}
           disabled={disabled} context={{ parentSessionId: route.sessionId, inheritArgs: true }}
           onChange={(model, effort) => changeValues({ model, effort })}
           onModelCommit={model => remember(values.agent, "model", model)}
@@ -486,7 +574,7 @@ function BatchRenameDialog({ route }: { route: Route }) {
                   />
                 </Field>
                 {spec && spec.modelSelectable && (
-                  <ModelEffortFields
+                  <SmartRenameModelFields
                     spec={spec}
                     model={values.model}
                     effort={values.effort}

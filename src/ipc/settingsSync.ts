@@ -38,6 +38,7 @@ export const SYNCED_KEYS = [
   "vlx-settings",
   "vlx-server-region",
   "vlx-conversation-view-hint-0.2.0-dismissed",
+  "vlx-onboarding-completed",
 ] as const;
 const SYNCED = new Set<string>(SYNCED_KEYS);
 

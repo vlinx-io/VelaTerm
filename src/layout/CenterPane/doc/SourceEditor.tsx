@@ -123,7 +123,7 @@ const matchField = StateField.define<DecorationSet>({
 const cmTheme = EditorView.theme({
   "&": {
     height: "100%",
-    fontSize: "13px",
+    fontSize: "var(--ui-fs)",
     backgroundColor: "transparent",
     color: "var(--text)",
   },

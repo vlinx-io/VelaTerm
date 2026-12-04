@@ -8,6 +8,7 @@ vi.mock("../../../ipc/chat", async (original) => ({
 
 import { chatMcpStatus, chatMcpToggle, type ChatBackgroundTask } from "../../../ipc/chat";
 import { setLang } from "../../../i18n";
+import { PopoverHiddenBoundary } from "@/components/ui/popover";
 import { McpChip, TasksChip } from "./extras";
 
 const servers = { mcpServers: [{ name: "local-tools", status: "connected", tools: [] }] };
@@ -144,14 +145,18 @@ it("marks the chip as running only while a task is still running", () => {
   expect(chip().classList.contains("sv-tasks-running")).toBe(false);
 });
 
-it("opens the task behind a row, and Stop stops without opening", () => {
+it("opens the task behind a row and closes the popover, while Stop stops without opening or closing", () => {
   const { onOpen, onStop } = renderTasks();
-  fireEvent.click(screen.getByText("Beta: gamma-worker"));
-  expect(onOpen).toHaveBeenCalledWith(tasks[0]);
-
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(onStop).toHaveBeenCalledWith("w1");
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(screen.getByText("Beta: gamma-worker")).toBeTruthy();
+
+  fireEvent.click(screen.getByText("Beta: gamma-worker"));
+  expect(onOpen).toHaveBeenCalledWith(tasks[0]);
   expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("Beta: gamma-worker")).toBeNull();
+  expect(screen.getByRole("button", { name: /Tasks/ }).getAttribute("aria-expanded")).toBe("false");
 });
 
 it("opens through a task link and stops through a separate command button", () => {
@@ -170,22 +175,53 @@ it("opens through a task link and stops through a separate command button", () =
   expect(open.querySelector("[role=button], button")).toBeNull();
   expect(stop.querySelector("[role=button], button")).toBeNull();
 
-  open.focus();
-  expect(document.activeElement).toBe(open);
-  fireEvent.click(open);
-  expect(onOpen).toHaveBeenCalledWith(tasks[0]);
   stop.focus();
   expect(document.activeElement).toBe(stop);
   fireEvent.click(stop);
   expect(onStop).toHaveBeenCalledWith("w1");
+  expect(onOpen).not.toHaveBeenCalled();
+
+  open.focus();
+  expect(document.activeElement).toBe(open);
+  fireEvent.click(open);
+  expect(onOpen).toHaveBeenCalledWith(tasks[0]);
   expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTitle("Open task")).toBeNull();
 });
 
 it("offers no Stop for a finished task, only its status", () => {
-  renderTasks();
+  const { onOpen } = renderTasks();
   expect(screen.getAllByRole("button", { name: "Stop" }).length).toBe(1);
-  fireEvent.click(screen.getByText("npm test"));
   expect(screen.getByText("Completed", { selector: ".sv-task-row-status" })).toBeTruthy();
+  fireEvent.click(screen.getByText("npm test"));
+  expect(onOpen).toHaveBeenCalledWith(tasks[1]);
+  expect(screen.queryByText("npm test")).toBeNull();
+});
+
+it("closes an open popover when its kept-alive container becomes hidden and stays closed when shown again", () => {
+  const { rerender } = render(
+    <PopoverHiddenBoundary hidden={false}>
+      <TasksChip sessionId="s" tasks={tasks} busy={false} onStop={vi.fn()} onOpen={vi.fn()} onBackgroundAll={vi.fn()} />
+    </PopoverHiddenBoundary>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Tasks/ }));
+  expect(screen.getByText("Beta: gamma-worker")).toBeTruthy();
+
+  rerender(
+    <PopoverHiddenBoundary hidden={true}>
+      <TasksChip sessionId="s" tasks={tasks} busy={false} onStop={vi.fn()} onOpen={vi.fn()} onBackgroundAll={vi.fn()} />
+    </PopoverHiddenBoundary>,
+  );
+  expect(screen.queryByText("Beta: gamma-worker")).toBeNull();
+  expect(screen.getByRole("button", { name: /Tasks/ }).getAttribute("aria-expanded")).toBe("false");
+
+  rerender(
+    <PopoverHiddenBoundary hidden={false}>
+      <TasksChip sessionId="s" tasks={tasks} busy={false} onStop={vi.fn()} onOpen={vi.fn()} onBackgroundAll={vi.fn()} />
+    </PopoverHiddenBoundary>,
+  );
+  expect(screen.queryByText("Beta: gamma-worker")).toBeNull();
+  expect(screen.getByRole("button", { name: /Tasks/ }).getAttribute("aria-expanded")).toBe("false");
 });
 
 it("hides the move-to-background action when onBackgroundAll is omitted even while busy", () => {

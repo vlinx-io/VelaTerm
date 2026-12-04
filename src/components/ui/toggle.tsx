@@ -6,7 +6,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const toggleVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 rounded-sm text-[calc(var(--ui-fs,12.5px)-0.5px)] font-medium transition-[background-color,color,box-shadow] outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/45 disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-[var(--accent-soft)] data-[state=on]:text-primary data-[state=on]:shadow-xs",
+  "inline-flex items-center justify-center gap-1.5 rounded-sm text-ui-sm font-medium transition-[background-color,color,box-shadow] outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/45 disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-[var(--accent-soft)] data-[state=on]:text-primary data-[state=on]:shadow-xs",
   {
     variants: {
       variant: {
@@ -15,9 +15,9 @@ const toggleVariants = cva(
           "border border-input bg-transparent text-muted-foreground shadow-xs hover:bg-accent data-[state=on]:border-primary/40 data-[state=on]:bg-[var(--accent-soft)] data-[state=on]:text-foreground",
       },
       size: {
-        default: "h-[var(--sh-ctrl-h-sm,26px)] px-2.5",
-        sm: "h-[22px] px-2 text-[11px]",
-        lg: "h-[var(--sh-ctrl-h,30px)] px-3",
+        default: "min-h-[var(--sh-ctrl-h-sm,30px)] px-3 py-1",
+        sm: "min-h-[26px] px-2.5 py-0.5 text-ui-xs",
+        lg: "min-h-[var(--sh-ctrl-h,34px)] px-3.5 py-1.5 text-ui",
       },
     },
     defaultVariants: {

@@ -70,7 +70,7 @@ export function AssistRequestListener() {
       if (change.killedSessions?.length) {
         const state = useTermStore.getState();
         for (const sid of change.killedSessions) {
-          state.setRuntime(sid, { status: "exited", pid: undefined });
+          state.setRuntime(sid, { status: "exited", alive: false, pid: undefined });
           state.closeSession(sid);
         }
       }

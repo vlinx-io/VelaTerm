@@ -1028,6 +1028,33 @@ export interface PrOutcome {
   message: string;
 }
 
+/** Drafted pull or merge request fields returned by a headless coding agent. */
+export interface GitPrDraft {
+  base: string;
+  title: string;
+  body: string;
+  draft: boolean;
+}
+
+/** Uses a headless coding agent to draft a commit message for the repository's staged changes. */
+export async function gitDraftMessage(cwd: string, caller?: string | null): Promise<string> {
+  const res = await invoke<{ text: string }>("git_draft_message", { cwd, caller: caller ?? null });
+  return res.text;
+}
+
+/** Uses a headless coding agent to draft pull/merge request details for the branch diff against `base`. */
+export function gitDraftPullRequest(
+  cwd: string,
+  base?: string | null,
+  caller?: string | null,
+): Promise<GitPrDraft> {
+  return invoke<GitPrDraft>("git_draft_pull_request", {
+    cwd,
+    base: base ?? null,
+    caller: caller ?? null,
+  });
+}
+
 /** Pushes the current branch and opens a pull or merge request into `base`. */
 export function gitOpenPullRequest(
   cwd: string,

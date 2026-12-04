@@ -677,3 +677,122 @@ describe("Files open with default app", () => {
     expect(container.querySelector(".files-err")?.textContent).toBe("chat.openWithDefaultAppFailed");
   });
 });
+
+describe("Files multi-root folders", () => {
+  it("loads primary and extra roots together, preserves expansion when attaching another, and resolves relative paths per root", async () => {
+    mocks.list.mockImplementation(async (path: string) => {
+      if (path === "/repo") return [{ name: "src", isDir: true, isHidden: false, gitBadge: null }];
+      if (path === "/repo/src") return [{ name: "app.ts", isDir: false, isHidden: false, gitBadge: null }];
+      if (path === "/shared") return [{ name: "utils.ts", isDir: false, isHidden: false, gitBadge: null }];
+      return [];
+    });
+    const onRemove = vi.fn();
+    const { rerender } = render(
+      <FilesTab rootPath="/repo" rootName="MainRepo" extraRoots={[]} onRemoveExtraRoot={onRemove} />,
+    );
+    await act(async () => {});
+    fireEvent.click(screen.getByText("src"));
+    await act(async () => {});
+    expect(screen.getByText("app.ts")).toBeTruthy();
+
+    // Attaching an extra root keeps /repo/src expanded while loading /shared.
+    rerender(
+      <FilesTab rootPath="/repo" rootName="MainRepo" extraRoots={["/shared"]} onRemoveExtraRoot={onRemove} />,
+    );
+    await act(async () => {});
+    expect(screen.getByText("app.ts")).toBeTruthy();
+    expect(screen.getByText("shared")).toBeTruthy();
+    expect(screen.getByText("utils.ts")).toBeTruthy();
+
+    // Copy Relative Path uses the extra root as its base rather than the primary root.
+    await act(async () => {
+      fireEvent.contextMenu(screen.getByText("utils.ts"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "files.copyRelPath" }));
+    });
+    expect(mocks.copyText).toHaveBeenCalledWith("utils.ts");
+
+    // Extra root protects against disk deletion and offers Remove Folder instead.
+    await act(async () => {
+      fireEvent.contextMenu(screen.getByText("shared"));
+    });
+    const deleteItem = screen.getByRole("menuitem", { name: "common.delete" });
+    expect(deleteItem.getAttribute("aria-disabled") === "true" || (deleteItem as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "files.removeFolder" }));
+    });
+    expect(onRemove).toHaveBeenCalledWith("/shared");
+    expect(mocks.deletePath).not.toHaveBeenCalled();
+  });
+
+  it("searches across all roots and isolates missing extra roots without triggering primary fallback", async () => {
+    mocks.list.mockImplementation(async (path: string) => {
+      if (path === "/repo") return [{ name: "index.ts", isDir: false, isHidden: false, gitBadge: null }];
+      if (path === "/ext") return [{ name: "helper.ts", isDir: false, isHidden: false, gitBadge: null }];
+      if (path === "/gone") throw new Error("No such file or directory (os error 2)");
+      return [];
+    });
+    mocks.search.mockImplementation(async (path: string) => {
+      if (path === "/ext") {
+        return { entries: [{ path: "helper.ts", isDir: false, isHidden: false, gitBadge: null }], truncated: false };
+      }
+      return { entries: [], truncated: false };
+    });
+    const onMissingRoot = vi.fn();
+    const onRemove = vi.fn();
+    render(
+      <FilesTab
+        rootPath="/repo"
+        rootName="MainRepo"
+        extraRoots={["/ext", "/gone"]}
+        onMissingRoot={onMissingRoot}
+        onRemoveExtraRoot={onRemove}
+      />,
+    );
+    await act(async () => {});
+
+    // A missing extra root shows a missing badge and never triggers primary root fallback.
+    expect(onMissingRoot).not.toHaveBeenCalled();
+    expect(screen.getByText("files.folderMissing")).toBeTruthy();
+
+    // Filtering queries every attached root and displays the matching root's tree.
+    fireEvent.click(screen.getByRole("button", { name: "files.filterPlaceholder" }));
+    fireEvent.change(screen.getByPlaceholderText("files.filterPlaceholder"), { target: { value: "helper" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(mocks.search).toHaveBeenCalledWith("/repo", "helper", false);
+    expect(mocks.search).toHaveBeenCalledWith("/ext", "helper", false);
+    expect(screen.getByText("helper.ts")).toBeTruthy();
+  });
+
+  it("watches multiple roots independently and refreshes only the changed root on fs://changed", async () => {
+    let extEntries = [{ name: "a.ts", isDir: false, isHidden: false, gitBadge: null }];
+    mocks.watch.mockImplementation(async (path: string) => ({ root: path, supported: true }));
+    mocks.list.mockImplementation(async (path: string) => {
+      if (path === "/repo") return [{ name: "main.ts", isDir: false, isHidden: false, gitBadge: null }];
+      if (path === "/ext") return extEntries;
+      return [];
+    });
+    render(<FilesTab rootPath="/repo" rootName="MainRepo" extraRoots={["/ext"]} />);
+    await act(async () => {});
+    expect(mocks.watch).toHaveBeenCalledWith("/repo");
+    expect(mocks.watch).toHaveBeenCalledWith("/ext");
+
+    mocks.list.mockClear();
+    extEntries = [
+      { name: "a.ts", isDir: false, isHidden: false, gitBadge: null },
+      { name: "b.ts", isDir: false, isHidden: false, gitBadge: null },
+    ];
+    act(() => {
+      mocks.changed?.({ root: "/ext", dirs: [""], git: false });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(mocks.list).toHaveBeenCalledWith("/ext");
+    expect(mocks.list).not.toHaveBeenCalledWith("/repo");
+    expect(screen.getByText("b.ts")).toBeTruthy();
+  });
+});

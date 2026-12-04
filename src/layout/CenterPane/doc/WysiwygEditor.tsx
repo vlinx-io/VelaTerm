@@ -53,7 +53,13 @@ import { safeError } from "../../../ipc/diagnosticSafety";
 /** Localize Crepe's slash menu, placeholders, and link/image/code widgets. Capture the current locale
  * at mount; DocView rebuilds the editor by key instead of hot-switching it. docPath locates pasted
  * image storage and resolves rendering paths. */
-const crepeFeatureConfigs = (docPath: string, textOnly: boolean) => ({
+export const crepeFeatureConfigs = (docPath: string, textOnly: boolean) => ({
+  // Use the native caret instead of prosemirror-virtual-cursor: our theme sets caret-color with
+  // higher specificity than virtual-cursor's transparent override (which left both a gray virtual
+  // bar and the native caret visible simultaneously), and native carets track WKWebView IME cleanly.
+  [Crepe.Feature.Cursor]: {
+    virtual: false,
+  },
   [Crepe.Feature.Placeholder]: {
     text: t("crepe.placeholder"),
     mode: "block" as const,

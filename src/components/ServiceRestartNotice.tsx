@@ -32,7 +32,7 @@ export function ServiceRestartNotice() {
       variant="destructive"
       className="fixed left-1/2 top-11 z-[9998] w-auto max-w-[80%] -translate-x-1/2 items-center gap-2.5 bg-destructive text-destructive-foreground border-transparent shadow-[var(--sh-shadow-md)]"
     >
-      <span className="text-[12px]">{tt("service.restartedNotice")}</span>
+      <span className="text-ui-sm">{tt("service.restartedNotice")}</span>
       <Button
         type="button"
         variant="ghost"

@@ -2,10 +2,17 @@
 //! beforeinput when Left/Right is pressed past an input boundary. They render as boxes and are unrelated
 //! to IME; Chromium is unaffected. Strip C0/C1 and DEL so rename fields accept only normal printable text.
 
-import { useCallback } from "react";
+import { useCallback, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 const CTRL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F]/g;
 export const stripControlChars = (s: string) => s.replace(CTRL_CHARS_RE, "");
+
+/** Whether a keydown event is part of an IME composition, including WebKit's confirming Enter
+ *  which fires with `isComposing: false` and `keyCode: 229` on macOS. */
+export function isImeComposing(e: KeyboardEvent | ReactKeyboardEvent): boolean {
+  const native = "nativeEvent" in e ? e.nativeEvent : e;
+  return native.isComposing || e.keyCode === 229;
+}
 
 /** Attaches a native beforeinput listener that cancels control-character insertion. React's synthetic
  *  prevention is unreliable in WebKit, while onChange sanitization can leave the DOM unchanged when

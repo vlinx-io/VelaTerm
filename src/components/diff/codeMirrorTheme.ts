@@ -52,7 +52,7 @@ export const vlxHighlight = HighlightStyle.define([
 /** Base CodeMirror theme using Vlinx variables, a transparent background, and automatic light/dark mode. */
 export const vlxCmTheme = EditorView.theme({
   "&": {
-    fontSize: "12.5px",
+    fontSize: "var(--ui-fs)",
     backgroundColor: "transparent",
     color: "var(--text)",
   },

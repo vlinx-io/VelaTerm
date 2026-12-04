@@ -170,6 +170,7 @@ struct Scanner {
     in_reactive_turn: bool,
     reactive_calls: VecDeque<ReactiveToolCall>,
     active_reactive_rows: Vec<String>,
+    pub(super) zombie_task_detected: bool,
 }
 
 #[derive(Default)]
@@ -184,6 +185,19 @@ pub(super) struct State {
 impl State {
     pub(super) fn reactive_active(&self) -> bool {
         self.scanner.in_reactive_turn || !self.scanner.active_reactive_rows.is_empty()
+    }
+
+    pub(super) fn zombie_task_detected(&self) -> bool {
+        self.scanner.zombie_task_detected
+    }
+
+    pub(super) fn mark_zombie_task_detected(&mut self) {
+        self.scanner.zombie_task_detected = true;
+    }
+
+    pub(super) fn clear_prompted_turn(&mut self) {
+        self.scanner.in_prompted_turn = false;
+        self.scanner.pending_calls.clear();
     }
 
     pub(super) fn woken_deliveries(&self) -> HashSet<(String, String)> {
@@ -437,14 +451,15 @@ pub(super) fn refresh(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, i
     }
     let scan_lock = { proc.acp.lock().unwrap().tasks.scan_lock.clone() };
     let _guard = scan_lock.lock().unwrap();
-    let (system_dir, mut scanner, acp_prompt_active) = {
+    let (system_dir, mut scanner, acp_prompt_active, was_zombie_detected) = {
         let mut state = proc.acp.lock().unwrap();
         let Some(dir) = state.tasks.system_dir.clone() else {
             return false;
         };
         state.tasks.aborted_reactive = false;
         let prompt_active = state.prompt_active();
-        (dir, state.tasks.scanner.clone(), prompt_active)
+        let was_zombie = state.tasks.scanner.zombie_task_detected;
+        (dir, state.tasks.scanner.clone(), prompt_active, was_zombie)
     };
 
     let now = now_ms();
@@ -494,20 +509,27 @@ pub(super) fn refresh(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, i
         (before != after, running, newly_finished, resolved_actions)
     };
 
-    let resolved_actions = {
+    let (resolved_actions, newly_detected_zombie) = {
         let mut state = proc.acp.lock().unwrap();
         let prompt_superseded = state.prompt_active();
         let drop_all = initial_open || state.tasks.aborted_reactive;
         if initial_open {
             scanner.in_prompted_turn = false;
+            // Historical transcript entries come from previous `agy` processes and do not reflect
+            // the freshly opened process's in-memory task table.
+            scanner.zombie_task_detected = false;
         }
         if drop_all || prompt_superseded {
             scanner.in_reactive_turn = false;
             scanner.reactive_calls.clear();
             scanner.active_reactive_rows.clear();
         }
+        let zombie_detected = !initial_open && scanner.zombie_task_detected;
+        if zombie_detected {
+            state.needs_error_rotate = true;
+        }
         state.tasks.scanner = scanner;
-        if drop_all {
+        let actions = if drop_all {
             Vec::new()
         } else if prompt_superseded {
             resolved_actions
@@ -516,8 +538,15 @@ pub(super) fn refresh(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, i
                 .collect()
         } else {
             resolved_actions
-        }
+        };
+        (actions, zombie_detected && !was_zombie_detected)
     };
+    if newly_detected_zombie {
+        crate::diagnostics::record("WARN", "agent_chat", serde_json::json!({
+            "sessionId": session_id,
+            "event": "antigravity_zombie_task_detected",
+        }));
+    }
 
     let has_reactive_boundary = resolved_actions.iter().any(|action| {
         matches!(
@@ -1502,7 +1531,18 @@ fn apply_transcript_event(
             at,
         } => {
             for task in tasks.iter_mut() {
-                if !matches!(task.task_type.as_str(), "local_bash" | "local_workflow") || task.finished() {
+                if !matches!(task.task_type.as_str(), "local_bash" | "local_workflow") {
+                    continue;
+                }
+                let stopped_by_restart = scanner
+                    .restart_stopped_at
+                    .is_some_and(|stop_at| task.started_at.unwrap_or(0) <= stop_at);
+                if task.finished() || stopped_by_restart {
+                    // `agy` still listing a task that was already killed or force-cancelled proves
+                    // an in-memory zombie task leak; keep the local task finished and mark rotation.
+                    if active_task_ids.contains(&task.task_id) {
+                        scanner.zombie_task_detected = true;
+                    }
                     continue;
                 }
                 if launched_before_step(&scanner.task_launch_steps, &task.task_id, before_planner_step)
@@ -1589,6 +1629,16 @@ fn apply_delivery(
         if content.contains("All your subagents and background tasks have been stopped") {
             let stop_at = ts.unwrap_or(now);
             scanner.restart_stopped_at = Some(scanner.restart_stopped_at.map_or(stop_at, |prev| prev.max(stop_at)));
+        } else if content.contains("with background tasks or subagents still running")
+            && tasks.iter().all(|task| {
+                !task.listed
+                    || task.finished()
+                    || scanner
+                        .restart_stopped_at
+                        .is_some_and(|stop_at| task.started_at.unwrap_or(0) <= stop_at)
+            })
+        {
+            scanner.zombie_task_detected = true;
         }
         return;
     }
@@ -2882,5 +2932,114 @@ mod tests {
             ReactiveAction::Upsert(ChatRow::Tool { id, name, output, status: "completed", .. })
                 if id == "agy-step-1-call-1" && name == "Read" && output.as_deref() == Some("ok")
         )));
+    }
+
+    #[test]
+    fn task_list_exposing_killed_zombie_task_marks_error_rotate_without_reopening_task() {
+        let dir = TempDir::new("zombie-task-list");
+        let app = ctx("agy-zombie-task-list");
+        let proc = inert_process(SessionKind::Antigravity);
+        proc.acp.lock().unwrap().tasks.system_dir = Some(dir.0.clone());
+        app.chat().sessions.lock().unwrap().insert("s".into(), proc.clone());
+
+        append_step(&dir.0, json!({
+            "step_index": 0,
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-01T07:25:29Z",
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "ssh remote long", "toolSummary": "Remote command"}}]
+        }), true);
+        append_step(&dir.0, json!({
+            "step_index": 1,
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "created_at": "2026-12-01T07:25:39Z",
+            "content": "Tool is running as a background task with task id: c1/task-35\nTask Description: Remote command\n"
+        }), true);
+        append_step(&dir.0, json!({
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-01T07:26:08Z",
+            "tool_calls": [{"name": "manage_task", "args": {"Action": "kill", "TaskId": "task-35"}}]
+        }), true);
+        append_step(&dir.0, json!({
+            "step_index": 3,
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-01T07:26:08Z",
+            "content": "Task \"task-35\" cancelled."
+        }), true);
+
+        proc.turn.lock().unwrap().running = true;
+        proc.acp.lock().unwrap().prompt = Some("p-live".into());
+        refresh(&app, "s", &proc, false);
+        assert!(proc.turn.lock().unwrap().background_tasks.is_empty());
+        assert!(!proc.acp.lock().unwrap().needs_error_rotate);
+        assert_eq!(
+            proc.extras
+                .lock()
+                .unwrap()
+                .background_tasks
+                .iter()
+                .find(|t| t.task_id == "task-35")
+                .map(|t| (t.status.as_str(), t.synthetic_end)),
+            Some(("canceled", true))
+        );
+
+        // `manage_task(list)` still reports the already-killed task as running: keep it canceled
+        // locally while flagging the poisoned process for rotation.
+        append_step(&dir.0, json!({
+            "step_index": 4,
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-01T08:43:01Z",
+            "tool_calls": [{"name": "manage_task", "args": {"Action": "list"}}]
+        }), true);
+        append_step(&dir.0, json!({
+            "step_index": 5,
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-01T08:43:01Z",
+            "content": "Background tasks currently running:\n- task-35: Remote command\n"
+        }), true);
+        refresh(&app, "s", &proc, false);
+
+        assert!(proc.turn.lock().unwrap().background_tasks.is_empty(), "zombie task must not reopen into background_tasks");
+        assert_eq!(
+            proc.extras
+                .lock()
+                .unwrap()
+                .background_tasks
+                .iter()
+                .find(|t| t.task_id == "task-35")
+                .map(|t| t.status.as_str()),
+            Some("canceled")
+        );
+        assert!(proc.acp.lock().unwrap().tasks.zombie_task_detected());
+        assert!(proc.acp.lock().unwrap().needs_error_rotate);
+
+        // Finishing the turn releases the poisoned idle process automatically even when `release_when_idle` is false.
+        proc.acp.lock().unwrap().prompt = None;
+        handle_turn_end(&app, "s", &proc, "success", None);
+        assert!(proc.released.load(Ordering::Relaxed), "poisoned idle process must be released after turn end");
+        assert!(!proc.alive.load(Ordering::Relaxed));
+
+        // Reopening the same historical transcript on a fresh process must not poison the fresh process.
+        let fresh = inert_process(SessionKind::Antigravity);
+        app.chat().sessions.lock().unwrap().insert("s".into(), fresh.clone());
+        on_open_dir(&app, "s", &fresh, Some(dir.0.clone()));
+        assert!(!fresh.acp.lock().unwrap().tasks.zombie_task_detected());
+        assert!(!fresh.acp.lock().unwrap().needs_error_rotate);
+
+        // A live 30-minute idle notice with zero locally pending tasks also marks zombie rotation.
+        append_step(&dir.0, json!({
+            "step_index": 6,
+            "type": "SYSTEM_MESSAGE",
+            "created_at": "2026-12-01T09:13:01Z",
+            "content": "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-01T09:13:01Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] The conversation has been idle for 30m with background tasks or subagents still running\n</SYSTEM_MESSAGE>"
+        }), true);
+        refresh(&app, "s", &fresh, false);
+        assert!(fresh.acp.lock().unwrap().tasks.zombie_task_detected());
+        assert!(fresh.acp.lock().unwrap().needs_error_rotate);
+
+        app.chat().sessions.lock().unwrap().remove("s");
     }
 }

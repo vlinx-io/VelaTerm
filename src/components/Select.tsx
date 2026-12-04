@@ -39,13 +39,23 @@ export type SelectOption<T extends string> = {
 
 /** Trigger metrics. `sm` suits dense settings rows, `md` suits dialog form fields. */
 const SIZES = {
-  sm: { height: 26, fontSize: 11.5, padding: "4px 8px", rowPadding: "5px 8px" },
-  md: { height: 32, fontSize: 12.5, padding: "5px 9px", rowPadding: "6px 8px" },
+  sm: {
+    height: 30,
+    fontSize: "var(--ui-fs-sm)",
+    subFontSize: "var(--ui-fs-xs)",
+    descFontSize: "var(--ui-fs-xs)",
+    padding: "5px 9px",
+    rowPadding: "6px 9px",
+  },
+  md: {
+    height: 36,
+    fontSize: "var(--ui-fs)",
+    subFontSize: "var(--ui-fs-sm)",
+    descFontSize: "var(--ui-fs-xs)",
+    padding: "6px 11px",
+    rowPadding: "7px 10px",
+  },
 } as const;
-
-function selectFontSize(size: number) {
-  return `max(9px, calc(var(--ui-fs, 12.5px) - ${12.5 - size}px))`;
-}
 
 export type SelectSize = keyof typeof SIZES;
 
@@ -78,7 +88,7 @@ export function selectRowStyle(
     borderRadius: "calc(var(--sh-radius) - 1px)",
     cursor: "pointer",
     fontFamily: mono ? "var(--font-mono)" : "inherit",
-    fontSize: selectFontSize(SIZES[size].fontSize),
+    fontSize: SIZES[size].fontSize,
     fontWeight: selected ? 500 : undefined,
     color: selected ? "var(--accent)" : "var(--sh-popover-foreground)",
     background: selected ? "var(--accent-soft)" : active ? "var(--sh-accent)" : "transparent",
@@ -436,7 +446,7 @@ export default function Select<T extends string>(props: SelectProps<T>) {
           open && !leading && "border-primary ring-[3px] ring-ring/40",
           leading && "h-full flex-1 rounded-none border-0 shadow-none hover:bg-transparent focus-visible:ring-0",
         )}
-        style={{ fontSize: selectFontSize(s.fontSize) }}
+        style={{ fontSize: s.fontSize }}
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left">
           {!multiple && current?.icon}
@@ -474,7 +484,7 @@ export default function Select<T extends string>(props: SelectProps<T>) {
           <>
             <span
               className="flex-none whitespace-nowrap px-2.5 text-muted-foreground"
-              style={{ fontSize: selectFontSize(s.fontSize) }}
+              style={{ fontSize: s.fontSize }}
             >
               {leading}
             </span>
@@ -552,46 +562,59 @@ export default function Select<T extends string>(props: SelectProps<T>) {
                   "pl-7 pr-2 shadow-none",
                   mono && "font-[family-name:var(--font-mono)]",
                 )}
-                style={{ fontSize: selectFontSize(s.fontSize) }}
+                style={{ fontSize: s.fontSize }}
               />
             </div>
           </div>
         )}
 
         {props.multiple && (props.selectAllLabel || props.clearLabel) && (
-          <div role="presentation" className="mb-1 flex gap-1.5 border-b border-border px-1 pb-1.5 pt-0.5">
-            {props.selectAllLabel && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() =>
-                  props.onChange(
-                    options
-                      .filter((o) => !o.disabled || props.value.includes(o.value))
-                      .map((o) => o.value),
-                  )
-                }
-              >
-                {props.selectAllLabel}
-              </Button>
-            )}
-            {props.clearLabel && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() =>
-                  props.onChange(
-                    options
-                      .filter((o) => o.disabled && props.value.includes(o.value))
-                      .map((o) => o.value),
-                  )
-                }
-              >
-                {props.clearLabel}
-              </Button>
-            )}
+          <div
+            role="presentation"
+            className="mb-1 flex items-center justify-between gap-2 border-b border-border px-2 pb-1.5 pt-0.5"
+          >
+            <span
+              className="text-muted-foreground tabular-nums"
+              style={{ fontSize: s.subFontSize }}
+            >
+              {`${options.filter((o) => props.value.includes(o.value)).length} / ${options.length}`}
+            </span>
+            <div className="flex items-center gap-1">
+              {props.selectAllLabel && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="h-6 px-2 font-medium text-primary hover:bg-[var(--accent-soft)] hover:text-primary"
+                  onClick={() =>
+                    props.onChange(
+                      options
+                        .filter((o) => !o.disabled || props.value.includes(o.value))
+                        .map((o) => o.value),
+                    )
+                  }
+                >
+                  {props.selectAllLabel}
+                </Button>
+              )}
+              {props.clearLabel && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="h-6 px-2 font-normal text-muted-foreground hover:text-foreground"
+                  onClick={() =>
+                    props.onChange(
+                      options
+                        .filter((o) => o.disabled && props.value.includes(o.value))
+                        .map((o) => o.value),
+                    )
+                  }
+                >
+                  {props.clearLabel}
+                </Button>
+              )}
+            </div>
           </div>
         )}
 
@@ -610,7 +633,7 @@ export default function Select<T extends string>(props: SelectProps<T>) {
             <div
               role="presentation"
               className="px-2 py-2 text-center text-muted-foreground"
-              style={{ fontSize: selectFontSize(s.fontSize) }}
+              style={{ fontSize: s.fontSize }}
             >
               {noMatchLabel}
             </div>
@@ -639,14 +662,14 @@ export default function Select<T extends string>(props: SelectProps<T>) {
                 )}
                 <span className="flex-1 truncate">{opt.label}</span>
                 {opt.tag && (
-                  <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px] font-normal">
+                  <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-ui-2xs font-normal">
                     {opt.tag}
                   </Badge>
                 )}
                 {opt.hint && (
                   <span
-                    className="flex-none text-muted-foreground"
-                    style={{ fontSize: selectFontSize(s.fontSize - 1) }}
+                    className="flex-none text-muted-foreground tabular-nums"
+                    style={{ fontSize: s.subFontSize }}
                   >
                     {opt.hint}
                   </span>
@@ -667,19 +690,25 @@ export default function Select<T extends string>(props: SelectProps<T>) {
                   onClick={() => commit(i)}
                   onMouseEnter={() => !opt.disabled && setActive(i)}
                   className={cn(
-                    "flex select-none items-center gap-1.5 rounded-sm transition-colors",
-                    size === "sm" ? "px-2 py-1" : "px-2 py-1.5",
+                    "flex select-none items-center gap-2 rounded-sm transition-colors",
+                    size === "sm" ? "px-2 py-1.5" : "px-2.5 py-1.5",
                     mono && "font-[family-name:var(--font-mono)]",
                     opt.description && "flex-col items-stretch gap-0.5",
                     opt.disabled ? "cursor-default opacity-45" : "cursor-pointer",
-                    on
-                      ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                      : hot
+                    multiple
+                      ? hot
                         ? "bg-accent text-accent-foreground"
-                        : "text-popover-foreground",
+                        : on
+                          ? "font-medium text-popover-foreground"
+                          : "text-popover-foreground"
+                      : on
+                        ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                        : hot
+                          ? "bg-accent text-accent-foreground"
+                          : "text-popover-foreground",
                   )}
                   style={{
-                    fontSize: selectFontSize(s.fontSize),
+                    fontSize: s.fontSize,
                     paddingLeft: indentLeft,
                   }}
                 >
@@ -689,7 +718,7 @@ export default function Select<T extends string>(props: SelectProps<T>) {
                       <span
                         className="break-words leading-snug text-muted-foreground"
                         style={{
-                          fontSize: selectFontSize(s.fontSize - 1.5),
+                          fontSize: s.descFontSize,
                           paddingLeft: (opt.icon ? 24 : 0) + (multiple ? 22 : 0),
                         }}
                       >
@@ -721,7 +750,7 @@ export default function Select<T extends string>(props: SelectProps<T>) {
                   mono && "font-[family-name:var(--font-mono)]",
                   active === customIndex && "bg-accent text-accent-foreground",
                 )}
-                style={{ fontSize: selectFontSize(s.fontSize) }}
+                style={{ fontSize: s.fontSize }}
               >
                 <span className="flex-1 truncate">{customEntry!.label(trimmedQuery)}</span>
               </div>
@@ -748,7 +777,7 @@ export default function Select<T extends string>(props: SelectProps<T>) {
                     size === "sm" ? "px-2 py-1" : "px-2 py-1.5",
                     i === active && "bg-accent text-accent-foreground",
                   )}
-                  style={{ fontSize: selectFontSize(s.fontSize) }}
+                  style={{ fontSize: s.fontSize }}
                 >
                   {action.icon}
                   <span className="flex-1 truncate">{action.label}</span>
@@ -767,7 +796,7 @@ export default function Select<T extends string>(props: SelectProps<T>) {
         {keepLabel && (
           <label
             className="vlx-select-keep mt-1 flex flex-none cursor-pointer select-none items-center gap-2 border-t border-border px-2 py-1.5 text-muted-foreground"
-            style={{ fontSize: selectFontSize(s.fontSize - 1) }}
+            style={{ fontSize: s.subFontSize }}
             onClick={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
           >

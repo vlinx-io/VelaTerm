@@ -35,7 +35,9 @@ vi.mock("../hooks/useGitBranch", () => ({
   isWorktreeGone: () => false, peekGitBranchInfo: () => null, prefetchGitBranchInfo: vi.fn(), invalidateGitBranch: vi.fn(),
 }));
 vi.mock("../ipc/events", async importOriginal => ({
-  ...await importOriginal<object>(), onGitbashDownloadDone: () => Promise.resolve(() => {}),
+  ...await importOriginal<object>(),
+  onGitbashDownloadDone: () => Promise.resolve(() => {}),
+  onAntigravityModelsChanged: () => Promise.resolve(() => {}),
 }));
 vi.mock("../i18n", () => ({ t: mocks.t, useT: () => mocks.t }));
 
@@ -383,5 +385,85 @@ describe("AI session renaming", () => {
     await waitFor(() => expect(readSmartRenameRoute()).toBeNull());
     // The 4th queued session never started.
     expect(mocks.rename).toHaveBeenCalledTimes(3);
+  });
+
+  it("reconciles a retired remembered Antigravity model to the session's live model and heals saved prefs", async () => {
+    state.sessionTitleAgent = "antigravity";
+    state.sessionTitlePrefs = { antigravity: { model: "gemini-3.8-flash", effort: "low" } };
+    mocks.options.mockResolvedValue({
+      agent: "antigravity",
+      sessionName: "Existing title",
+      agents: [
+        { ...spec, id: "antigravity", label: "Antigravity", available: true, model: "gemini-4-neon", effort: "high" },
+      ],
+    });
+    mocks.models.mockResolvedValue({
+      models: [
+        { id: "gemini-4-neon", label: "Gemini 4 Neon", effortLevels: ["low", "medium", "high", "xhigh"] },
+        { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", effortLevels: ["low", "medium", "high"] },
+      ],
+      effortLevels: ["low", "medium", "high", "xhigh"],
+    });
+    mocks.rename.mockResolvedValue({ title: "Updated Title", agent: "antigravity" });
+
+    openRoute();
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: "spawn.modelLabel" }).textContent).toContain("Gemini 4 Neon");
+    });
+    expect(screen.getByRole("combobox", { name: "spawn.effortLabel" }).textContent).toContain("chat.effort.low");
+    expect(state.setSessionTitlePrefs).toHaveBeenCalledWith("antigravity", { model: "gemini-4-neon" });
+
+    fireEvent.click(screen.getByRole("button", { name: "common.rename" }));
+    await waitFor(() => expect(mocks.rename).toHaveBeenCalledWith("session", "antigravity", "gemini-4-neon", "low", expect.any(String)));
+  });
+
+  it("falls back to Antigravity native defaults when both remembered and session models are retired", async () => {
+    state.sessionTitleAgent = "antigravity";
+    state.sessionTitlePrefs = { antigravity: { model: "gemini-3.8-flash", effort: "low" } };
+    mocks.options.mockResolvedValue({
+      agent: "antigravity",
+      sessionName: "Existing title",
+      agents: [
+        { ...spec, id: "antigravity", label: "Antigravity", available: true, model: "gemini-3.8-flash", effort: "low" },
+      ],
+    });
+    mocks.models.mockResolvedValue({
+      models: [
+        { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", effortLevels: ["low", "medium", "high"] },
+      ],
+      effortLevels: ["low", "medium", "high"],
+    });
+
+    openRoute();
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: "spawn.modelLabel" }).textContent).toContain("chat.followModelDefault");
+    });
+    expect(screen.getByRole("combobox", { name: "spawn.effortLabel" }).textContent).toContain("chat.effort.auto");
+    expect(state.setSessionTitlePrefs).toHaveBeenCalledWith("antigravity", { model: "", effort: "" });
+  });
+
+  it("clears an unsupported Antigravity effort when the live model has no effort levels", async () => {
+    state.sessionTitleAgent = "antigravity";
+    state.sessionTitlePrefs = { antigravity: { model: "gemini-pro-orchestrator", effort: "low" } };
+    mocks.options.mockResolvedValue({
+      agent: "antigravity",
+      sessionName: "Existing title",
+      agents: [
+        { ...spec, id: "antigravity", label: "Antigravity", available: true, model: "gemini-pro-orchestrator", effort: "" },
+      ],
+    });
+    mocks.models.mockResolvedValue({
+      models: [
+        { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", effortLevels: [] },
+      ],
+      effortLevels: [],
+    });
+
+    openRoute();
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: "spawn.effortLabel" }).textContent).toContain("chat.effort.auto");
+    });
+    expect(screen.getByRole("combobox", { name: "spawn.modelLabel" }).textContent).toContain("Orchestrator (Carbon)");
+    expect(state.setSessionTitlePrefs).toHaveBeenCalledWith("antigravity", { effort: "" });
   });
 });

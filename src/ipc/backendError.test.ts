@@ -115,6 +115,10 @@ describe("formatSubmissionError", () => {
     expect(formatSubmissionError("Error: codex_thread_active_writer:01a1d769")).toBe("chat.codex.activeWriter");
     expect(formatSubmissionError("Error: \x1b[31mthread-store conflict: thread 01a1 already has an active writer\x1b[0m"))
       .toBe("chat.codex.activeWriter");
+    expect(formatSubmissionError("Error: history_protocol_unsupported: chat.history.updateServer"))
+      .toBe("chat.history.updateServer");
+    expect(formatSubmissionError("index_busy: Another reader"))
+      .toBe("chat.history.indexBusy");
     expect(formatSubmissionError("Error: \x1b[31mSomething broke\x1b[0m")).toBe("Error: Something broke");
     expect(formatSubmissionError("Error: Submission failed")).toBe("Error: Submission failed");
   });

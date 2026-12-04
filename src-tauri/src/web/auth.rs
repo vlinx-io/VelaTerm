@@ -398,6 +398,11 @@ impl AuthState {
         self.check(token)
     }
 
+    #[cfg(test)]
+    pub(super) fn mint_for_test(&self) -> String {
+        self.mint()
+    }
+
     fn revoke(&self, token: &str) {
         self.tokens.lock().unwrap().remove(token);
     }

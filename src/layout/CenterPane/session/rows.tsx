@@ -22,7 +22,7 @@ import {
   resolveClipboardFiles,
 } from "../../../terminal/clipboardFiles";
 import { imageFromNativeClipboard } from "../../../terminal/imageInput";
-import { stripAnsi } from "../../../ipc/backendError";
+import { formatSubmissionError } from "../../../ipc/backendError";
 import {
   resolveChatImage,
   loadChatTool,
@@ -40,6 +40,7 @@ import { attachImages, attachmentRejectionNote, dataUrl, MAX_IMAGES } from "./at
 import { useImageMenu } from "./useImageMenu";
 import { ChatImagePreview } from "./ChatImagePreview";
 import { Markdown } from "./markdown";
+import { hideCodexMemoryCitation } from "./codexMemoryCitation";
 import { ReplyTranslation, SentTranslation, useOriginalMessage } from "../../../translation/Message";
 import { parseAnsweredQuestions, type AnsweredQuestion } from "./questionForm";
 import { artifactPaths, ToolBody, toolSummary } from "./toolCards";
@@ -285,7 +286,7 @@ export function TurnHead({
       aria-expanded={!fold.collapsed}
       onClick={() => onToggleFold(fold)}
     >
-      <Icons.chevR size={11} className={fold.collapsed ? "sv-caret" : "sv-caret sv-caret-open"} />
+      <Icons.chevR size={13} className={fold.collapsed ? "sv-caret" : "sv-caret sv-caret-open"} />
       {label}
     </button>
   ) : null;
@@ -327,6 +328,7 @@ export function MessageBubble({
   durationMs,
   showHead = true,
   streaming,
+  hideMemoryCitation,
   renderText,
   footnote,
   onRewind,
@@ -353,6 +355,7 @@ export function MessageBubble({
   /** Draw the author line. Inside a marked turn the turn's own line already names the speaker. */
   showHead?: boolean;
   streaming?: boolean;
+  hideMemoryCitation?: boolean;
   /** Draw the body from the raw text instead of Markdown; the archive marks search literals in it. */
   renderText?: (text: string) => ReactNode;
   /** A muted line under the body, such as the tools an archived turn used. */
@@ -370,6 +373,7 @@ export function MessageBubble({
   onRewindMenuOpened?: (token: number) => void;
 }) {
   text = useOriginalMessage(rowId, text);
+  if (!isUser && hideMemoryCitation) text = hideCodexMemoryCitation(text, streaming);
   const t = useT();
   const [rewindMenu, setRewindMenu] = useState<"rewind" | "edit" | false>(false);
   const [editing, setEditing] = useState(false);
@@ -495,7 +499,7 @@ export function MessageBubble({
               {rewindGuide && rewindMenu !== false ? (
                 <div className="sv-rewind-menu sv-rewind-guide sv-popover" role="dialog" aria-label={rewindGuide.title}>
                   <div className="sv-rewind-guide-head">
-                    <Icons.restart size={13} />
+                    <Icons.restart size={15} />
                     <strong>{rewindGuide.title}</strong>
                   </div>
                   <div className="sv-rewind-guide-body">{rewindGuide.description}</div>
@@ -509,7 +513,7 @@ export function MessageBubble({
                           rewindGuide.onAction?.();
                         }}
                       >
-                        <Icons.terminal size={13} />
+                        <Icons.terminal size={15} />
                         <span>{rewindGuide.actionLabel}</span>
                       </button>
                     </div>
@@ -620,7 +624,7 @@ function MessageEditor({ text, images = [], disabled, onCancel, onSend }: {
       {attachments.map((image, index) => <div className="sv-attach-item" key={"attachmentId" in image ? image.attachmentId : index}>
         <ChatImageView image={image} className="sv-attach-thumb" alt="" />
         <button type="button" className="sv-attach-drop" disabled={disabled || busy}
-          title={t("chat.attach.remove")} aria-label={t("chat.attach.remove")} onClick={() => remove(index)}><Icons.x size={10} /></button>
+          title={t("chat.attach.remove")} aria-label={t("chat.attach.remove")} onClick={() => remove(index)}><Icons.x size={12} /></button>
       </div>)}
     </div> : null}
     {note ? <div className="sv-attach-note" role="status">{note}</div> : null}
@@ -643,7 +647,7 @@ export function ReasoningRow({ text }: { text: string }) {
   return (
     <div className="sv-thinking">
       <button className="sv-thinking-head" onClick={() => setOpen((v) => !v)}>
-        <Icons.chevR size={12} className={open ? "sv-caret sv-caret-open" : "sv-caret"} />
+        <Icons.chevR size={14} className={open ? "sv-caret sv-caret-open" : "sv-caret"} />
         {t("session.thinking")}
       </button>
       {open && (
@@ -747,7 +751,7 @@ export function ToolCard({
       {/* The caret leads the line rather than trailing it: at the far end of a wide pane it sits a screen
           away from the name it opens, and reads as a stray glyph rather than as a disclosure. */}
       <button className="sv-tool-head" onClick={() => setOpen((v) => !v)}>
-        <Icons.chevR size={12} className={open ? "sv-caret sv-caret-open" : "sv-caret"} />
+        <Icons.chevR size={14} className={open ? "sv-caret sv-caret-open" : "sv-caret"} />
         <span className="sv-tool-name">{subagent?.title ?? name ?? t("session.toolUnknown")}</span>
         {summary ? <span className="sv-tool-summary">{summary}</span> : null}
         <span className="sv-tool-spacer" />
@@ -791,7 +795,7 @@ export function QuestionAnswerCard({ items }: { items: AnsweredQuestion[] }) {
   return (
     <div className="sv-qa">
       <div className="sv-qa-head">
-        <Icons.info size={12} />
+        <Icons.info size={14} />
         <span>{t("chat.question.answeredHeading", items.length)}</span>
       </div>
       {items.map((item, i) => (
@@ -799,7 +803,7 @@ export function QuestionAnswerCard({ items }: { items: AnsweredQuestion[] }) {
           <div className="sv-qa-q">{item.question}</div>
           <div className="sv-qa-a">
             <span className="sv-qa-mark" aria-hidden>
-              <Icons.check size={9} />
+              <Icons.check size={11} />
             </span>
             {item.answer ? (
               <span className="sv-qa-answer">{item.answer}</span>
@@ -848,7 +852,7 @@ export function ToolRunCard({
   return (
     <div className="sv-run">
       <button className="sv-run-head" onClick={onToggle} title={t("chat.toolRun.tooltip")}>
-        <Icons.chevR size={12} className={open ? "sv-caret sv-caret-open" : "sv-caret"} />
+        <Icons.chevR size={14} className={open ? "sv-caret sv-caret-open" : "sv-caret"} />
         <span className="sv-run-count">{t("chat.toolRun.count", calls.length)}</span>
         <span className="sv-run-summary">{runSummaryText(calls)}</span>
         <span className="sv-tool-spacer" />
@@ -878,7 +882,7 @@ export function ToolRunCard({
 
 /** Something went wrong in the conversation itself, rather than inside a tool. */
 export function ErrorRow({ message }: { message: string }): ReactNode {
-  return <div className="sv-row-error">{stripAnsi(message)}</div>;
+  return <div className="sv-row-error">{formatSubmissionError(message)}</div>;
 }
 
 /**

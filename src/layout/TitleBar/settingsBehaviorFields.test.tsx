@@ -87,6 +87,8 @@ vi.mock("../../store/termStore", () => ({
 }));
 vi.mock("../../ipc/commands", () => ({
   cleanPastedImages: vi.fn(),
+  downloadFullGitbash: vi.fn(),
+  gitbashStatus: vi.fn().mockResolvedValue(null),
   spawnSkillsInstalled: vi.fn().mockResolvedValue(false),
   installSpawnSkills: vi.fn(),
   listShells: vi.fn().mockResolvedValue([]),

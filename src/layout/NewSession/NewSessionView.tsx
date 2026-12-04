@@ -16,6 +16,7 @@ import { Alert } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Input } from "../../components/ui/input";
+import { PopoverHiddenBoundary } from "../../components/ui/popover";
 import { useTaskImages } from "../../components/useTaskImages";
 import { genId } from "../../genId";
 import { useGitBranchInfo } from "../../hooks/useGitBranch";
@@ -224,20 +225,32 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
     if (fallback) useTermStore.getState().retargetNewSessionTab(tab.id, { projectId: fallback.id });
   }, [tab.id, tab.projectId, projects, pickable]);
 
+  const pendingPrepare = useRef<{ key: string; promise: Promise<boolean> } | null>(null);
   useEffect(() => {
     let alive = true;
-    setPrepared(null); setLoadError(false);
-    if (!validTarget) return;
-    prepareAgentSession(context).then((result) => {
+    setLoadError(false);
+    if (!validTarget) {
+      pendingPrepare.current = null;
+      return;
+    }
+    // Keep the previous options/presets mounted while refreshing for the new location so switching
+    // between Project, Task, and Chat does not collapse the setup card or flash controls disabled.
+    const promise = prepareAgentSession(context).then((result) => {
       if (alive) setPrepared({ key: contextKey, options: result.options, presets: result.presets, locationNames: result.locationNames });
-    }).catch(() => { if (alive) setLoadError(true); });
+      return true;
+    }).catch(() => {
+      if (alive) setLoadError(true);
+      return false;
+    });
+    pendingPrepare.current = { key: contextKey, promise };
     return () => { alive = false; };
   }, [context, contextKey, validTarget, revision]);
   useEffect(() => {
     if (!hidden) prompt.current?.focus();
   }, [hidden]);
 
-  const ready = !!prepared && prepared.key === contextKey && validTarget;
+  const hasOptions = !!prepared && validTarget && !loadError;
+  const ready = hasOptions && prepared.key === contextKey;
   // A chat session opens in the conversation view, so agents without one are not offered for it.
   const choices = useMemo<AgentChoice[]>(() => prepared
     ? agentChoices(prepared.options, prepared.presets, recentAgentChoices())
@@ -258,7 +271,8 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
   // The folder the session starts in: its parent's, else the project's or collection's effective directory.
   const cwd = parent?.cwd || effectiveRoot || null;
   const git = useGitBranchInfo(cwd, !hidden);
-  const location = (ready ? prepared.locationNames : []).join(" / ");
+  const fallbackLocationNames = [project?.name, group?.name, parent?.name].filter((name): name is string => Boolean(name));
+  const location = (ready ? prepared.locationNames : fallbackLocationNames).join(" / ");
   const execPath = choice?.preset?.execPath || null;
   const models = useLaunchModels(spec?.id, { cwd, ...(execPath ? { execPath } : {}) });
   const catalog = models.catalog;
@@ -350,7 +364,17 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
   };
 
   const start = async () => {
-    if (!choice || !ready || busy || images.busy) return;
+    if (!choice || !hasOptions || busy || images.busy) return;
+    if (!ready) {
+      const pending = pendingPrepare.current;
+      if (!pending || pending.key !== contextKey) return;
+      setBusy(true);
+      const ok = await pending.promise;
+      if (!ok || pendingPrepare.current !== pending) {
+        setBusy(false);
+        return;
+      }
+    }
     const task = text.trim();
     const pictures = images.attachments.map(({ mimeType, data }) => ({ mimeType, data }));
     const request = {
@@ -406,18 +430,19 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
     : sessionType === "task" ? t("agentPicker.targetProject", systemLabel(t, "tasks"))
     : sessionType === "chat" ? t("agentPicker.targetProject", systemLabel(t, "chat"))
     : parent ? t("agentPicker.targetChild", parent.name, location) : t("agentPicker.targetProject", location);
-  const disabled = busy || !ready;
+  const disabled = busy || !hasOptions;
   // Until the user picks one, the field shows the mode the backend will apply: the preset's, else the
   // agent's default from Settings.
   const permissionValue = permission ?? choice?.preset?.permissionMode ?? (kind ? agentDefaults[kind]?.permissionMode : null) ?? null;
 
   return (
+    <PopoverHiddenBoundary hidden={hidden}>
     <div className="nsv" style={hidden ? { display: "none" } : undefined}>
       <div className="nsv-main">
         <header className="nsv-hero">
           <span className="nsv-hero-icon" aria-hidden="true">{agentGlyph(choice, 34)}</span>
           <h1 id={`${id}-title`}>{t("newSession.heading")}</h1>
-          {targetLabel && <p className="nsv-target">{targetLabel}</p>}
+          <p className="nsv-target" aria-hidden={!targetLabel || undefined}>{targetLabel || "\u00a0"}</p>
         </header>
 
         <div className="nsv-types" role="radiogroup" aria-label={t("newSession.typeLabel")}>
@@ -447,23 +472,23 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
         ) : (
           <section className="nsv-card" aria-labelledby={`${id}-title`}>
             <div className="nsv-grid">
-              {sessionType === "project" && <LaunchField label={t("newSession.location")}>
+              {sessionType === "project" && <div className="nsv-location"><LaunchField label={t("newSession.location")}>
                 <Select value={project?.id ?? ""} width="100%" menuPortal disabled={busy}
                   ariaLabel={t("newSession.location")} placeholder={t("agentPicker.selectProject")}
                   searchable searchPlaceholder={t("newSession.locationSearch")} noMatchLabel={t("tree.noMatch")}
                   options={pickable.map((p) => isVirtualProject(p)
-                    ? { value: p.id, label: p.name, icon: <Icons.collection size={13} />, hint: t("newSession.collectionOption") }
-                    : { value: p.id, label: p.name, icon: <Icons.folder size={13} /> })}
+                    ? { value: p.id, label: p.name, icon: <Icons.collection size={15} />, hint: t("newSession.collectionOption") }
+                    : { value: p.id, label: p.name, icon: <Icons.folder size={15} /> })}
                   onChange={retarget}
                   actions={[
-                    { id: "create", label: t("tree.createProject"), icon: <Icons.projectPlus size={13} />,
+                    { id: "create", label: t("tree.createProject"), icon: <Icons.projectPlus size={15} />,
                       onSelect: () => addProject(() => useTermStore.getState().setCreateProjectModalOpen(true)) },
-                    { id: "import", label: t("tree.importProject"), icon: <Icons.projectOpen size={13} />,
+                    { id: "import", label: t("tree.importProject"), icon: <Icons.projectOpen size={15} />,
                       onSelect: () => addProject(() => void useTermStore.getState().importProject()) },
-                    { id: "clone", label: t("tree.cloneProject"), icon: <Icons.projectClone size={13} />,
+                    { id: "clone", label: t("tree.cloneProject"), icon: <Icons.projectClone size={15} />,
                       onSelect: () => addProject(() => useTermStore.getState().setCloneModalOpen(true)) },
                   ]} />
-              </LaunchField>}
+              </LaunchField></div>}
               <LaunchField label={t("orch.agentLabel")}>
                 <Select value={choice?.id ?? ""} width="100%" menuPortal disabled={disabled || !choices.length}
                   ariaLabel={t("orch.agentLabel")}
@@ -543,7 +568,7 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
               <img src={dataUrl(image)} alt={image.name} />
               <button type="button" className="launch-image-remove" title={t("chat.attach.remove")}
                 aria-label={t("chat.attach.remove")} disabled={busy || images.busy} onClick={() => images.remove(image.id)}>
-                <Icons.close size={12} />
+                <Icons.close size={14} />
               </button>
             </div>)}
           </div>}
@@ -551,7 +576,7 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
             <span className="nsv-hint">{t("newSession.enterHint")}</span>
             <Button type="submit" variant="default" size="sm" className="nsv-start" disabled={disabled || !choice || images.busy}>
               {t(busy ? "newSession.starting" : "newSession.start")}
-              {!busy && <Icons.arrowUp size={13} aria-hidden="true" />}
+              {!busy && <Icons.arrowUp size={15} aria-hidden="true" />}
             </Button>
           </div>
         </div>
@@ -566,7 +591,7 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
             title={git.isRepo ? t("newSession.worktreeHint") : t("newSession.worktreeNotRepo")}>
             <Checkbox checked={worktree && git.isRepo} disabled={busy || !git.isRepo}
               onCheckedChange={(next) => setWorktree(next === true)} />
-            <Icons.branch size={13} aria-hidden="true" />
+            <Icons.branch size={15} aria-hidden="true" />
             <span>{t("spawn.worktreeLabel")}</span>
           </label>}
           {/* A disabled checkbox alone looks broken, so the reason is on screen, not only in the tooltip. */}
@@ -586,5 +611,6 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
         {error && <p className="nsv-error" role="alert">{error}</p>}
       </form>
     </div>
+    </PopoverHiddenBoundary>
   );
 }

@@ -191,7 +191,7 @@ export function InfoRow({
       }}
     >
       <span
-        style={{ flex: "0 0 84px", fontSize: 12, color: "var(--text-muted)" }}
+        style={{ flex: "0 0 84px", fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)" }}
       >
         {label}
       </span>
@@ -199,7 +199,7 @@ export function InfoRow({
         style={{
           flex: 1,
           minWidth: 0,
-          fontSize: 12.5,
+          fontSize: "var(--ui-fs)",
           color: "var(--text-primary)",
           fontFamily: mono
             ? 'Menlo, Monaco, "Courier New", monospace'

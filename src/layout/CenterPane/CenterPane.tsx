@@ -8,6 +8,7 @@ import { useMemoryLocation } from "../Memory/navigation";
 import { readPluginRoute, usePluginLocation, usePluginTab } from "../../plugins/navigation";
 import { PluginCenterRoute } from "../../plugins/PluginViews";
 import Icons from "../../components/Icons";
+import { PopoverHiddenBoundary } from "../../components/ui/popover";
 import { useT } from "../../i18n";
 import { effectiveCombo, formatCombo } from "../../hooks/shortcutRegistry";
 import { isShareSurface } from "../../ipc/shareBase";
@@ -401,22 +402,43 @@ export function CenterPane() {
           // A dormant leaf must not mount TerminalView, because mounting spawns the process.
           if (dormantSessions[id]) {
             return (
-              <DormantPane
-                key={`${id}:${epoch}`}
-                session={session}
-                area={info ? rectToStyle(info.rect) : FULL}
-                hidden={!visible}
-                onActivate={info ? () => handleActivate(info.paneId, id) : undefined}
-                onClose={info ? () => handleClose(info.paneId, id) : undefined}
-              />
+              <PopoverHiddenBoundary key={`${id}:${epoch}`} hidden={!visible}>
+                <DormantPane
+                  session={session}
+                  area={info ? rectToStyle(info.rect) : FULL}
+                  hidden={!visible}
+                  onActivate={info ? () => handleActivate(info.paneId, id) : undefined}
+                  onClose={info ? () => handleClose(info.paneId, id) : undefined}
+                />
+              </PopoverHiddenBoundary>
             );
           }
           // A chat-engine session has no PTY: the agent runs as a protocol peer in the backend, and this
           // pane is its whole interface. Mounting and unmounting it is free, unlike a terminal.
           if (session.engine === "chat") {
             return (
-              <Suspense key={`${id}:${epoch}`} fallback={null}>
-                <ChatPane
+              <PopoverHiddenBoundary key={`${id}:${epoch}`} hidden={!visible}>
+                <Suspense fallback={null}>
+                  <ChatPane
+                    session={session}
+                    cwd={cwd}
+                    area={info ? rectToStyle(info.rect) : FULL}
+                    hidden={!visible}
+                    focused={visible && id === activeSessionId}
+                    multi={multi}
+                    paneId={info?.paneId}
+                    onActivate={handleActivate}
+                    onSplit={handleSplit}
+                    onClose={handleClose}
+                  />
+                </Suspense>
+              </PopoverHiddenBoundary>
+            );
+          }
+          return (
+            <PopoverHiddenBoundary key={`${id}:${epoch}`} hidden={!visible}>
+              <Suspense fallback={null}>
+                <TerminalView
                   session={session}
                   cwd={cwd}
                   area={info ? rectToStyle(info.rect) : FULL}
@@ -429,35 +451,21 @@ export function CenterPane() {
                   onClose={handleClose}
                 />
               </Suspense>
-            );
-          }
-          return (
-            <Suspense key={`${id}:${epoch}`} fallback={null}>
-              <TerminalView
-                session={session}
-                cwd={cwd}
-                area={info ? rectToStyle(info.rect) : FULL}
-                hidden={!visible}
-                focused={visible && id === activeSessionId}
-                multi={multi}
-                paneId={info?.paneId}
-                onActivate={handleActivate}
-                onSplit={handleSplit}
-                onClose={handleClose}
-              />
-            </Suspense>
+            </PopoverHiddenBoundary>
           );
         })}
 
         {/* Document tabs follow the terminal keep-alive model: every open view remains mounted and
-            fills the stage. Inactive views use display:none, preserving edits, scroll position,
-            and undo history until closeTab unmounts them. */}
+            fills the stage. Keeping views mounted preserves edits and undo history until closeTab
+            unmounts them. */}
         {openTabs
           .filter((tabId) => docTabs[tabId])
           .map((tabId) => (
-            <Suspense key={tabId} fallback={null}>
-              <DocView tab={docTabs[tabId]} hidden={tabId !== activeTabId} />
-            </Suspense>
+            <PopoverHiddenBoundary key={tabId} hidden={tabId !== activeTabId}>
+              <Suspense fallback={null}>
+                <DocView tab={docTabs[tabId]} hidden={tabId !== activeTabId} />
+              </Suspense>
+            </PopoverHiddenBoundary>
           ))}
 
         {/* Task tabs stay mounted too: each keeps its own subscription to the conversation's events and
@@ -465,18 +473,22 @@ export function CenterPane() {
         {openTabs
           .filter((tabId) => taskTabs[tabId])
           .map((tabId) => (
-            <Suspense key={tabId} fallback={null}>
-              <TaskView tab={taskTabs[tabId]} hidden={tabId !== activeTabId} />
-            </Suspense>
+            <PopoverHiddenBoundary key={tabId} hidden={tabId !== activeTabId}>
+              <Suspense fallback={null}>
+                <TaskView tab={taskTabs[tabId]} hidden={tabId !== activeTabId} />
+              </Suspense>
+            </PopoverHiddenBoundary>
           ))}
 
         {/* New Session tabs stay mounted so a typed task and the chosen options survive tab switches. */}
         {openTabs
           .filter((tabId) => newSessionTabs[tabId])
           .map((tabId) => (
-            <Suspense key={tabId} fallback={null}>
-              <NewSessionView tab={newSessionTabs[tabId]} hidden={tabId !== activeTabId} />
-            </Suspense>
+            <PopoverHiddenBoundary key={tabId} hidden={tabId !== activeTabId}>
+              <Suspense fallback={null}>
+                <NewSessionView tab={newSessionTabs[tabId]} hidden={tabId !== activeTabId} />
+              </Suspense>
+            </PopoverHiddenBoundary>
           ))}
 
         {/* Browser tabs also remain mounted because unmounting destroys the native child WebView.
@@ -489,7 +501,9 @@ export function CenterPane() {
             // browser tab still reaches a remote client through mirror mode, where it renders as this
             // notice: the tab stays in place, so following the layout never closes the peer's tab.
             env.hasNativeHost ? (
-              <BrowserView key={tabId} tab={browserTabs[tabId]} hidden={tabId !== activeTabId} />
+              <PopoverHiddenBoundary key={tabId} hidden={tabId !== activeTabId}>
+                <BrowserView tab={browserTabs[tabId]} hidden={tabId !== activeTabId} />
+              </PopoverHiddenBoundary>
             ) : (
               <div
                 key={tabId}
@@ -501,7 +515,7 @@ export function CenterPane() {
                   padding: 24,
                   textAlign: "center",
                   color: "var(--text-dim)",
-                  fontSize: 13,
+                  fontSize: "var(--ui-fs)",
                 }}
               >
                 {t("browser.desktopOnly")}

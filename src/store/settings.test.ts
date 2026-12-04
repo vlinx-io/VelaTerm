@@ -487,3 +487,64 @@ describe("sortByActivity", () => {
     }
   });
 });
+
+describe("showHiddenProjectFiles", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("is off by default and only an explicit boolean true switches it on", () => {
+    expect(loadSettings().showHiddenProjectFiles).toBe(false);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ showHiddenProjectFiles: "true" }));
+    expect(loadSettings().showHiddenProjectFiles).toBe(false);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ showHiddenProjectFiles: 1 }));
+    expect(loadSettings().showHiddenProjectFiles).toBe(false);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ showHiddenProjectFiles: true }));
+    expect(loadSettings().showHiddenProjectFiles).toBe(true);
+  });
+
+  it("round-trips through the store setter and the cache hydration", () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    try {
+      useTermStore.getState().setShowHiddenProjectFiles(true);
+      expect(loadSettings().showHiddenProjectFiles).toBe(true);
+      useTermStore.setState({ showHiddenProjectFiles: false });
+      useTermStore.getState().hydrateSettingsFromCache();
+      expect(useTermStore.getState().showHiddenProjectFiles).toBe(true);
+      useTermStore.getState().setShowHiddenProjectFiles(false);
+      expect(loadSettings().showHiddenProjectFiles).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("macOS Option key preferences", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("defaults both keys to Normal and accepts only explicit boolean true", () => {
+    expect(loadSettings()).toMatchObject({ leftOptionAsMeta: false, rightOptionAsMeta: false });
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ leftOptionAsMeta: "true", rightOptionAsMeta: 1 }));
+    expect(loadSettings()).toMatchObject({ leftOptionAsMeta: false, rightOptionAsMeta: false });
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ leftOptionAsMeta: true, rightOptionAsMeta: false }));
+    expect(loadSettings()).toMatchObject({ leftOptionAsMeta: true, rightOptionAsMeta: false });
+  });
+
+  it("round-trips each side independently through store setter and cache hydration", () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const prev = {
+      leftOptionAsMeta: useTermStore.getState().leftOptionAsMeta,
+      rightOptionAsMeta: useTermStore.getState().rightOptionAsMeta,
+    };
+    try {
+      useTermStore.getState().setOptionAsMeta("left", true);
+      expect(loadSettings()).toMatchObject({ leftOptionAsMeta: true, rightOptionAsMeta: false });
+      useTermStore.getState().setOptionAsMeta("right", true);
+      expect(loadSettings()).toMatchObject({ leftOptionAsMeta: true, rightOptionAsMeta: true });
+      useTermStore.setState({ leftOptionAsMeta: false, rightOptionAsMeta: false });
+      useTermStore.getState().hydrateSettingsFromCache();
+      expect(useTermStore.getState()).toMatchObject({ leftOptionAsMeta: true, rightOptionAsMeta: true });
+    } finally {
+      useTermStore.setState(prev);
+      vi.unstubAllGlobals();
+    }
+  });
+});

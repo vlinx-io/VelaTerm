@@ -320,7 +320,7 @@ export function LoginGate({ children }: { children: ReactNode }) {
     return (
       <div className="fixed inset-0 grid place-items-center bg-background">
         {phase === "checking" ? (
-          <div className="text-[13px] text-muted-foreground">{t("login.connecting")}</div>
+          <div className="text-ui text-muted-foreground">{t("login.connecting")}</div>
         ) : (
           <Card className="w-[min(340px,calc(100vw-32px))] p-6 shadow-[var(--sh-shadow-md)]">
             <form onSubmit={submit} className="flex flex-col gap-3.5">
@@ -331,11 +331,11 @@ export function LoginGate({ children }: { children: ReactNode }) {
                       V
                     </span>
                     <div>
-                      <div className="text-[15px] font-bold leading-tight text-foreground">VelaTerm</div>
-                      <div className="text-[11px] text-muted-foreground">{t("login.remoteAccess")}</div>
+                      <div className="text-ui-lg font-bold leading-tight text-foreground">VelaTerm</div>
+                      <div className="text-ui-xs text-muted-foreground">{t("login.remoteAccess")}</div>
                     </div>
                   </div>
-                  <div className="text-[12px] text-muted-foreground">{t("login.desc")}</div>
+                  <div className="text-ui-sm text-muted-foreground">{t("login.desc")}</div>
                   <Input
                     type="password"
                     value={password}
@@ -343,21 +343,21 @@ export function LoginGate({ children }: { children: ReactNode }) {
                     autoFocus
                     autoComplete="current-password"
                     onChange={(e) => setPassword(e.target.value)}
-                    className="h-9 text-[13.5px]"
+                    className="h-9 text-ui-md"
                   />
                   <Button type="submit" variant="default" size="lg" disabled={submitting || !password} className="w-full">
                     {submitting ? t("login.connecting") : t("login.connect")}
                   </Button>
                   {error && (
-                    <Alert variant="destructive" className="justify-center py-2 text-center text-[12px]">
+                    <Alert variant="destructive" className="justify-center py-2 text-center text-ui-sm">
                       {error}
                     </Alert>
                   )}
                 </>
               ) : (
                 <>
-                  <div className="text-[15px] font-bold text-foreground">VelaTerm</div>
-                  <div className="text-[13px] leading-relaxed text-muted-foreground">
+                  <div className="text-ui-lg font-bold text-foreground">VelaTerm</div>
+                  <div className="text-ui-md leading-relaxed text-muted-foreground">
                     {t(phase === "need-pairing" ? "login.pairingRequired" : "login.authFailed")}
                   </div>
                   {phase === "auth-failed" && (

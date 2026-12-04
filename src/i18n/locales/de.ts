@@ -432,7 +432,10 @@ const de: typeof en = {
   "common.selectAll": "Alles auswählen", // Select All
   "common.copied": "Kopiert", // Copied
   "common.copyFailed": "Kopieren fehlgeschlagen. Bitte versuchen Sie es erneut.",
+  "chat.sync.connecting": "Verbindung zum Host wird hergestellt…",
   "chat.sync.loading": "Unterhaltung wird synchronisiert…",
+  "chat.sync.slow": "Warten auf Antwort des Hosts",
+  "chat.sync.retryingIn": (seconds: number) => `Neuer Versuch in ${seconds} s…`,
   "chat.sync.failed": "Synchronisierung fehlgeschlagen. Bereits geladene Nachrichten bleiben verfügbar.",
   "chat.sync.history": "Ältere Nachrichten laden",
   "chat.rail.title": "Ihre Nachrichten",
@@ -634,8 +637,11 @@ const de: typeof en = {
   "settings.maxLiveTabs": "Background limit", // Background limit
   "settings.maxLiveTabsHint": "Wie viele Sitzungen im Einzel-Tab-Modus im Hintergrund weiterlaufen. Oberhalb der Grenze wird die älteste untätige Sitzung geschlossen; arbeitende, auf eine Eingabe wartende oder ungelesen benachrichtigte bleiben erhalten.", // How many sessions keep running in the background in single-tab mode. Beyond the limit the oldest idle session is closed; ones that are working, waiting for you, or holding an unread notification are kept.
   "settings.defaultShell": "Standard-Shell", // Default shell
+  "settings.gitbashMinimalHint": "Das mitgelieferte minimale Git Bash enthält kein git, ssh und curl. Laden Sie das vollständige Paket herunter, um sie zu nutzen.",
   "settings.spawnConfirm": "Confirm before spawn", // Confirm before spawn
   "settings.spawnConfirmHint": "Gilt für Sitzungen, die ein Agent per vspawn ableitet, nicht für selbst geöffnete Tabs. Aktiviert lässt sich der Prompt vor dem Start prüfen und bearbeiten.", // Applies to sessions an agent derives with vspawn, not to tabs you open yourself. When on, you can review and edit the prompt before the session starts.
+  "settings.prConfirmBeforeCreate": "Vor PR-Erstellung bestätigen",
+  "settings.prConfirmBeforeCreateHint": "Wenn aktiviert, öffnet die automatische PR-Erstellung vorab eine Vorschau mit von KI entworfenem Titel und Beschreibung. Deaktiviert wird der Pull oder Merge Request direkt erstellt.",
   "settings.usageAuto": "Usage auto-refresh", // Usage auto-refresh
   "settings.usageRefresh": "Usage refresh", // Usage refresh
   "settings.autoContinue": "Nach Zurücksetzung fortsetzen", // Continue after limit resets
@@ -854,6 +860,28 @@ const de: typeof en = {
   "git.pr.cleanupForce": "Nicht committete Änderungen zwangsweise verwerfen",
   "git.pr.cleanupSubmit": "Aufräumen",
   "git.pr.cleanupSubmitting": "Wird aufgeräumt…",
+  "git.pr.baseField": "Ziel-Branch",
+  "git.pr.generateAi": "Mit KI entwerfen",
+  "git.pr.generating": "Wird erstellt…",
+  "git.pr.autoCreate": "PR erstellen",
+  "git.pr.autoCreateMr": "MR erstellen",
+  "git.pr.autoCreateTitle": "Änderungen stagen, committen, pushen, per KI entwerfen und vor dem Erstellen des Pull Requests prüfen",
+  "git.pr.autoCreateMrTitle": "Änderungen stagen, committen, pushen, per KI entwerfen und vor dem Erstellen des Merge Requests prüfen",
+  "git.pr.autoCreateDirectTitle": "Änderungen stagen, committen, pushen, per KI entwerfen und den Pull Request direkt erstellen",
+  "git.pr.autoCreateDirectMrTitle": "Änderungen stagen, committen, pushen, per KI entwerfen und den Merge Request direkt erstellen",
+  "git.pr.step.pull": "Branch wird aktualisiert…",
+  "git.pr.step.stage": "Änderungen werden vorgemerkt…",
+  "git.pr.step.commitMessage": "Commit-Nachricht wird entworfen…",
+  "git.pr.step.commit": "Änderungen werden committet…",
+  "git.pr.step.push": "Branch wird gepusht…",
+  "git.pr.step.draftPr": "PR-Details werden entworfen…",
+  "git.pr.step.creating": "Pull Request wird erstellt…",
+  "git.pr.autoBranchChanged": "Der aktive Branch hat sich während der Vorbereitung geändert. Bitte erneut versuchen.",
+  "git.pr.autoOperationInProgress": "Schließen Sie den laufenden Git-Vorgang ab oder brechen Sie ihn ab, bevor Sie einen PR erstellen.",
+  "git.pr.autoConflicts": "Lösen Sie zuerst alle Merge-Konflikte, bevor Sie einen PR erstellen.",
+  "git.pr.autoDiverged": "Dieser Branch weicht vom Upstream ab. Bitte erst pullen oder rebasen, bevor Sie einen PR erstellen.",
+  "git.pr.autoEmptyCommitMessage": "Es konnte keine Commit-Nachricht erstellt werden. Bitte manuell eingeben und erneut versuchen.",
+  "git.pr.autoNoCommits": "Auf diesem Branch gibt es keine neuen Commits gegenüber dem Ziel-Branch.",
   "git.push": "Push",
   "git.pushTitle": (u: string) => `Push nach ${u}`,
   "git.publish": "Branch veröffentlichen",
@@ -904,6 +932,10 @@ const de: typeof en = {
   "git.ask.commitPrompt": "Prüfe die bereitgestellten Änderungen (git diff --cached) und committe sie mit einer klaren, knappen Commit-Nachricht, die den Konventionen dieses Repositorys folgt. Committe nur, was bereitgestellt ist; stelle keine Dateien bereit, nimm keine aus der Bereitstellung heraus und bearbeite keine.",
   "git.ask.explain": (agent: string) => `${agent} um Erklärung bitten`,
   "git.ask.explainPrompt": (hash: string, subject: string) => `Erkläre anhand von git show ${hash}, was Commit ${hash} („${subject}“) ändert und warum. Ändere nichts.`,
+  "git.ask.session.resolve": "Konflikte lösen",
+  "git.ask.session.fix": "Git-Fehler beheben",
+  "git.ask.session.commit": "Änderungen committen",
+  "git.ask.session.explain": (hash: string) => `Commit ${hash} erklären`,
   "tree.merge": "Merge…", // TODO translate
   "tree.copyWorktreePath": "Copy worktree path",
   "tree.openWorktreeDir": "Open worktree folder",
@@ -976,6 +1008,10 @@ const de: typeof en = {
   "settings.termFont": "Schriftart des Terminals",
   "settings.termFontSize": "Schriftgröße des Terminals",
   "settings.termLineHeight": "Zeilenhöhe im Terminal",
+  "settings.optionKeyHint": "Claude Code nennt den Modus +Esc „Option as Meta“. Mit einer auf Normal eingestellten Optionstaste kannst du Sonderzeichen eingeben.",
+  "settings.leftOptionKey": "Linke Optionstaste",
+  "settings.rightOptionKey": "Rechte Optionstaste",
+  "settings.optionKeyNormal": "Normal",
   "settings.chatTypography": "Unterhaltungsansicht",
   "settings.chatTypographyHint": "Diese Einstellungen sind unabhängig vom Terminal und werden sofort wirksam. Standardmäßig verwendet Text die Schriftart der Oberfläche und Code deren Festbreitenschrift.",
   "settings.chatFont": "Schriftart der Unterhaltung",
@@ -1368,6 +1404,9 @@ const de: typeof en = {
   "tree.filterMarkSection": "Markierung", // Mark
   "tree.sortSection": "Reihenfolge", // Order
   "tree.sortByActivity": "Nach Aktivität sortieren", // Sort by activity
+  "tree.newSessionsAtTop": "Neue Sitzungen oben einfügen",
+  "tree.limitSidebarSessions": "Auf 5 Sitzungen begrenzen",
+  "tree.showMoreSessions": "Mehr anzeigen",
   "tree.sortByActivityHint": "Hält die zuletzt aktiven Projekte und Sitzungen oben; ausgeschaltet wird die manuelle Reihenfolge wiederhergestellt.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "Hauptansicht",
   "tree.viewUntitled": "Unbenannte Ansicht",
@@ -1640,6 +1679,9 @@ const de: typeof en = {
   "center.startHint": "Wählen Sie eine Sitzung in der Seitenleiste oder starten Sie eine neue.", // Pick one from the sidebar, or start something new.
   "tab.unsavedDot": "Ungespeicherte Änderungen", // Unsaved changes
   "tab.newTerminal": "Neues Terminal", // New terminal
+  "tab.listTabs": "Offene Tabs anzeigen",
+  "tab.filterPlaceholder": "Offene Tabs filtern…",
+  "tab.noMatchingTabs": "Keine passenden Tabs",
   "tab.newDocument": "Neues Dokument", // New document
   "tab.bgTitle": (n) => `Hintergrund-Tabs: ${n} (Prozesse laufen weiter)`, // Background keep-alive tabs: {n}…
   "tab.bgLabel": (n) => `Hintergrund ${n}`, // Background {n}
@@ -1895,6 +1937,11 @@ const de: typeof en = {
   // ── File-tree actions (Files context menu and header add button) ──
   "files.newFile": "Neue Datei", // New File
   "files.newFolder": "Neuer Ordner", // New Folder
+  "files.addFolder": "Ordner zum Arbeitsbereich hinzufügen", // Add Folder to Workspace
+  "files.addFolderConfirm": "Ordner hinzufügen", // Add Folder
+  "files.removeFolder": "Ordner aus Arbeitsbereich entfernen", // Remove Folder from Workspace
+  "files.folderAlreadyAdded": "Dieser Ordner ist bereits im Dateibaum geöffnet.", // This folder is already open in the file tree.
+  "files.folderMissing": "Fehlt", // Missing
   "files.nameLabel": "Name", // Name
   "files.newTooltip": "Neue Datei oder Ordner", // New file or folder
   "files.openInTerminal": "Open in Terminal",
@@ -3287,6 +3334,102 @@ const de: typeof en = {
   "explorer.search.remove": "Gespeicherte Suche entfernen",
   "explorer.search.matchCount": (n: number) => `${n.toLocaleString()} Treffer`,
   "explorer.search.moreFiles": (n: number) => (n === 1 ? "1 weitere Datei wird nicht angezeigt." : `${n.toLocaleString()} weitere Dateien werden nicht angezeigt.`),
+
+  "settings.setupWizard": "Einrichtungsassistent",
+  "settings.setupWizardHint": "Geführte Einrichtung für Design, Schriftarten und den Import von Agenten-Projekten erneut öffnen.",
+  "settings.setupWizardOpen": "Assistent öffnen",
+
+  "onboarding.ariaLabel": "VelaTerm Einrichtungsassistent",
+  "onboarding.stepsAria": "Einrichtungsschritte",
+  "onboarding.skip": "Überspringen",
+  "onboarding.stepTheme": "Design",
+  "onboarding.stepTypography": "Typografie",
+  "onboarding.stepProjects": "Projekte",
+  "onboarding.stepReady": "Bereit",
+  "onboarding.themeTitle": "Willkommen bei VelaTerm",
+  "onboarding.themeSubtitle": "Ein fokussierter Arbeitsbereich für Ihre Terminals und KI-Programmieragenten. Wählen Sie ein Design für lange Sitzungen.",
+  "onboarding.colorMode": "Farbmodus",
+  "onboarding.modeSystem": "System",
+  "onboarding.modeLight": "Hell",
+  "onboarding.modeDark": "Dunkel",
+  "onboarding.themePalette": "Farbpalette",
+  "onboarding.accentColor": "Akzentfarbe",
+  "onboarding.typographyTitle": "Schriftarten und Größen anpassen",
+  "onboarding.typographySubtitle": "Passen Sie Schriftarten und Schriftgrößen für Oberfläche, Terminal und Konversationsansicht an.",
+  "onboarding.densityCompactDesc": "Kompakte Schrift, Symbole und Leisten für mehr Inhalt auf einen Blick",
+  "onboarding.densityRegularDesc": "Ausgewogene Größe für alltägliche Desktop-Bildschirme",
+  "onboarding.densityComfyDesc": "Größere Schrift, Symbole und Bedienelemente für entspanntes Lesen",
+  "onboarding.fontsHeading": "Schriftarten und Größen",
+  "onboarding.uiFontHint": "Menüs, Seitenleiste, Tabs und Dialoge",
+  "onboarding.monoFont": "Terminal- und Code-Schriftart",
+  "onboarding.monoFontHint": "Terminalausgabe, Diffs und Codeblöcke",
+  "onboarding.typographyFootnote": "Sie können Schriftarten für Oberfläche, Terminal und Konversation jederzeit getrennt in den Einstellungen feinabstimmen.",
+  "onboarding.projectsTitle": "Agenten-Projekte importieren",
+  "onboarding.projectsSubtitle": "Übernehmen Sie lokale Repositories aus anderen KI-Agenten, damit Sie nicht mit einem leeren Arbeitsbereich starten.",
+  "onboarding.importSessionsToggle": "Native Agenten-Konversationen mitimportieren",
+  "onboarding.importSessionsHint": "Setzen Sie frühere Gespräche nahtlos in VelaTerm fort.",
+  "onboarding.sessionsScopeAria": "Konversationen pro Projekt",
+  "onboarding.sessionsRecent10": "Letzte 10 pro Projekt",
+  "onboarding.sessionsRecent5": "Letzte 5 pro Projekt",
+  "onboarding.sessionsAll": "Alle Konversationen",
+  "onboarding.discoveredCount": ({ count }: { count: number }) =>
+    count === 1 ? "1 Projekt gefunden" : `${count} Projekte gefunden`,
+  "onboarding.addLocalFolder": "Lokalen Ordner hinzufügen…",
+  "onboarding.searchProjects": "Nach Name, Pfad oder Agent filtern",
+  "onboarding.scanningProjects": "Lokale Agentenverläufe werden durchsucht…",
+  "onboarding.noMatchingProjects": "Keine gefundenen Projekte entsprechen Ihrem Filter.",
+  "onboarding.noDiscoveredProjects": "Auf diesem Gerät wurden keine vorhandenen Agenten-Projektverläufe gefunden. Fügen Sie einen beliebigen lokalen Ordner hinzu.",
+  "onboarding.alreadyImported": "Importiert",
+  "onboarding.projectSessionsBadge": ({ count }: { count: number }) =>
+    count === 1 ? "1 Sitzung" : `${count} Sitzungen`,
+  "onboarding.latestSessionPreview": (title: string) => `Zuletzt: ${title}`,
+  "onboarding.discoveryBoundaryNote": "Die automatische Erkennung durchsucht native Verläufe von Claude Code, Codex, OpenCode, Kiro, Pi, OMP, ZCode und DeepSeek. Agenten ohne lokalen Arbeitsbereichsindex (wie Antigravity, Cursor und Copilot) funktionieren sofort mit jedem hinzugefügten Ordner.",
+  "onboarding.readyTitle": "Ihr Arbeitsbereich ist bereit",
+  "onboarding.readySubtitle": "Alle Einstellungen wurden gespeichert. Wählen Sie, wie Sie Ihre erste Sitzung starten möchten.",
+  "onboarding.importSummaryWithSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `${projects} ${projects === 1 ? "Projekt" : "Projekte"} und ${sessions} ${sessions === 1 ? "Konversation" : "Konversationen"} wurden in die Seitenleiste importiert.`,
+  "onboarding.importSummaryProjectsOnly": ({ projects }: { projects: number }) =>
+    `${projects} ${projects === 1 ? "Projekt" : "Projekte"} wurden zur Seitenleiste hinzugefügt.`,
+  "onboarding.detectedAgentsTitle": "Erkannte KI-Agenten",
+  "onboarding.detectedAgentsCount": ({ count }: { count: number }) => `${count} bereit`,
+  "onboarding.noAgentsDetected": "Es wurden noch keine lokalen Agenten-CLIs erkannt.",
+  "onboarding.agentsInstallHint": "Sie können Antigravity, Claude Code, Codex und weitere Agenten jederzeit unter Einstellungen → Agenten installieren oder aktualisieren.",
+  "onboarding.launchpadTitle": "Startpunkt wählen",
+  "onboarding.actionResumeLatest": "Zuletzt importierte Konversation fortsetzen",
+  "onboarding.actionNewSession": "Neue KI-Sitzung starten",
+  "onboarding.actionNewSessionDesc": "Agent und Modell wählen und direkt mit einer Aufgabe beginnen",
+  "onboarding.actionEnterWorkspace": "Arbeitsbereich öffnen",
+  "onboarding.actionEnterWorkspaceDesc": "Seitenleiste, Terminals und Panels in Ruhe erkunden",
+  "onboarding.back": "Zurück",
+  "onboarding.stepProgress": ({ current, total }: { current: number; total: number }) =>
+    `Schritt ${current} von ${total}`,
+  "onboarding.nextTypography": "Weiter: Typografie",
+  "onboarding.nextProjects": "Weiter: Projekte importieren",
+  "onboarding.importing": "Importiere…",
+  "onboarding.importAndContinue": ({ count }: { count: number }) =>
+    count === 1 ? "1 Projekt importieren & weiter" : `${count} Projekte importieren & weiter`,
+  "onboarding.importProjectsAndSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `${projects} ${projects === 1 ? "Projekt" : "Projekte"} · ${sessions} ${sessions === 1 ? "Sitzung" : "Sitzungen"} importieren`,
+  "onboarding.agentFilterLabel": "Nach KI-Agent auswählen",
+  "onboarding.agentFilterAll": "Alle",
+  "onboarding.sessionsSelectedBadge": ({ selected, total }: { selected: number; total: number }) =>
+    `${selected} / ${total} ${total === 1 ? "Sitzung" : "Sitzungen"}`,
+  "onboarding.sessionsDrawerTitle": ({ selected, total }: { selected: number; total: number }) =>
+    `Zu importierende Sitzungen (${selected} / ${total})`,
+  "onboarding.selectAllSessions": "Alle auswählen",
+  "onboarding.clearSessions": "Leeren",
+  "onboarding.noAgentsSelected": "Wählen Sie oben mindestens einen KI-Agenten aus, um passende Projekte und Sitzungen anzuzeigen.",
+  "onboarding.continueWithoutImport": "Weiter",
+  "onboarding.finish": "VelaTerm starten",
+  "onboarding.previewAria": "Live-Vorschau des Arbeitsbereichs",
+  "onboarding.previewLabel": "Live-Vorschau",
+  "onboarding.previewSearch": "Sitzungen und Befehle suchen…",
+  "onboarding.previewProjectsHeading": "Projekte",
+  "onboarding.previewSessionOne": "Auth-Middleware beheben",
+  "onboarding.previewSessionTwo": "API-Schema prüfen",
+  "onboarding.previewUserPrompt": "Fasse die fehlgeschlagenen Tests zusammen und schlage eine saubere Lösung vor.",
+  "onboarding.previewAssistantReply": "Ursache in der Token-Aktualisierung gefunden. Nach dem Patch bestehen alle Prüfungen:",
+  "onboarding.previewFootnote": "Änderungen gelten sofort in VelaTerm und bleiben fensterübergreifend synchron.",
 };
 
 export default de;

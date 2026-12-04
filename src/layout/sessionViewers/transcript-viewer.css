@@ -14,7 +14,7 @@
 
 .tv-count {
   flex: 0 0 auto;
-  font-size: calc(var(--ui-fs) - 1.5px);
+  font-size: var(--ui-fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-faint);
 }
@@ -28,7 +28,7 @@
 /* Tools used by an archived assistant turn, under the prose it belongs to. */
 .tv-tools {
   margin-top: 6px;
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
   font-family: var(--chat-font);
   color: var(--text-faint);
 }

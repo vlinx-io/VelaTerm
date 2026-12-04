@@ -223,7 +223,7 @@ export function SessionKindIcon({
       {sessionIconEl(session, presets, size)}
       {inWorktree && (
         <span className="wt-badge" title={`${t("spawn.worktreeLabel")}${wtDir ? `: ${wtDir}` : ""}`}>
-          <Icons.branch size={8} sw={2} />
+          <Icons.branch size={9} sw={2} />
         </span>
       )}
     </>

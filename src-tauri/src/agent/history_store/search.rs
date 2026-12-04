@@ -114,6 +114,30 @@ fn indexed(app:&AppCtx,session:&str,query:&str) -> Result<Option<Value>,String> 
         "coverage":"complete","scannedBytes":0,"fullText":true})))
 }
 
+/// Wait briefly for scheduled background scans to catch up before snapshotting search watermarks.
+/// Small and recently appended recordings finish within milliseconds so newly written messages are
+/// immediately searchable; very large recordings still return bounded partial results once the
+/// wait budget elapses.
+fn wait_for_index(branch:&Branch,budget:Duration) {
+    if branch.error.is_some() || branch.sources.is_empty() {return;}
+    let needs_wait=|branch:&Branch| -> bool {
+        branch.sources.iter().any(|source| {
+            let state=source.index.read();
+            if state.generation!=source.generation || state.stale || state.status=="error" {return false;}
+            let limit=source.segment.end_byte.unwrap_or(source.size);
+            state.indexed<limit || state.status=="partial" || source.index.scanning()
+        })
+    };
+    if !needs_wait(branch) {return;}
+    let Ok(reader)=branch.store.subscribe(&branch.scope,&branch.sources,None) else {return;};
+    for source in &branch.sources {branch.store.schedule(branch.kind,source.clone());}
+    let deadline=Instant::now()+budget;
+    while Instant::now()<deadline && needs_wait(branch) {
+        std::thread::park_timeout(Duration::from_millis(10));
+    }
+    let _=branch.store.cancel_reader(&branch.scope,&reader);
+}
+
 fn read_with(session:&str,query:&str,cursor:Option<&str>,mut prepare:impl FnMut()->Result<Branch,String>) -> Result<Value,String> {
     if query.is_empty() {return Ok(json!({"hits":[],"nextCursor":null,"coverage":"complete","scannedBytes":0}));}
     if query.len()>512 {return Err("Search query exceeds its byte budget".into());}
@@ -124,6 +148,10 @@ fn read_with(session:&str,query:&str,cursor:Option<&str>,mut prepare:impl FnMut(
         let job=map.lock().unwrap().get(id).cloned().ok_or("cursor_expired: search job expired")?;
         (id.to_owned(),job,sequence)
     } else {
+        let initial=prepare()?;
+        wait_for_index(&initial,Duration::from_millis(500));
+        // Re-prepare after waiting so `generation` reflects any branch revision published by the
+        // completed scan rather than failing with `source_changed` on the very first page.
         let mut branch=prepare()?;
         let mut complete=branch.error.is_none();
         for source in &mut branch.sources {
@@ -321,6 +349,38 @@ mod tests {
         let branch=super::super::tests::indexed(&temp,&raw);let session=uuid::Uuid::new_v4().to_string();
         let page=read_with(&session,"needle",None,||Ok(branch.clone())).unwrap();assert_eq!(page["hits"].as_array().unwrap().len(),1);
         let page=read_with(&session,"private metadata",None,||Ok(branch.clone())).unwrap();assert!(page["hits"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn appended_antigravity_markdown_table_email_is_found_without_stale_watermark() {
+        let temp=super::super::tests::Temp::new();
+        let path=temp.0.join("transcript_full.jsonl");
+        let initial=json!({"type":"USER_INPUT","step_index":0,"created_at":"2026-11-30T01:51:00Z","content":"<USER_REQUEST>List customers</USER_REQUEST>"}).to_string()+"\n";
+        std::fs::write(&path,&initial).unwrap();
+        let store=super::super::store::Store::at(&temp.0).unwrap();
+        let segment=||super::super::source::Segment {path:path.clone(),native_id:"agy-conv".into(),end_byte:None,end_ordinal:None};
+        let source=store.register(crate::models::SessionKind::Antigravity,segment()).unwrap();
+        store.scan(crate::models::SessionKind::Antigravity,&source,&AtomicBool::new(false),false).unwrap();
+
+        // Append a 66-row Markdown table whose row #9 contains inline code `papasound@gmail.com`.
+        let mut table=String::from("| # | Channel | Email |\n|---:|---|---|\n");
+        for row in 1..=66 {
+            let email=if row==9 {"papasound@gmail.com".to_owned()} else {format!("user{row}@example.com")};
+            table.push_str(&format!("| {row} | `p4j-support-{row}` | `{email}` |\n"));
+        }
+        let appended=initial+&json!({"type":"PLANNER_RESPONSE","step_index":1,"status":"DONE","created_at":"2026-11-30T01:51:51Z","content":table}).to_string()+"\n";
+        std::fs::write(&path,appended).unwrap();
+
+        let session=uuid::Uuid::new_v4().to_string();
+        let prepare=|| -> Result<Branch,String> {
+            let registered=store.register(crate::models::SessionKind::Antigravity,segment())?;
+            super::super::api::bind(store.clone(),vec![registered],crate::models::SessionKind::Antigravity,"agy-conv".into(),None,&session)
+        };
+        let page=read_with(&session,"papasound@gmail.com",None,prepare).unwrap();
+        assert_eq!(page["coverage"],"complete");
+        let hits=page["hits"].as_array().unwrap();
+        assert_eq!(hits.len(),1,"{page:?}");
+        assert!(hits[0]["snippet"].as_str().unwrap().contains("papasound@gmail.com"));
     }
 }
 

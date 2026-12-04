@@ -145,6 +145,11 @@ export interface ClipboardCapability {
   readText(): Promise<string>;
   /** Read RGBA pixels from a clipboard image; currently supported only in the main Tauri window, otherwise null. */
   readImage(): Promise<{ rgba: Uint8Array; width: number; height: number } | null>;
+  /**
+   * Read an already-encoded image (PNG/JPEG/GIF/WebP) from the native clipboard as raw bytes, avoiding
+   * full-resolution RGBA IPC copies and main-thread canvas PNG re-encoding.
+   */
+  readImageBytes?(): Promise<{ bytes: Uint8Array; mime: string } | null>;
   /** Read local filesystem paths from the OS clipboard; returns an empty list when unavailable or on remote browsers. */
   readFiles(): Promise<string[]>;
 }
