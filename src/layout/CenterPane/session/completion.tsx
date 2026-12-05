@@ -80,6 +80,20 @@ export function mentionDir(query: string): string {
   return slash < 0 ? "" : query.slice(0, slash + 1);
 }
 
+/** Find the command or skill name at the caret, including inside a prompt. */
+export function findCommandMention(text: string, caret: number, inlineSlash = false) {
+  const before = text.slice(0, caret);
+  const match = /(?:^|\s)([/$])([^\s/$]*)$/.exec(before);
+  if (!match) return null;
+  const [, prefix, query] = match;
+  const tail = text.slice(caret).match(/^\S*/)?.[0] ?? "";
+  if (/[/$]/.test(tail)) return null;
+  const start = caret - query.length - 1;
+  const end = caret + tail.length;
+  if (prefix === "/" && !inlineSlash && (start !== 0 || end !== text.length)) return null;
+  return { prefix, query, start, end };
+}
+
 /**
  * Commands whose name starts with the query, then plugin skills whose own part does: Codex names a plugin
  * skill `plugin:skill`, and `$excel` should still reach `spreadsheets:excel-live-control`.
@@ -110,6 +124,7 @@ export function buildSuggestions({
   commands,
   configKeys,
   files = [],
+  inlineSlash = false,
 }: {
   draft: string;
   /** Caret position, which is what tells a mention being written from one already finished. */
@@ -118,6 +133,8 @@ export function buildSuggestions({
   configKeys: ChatConfigKey[];
   /** Children of the directory the current mention points into; empty until that listing arrives. */
   files?: FileCandidate[];
+  /** Whether the provider accepts slash invocations inside a prompt. */
+  inlineSlash?: boolean;
 }): Suggestion[] | null {
   const take = (items: Suggestion[], limit = LIMIT): Suggestion[] | null =>
     items.length && !(items.length === 1 && items[0].insert === draft)
@@ -178,51 +195,35 @@ export function buildSuggestions({
     );
   }
 
-  // Dollar mentions can appear within a Codex prompt; slash commands must start the draft.
-  const before = draft.slice(0, caret);
-  const dollar = /(?:^|\s)\$([^\s$]*)$/.exec(before);
-  if (dollar) {
-    const start = before.lastIndexOf("$");
-    const query = dollar[1].toLowerCase();
+  const command = findCommandMention(draft, caret, inlineSlash);
+  if (command) {
+    const { prefix, query, start, end } = command;
+    const standaloneSlash = prefix === "/" && start === 0 && end === draft.length;
+    // Provider entries can be referenced in a prompt; local commands are standalone.
+    const candidates = commands.filter((c) =>
+      standaloneSlash || (c.invocation && (prefix === "/" || start === 0 || c.invocation === "$")));
+    const seen = new Set<string>();
+    const suffix = draft.slice(end);
+    const hasSpace = /^\s/.test(suffix);
     return take(
-      matchCommands(commands.filter((c) => c.invocation && (start === 0 || c.invocation === "$")), query)
+      matchCommands(candidates, query.toLowerCase())
+        .filter((c) => {
+          if (prefix === "$") return true;
+          if (seen.has(c.name)) return false;
+          seen.add(c.name);
+          return true;
+        })
         .map((c) => {
-          const end = caret + (draft.slice(caret).match(/^[^\s$]*/)?.[0].length ?? 0);
-          const suffix = draft.slice(end);
-          const hasSpace = /^\s/.test(suffix);
-          const text = `${c.invocation}${c.name}${hasSpace ? "" : " "}`;
+          const text = `${c.invocation ?? "/"}${c.name}${hasSpace ? "" : " "}`;
           return {
-            id: `$${c.name}`,
-            label: `$${c.name}`,
+            id: prefix === "$" ? `$${c.name}` : c.name,
+            label: `${prefix}${c.name}`,
             hint: c.argumentHint,
             desc: c.description,
             insert: draft.slice(0, start) + text + suffix,
             caret: start + text.length + (hasSpace ? 1 : 0),
           };
         }),
-      commands.length,
-    );
-  }
-
-  const command = /^\/([^\s]*)$/.exec(draft);
-  if (command) {
-    const query = command[1].toLowerCase();
-    // Local commands come first. A same-named skill remains accessible through `$`.
-    const seen = new Set<string>();
-    return take(
-      matchCommands(commands, query)
-        .filter((c) => {
-          if (seen.has(c.name)) return false;
-          seen.add(c.name);
-          return true;
-        })
-        .map((c) => ({
-          id: c.name,
-          label: `/${c.name}`,
-          hint: c.argumentHint,
-          desc: c.description,
-          insert: `${c.invocation ?? "/"}${c.name} `,
-        })),
       commands.length,
     );
   }
