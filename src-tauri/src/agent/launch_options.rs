@@ -89,6 +89,8 @@ pub fn catalog() -> Vec<LaunchOption> {
         ),
         (Crush, "Crush", None, &[]),
         (Kimi, "Kimi Code", None, &[]),
+        // Droid takes its reasoning level through its own model picker, not a launch flag.
+        (Droid, "Droid", None, &[]),
         // Amp picks its model through its own modes (`--mode`), not an effort flag.
         (Amp, "Amp", None, &[]),
         // ZCode takes its model and reasoning level with every message of its protocol server, not as launch flags.
@@ -384,7 +386,7 @@ mod tests {
         let mut workflow: Vec<_> = options.iter().filter(|option| option.supports_plan_execute).map(|option| option.id.as_str()).collect();
         workflow.sort_unstable();
         assert_eq!(workflow, ["antigravity", "claude", "codex", "omp", "opencode", "pi"]);
-        assert_eq!(options.iter().filter(|s| s.accepts_task).count(), 17);
+        assert_eq!(options.iter().filter(|s| s.accepts_task).count(), 18);
         assert!(
             !options
                 .iter()

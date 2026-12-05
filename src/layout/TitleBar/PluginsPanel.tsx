@@ -137,7 +137,7 @@ export function PluginsPanel() {
   return (
     <div className="plugins-panel flex flex-col gap-3">
       <SectionTitle>{t("plugins.title")}</SectionTitle>
-      <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">
+      <p className="m-0 text-ui-sm leading-relaxed text-muted-foreground">
         {t("plugins.subtitle")}
       </p>
 
@@ -172,14 +172,14 @@ export function PluginsPanel() {
           </Button>
         </div>
       ) : (
-        <Alert className="bg-muted/50 py-2 text-[11.5px] text-muted-foreground">
+        <Alert className="bg-muted/50 py-2 text-ui-sm text-muted-foreground">
           {t("plugins.localOnlyHint")}
         </Alert>
       )}
 
       {mode && (
         <Card className="gap-2 bg-muted/40 p-3">
-          <span className="text-[11.5px] font-medium text-foreground">
+          <span className="text-ui-sm font-medium text-foreground">
             {mode === "archive" ? t("plugins.archivePathPrompt") : t("plugins.devPathPrompt")}
           </span>
           <div className="flex items-center gap-1.5">
@@ -211,13 +211,13 @@ export function PluginsPanel() {
       )}
 
       {error && (
-        <Alert variant="destructive" className="break-words py-2 text-[11.5px]">
+        <Alert variant="destructive" className="break-words py-2 text-ui-sm">
           {error}
         </Alert>
       )}
 
       {plugins.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-[12px] text-muted-foreground">
+        <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-ui-sm text-muted-foreground">
           {t("plugins.empty")}
         </div>
       ) : (
@@ -228,44 +228,44 @@ export function PluginsPanel() {
               <Card key={p.id} className="gap-2 p-3">
                 <div className="flex items-center gap-2">
                   <PluginIcon plugin={p} size={16} />
-                  <span className="text-[13px] font-semibold text-foreground">
+                  <span className="text-ui-md font-semibold text-foreground">
                     {p.name}
                   </span>
-                  <span className="font-[family-name:var(--font-mono)] text-[11px] text-muted-foreground">
+                  <span className="font-[family-name:var(--font-mono)] text-ui-xs text-muted-foreground">
                     v{p.version}
                   </span>
-                  <Badge variant="outline" className="text-[10.5px]">
+                  <Badge variant="outline" className="text-ui-xs">
                     {p.source === "dev" ? t("plugins.sourceDev") : t("plugins.sourceInstalled")}
                   </Badge>
-                  <Badge variant={statusBadgeVariant(p)} className="ml-auto text-[10.5px]">
+                  <Badge variant={statusBadgeVariant(p)} className="ml-auto text-ui-xs">
                     {statusLabel(p)}
                   </Badge>
                 </div>
 
                 {p.description && (
-                  <div className="text-[11.5px] leading-relaxed text-muted-foreground">
+                  <div className="text-ui-sm leading-relaxed text-muted-foreground">
                     {p.description}
                   </div>
                 )}
 
-                <div className="break-words font-[family-name:var(--font-mono)] text-[10.5px] text-muted-foreground">
+                <div className="break-words font-[family-name:var(--font-mono)] text-ui-xs text-muted-foreground">
                   {p.path}
                 </div>
 
                 {(p.cli.length > 0 || p.ptySchemes.length > 0 || p.skills.length > 0) && (
                   <div className="flex flex-wrap gap-1.5">
                     {p.cli.map((c) => (
-                      <Badge key={`cli-${c}`} variant="secondary" className="font-[family-name:var(--font-mono)] text-[10.5px]">
+                      <Badge key={`cli-${c}`} variant="secondary" className="font-[family-name:var(--font-mono)] text-ui-xs">
                         CLI: {c}
                       </Badge>
                     ))}
                     {p.ptySchemes.map((s) => (
-                      <Badge key={`pty-${s}`} variant="secondary" className="font-[family-name:var(--font-mono)] text-[10.5px]">
+                      <Badge key={`pty-${s}`} variant="secondary" className="font-[family-name:var(--font-mono)] text-ui-xs">
                         PTY: {s}://
                       </Badge>
                     ))}
                     {p.skills.map((sk) => (
-                      <Badge key={`skill-${sk}`} variant="secondary" className="font-[family-name:var(--font-mono)] text-[10.5px]">
+                      <Badge key={`skill-${sk}`} variant="secondary" className="font-[family-name:var(--font-mono)] text-ui-xs">
                         Skill: {sk}
                       </Badge>
                     ))}
@@ -273,7 +273,7 @@ export function PluginsPanel() {
                 )}
 
                 {p.lastError && (
-                  <div className="break-words text-[11px] text-destructive">
+                  <div className="break-words text-ui-xs text-destructive">
                     {p.lastError}
                   </div>
                 )}
@@ -324,10 +324,10 @@ export function PluginsPanel() {
 
       {confirmUninstall && (
         <Alert variant="destructive" className="flex-col gap-2.5">
-          <span className="text-[12px] font-semibold text-foreground">
+          <span className="text-ui-sm font-semibold text-foreground">
             {t("plugins.uninstallConfirm", confirmUninstall.name)}
           </span>
-          <label className="flex cursor-pointer select-none items-center gap-2 text-[11.5px] text-muted-foreground">
+          <label className="flex cursor-pointer select-none items-center gap-2 text-ui-sm text-muted-foreground">
             <Checkbox
               checked={removeData}
               onCheckedChange={(checked) => setRemoveData(checked === true)}

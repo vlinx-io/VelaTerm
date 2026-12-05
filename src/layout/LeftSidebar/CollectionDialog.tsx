@@ -1,12 +1,13 @@
 //! Collection creation, renaming, and working-directory binding reuse the shared asynchronous form with URL-backed presentation drafts.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FormModal, type FieldDef } from "../../components/FormModal";
 import Icons from "../../components/Icons";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useT } from "../../i18n";
 import { isTauri } from "../../ipc/transport";
+import { cn } from "../../lib/utils";
 import { env, platform } from "../../platform";
 import { FolderPickerModal } from "../../remote/FolderPickerModal";
 import { useTermStore } from "../../store/termStore";
@@ -37,8 +38,10 @@ function WorkingDirInput({
   ariaLabel: string;
 }) {
   const t = useT();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const native = isTauri || env.isElectron;
+  const hasValue = value.length > 0;
 
   const browse = async () => {
     if (!native) {
@@ -51,36 +54,45 @@ function WorkingDirInput({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-center gap-1.5">
-        <Input
-          className="flex-1 min-w-0 font-mono text-[12px]"
-          aria-label={ariaLabel}
-          disabled={disabled}
-          autoFocus={autoFocus}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder={placeholder}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => void browse()}>
-          <Icons.folder size={13} />
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Input
+            ref={inputRef}
+            className={cn("font-mono text-ui-sm", hasValue && "pr-7")}
+            aria-label={ariaLabel}
+            disabled={disabled}
+            autoFocus={autoFocus}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={placeholder}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+          />
+          {hasValue && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              disabled={disabled}
+              title={t("collection.clearWorkingDir")}
+              aria-label={t("collection.clearWorkingDir")}
+              className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                onChange("");
+                inputRef.current?.focus();
+              }}
+            >
+              <Icons.x size={12} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+        <Button type="button" variant="outline" className="shrink-0" disabled={disabled} onClick={() => void browse()}>
+          <Icons.folder size={14} aria-hidden="true" />
           {t("location.browse")}
         </Button>
-        {value.trim() && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabled}
-            onClick={() => onChange("")}
-          >
-            {t("collection.clearWorkingDir")}
-          </Button>
-        )}
       </div>
-      <div className="text-[11px] leading-relaxed text-muted-foreground break-all">{hint}</div>
+      <div className="text-ui-xs leading-relaxed text-muted-foreground break-words">{hint}</div>
       {pickerOpen && (
         <FolderPickerModal
           title={t("location.pickerTitle")}

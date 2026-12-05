@@ -57,6 +57,7 @@ impl ChatManager {
     }
 
     fn restart_claude_bypass_inner(&self, app: &AppCtx, session_id: &str, pid: u32) -> Result<(), String> {
+        let _start = self.engine_guard(session_id);
         let previous = self.sessions.lock().unwrap().get(session_id).cloned()
             .ok_or("CHAT_PERMISSION_RESTART_STALE")?;
         let _action = previous.action.lock().unwrap();
@@ -99,12 +100,9 @@ impl ChatManager {
 
         let callbacks=previous.callbacks.write().unwrap();
         previous.released.store(true, Ordering::Relaxed);
-        {
-            let mut child = previous.child.lock().unwrap();
-            terminate_owned(&mut child);
-            child.wait().map_err(|error| format!("Failed to wait for the agent: {error}"))?;
-        }
-        if let Some(owner)=previous.owner.lock().unwrap().take() { owner.retire(app,session_id); }
+        let reaped = reap_terminated_process(session_id, &previous)
+            .map_err(|error| format!("Failed to wait for the agent: {error}"))?;
+        let drained = previous.owner.lock().unwrap().take().is_none_or(|owner| owner.retire(app,session_id));
         drop(callbacks);
         *previous.stdin.lock().unwrap() = None;
         previous.alive.store(false, Ordering::Relaxed);
@@ -119,9 +117,13 @@ impl ChatManager {
         previous.timeline.lock().unwrap().replace_all(rows.clone());
         emit(app, session_id, json!({"type":"turnCompleted"}));
         emit_state(app, session_id, AgentState::Waiting);
+        if reaped.is_none() || !drained {
+            crate::session_state::set_alive(app, session_id, true);
+            return Err("The previous agent process did not exit after termination. Wait for it to finish exiting before continuing this conversation.".into());
+        }
 
         let result = (|| {
-            self.start_inner(app, session_id, SessionKind::Claude, cwd.as_deref(), &bin,
+            self.start_inner_locked(app, session_id, SessionKind::Claude, cwd.as_deref(), &bin,
                 resume.as_deref(), model.as_deref(), effort.as_deref(), Some(&old_mode),
                 None, &extra_args, fast_mode)?;
             let next = self.sessions.lock().unwrap().get(session_id).cloned().ok_or("Agent did not start")?;
@@ -148,15 +150,12 @@ impl ChatManager {
             let retained = self.sessions.lock().unwrap().get(session_id).cloned().unwrap_or(previous.clone());
             retained.released.store(true, Ordering::Relaxed);
             retained.alive.store(false, Ordering::Relaxed);
-            {
-                let mut child = retained.child.lock().unwrap();
-                terminate_owned(&mut child);
-                let _ = child.wait();
-            }
+            let retained_reaped = reap_terminated_process(session_id, &retained).ok().flatten().is_some();
+            let retained_drained = retained.owner.lock().unwrap().take().is_none_or(|owner| owner.retire(app, session_id));
             *retained.mode.lock().unwrap() = old_mode.clone();
             retained.timeline.lock().unwrap().replace_all(rows);
             // Keep the newest epoch: clients correctly reject resets from an older process.
-            crate::session_state::set_alive(app, session_id, false);
+            crate::session_state::set_alive(app, session_id, !retained_reaped || !retained_drained);
             emit(app, session_id, reset_event(&retained));
             emit(app, session_id, json!({"type":"settingsChanged","mode":old_mode}));
             emit(app, session_id, json!({"type":"exited","code":0,"stderr":"","released":true}));

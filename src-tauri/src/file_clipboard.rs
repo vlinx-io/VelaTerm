@@ -584,7 +584,117 @@ mod platform {
             Ok(())
         })
     }
+
+    /// Raw bytes read directly from `NSPasteboard` so pasting does not round-trip through full-size RGBA.
+    #[cfg(feature = "gui")]
+    pub enum NativeClipboardImage {
+        /// Already encoded as PNG, JPEG, GIF, or WebP.
+        Encoded(Vec<u8>),
+        /// Uncompressed/TIFF image data that needs transcoding to PNG.
+        Tiff(Vec<u8>),
+    }
+
+    #[cfg(feature = "gui")]
+    unsafe fn read_item_data(item: *mut AnyObject, types: *mut AnyObject, uti: &str) -> Option<Vec<u8>> {
+        let ns_type = NSString::from_str(uti);
+        let offered: bool = msg_send![types, containsObject: &*ns_type];
+        if !offered {
+            return None;
+        }
+        let data: *mut AnyObject = msg_send![item, dataForType: &*ns_type];
+        if data.is_null() {
+            return None;
+        }
+        let len: usize = msg_send![data, length];
+        let ptr: *const u8 = msg_send![data, bytes];
+        if len == 0 || ptr.is_null() {
+            return None;
+        }
+        Some(std::slice::from_raw_parts(ptr, len).to_vec())
+    }
+
+    /// Reads an image directly from `NSPasteboard`, preferring already-encoded formats (`public.png`,
+    /// `public.jpeg`, `com.compuserve.gif`, `org.webmproject.webp`) over `public.tiff` so macOS does
+    /// not decode and synthesize a large uncompressed TIFF when PNG is already on the pasteboard.
+    #[cfg(feature = "gui")]
+    pub fn read_native_image() -> Option<NativeClipboardImage> {
+        const ENCODED_TYPES: &[&str] = &[
+            "public.png",
+            "public.jpeg",
+            "com.compuserve.gif",
+            "org.webmproject.webp",
+        ];
+        autoreleasepool(|_| unsafe {
+            let pasteboard: *mut AnyObject =
+                msg_send![objc2::class!(NSPasteboard), generalPasteboard];
+            if pasteboard.is_null() {
+                return None;
+            }
+            let items: *mut AnyObject = msg_send![pasteboard, pasteboardItems];
+            if items.is_null() {
+                return None;
+            }
+            let count: usize = msg_send![items, count];
+            for index in 0..count {
+                let item: *mut AnyObject = msg_send![items, objectAtIndex: index];
+                let types: *mut AnyObject = msg_send![item, types];
+                if types.is_null() {
+                    continue;
+                }
+                for uti in ENCODED_TYPES {
+                    if let Some(bytes) = read_item_data(item, types, uti) {
+                        return Some(NativeClipboardImage::Encoded(bytes));
+                    }
+                }
+            }
+            for index in 0..count {
+                let item: *mut AnyObject = msg_send![items, objectAtIndex: index];
+                let types: *mut AnyObject = msg_send![item, types];
+                if types.is_null() {
+                    continue;
+                }
+                if let Some(bytes) = read_item_data(item, types, "public.tiff") {
+                    return Some(NativeClipboardImage::Tiff(bytes));
+                }
+            }
+            None
+        })
+    }
+
+    /// Writes raw PNG bytes directly to `NSPasteboard` as `public.png`, matching macOS `screencapture -c`
+    /// and avoiding an unnecessary PNG -> RGBA -> TIFF round-trip.
+    #[cfg(feature = "gui")]
+    pub fn write_native_png(png: &[u8]) -> Result<(), String> {
+        if png.is_empty() {
+            return Err("Image data is empty".to_string());
+        }
+        autoreleasepool(|_| unsafe {
+            let pasteboard: *mut AnyObject =
+                msg_send![objc2::class!(NSPasteboard), generalPasteboard];
+            if pasteboard.is_null() {
+                return Err("System clipboard is unavailable".to_string());
+            }
+            let ns_data: *mut AnyObject = msg_send![
+                objc2::class!(NSData),
+                dataWithBytes: png.as_ptr(),
+                length: png.len()
+            ];
+            if ns_data.is_null() {
+                return Err("Failed to prepare clipboard image data".to_string());
+            }
+            let _: isize = msg_send![pasteboard, clearContents];
+            let png_type = NSString::from_str("public.png");
+            let ok: bool = msg_send![pasteboard, setData: ns_data, forType: &*png_type];
+            if !ok {
+                return Err("Failed to write image to clipboard".to_string());
+            }
+            Ok(())
+        })
+    }
 }
+
+#[cfg(all(target_os = "macos", feature = "gui"))]
+pub use platform::{read_native_image, write_native_png, NativeClipboardImage};
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod platform {

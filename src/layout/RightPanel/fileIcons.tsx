@@ -7,6 +7,8 @@
 //! - `icon` names keys in Icons.tsx and `color` names a vlinx.css variable. Apply color to the outer
 //!   element because the icons stroke with currentColor; see RightPanel's renderFileIcon.
 
+import type { IconName } from "../../components/Icons";
+
 // Muted type colors, backed by light- and dark-theme `--c-*` variables in vlinx.css.
 const BLUE = "var(--c-blue)";
 const YELLOW = "var(--c-yellow)";
@@ -19,7 +21,7 @@ const FAINT = "var(--c-faint)";
 
 export interface FileIconSpec {
   /** Icon key from components/Icons.tsx. */
-  icon: string;
+  icon: IconName;
   /** CSS color from a vlinx.css `--c-*` variable. */
   color: string;
 }
@@ -101,10 +103,11 @@ const DEFAULT_FILE: FileIconSpec = { icon: "file", color: FAINT };
 /** Return an outline icon and muted color; directories switch between folder and folderOpen. */
 export function fileIcon(name: string, isDir: boolean, open = false): FileIconSpec {
   if (isDir) return open ? DIR_OPEN : DIR_CLOSED;
-  const lower = name.toLowerCase();
-  if (NAME[lower]) return NAME[lower];
+  const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
+  const lower = (slash >= 0 ? name.slice(slash + 1) : name).toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(NAME, lower)) return NAME[lower];
   if (lower.endsWith(".d.ts")) return { icon: "code", color: BLUE };
   const dot = lower.lastIndexOf(".");
   const ext = dot > 0 ? lower.slice(dot + 1) : "";
-  return EXT[ext] ?? DEFAULT_FILE;
+  return Object.prototype.hasOwnProperty.call(EXT, ext) ? EXT[ext] : DEFAULT_FILE;
 }

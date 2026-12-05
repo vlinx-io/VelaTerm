@@ -297,7 +297,7 @@ impl PtyManager {
         }
         // A delayed terminal launch must not cross a completed Chat handoff.
         let transition_app=app.clone();
-        let _transition=kind.supports_chat().then(||transition_app.chat().engine_guard());
+        let _transition=kind.supports_chat().then(||transition_app.chat().engine_guard(&id));
         if kind.supports_chat() {
             let session=crate::db::repo::get_session(&app.db().conn.lock().unwrap(),&id)?
                 .ok_or("Session not found")?;
@@ -554,6 +554,7 @@ impl PtyManager {
                 | SessionKind::Kiro
                 | SessionKind::Grok
                 | SessionKind::Zoo
+                | SessionKind::Droid
                 | SessionKind::Amp
         );
         if is_agent_session {
@@ -652,6 +653,20 @@ impl PtyManager {
         // hooks remain available even if the data directory cannot be resolved.
         cmd.env("VLX_EXE", &exe_path);
 
+        // On Windows, point Claude Code at VelaTerm's bundled/full Git Bash (or system Git Bash) when the
+        // user has not configured CLAUDE_CODE_GIT_BASH_PATH, so clean Windows installs work out of the box.
+        #[cfg(windows)]
+        if wsl_distro.is_none() {
+            let env_key = crate::agent::gitbash::CLAUDE_GIT_BASH_ENV;
+            let already_set = cmd.get_env(env_key).is_some_and(|v| !v.is_empty())
+                || std::env::vars_os().any(|(k, v)| k.eq_ignore_ascii_case(env_key) && !v.is_empty());
+            if !already_set {
+                if let Some(bash) = crate::agent::gitbash::claude_git_bash(app.data_dir().ok().as_deref()) {
+                    cmd.env(env_key, bash.as_os_str());
+                }
+            }
+        }
+
         // Build in-memory injection and the launch command for typed sessions. Read the configured executable
         // path at spawn time so settings changes apply to the next launch. A generated wrapper whose payload is
         // gone resolves to `Broken`: the launch then reports the agent as missing instead of letting the shell
@@ -674,6 +689,14 @@ impl PtyManager {
         // `<data_dir>/pi/`, OMP's under `<data_dir>/omp/`. The static extension reads the session's injected
         // `VLX_*` values and reports without persisting the port or token. If installation fails, log it and let
         // the agent launch without authoritative state, matching OpenCode's screen-detection fallback.
+        // Droid's terminal has no model flag: a model chosen for a new conversation reaches it through the
+        // per-launch settings file instead. A resumed or forked conversation keeps the model it already has.
+        let droid_model: Option<String> = (kind == SessionKind::Droid && resume_id.is_none())
+            .then(|| {
+                let session = crate::agent::session_settings::session(&app, &id).ok()?;
+                crate::agent::session_settings::resolve(&app, &session).ok()?.model
+            })
+            .flatten();
         let agent_ext_path: Option<String> = match kind {
             SessionKind::Pi | SessionKind::Omp => {
                 let (label, install): (&str, fn(&std::path::Path) -> std::io::Result<std::path::PathBuf>) =
@@ -693,6 +716,18 @@ impl PtyManager {
                     Err(_) => None,
                 }
             }
+            // Droid takes its hooks from a settings file for this launch only (`--settings`), written under VelaTerm's
+            // own data directory. A failed install lets Droid launch with the activity fallback.
+            SessionKind::Droid => match app.data_dir() {
+                Ok(data_dir) => match crate::agent::droid::install(&data_dir, std::path::Path::new(&exe_path), droid_model.as_deref()) {
+                    Ok(p) => Some(p.to_string_lossy().to_string()),
+                    Err(e) => {
+                        crate::diagnostic_warn!("failed to install droid hook settings (droid status reporting unavailable): {e}");
+                        None
+                    }
+                },
+                Err(_) => None,
+            },
             _ => None,
         };
         // Refresh the Kiro shadow agent before building the launch command. It re-clones the user's default
@@ -745,6 +780,10 @@ impl PtyManager {
                 for (key, value) in values { cmd.env(key, value); }
                 Some(if opencode_v2 {crate::agent::session_settings::without_selection_args(kind,Some(&args))}else{args})
             } else { extra_args }
+        } else { extra_args };
+        // The `--model` marker the dialog stored is Droid-only bookkeeping: its terminal would reject the flag.
+        let extra_args = if kind == SessionKind::Droid {
+            Some(crate::agent::session_settings::without_selection_args(kind, extra_args.as_deref())).filter(|a| !a.trim().is_empty())
         } else { extra_args };
         let extra_args = if opencode_v2 {
             let mut args=crate::agent::session_settings::without_selection_args(kind,extra_args.as_deref());
@@ -1475,6 +1514,24 @@ impl PtyManager {
             }
             // Zoo Code has no injectable lifecycle hooks yet; mark its type and combine TUI detection with
             // PTY activity monitoring for long-running tools.
+            // Droid is marked immediately and relies on the lifecycle hooks injected through `--settings`; the
+            // activity monitor is only a fallback until the first hook arrives.
+            SessionKind::Droid => {
+                app_extra.emit(
+                    &status_event_extra,
+                    StatusSignal::Agent {
+                        agent: Some("droid".to_string()),
+                        state_source: None,
+                    },
+                );
+                spawn_status_monitor(
+                    app_extra,
+                    status_event_extra,
+                    Arc::clone(&last_activity),
+                    Arc::clone(&alive),
+                    None,
+                );
+            }
             SessionKind::Zoo => {
                 app_extra.emit(
                     &status_event_extra,

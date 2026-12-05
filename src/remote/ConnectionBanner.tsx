@@ -116,7 +116,7 @@ export function ConnectionBanner() {
   return (
     <Alert
       variant="destructive"
-      className="fixed inset-x-0 top-0 z-[10000] items-center justify-center gap-3 rounded-none border-x-0 border-t-0 bg-destructive px-3 py-1.5 text-[12.5px] font-semibold text-destructive-foreground"
+      className="fixed inset-x-0 top-0 z-[10000] items-center justify-center gap-3 rounded-none border-x-0 border-t-0 bg-destructive px-3 py-1.5 text-ui font-semibold text-destructive-foreground"
     >
       <span>{message}</span>
       <Button

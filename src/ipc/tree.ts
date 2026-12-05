@@ -46,6 +46,24 @@ export function setCollectionWorkingDir(
   });
 }
 
+/** Attach an additional root directory to a project or standalone session. */
+export function addExtraRoot(
+  kind: "project" | "session",
+  id: string,
+  path: string,
+): Promise<string[]> {
+  return invoke<string[]>("add_extra_root", { kind, id, path: path.trim() });
+}
+
+/** Detach an additional root directory from a project or standalone session without touching disk. */
+export function removeExtraRoot(
+  kind: "project" | "session",
+  id: string,
+  path: string,
+): Promise<string[]> {
+  return invoke<string[]>("remove_extra_root", { kind, id, path: path.trim() });
+}
+
 /** Clone a remote repository under parentDir and import it as a project. Derive an empty folderName
  * from the repository URL and use the default branch when branch is empty. */
 export function cloneProject(
@@ -357,4 +375,52 @@ export function importAgentSessions(
   sessions: Pick<HistoricalSession, "kind" | "agentSessionId">[],
 ): Promise<Session[]> {
   return invoke("import_agent_sessions", { projectId, sessions });
+}
+
+export interface DiscoveredAgentProject {
+  directory: string;
+  name: string;
+  agents: SessionKind[];
+  sessionCount: number;
+  importableSessionCount: number;
+  lastUpdatedAt: number;
+  imported: boolean;
+  existingProjectId: string | null;
+  recentSessions: HistoricalSession[];
+  sessions: HistoricalSession[];
+}
+
+export interface DiscoveredProjects {
+  projects: DiscoveredAgentProject[];
+  warnings: string[];
+}
+
+export interface ProjectImportRequest {
+  directory: string;
+  importSessions: boolean;
+  maxSessions?: number;
+  agentKinds?: SessionKind[];
+  selectedSessions?: Pick<HistoricalSession, "kind" | "agentSessionId">[];
+}
+
+export interface ImportedProjectSummary {
+  project: Project;
+  importedSessions: Session[];
+}
+
+export interface BatchProjectImportResult {
+  projects: ImportedProjectSummary[];
+  totalProjects: number;
+  totalSessions: number;
+  warnings: string[];
+}
+
+export function discoverAgentProjects(): Promise<DiscoveredProjects> {
+  return invoke("discover_agent_projects");
+}
+
+export function importAgentProjects(
+  projects: ProjectImportRequest[],
+): Promise<BatchProjectImportResult> {
+  return invoke("import_agent_projects", { projects });
 }

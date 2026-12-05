@@ -966,6 +966,9 @@ pub fn read(kind: SessionKind, agent_session_id: &str) -> Result<Vec<TranscriptM
         SessionKind::Kimi => {
             Err("Transcript view is not supported for kimi sessions yet".to_string())
         }
+        SessionKind::Droid => {
+            Err("Transcript view is not supported for droid sessions yet".to_string())
+        }
         // Amp threads live on Amp's servers; archives fall back to recording playback.
         SessionKind::Amp => {
             Err("Transcript view is not supported for amp sessions yet".to_string())

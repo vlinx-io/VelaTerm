@@ -105,6 +105,8 @@ describe("clipboard file resolution for paste (#195)", () => {
     expect(imageMimeForPath("/a/b/dir.png/")).toBeNull();
     expect(imageMimeForPath("/a/b/README.md")).toBeNull();
     expect(imageMimeForPath("/a/b/.png")).toBeNull();
+    expect(imageMimeForPath("/a/b/native-allowed.constructor")).toBeNull();
+    expect(imageMimeForPath("/a/b/sample.toString")).toBeNull();
   });
 
   it("formats and inserts spaced quoted paths into controlled text fields", () => {

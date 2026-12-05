@@ -9,7 +9,8 @@ import Icons from "../../components/Icons";
 import { useT } from "../../i18n";
 import { getSessionCwd } from "../../ipc/commands";
 import { useTermStore } from "../../store/termStore";
-import { projectRoot, resolveProjectPath, type Group, type Project, type Session } from "../../types";
+import { isVirtualProject, projectRoot, resolveProjectPath, type Group, type Project, type Session } from "../../types";
+import { isSystemCollection } from "../LeftSidebar/systemCollections";
 import { FilesTab } from "./FilesTab";
 import { GitTab } from "./git/GitTab";
 import { InfoTab } from "./InfoTab";
@@ -195,6 +196,34 @@ export function RightPanel() {
   const memoryRoute = new URLSearchParams(search).get("memory") ?? "";
   const memoryInfoRoute = /^(entry|history|collection)\//.test(memoryRoute) ? memoryRoute : "";
 
+  const folderProject = project && !isVirtualProject(project) ? project : null;
+  const persistedSession = session && !ephemeralSessions[session.id] ? session : null;
+  const userCollection = project && isVirtualProject(project) && !isSystemCollection(project.id) ? project : null;
+  const extraRootsTarget: { kind: "project" | "session"; id: string } | null = isShareSurface
+    ? null
+    : folderProject
+      ? { kind: "project", id: folderProject.id }
+      : persistedSession
+        ? { kind: "session", id: persistedSession.id }
+        : userCollection && !!cwd
+          ? { kind: "project", id: userCollection.id }
+          : null;
+  const extraRoots = isShareSurface
+    ? []
+    : folderProject
+      ? (folderProject.extraRoots ?? [])
+      : persistedSession
+        ? (persistedSession.extraRoots ?? [])
+        : userCollection
+          ? (userCollection.extraRoots ?? [])
+          : [];
+  const handleAddExtraRoot = extraRootsTarget
+    ? (path: string) => useTermStore.getState().addExtraRoot(extraRootsTarget.kind, extraRootsTarget.id, path)
+    : undefined;
+  const handleRemoveExtraRoot = extraRootsTarget
+    ? (path: string) => useTermStore.getState().removeExtraRoot(extraRootsTarget.kind, extraRootsTarget.id, path)
+    : undefined;
+
   return (
     <aside className="col col-right" style={{ width, borderLeft: "none" }}>
       <nav className="insp-tabs">
@@ -208,7 +237,7 @@ export function RightPanel() {
             className={"insp-tab" + (activeTab === id ? " on" : "")}
             onClick={event=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();const href=tabUrl(id);memoryNavigate(href,false,onlyInspectorChanges(href));}}
           >
-            <Icon size={13} />
+            <Icon size={15} />
           </a>
         ))}
       </nav>
@@ -217,6 +246,9 @@ export function RightPanel() {
           <FilesTab
             rootPath={cwd}
             rootName={project?.name ?? null}
+            extraRoots={extraRoots}
+            onAddExtraRoot={handleAddExtraRoot}
+            onRemoveExtraRoot={handleRemoveExtraRoot}
             onMissingRoot={canFallbackToProject ? handleMissingRoot : undefined}
           />
         )}
@@ -232,7 +264,14 @@ export function RightPanel() {
               {t("panel.noSession")}
             </div>
           ))}
-        {activeTab === "git" && <GitTab path={cwd} session={session} />}
+        {activeTab === "git" && (
+          <GitTab
+            path={cwd}
+            session={session}
+            projectId={project?.id ?? null}
+            groupId={group?.id ?? null}
+          />
+        )}
         {activeTab === "ports" && <PortsTab />}
       </div>
     </aside>

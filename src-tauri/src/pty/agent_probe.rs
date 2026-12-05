@@ -25,6 +25,7 @@ const AGENT_BINS: &[(&str, &str)] = &[
     ("kiro-cli", "kiro"),
     ("grok", "grok"),
     ("roo", "zoo"),
+    ("droid", "droid"),
     ("amp", "amp"),
 ];
 

@@ -1,6 +1,11 @@
 /* Screenshot overlay. Self-contained: the overlay does not load the application stylesheets. */
 
 :root {
+  --font-ui: "Inter Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+  --ui-fs: 12.5px;
+  --ui-fs-xs: max(10px, calc(var(--ui-fs) - 1.5px));
+  --ui-fs-sm: max(11px, calc(var(--ui-fs) - 0.5px));
+  --ui-fs-md: calc(var(--ui-fs) + 1px);
   --shot-accent: #2dbd6e;
   --shot-bar-bg: rgba(38, 40, 44, 0.96);
   --shot-bar-border: rgba(255, 255, 255, 0.1);
@@ -19,7 +24,7 @@ body,
   background: #000;
   user-select: none;
   -webkit-user-select: none;
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-family: var(--font-ui);
 }
 
 .shot-root {
@@ -70,7 +75,7 @@ body,
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.72);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
@@ -81,7 +86,7 @@ body,
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 14px;
-  font-size: 13px;
+  font-size: var(--ui-fs);
 }
 
 .shot-toolbar {
@@ -151,7 +156,7 @@ body,
   border-radius: 6px;
   background: var(--shot-accent);
   color: #fff;
-  font-size: 13px;
+  font-size: var(--ui-fs);
   font-weight: 600;
   cursor: pointer;
 }
@@ -216,7 +221,7 @@ body,
   border-radius: 6px;
   background: rgba(229, 72, 77, 0.92);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
 }
 
 .shot-loupe {
@@ -235,6 +240,6 @@ body,
   padding: 3px 6px;
   background: rgba(0, 0, 0, 0.8);
   color: #fff;
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   font-variant-numeric: tabular-nums;
 }

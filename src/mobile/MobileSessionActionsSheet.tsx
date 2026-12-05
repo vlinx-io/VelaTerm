@@ -204,7 +204,7 @@ export function MobileSessionActionsSheet({
         if (latestSession.engine === "chat") await chatStop(confirmingKill.id);
         else await ptyKill(confirmingKill.id);
         const after = useTermStore.getState();
-        after.setRuntime(confirmingKill.id, { status: "exited", pid: undefined });
+        after.setRuntime(confirmingKill.id, { status: "exited", alive: false, pid: undefined });
         after.closeSession(confirmingKill.id);
       }
       triggerHaptic("success");

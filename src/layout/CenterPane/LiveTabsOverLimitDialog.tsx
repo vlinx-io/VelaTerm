@@ -70,10 +70,10 @@ export function LiveTabsOverLimitDialog() {
         className="flex max-h-[70vh] w-[min(440px,calc(100vw-32px))] flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-[var(--sh-shadow-md)]"
       >
         <div className="flex flex-none flex-col gap-1.5 px-4 pb-2.5 pt-4">
-          <div className="text-[14px] font-semibold text-foreground">
+          <div className="text-ui-lg font-semibold text-foreground">
             {t("overlimit.title", maxLiveTabs)}
           </div>
-          <div className="text-[12px] leading-relaxed text-muted-foreground">
+          <div className="text-ui-sm leading-relaxed text-muted-foreground">
             {t("overlimit.body")}
           </div>
         </div>
@@ -100,18 +100,18 @@ export function LiveTabsOverLimitDialog() {
                   {named.length > 0 ? (
                     named.map((session) => (
                       <span key={session.id} className="flex min-w-0 items-center gap-2.5">
-                        <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground">
+                        <span className="min-w-0 flex-1 truncate text-ui text-foreground">
                           {session.name}
                         </span>
                         <SessionStatusBadge sessionId={session.id} />
                       </span>
                     ))
                   ) : (
-                    <span className="text-[12.5px] text-foreground">{tabId}</span>
+                    <span className="text-ui text-foreground">{tabId}</span>
                   )}
                 </span>
                 {i === 0 && (
-                  <Badge variant="secondary" className="flex-none text-[10px]">
+                  <Badge variant="secondary" className="flex-none text-ui-2xs">
                     {t("overlimit.earliest")}
                   </Badge>
                 )}

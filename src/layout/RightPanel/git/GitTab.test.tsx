@@ -4,9 +4,13 @@ import type { ChangedFile } from "../../../ipc/commands";
 import { groupChanges } from "./useGitPanel";
 import { GitTab } from "./GitTab";
 
-const mocks = vi.hoisted(() => ({ open: vi.fn(), run: vi.fn(), panel: {} as Record<string, unknown> }));
+const mocks = vi.hoisted(() => ({ open: vi.fn(), run: vi.fn(), panel: {} as Record<string, unknown>, rebasedEnabled: false }));
 vi.mock("../../../i18n", () => ({ useT: () => (key: string) => key }));
 vi.mock("../../../store/termStore", () => ({ useTermStore: (select: (s: unknown) => unknown) => select({ openChanges: mocks.open }) }));
+vi.mock("../../../plugins/host", () => ({
+  isPluginEnabled: (id: string) => id === "rebased" && mocks.rebasedEnabled,
+  usePlugins: () => (mocks.rebasedEnabled ? [{ id: "rebased", enabled: true }] : []),
+}));
 vi.mock("./useRepoTarget", () => ({ useRepoTarget: () => ({ repoPath: "/repo", repos: [], rescan: vi.fn() }) }));
 vi.mock("./useGitPanel", async (original) => ({ ...await original<object>(), useGitPanel: () => mocks.panel }));
 
@@ -19,6 +23,7 @@ const file: ChangedFile = {
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.rebasedEnabled = false;
   mocks.panel = { status: { branch: "main", head: "head" }, files: [file], groups: groupChanges([file]),
     busy: false, isRepo: true, err: "", actionErr: "", commitCount: 0, run: mocks.run, refresh: vi.fn(),
     truncated: false, ignoreSuggestion: null, ignoreFolder: vi.fn(), dismissIgnoreSuggestion: vi.fn() };
@@ -91,4 +96,47 @@ it("explains a cut-off list and offers the suggested folder for .gitignore", () 
 it("shows no limit notice for a complete list", () => {
   const view = render(<GitTab path="/repo" />);
   expect(view.container.querySelector(".git-limit")).toBeNull();
+});
+
+it("renders untracked files with Object.prototype extensions such as .constructor without crashing", () => {
+  const ctorFile: ChangedFile = {
+    ...file,
+    path: "artifacts/p4nx-current-alignment/native-allowed.constructor",
+    status: "untracked",
+    index: "",
+    worktree: "untracked",
+    stagedAdditions: 0,
+    unstagedAdditions: 0,
+  };
+  const toStringFile: ChangedFile = {
+    ...ctorFile,
+    path: "artifacts/toString",
+  };
+  const list = [ctorFile, toStringFile];
+  mocks.panel = { ...mocks.panel, files: list, groups: groupChanges(list) };
+  const view = render(<GitTab path="/repo" />);
+  const rows = view.container.querySelectorAll<HTMLElement>("[data-git-path]");
+  expect(rows).toHaveLength(2);
+  expect(rows[0].textContent).toContain("native-allowed.constructor");
+  expect(rows[0].querySelector(".git-file-icon svg")).not.toBeNull();
+  expect(rows[1].textContent).toContain("toString");
+  expect(rows[1].querySelector(".git-file-icon svg")).not.toBeNull();
+});
+
+it("renders the Git Workbench entry as a header icon action only when rebased is enabled", () => {
+  const withoutPlugin = render(<GitTab path="/repo" />);
+  expect(withoutPlugin.container.querySelector(".git-head .git-head-icon")).toBeNull();
+  expect(withoutPlugin.container.querySelector(".git-pad")).toBeNull();
+  cleanup();
+
+  mocks.rebasedEnabled = true;
+  const withPlugin = render(<GitTab path="/repo" />);
+  const link = withPlugin.container.querySelector<HTMLAnchorElement>(".git-head a.git-head-icon");
+  expect(link).not.toBeNull();
+  expect(link?.getAttribute("aria-label")).toBe("gw.title");
+  expect(link?.getAttribute("title")).toBe("gw.title");
+  expect(link?.href).toContain("plugin=rebased");
+  expect(link?.href).toContain("git=%2Frepo");
+  expect(link?.querySelector("svg")).not.toBeNull();
+  expect(withPlugin.container.querySelector(".git-pad")).toBeNull();
 });

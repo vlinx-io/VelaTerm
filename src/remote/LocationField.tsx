@@ -170,8 +170,8 @@ export function LocationField({
         aria-invalid={invalid}
         onChange={(e) => onChange(e.target.value)}
       />
-      {native ? <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => void browse()}>
-        <Icons.folder size={13} />
+      {native ? <Button type="button" variant="outline" className="shrink-0" disabled={disabled} onClick={() => void browse()}>
+        <Icons.folder size={14} aria-hidden="true" />
         {t("location.browse")}
       </Button> : <a className="vlx-btn" aria-disabled={disabled} tabIndex={disabled ? -1 : undefined}
         href={(() => { const url = new URL(window.location.href); url.searchParams.set("picker", "location"); return url.href; })()}

@@ -526,6 +526,21 @@ export interface AgentTurnStats {
 }
 
 /** Queries provider usage and activity. Unsupported metrics are null; unreadable recordings reject. */
+/** What a Droid conversation has used. Credits are Factory's own unit and never converted to dollars. */
+export interface DroidSessionUsage {
+  credits: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  thinkingTokens: number;
+}
+
+/** The conversation's credits and tokens, or null until Droid has written its session file. */
+export function droidSessionUsage(sessionId: string): Promise<DroidSessionUsage | null> {
+  return invoke<DroidSessionUsage | null>("droid_session_usage", { sessionId });
+}
+
 export function agentTurnStats(sessionId: string): Promise<AgentTurnStats> {
   return invoke<AgentTurnStats>("agent_turn_stats", { sessionId });
 }
@@ -1059,6 +1074,33 @@ export function gitPrStatus(cwd: string): Promise<GitPrStatus | null> {
 export interface PrOutcome {
   url: string;
   message: string;
+}
+
+/** Drafted pull or merge request fields returned by a headless coding agent. */
+export interface GitPrDraft {
+  base: string;
+  title: string;
+  body: string;
+  draft: boolean;
+}
+
+/** Uses a headless coding agent to draft a commit message for the repository's staged changes. */
+export async function gitDraftMessage(cwd: string, caller?: string | null): Promise<string> {
+  const res = await invoke<{ text: string }>("git_draft_message", { cwd, caller: caller ?? null });
+  return res.text;
+}
+
+/** Uses a headless coding agent to draft pull/merge request details for the branch diff against `base`. */
+export function gitDraftPullRequest(
+  cwd: string,
+  base?: string | null,
+  caller?: string | null,
+): Promise<GitPrDraft> {
+  return invoke<GitPrDraft>("git_draft_pull_request", {
+    cwd,
+    base: base ?? null,
+    caller: caller ?? null,
+  });
 }
 
 /** Pushes the current branch and opens a pull or merge request into `base`. */

@@ -8,7 +8,7 @@ import type { PermissionAnswer } from "./permissionCards";
 import type { ReactNode } from "react";
 
 vi.mock("../../../ipc/transport", async (original) => ({
-  ...await original<typeof import("../../../ipc/transport")>(), invoke: vi.fn(), listen: vi.fn(), onTransportReconnect: vi.fn(),
+  ...await original<typeof import("../../../ipc/transport")>(), invoke: vi.fn(), listen: vi.fn(), onTransportDisconnect: vi.fn(), onTransportReconnect: vi.fn(),
 }));
 const switchTo = vi.hoisted(() => vi.fn());
 vi.mock("./engineSwitch", () => ({ useEngineSwitch: () => ({ switchTo, confirm: null }) }));
@@ -31,7 +31,7 @@ vi.mock("./permissionCards", () => ({
   }) => <button onClick={() => onAnswer(request, { allow: true, mode: "acceptEdits" })}>Approve plan</button>,
 }));
 
-import { invoke, listen, onTransportReconnect } from "../../../ipc/transport";
+import { invoke, listen, onTransportDisconnect, onTransportReconnect } from "../../../ipc/transport";
 import { COMPOSER_CHIP_IDS, DEFAULT_COMPOSER_INLINE_CHIPS } from "../../../store/settings";
 import { useTermStore } from "../../../store/termStore";
 import { MAX_IMAGES } from "./attachments";
@@ -44,6 +44,7 @@ let permissions: ChatPermission[];
 let complete: (value?: unknown) => void;
 let reject: (reason: Error) => void;
 let snapshotOverrides: Partial<ChatSnapshot>;
+let disconnectCallback: () => void;
 let reconnectCallback: () => void;
 
 beforeEach(() => {
@@ -55,6 +56,11 @@ beforeEach(() => {
   permissions = [];
   switchTo.mockReset();
   vi.mocked(invoke).mockReset();
+  const disconnectListeners = new Set<() => void>();
+  disconnectCallback = () => disconnectListeners.forEach(callback => callback());
+  vi.mocked(onTransportDisconnect).mockImplementation(callback => {
+    disconnectListeners.add(callback); return () => { disconnectListeners.delete(callback); };
+  });
   const reconnectListeners = new Set<() => void>();
   reconnectCallback = () => reconnectListeners.forEach(callback => callback());
   vi.mocked(onTransportReconnect).mockImplementation(callback => {
@@ -828,6 +834,27 @@ it.each(["claude", "codex"] as const)("preserves %s reply labels without model m
     .toBe(kind === "claude" ? "Claude" : "Codex"));
 });
 
+it("hides Codex memory citations as replies stream and after completion", async () => {
+  const { container } = await mountPane("codex");
+  const answer = "The work is complete.";
+  const citation = [
+    "<oai-mem-citation>",
+    "<citation_entries>",
+    "MEMORY.md:1-2|note=[prior context]",
+    "</citation_entries>",
+    "<rollout_ids>",
+    "</rollout_ids>",
+    "</oai-mem-citation>",
+  ].join("\n");
+
+  for (const length of [8, 25, citation.length]) {
+    act(() => eventCallback({ type: "rows", rows: [
+      { kind: "assistant", id: "a", text: answer + "\n\n" + citation.slice(0, length), streaming: length < citation.length },
+    ] }));
+    await waitFor(() => expect(container.querySelector(".sv-msg-body")?.textContent).toBe(answer));
+  }
+});
+
 it("keeps the confirmed model and saved default while a change waits or is rejected", async () => {
   await mountPane();
   const select = screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement;
@@ -1102,6 +1129,33 @@ it("surfaces a stop failure and allows retry", async () => {
   expect(screen.getByText("Stopping the current turn…")).toBeTruthy();
 });
 
+it.each(["claude", "antigravity"] as const)("%s: clears stopping state on transport disconnect and idle reconnect snapshot so stop can be retried", async (kind) => {
+  snapshotOverrides = { running: true, turnStartedAt: Date.now() - 5_000 };
+  const { container } = await mountPane(kind);
+  act(() => useTermStore.setState({ runtimes: { s: { status: "running", agent: kind, agentState: "working" } } }));
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  // Simulate a hung chat_interrupt while the remote host is stalled.
+  vi.mocked(invoke).mockImplementation((command, args) => command === "chat_interrupt"
+    ? new Promise<void>(() => {}) as Promise<never> : previous(command, args));
+  fireEvent.keyDown(container.querySelector(".term-mount")!, { key: "Escape" });
+  expect(screen.getByText("Stopping the current turn…")).toBeTruthy();
+
+  act(() => disconnectCallback());
+  expect(screen.queryByText("Stopping the current turn…")).toBeNull();
+
+  // After reconnecting to a still-running turn, stop is no longer locked out.
+  vi.mocked(invoke).mockImplementation(previous);
+  act(() => reconnectCallback());
+  await waitFor(() => expect(container.querySelector(".sv-stop")).not.toBeNull());
+  fireEvent.click(container.querySelector(".sv-stop")!);
+  expect(screen.getByText("Stopping the current turn…")).toBeTruthy();
+
+  // If the reconnect snapshot reports no active turn, stale stopping feedback clears without waiting for turnInterrupted.
+  snapshotOverrides = { running: true, turnStartedAt: undefined };
+  act(() => reconnectCallback());
+  await waitFor(() => expect(screen.queryByText("Stopping the current turn…")).toBeNull());
+});
+
 it.each(["claude", "codex", "opencode"] as const)("%s: clears submitted text before acknowledgement and preserves the next draft", async (kind) => {
   const { container } = await mountPane(kind);
   const input = container.querySelector<HTMLTextAreaElement>(".sv-box textarea")!;
@@ -1233,6 +1287,52 @@ it("searches the focused session and closes without interrupting a running turn"
   fireEvent.keyDown(input, { key: "Escape" });
   expect(screen.queryByRole("search")).toBeNull();
   expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_interrupt")).toBe(false);
+});
+
+it("downgrades idle v2 Antigravity session to live v1 search on protocolVersion 1 events and finds table email", async () => {
+  snapshotOverrides = {
+    running: false,
+    protocolVersion: 2,
+    historyGeneration: "idle-gen",
+    readJobId: "index:idle",
+    coverage: "complete",
+    rows: [{ kind: "user", id: "native:old", text: "Earlier idle turn" }],
+  };
+  useTermStore.setState({ searchOpen: false });
+  const { container } = await mountPane("antigravity", null);
+
+  const tableLines = ["| # | Channel | Email |", "|---:|---|---|"];
+  for (let i = 1; i <= 66; i++) {
+    const email = i === 9 ? "papasound@gmail.com" : `client${i}@example.com`;
+    tableLines.push(`| ${i} | \`p4j-support-${i}\` | \`${email}\` |`);
+  }
+  const tableMarkdown = tableLines.join("\n");
+
+  act(() => {
+    eventCallback({ type: "reset", protocolVersion: 1, epoch: 9, revision: 1, hasMore: false, rows: [] });
+    eventCallback({
+      type: "rows",
+      protocolVersion: 1,
+      epoch: 9,
+      revision: 2,
+      rows: [
+        { kind: "user", id: "acp-u20", text: "List all customer channels" },
+        { kind: "assistant", id: "acp-a21", text: tableMarkdown, streaming: false },
+      ],
+    });
+  });
+
+  await screen.findByText("papasound@gmail.com");
+  vi.mocked(invoke).mockClear();
+  fireEvent.click(screen.getByTitle("Search…"));
+  const input = screen.getByRole("textbox", { name: "Search transcript…" });
+  fireEvent.change(input, { target: { value: "papasound@gmail.com" } });
+
+  expect(screen.getByRole("status", { name: "1 of 1" }).textContent).toBe("1/1");
+  expect(container.querySelector(".sv-search-match")?.getAttribute("data-search-id")).toBe("acp-a21");
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_search")).toBe(false);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("search")).toBeNull();
 });
 
 
@@ -2795,4 +2895,76 @@ it("auto-fills earlier messages when collapsed content is shorter than the viewp
   });
   await screen.findByText("Auto-filled earlier message");
   expect(screen.queryByText("Load earlier messages")).toBeNull();
+});
+
+it("renders history_protocol_unsupported cleanly without internal code prefixes on Antigravity sessions", async () => {
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === "chat_snapshot"
+      ? (Promise.reject(new Error("history_protocol_unsupported: Update the server to read conversation history safely.")) as Promise<never>)
+      : previous(command, args));
+  const { container } = await mountPane("antigravity", null);
+  await screen.findByText("Update the server to read conversation history safely.");
+  expect(container.textContent).not.toContain("history_protocol_unsupported");
+  expect(container.textContent).not.toContain("Error: Update the server");
+});
+
+it("defers chat_snapshot, chat_models, translation_session, and agent_permission_catalog while a pane is hidden and syncs immediately when shown", async () => {
+  const session = {
+    id: "hidden-antigravity",
+    projectId: "p",
+    name: "Antigravity",
+    kind: "antigravity" as const,
+    engine: "chat" as const,
+    collapsed: false,
+    sortOrder: 0,
+    createdAt: 0,
+  };
+  const props = {
+    session,
+    area: {},
+    focused: false,
+    multi: false,
+    onActivate: vi.fn(),
+    onSplit: vi.fn(),
+    onClose: vi.fn(),
+  };
+  const view = render(<ChatPane {...props} hidden={true} />);
+  await Promise.resolve();
+  await Promise.resolve();
+  const deferredCommands = ["chat_snapshot", "chat_models", "translation_session", "agent_permission_catalog"];
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => deferredCommands.includes(cmd))).toEqual([]);
+
+  view.rerender(<ChatPane {...props} hidden={false} focused={true} />);
+  await waitFor(() => {
+    const called = new Set(vi.mocked(invoke).mock.calls.map(([cmd]) => cmd));
+    for (const cmd of deferredCommands) expect(called.has(cmd)).toBe(true);
+  });
+});
+
+it("renders byte-level indexing progress when chat_snapshot reports partial coverage", async () => {
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command === "chat_snapshot") {
+      return Promise.resolve({
+        protocolVersion: 2,
+        historyGeneration: "g1",
+        coverage: "partial",
+        indexing: true,
+        indexedBytes: 42 * 1024 * 1024,
+        sourceBytes: 100 * 1024 * 1024,
+        running: false,
+        rows: [],
+        queue: [],
+        permissions: [],
+        commands: [],
+        configKeys: [],
+      }) as Promise<never>;
+    }
+    return previous(command, args);
+  });
+  await mountPane("antigravity", null);
+  const bar = await screen.findByRole("progressbar");
+  expect(bar.getAttribute("aria-valuenow")).toBe("42");
+  expect(screen.getByText(/42% · 42 MB \/ 100 MB/)).toBeTruthy();
 });

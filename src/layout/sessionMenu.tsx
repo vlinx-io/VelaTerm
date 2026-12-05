@@ -105,6 +105,7 @@ const QUICK_AGENT_KINDS: SessionKind[] = [
   "kiro",
   "grok",
   "zoo",
+  "droid",
   "amp",
 ];
 
@@ -313,7 +314,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
           if (session?.engine === "chat") await chatStop(target.id);
           else await ptyKill(target.id);
           const latest = useTermStore.getState();
-          latest.setRuntime(target.id, { status: "exited", pid: undefined });
+          latest.setRuntime(target.id, { status: "exited", alive: false, pid: undefined });
           latest.closeSession(target.id);
         } catch (error) {
           failed.push({ target, message: String(error) });
@@ -512,6 +513,8 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
                             ? "Kiro"
                           : kind === "grok"
                             ? "Grok Build"
+                          : kind === "droid"
+                            ? "Droid"
                           : kind === "amp"
                             ? "Amp"
                           : kind === "zoo"
@@ -857,6 +860,11 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
           label: t("tree.newAgentSession", "Grok Build"),
           icon: kindIconEl("grok"),
           onClick: () => void handleNewSession(projectId, groupId, "grok", parentSessionId),
+        },
+        {
+          label: t("tree.newAgentSession", "Droid"),
+          icon: kindIconEl("droid"),
+          onClick: () => void handleNewSession(projectId, groupId, "droid", parentSessionId),
         },
         {
           label: t("tree.newAgentSession", "Amp"),

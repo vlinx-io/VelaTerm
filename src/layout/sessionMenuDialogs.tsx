@@ -121,10 +121,10 @@ export function ConfirmDelete({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)", marginBottom: 10 }}>
+        <div style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text-primary)", marginBottom: 10 }}>
           {title}
         </div>
-        <div style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 18 }}>
+        <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 18 }}>
           {body}
         </div>
         {error && <div role="alert" style={{ color: "var(--status-error)", marginBottom: 12 }}>{error}</div>}
@@ -227,16 +227,16 @@ export function DeleteWorktree({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)", marginBottom: 10 }}>
+        <div style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text-primary)", marginBottom: 10 }}>
           {t("tree.deleteWorktreeTitle")}
         </div>
-        <div style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 16 }}>
+        <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 16 }}>
           {t("tree.deleteWorktreeBody")}
         </div>
 
         {/* Worktree picker, reusing the dropdown styling of "choose an existing worktree". */}
         {loading ? (
-          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{t("worktreeSel.loading")}</div>
+          <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)" }}>{t("worktreeSel.loading")}</div>
         ) : list && list.length > 0 ? (
           <Select
             value={selected}
@@ -247,7 +247,7 @@ export function DeleteWorktree({
             ariaLabel={t("tree.deleteWorktreeTitle")}
           />
         ) : (
-          <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
+          <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)", lineHeight: 1.5 }}>
             {loadError ? t("worktreeSel.loadFailed") : t("worktreeSel.empty")}
           </div>
         )}
@@ -259,7 +259,7 @@ export function DeleteWorktree({
               display: "flex",
               alignItems: "center",
               gap: 8,
-              fontSize: 13,
+              fontSize: "var(--ui-fs)",
               color: "var(--text-secondary)",
               lineHeight: 1.5,
               marginTop: 14,
@@ -280,10 +280,10 @@ export function DeleteWorktree({
               borderRadius: 6,
               background: "var(--bg-app)",
               border: "1px solid var(--status-error)",
-              fontSize: 11.5,
+              fontSize: "var(--ui-fs-sm)",
               color: "var(--text-secondary)",
               lineHeight: 1.5,
-              fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+              fontFamily: "var(--font-mono)",
               wordBreak: "break-all",
             }}
           >
@@ -379,7 +379,7 @@ export function SessionInfo({
         >
           <span style={{ color: "var(--text-primary)" }}>{kindIconEl(session.kind, 16)}</span>
           <span
-            style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text-primary)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
           >
             {session.name}
           </span>
@@ -550,7 +550,7 @@ export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) 
           }}
         >
           <span
-            style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text-primary)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
           >
             {group.name}
           </span>
@@ -574,17 +574,17 @@ export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) 
         />
 
         <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
+          <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)", marginBottom: 8 }}>
             {t("info.recentCommits")}
           </div>
           {commits === null && !commitsErr && (
-            <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>{t("common.loading")}</div>
+            <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-muted)" }}>{t("common.loading")}</div>
           )}
           {commitsErr && (
-            <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>{dim}</div>
+            <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-muted)" }}>{dim}</div>
           )}
           {commits !== null && commits.length === 0 && (
-            <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>{t("info.noCommits")}</div>
+            <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-muted)" }}>{t("info.noCommits")}</div>
           )}
           {commits !== null && commits.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -593,18 +593,18 @@ export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) 
                   <span
                     style={{
                       flex: "0 0 auto",
-                      fontFamily: 'Menlo, Monaco, "Courier New", monospace',
-                      fontSize: 11.5,
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "var(--ui-fs-sm)",
                       color: "var(--text-secondary)",
                     }}
                   >
                     {c.hash}
                   </span>
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    <span style={{ fontSize: 12.5, color: "var(--text-primary)", wordBreak: "break-word" }}>
+                    <span style={{ fontSize: "var(--ui-fs)", color: "var(--text-primary)", wordBreak: "break-word" }}>
                       {c.subject}
                     </span>
-                    <span style={{ display: "block", fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
+                    <span style={{ display: "block", fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginTop: 2 }}>
                       {c.author}
                       {c.author && c.relative ? " · " : ""}
                       {c.relative}
@@ -684,7 +684,7 @@ export function ProjectInfo({ id, onClose }: { id: string; onClose: () => void }
           }}
         >
           <span
-            style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text-primary)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
           >
             {project.name}
           </span>
@@ -854,7 +854,7 @@ export function WorktreeChoiceField({
   const t = useT();
   return (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+      <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
         {t("worktreeSel.label")}
       </div>
       <div style={{ display: "flex", gap: 6 }}>
@@ -890,7 +890,7 @@ export function WorktreeChoiceField({
       {/* Create mode: the worktree name, used for both directory and branch. It follows the dialog's own name by default and can be changed separately. */}
       {wt.mode === "new" && (
         <label style={{ display: "block", marginTop: 10 }}>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
             {t("worktree.worktreeNameLabel")}
           </div>
           <Input
@@ -901,7 +901,7 @@ export function WorktreeChoiceField({
           />
           <div
             style={{
-              fontSize: 11,
+              fontSize: "var(--ui-fs-xs)",
               color: "var(--text-muted)",
               lineHeight: 1.5,
               marginTop: 4,
@@ -916,7 +916,7 @@ export function WorktreeChoiceField({
       {wt.mode === "existing" && (
         <div style={{ marginTop: 10 }}>
           {wt.loading ? (
-            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)" }}>
               {t("worktreeSel.loading")}
             </div>
           ) : wt.existing && wt.existing.length > 0 ? (
@@ -928,7 +928,7 @@ export function WorktreeChoiceField({
               ariaLabel={t("worktreeSel.label")}
             />
           ) : (
-            <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
+            <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)", lineHeight: 1.5 }}>
               {wt.loadError ? t("worktreeSel.loadFailed") : t("worktreeSel.empty")}
             </div>
           )}
@@ -938,7 +938,7 @@ export function WorktreeChoiceField({
       {hint && wt.mode !== "none" && (
         <div
           style={{
-            fontSize: 11,
+            fontSize: "var(--ui-fs-xs)",
             color: "var(--text-muted)",
             lineHeight: 1.5,
             marginTop: 8,
@@ -1025,13 +1025,14 @@ export function NewGroup({
         }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter" && !e.shiftKey) void submit();
           if (e.key === "Escape") cancel();
         }}
       >
         <div
           style={{
-            fontSize: 14,
+            fontSize: "var(--ui-fs-lg)",
             fontWeight: 600,
             color: "var(--text-primary)",
             marginBottom: 14,
@@ -1042,7 +1043,7 @@ export function NewGroup({
 
         {/* Group name. */}
         <label style={{ display: "block", marginBottom: 12 }}>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
             {t("tree.groupName")}
             <span style={{ color: "var(--status-error)", marginLeft: 3 }}>*</span>
           </div>
@@ -1080,16 +1081,16 @@ export function NewGroup({
               border: "1px solid var(--status-error)",
             }}
           >
-            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--status-error)" }}>
+            <div style={{ fontSize: "var(--ui-fs-sm)", fontWeight: 600, color: "var(--status-error)" }}>
               {t("worktree.createFailed")}
             </div>
             <div
               style={{
-                fontSize: 11.5,
+                fontSize: "var(--ui-fs-sm)",
                 color: "var(--text-secondary)",
                 lineHeight: 1.5,
                 marginTop: 3,
-                fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+                fontFamily: "var(--font-mono)",
                 wordBreak: "break-all",
               }}
             >
@@ -1171,13 +1172,14 @@ export function MoveGroupToWorktree({
         }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter" && !e.shiftKey) void submit();
           if (e.key === "Escape") onCancel();
         }}
       >
         <div
           style={{
-            fontSize: 14,
+            fontSize: "var(--ui-fs-lg)",
             fontWeight: 600,
             color: "var(--text-primary)",
             marginBottom: 14,
@@ -1204,16 +1206,16 @@ export function MoveGroupToWorktree({
               border: "1px solid var(--status-error)",
             }}
           >
-            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--status-error)" }}>
+            <div style={{ fontSize: "var(--ui-fs-sm)", fontWeight: 600, color: "var(--status-error)" }}>
               {t("worktree.createFailed")}
             </div>
             <div
               style={{
-                fontSize: 11.5,
+                fontSize: "var(--ui-fs-sm)",
                 color: "var(--text-secondary)",
                 lineHeight: 1.5,
                 marginTop: 3,
-                fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+                fontFamily: "var(--font-mono)",
                 wordBreak: "break-all",
               }}
             >
@@ -1450,13 +1452,14 @@ export function NewAgentSession({
         }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter" && !e.shiftKey) void submit();
           if (e.key === "Escape") onCancel();
         }}
       >
         <div
           style={{
-            fontSize: 14,
+            fontSize: "var(--ui-fs-lg)",
             fontWeight: 600,
             color: "var(--text-primary)",
             marginBottom: 4,
@@ -1466,7 +1469,7 @@ export function NewAgentSession({
         </div>
         <div
           style={{
-            fontSize: 12,
+            fontSize: "var(--ui-fs-sm)",
             color: "var(--text-muted)",
             lineHeight: 1.6,
             marginBottom: 14,
@@ -1475,7 +1478,7 @@ export function NewAgentSession({
           {t("newAgent.desc")}
         </div>
 
-        <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+        <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
           {t("resume.agentType")}
         </div>
         {/* Built-in kinds first, then saved presets under a rule. The value carries its source so the
@@ -1509,7 +1512,7 @@ export function NewAgentSession({
             it as a protocol peer, with permission buttons, model switching and command completion. */}
         {engineChoice && (
           <div style={{ marginBottom: 12 }}>
-            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+            <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
               {t("tree.engineLabel")}
             </div>
             <Select
@@ -1527,7 +1530,7 @@ export function NewAgentSession({
             />
             <div
               style={{
-                fontSize: 11,
+                fontSize: "var(--ui-fs-xs)",
                 color: "var(--text-muted)",
                 lineHeight: 1.5,
                 marginTop: 4,
@@ -1539,7 +1542,7 @@ export function NewAgentSession({
         )}
 
         <label style={{ display: "block", marginBottom: 12 }}>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
             {t("tree.sessionNameAuto")}
           </div>
           <Input
@@ -1558,7 +1561,7 @@ export function NewAgentSession({
         {/* Working directory. A worktree mode supplies its own directory, so the field only shows in none mode. */}
         {wt.mode === "none" && (
           <label style={{ display: "block", marginBottom: 12 }}>
-            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+            <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
               {t("tree.workingDirLabel")}
             </div>
             <div style={{ display: "flex", gap: 6 }}>
@@ -1591,7 +1594,7 @@ export function NewAgentSession({
         {repoRoot && <WorktreeChoiceField wt={wt} namePlaceholder={autoName(kind)} />}
 
         <label style={{ display: "block" }}>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
             {t("tree.agentArgsLabel")}
           </div>
           <Input
@@ -1604,7 +1607,7 @@ export function NewAgentSession({
         </label>
 
         <label style={{ display: "block", marginTop: 12 }}>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
             {t("preset.execPathLabel")}
           </div>
           <Input
@@ -1616,7 +1619,7 @@ export function NewAgentSession({
           />
           <div
             style={{
-              fontSize: 11,
+              fontSize: "var(--ui-fs-xs)",
               color: "var(--text-muted)",
               lineHeight: 1.5,
               marginTop: 4,
@@ -1633,7 +1636,7 @@ export function NewAgentSession({
               display: "flex",
               alignItems: "center",
               gap: 8,
-              fontSize: 13,
+              fontSize: "var(--ui-fs)",
               color: "var(--text-primary)",
               cursor: "pointer",
             }}
@@ -1670,7 +1673,7 @@ export function NewAgentSession({
                     flex: "none",
                     width: "auto",
                     padding: "3px 10px",
-                    fontSize: 12,
+                    fontSize: "var(--ui-fs-sm)",
                     cursor: "pointer",
                   }}
                 >
@@ -1695,7 +1698,7 @@ export function NewAgentSession({
                       flex: "none",
                       width: "auto",
                       padding: "3px 10px",
-                      fontSize: 12,
+                      fontSize: "var(--ui-fs-sm)",
                       cursor: "pointer",
                     }}
                     onClick={() => {
@@ -1709,7 +1712,7 @@ export function NewAgentSession({
               </div>
               <div
                 style={{
-                  fontSize: 11,
+                  fontSize: "var(--ui-fs-xs)",
                   color: iconError ? "var(--status-error)" : "var(--text-muted)",
                   lineHeight: 1.5,
                   marginTop: 4,
@@ -1728,7 +1731,7 @@ export function NewAgentSession({
               display: "flex",
               alignItems: "center",
               gap: 8,
-              fontSize: 13,
+              fontSize: "var(--ui-fs)",
               color: permSupported ? "var(--text-primary)" : "var(--text-muted)",
               cursor: permSupported ? "pointer" : "default",
             }}
@@ -1751,7 +1754,7 @@ export function NewAgentSession({
           </div>
           <div
             style={{
-              fontSize: 11,
+              fontSize: "var(--ui-fs-xs)",
               color: "var(--text-muted)",
               lineHeight: 1.5,
               marginTop: 4,
@@ -1777,16 +1780,16 @@ export function NewAgentSession({
               border: "1px solid var(--status-error)",
             }}
           >
-            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--status-error)" }}>
+            <div style={{ fontSize: "var(--ui-fs-sm)", fontWeight: 600, color: "var(--status-error)" }}>
               {t("worktree.createFailed")}
             </div>
             <div
               style={{
-                fontSize: 11.5,
+                fontSize: "var(--ui-fs-sm)",
                 color: "var(--text-secondary)",
                 lineHeight: 1.5,
                 marginTop: 3,
-                fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+                fontFamily: "var(--font-mono)",
                 wordBreak: "break-all",
               }}
             >
@@ -1879,13 +1882,14 @@ export function ResumeSession({
         }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter" && !e.shiftKey) submit();
           if (e.key === "Escape") onCancel();
         }}
       >
         <div
           style={{
-            fontSize: 14,
+            fontSize: "var(--ui-fs-lg)",
             fontWeight: 600,
             color: "var(--text-primary)",
             marginBottom: 4,
@@ -1895,7 +1899,7 @@ export function ResumeSession({
         </div>
         <div
           style={{
-            fontSize: 12,
+            fontSize: "var(--ui-fs-sm)",
             color: "var(--text-muted)",
             lineHeight: 1.6,
             marginBottom: 14,
@@ -1904,7 +1908,7 @@ export function ResumeSession({
           {t("resume.desc")}
         </div>
 
-        <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+        <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
           {t("resume.agentType")}
         </div>
         <div style={{ marginBottom: 12 }}>
@@ -1917,7 +1921,7 @@ export function ResumeSession({
         </div>
 
         <label style={{ display: "block", marginBottom: 12 }}>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
             Session ID<span style={{ color: "var(--status-error)" }}> *</span>
           </div>
           <Input
@@ -1930,7 +1934,7 @@ export function ResumeSession({
         </label>
 
         <label style={{ display: "block", marginBottom: 12 }}>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
             {t("tree.sessionNameAuto")}
           </div>
           <Input
@@ -1942,7 +1946,7 @@ export function ResumeSession({
         </label>
 
         <label style={{ display: "block" }}>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
             {t("tree.agentArgsLabel")}
           </div>
           <Input
@@ -1960,7 +1964,7 @@ export function ResumeSession({
               display: "flex",
               alignItems: "center",
               gap: 8,
-              fontSize: 13,
+              fontSize: "var(--ui-fs)",
               color: permSupported ? "var(--text-primary)" : "var(--text-muted)",
               cursor: permSupported ? "pointer" : "default",
             }}
@@ -1983,7 +1987,7 @@ export function ResumeSession({
           </div>
           <div
             style={{
-              fontSize: 11,
+              fontSize: "var(--ui-fs-xs)",
               color: "var(--text-muted)",
               lineHeight: 1.5,
               marginTop: 4,

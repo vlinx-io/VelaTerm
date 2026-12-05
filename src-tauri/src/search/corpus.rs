@@ -160,6 +160,29 @@ pub(super) fn remove_earlier(app:&AppCtx) {
 #[derive(Clone)]
 pub(super) struct Session {pub id:String,pub project_id:String,pub name:String,pub kind:SessionKind,pub native:Option<String>,pub archived:bool}
 
+/// Sessions ordered by most recent activity first (falling back to creation time), 64 at a time.
+/// Searches refresh in this order so newly active conversations are indexed before the refresh
+/// budget can be exhausted by older sessions.
+pub(super) fn sessions_recent(app:&AppCtx,after:Option<(i64,&str)>) -> Result<Vec<(i64,Session)>,String> {
+    let conn=app.db().conn.lock().unwrap();
+    let mut statement=conn.prepare("SELECT COALESCE(last_active_at,created_at*1000,0) AS activity,
+        substr(id,1,128),substr(project_id,1,128),substr(name,1,4096),kind,
+        substr(COALESCE(agent_session_id,legacy_agent_session_id),1,4096),archived_at IS NOT NULL,
+        length(CAST(id AS BLOB))>128 OR length(CAST(project_id AS BLOB))>128 OR length(CAST(name AS BLOB))>4096
+            OR length(CAST(COALESCE(agent_session_id,legacy_agent_session_id) AS BLOB))>4096
+        FROM sessions
+        WHERE (?1 IS NULL OR COALESCE(last_active_at,created_at*1000,0)<?1
+            OR (COALESCE(last_active_at,created_at*1000,0)=?1 AND id>?2))
+        ORDER BY activity DESC, id ASC LIMIT 64").map_err(sql)?;
+    let (after_activity,after_id)=match after {Some((a,id))=>(Some(a),Some(id)),None=>(None,None)};
+    let rows=statement.query_map(params![after_activity,after_id],|r|Ok((
+        r.get::<_,i64>(0)?,
+        Session {id:r.get(1)?,project_id:r.get(2)?,name:r.get(3)?,kind:SessionKind::from_db(&r.get::<_,String>(4)?),native:r.get(5)?,archived:r.get(6)?},
+        r.get::<_,Option<bool>>(7)?.unwrap_or(false),
+    ))).map_err(sql)?;
+    rows.map(|row|row.map_err(sql).and_then(|(activity,session,large)|if large {Err("unsupported_record: session metadata exceeds its byte budget".into())} else {Ok((activity,session))})).collect()
+}
+
 /// Sessions in id order after `after`, 64 at a time, with every text field bounded before it is read.
 pub(super) fn sessions(app:&AppCtx,after:Option<&str>) -> Result<Vec<Session>,String> {
     let conn=app.db().conn.lock().unwrap();
@@ -322,10 +345,11 @@ pub(super) fn refresh_session(app:&AppCtx,conn:&Connection,session:&Session,canc
 }
 
 /// A search's refresh. An unchanged session costs its stat without waiting for another refresher. While
-/// a background pass runs, a session that was never indexed is left to it. Reading a changed session
-/// stops when `budget` trips, which the search sets when its time is up; such a session is deferred and
-/// the search answers from what is already indexed.
-pub(super) fn refresh_for_search(app:&AppCtx,conn:&Connection,session:&Session,cancel:&Arc<AtomicBool>,budget:&Arc<AtomicBool>) -> Result<Refreshed,String> {
+/// a background pass runs, a broad search leaves never-indexed sessions to it; a single-session search
+/// still indexes its explicit target. Reading a changed session stops when `budget` trips, which the
+/// search sets when its time is up; such a session is deferred and the search answers from what is
+/// already indexed.
+pub(super) fn refresh_for_search(app:&AppCtx,conn:&Connection,session:&Session,targeted:bool,cancel:&Arc<AtomicBool>,budget:&Arc<AtomicBool>) -> Result<Refreshed,String> {
     check(cancel)?;
     let activity=activity(app)?;
     let previous=state(conn,&session.id)?;
@@ -341,7 +365,7 @@ pub(super) fn refresh_for_search(app:&AppCtx,conn:&Connection,session:&Session,c
         };
         if unchanged {return Ok(Refreshed::Unchanged);}
     }
-    if previous.is_none() && activity.background.load(Ordering::SeqCst) {
+    if !targeted && previous.is_none() && activity.background.load(Ordering::SeqCst) {
         // An earlier version's file that holds the session as it is now answers for it until the pass gets here.
         let covered=match current {
             Some((path,length,modified)) if previous_attached(conn)? => conn.query_row("SELECT EXISTS(SELECT 1 FROM old.corpus_state WHERE session_id=?1 AND source IN ('transcript','recording')

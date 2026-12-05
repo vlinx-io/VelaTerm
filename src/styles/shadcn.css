@@ -29,6 +29,15 @@
   --radius-md: var(--sh-radius);
   --radius-lg: calc(var(--sh-radius) + 2px);
   --radius-xl: calc(var(--sh-radius) + 4px);
+  --text-ui-2xs: var(--ui-fs-2xs);
+  --text-ui-xs: var(--ui-fs-xs);
+  --text-ui-sm: var(--ui-fs-sm);
+  --text-ui: var(--ui-fs);
+  --text-ui-md: var(--ui-fs-md);
+  --text-ui-lg: var(--ui-fs-lg);
+  --text-ui-xl: var(--ui-fs-xl);
+  --text-ui-2xl: var(--ui-fs-2xl);
+  --font-sans: var(--font-ui);
 }
 
 /* Option 1a: shadcn New York calibrated surfaces, ink, and accents for Classic Light & Dark.
@@ -131,8 +140,8 @@
 /* Dynamic shadcn semantic token bindings — automatically follow Classic & Named themes. */
 :root {
   --sh-radius: 6px;
-  --sh-ctrl-h: 30px;
-  --sh-ctrl-h-sm: 26px;
+  --sh-ctrl-h: 31px;
+  --sh-ctrl-h-sm: 27px;
   --sh-background: var(--bg-0);
   --sh-foreground: var(--text);
   --sh-card: var(--bg-2);
@@ -171,8 +180,13 @@
 }
 
 [data-density="comfy"] {
-  --sh-ctrl-h: 32px;
-  --sh-ctrl-h-sm: 28px;
+  --sh-ctrl-h: 33px;
+  --sh-ctrl-h-sm: 29px;
+}
+
+/* Scale Lucide icons with the active interface-size preset via independent `scale` so rotation transforms remain intact. */
+svg.lucide {
+  scale: var(--icon-scale, 1);
 }
 
 /* Harmonize legacy .vlx-btn / .vlx-input / .tb-seg classes with shadcn New York defaults so
@@ -240,8 +254,8 @@
   overflow: visible;
 }
 .tb-seg button {
-  padding: 0 9px;
-  min-height: 22px;
+  padding: 0 10px;
+  min-height: 26px;
   border-radius: calc(var(--sh-radius) - 1px);
   color: var(--sh-muted-foreground);
   font-weight: 500;
@@ -294,14 +308,15 @@
 
 /* Inspector tab strip aligned with shadcn TabsList pill track */
 .insp-tabs {
-  height: 36px;
+  height: var(--insp-tabs-h);
   padding: 4px 8px;
-  gap: 2px;
+  gap: 4px;
   align-items: center;
 }
 .insp-tab {
   margin: 0;
-  height: 24px;
+  height: var(--icon-btn-sz);
+  padding: 0 11px;
   border-radius: var(--sh-radius);
   font-weight: 500;
   transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
@@ -384,11 +399,8 @@
   background: var(--sh-card);
   box-shadow: var(--sh-shadow-xs);
 }
-.git-commit-btn {
-  border-radius: var(--sh-radius);
-}
 .res-meter {
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
   background: var(--sh-muted);
 }

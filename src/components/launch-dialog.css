@@ -12,7 +12,7 @@
   border-radius: var(--r-lg, 12px);
   box-shadow: var(--shadow);
   font-family: var(--font-prose);
-  font-size: 13px;
+  font-size: var(--ui-fs);
   line-height: 1.5;
   overflow: hidden;
 }
@@ -27,12 +27,12 @@
   margin: 0;
 }
 .launch-dialog h2 {
-  font-size: 18px;
+  font-size: var(--ui-fs-xl);
   line-height: 1.4;
   font-weight: 650;
 }
 .launch-dialog h3 {
-  font-size: 13px;
+  font-size: var(--ui-fs-md);
   font-weight: 650;
 }
 .launch-dialog:focus {
@@ -45,28 +45,24 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
-.launch-dialog :focus-visible {
+/* Keep a visible focus ring for plain controls without doubling shadcn/ui or .vlx-btn rings. */
+.launch-dialog :focus-visible:not([data-slot]):not(.vlx-btn) {
   outline: 2px solid var(--accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 .launch-dialog .vlx-input {
   min-width: 0;
   min-height: 34px;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--ui-fs);
 }
 .launch-dialog .vlx-input:focus {
   outline: 2px solid var(--accent-soft);
   outline-offset: 0;
 }
 .launch-single {
-  position: fixed;
-  top: 48px;
-  right: 16px;
-  z-index: 1100;
-  width: 480px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100dvh - 64px);
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(90dvh, 960px);
 }
 .launch-role-panels {
   display: grid;
@@ -104,7 +100,7 @@
 .launch-header p {
   margin-top: 5px;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   max-width: 68ch;
 }
 .launch-badge {
@@ -115,7 +111,7 @@
   border-radius: 6px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   font-weight: 600;
 }
 .launch-body {
@@ -152,14 +148,14 @@
   gap: 8px;
   padding: 3px 6px;
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: var(--ui-fs-sm);
 }
 .launch-select-status.is-error {
   color: var(--red);
 }
 .launch-hint {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -169,7 +165,7 @@
   gap: 3px 8px;
   align-content: center;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
 }
 .launch-context > span {
   color: var(--text-muted);
@@ -183,7 +179,7 @@
   flex-basis: 100%;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -237,14 +233,24 @@
 }
 .launch-choice {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 12px 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-md, 8px);
   cursor: pointer;
   min-width: 0;
   background: var(--bg-panel);
+}
+.launch-choice-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.launch-choice-head [data-slot="radio-group-item"] {
+  margin-top: 1px;
 }
 .launch-choice:hover {
   border-color: var(--text-muted);
@@ -262,12 +268,12 @@
 }
 .launch-choice strong {
   display: block;
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   font-weight: 600;
+  line-height: 1.4;
 }
 .launch-choice .launch-hint {
   display: block;
-  margin-top: 5px;
 }
 .launch-review {
   display: grid;
@@ -322,18 +328,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   font-weight: 600;
 }
 .launch-task-tab small {
   display: block;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--ui-fs-2xs);
   margin-top: 3px;
 }
 .launch-task-number {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   padding-top: 1px;
   flex: none;
   font-variant-numeric: tabular-nums;
@@ -350,7 +356,7 @@
   background: transparent;
   color: var(--accent);
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   text-align: left;
 }
 .launch-inline {
@@ -367,13 +373,13 @@
 }
 .launch-overrides summary {
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   font-weight: 550;
 }
 .launch-overrides summary span {
   margin-left: 10px;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--ui-fs-2xs);
   font-weight: 400;
 }
 .launch-override-body {
@@ -389,7 +395,7 @@
   padding: 12px 14px;
   border-radius: var(--r-md, 8px);
   background: var(--bg-elevated);
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
 }
 .launch-notice > svg {
   flex: none;
@@ -397,17 +403,17 @@
   color: var(--text-muted);
 }
 .launch-notice strong {
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   font-weight: 550;
 }
 .launch-notice p {
   margin-top: 3px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
 }
 .launch-error {
   color: var(--red);
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
 }
 .launch-footer {
   display: flex;
@@ -436,6 +442,7 @@
     --launch-padding: 14px;
     --launch-gap: 12px;
   }
+  .launch-single,
   .launch-batch {
     width: calc(100vw - 20px);
     max-height: calc(100dvh - 20px);
@@ -462,10 +469,6 @@
   .launch-model-grid,
   .launch-worktree-grid.is-single {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .launch-single {
-    right: 10px;
-    max-width: calc(100vw - 20px);
   }
 }
 

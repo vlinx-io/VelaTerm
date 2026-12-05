@@ -50,10 +50,10 @@ export function VelaSkillsModal() {
 
         <Separator />
 
-        <div className="grid max-h-[320px] grid-cols-[max-content_1fr] items-baseline gap-x-3.5 gap-y-2 overflow-y-auto py-1 text-[12.5px] leading-relaxed">
+        <div className="grid max-h-[320px] grid-cols-[max-content_1fr] items-baseline gap-x-3.5 gap-y-2 overflow-y-auto py-1 text-ui leading-relaxed">
           {SKILLS.map(([name, key]) => (
             <div key={name} className="contents">
-              <Badge variant="accent" className="font-[family-name:var(--font-mono)] text-[11px]">
+              <Badge variant="accent" className="font-[family-name:var(--font-mono)] text-ui-xs">
                 {name}
               </Badge>
               <span className="text-muted-foreground">{t(key)}</span>
@@ -63,12 +63,12 @@ export function VelaSkillsModal() {
 
         <Separator />
 
-        <div className="text-[11.5px] text-muted-foreground">
+        <div className="text-ui-sm text-muted-foreground">
           {t("skills.settingsHint")}
         </div>
 
         {error && (
-          <Alert variant="warning" className="py-2 text-[12px]">
+          <Alert variant="warning" className="py-2 text-ui-sm">
             {t("skills.installFailed", error)}
           </Alert>
         )}

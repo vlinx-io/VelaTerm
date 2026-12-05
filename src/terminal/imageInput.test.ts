@@ -3,18 +3,21 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { ptyWrite, uploadImage } = vi.hoisted(() => ({
+const { ptyWrite, uploadImage, readImage, readImageBytes } = vi.hoisted(() => ({
   ptyWrite: vi.fn(),
   uploadImage: vi.fn(),
+  readImage: vi.fn(),
+  readImageBytes: vi.fn(),
 }));
 
 vi.mock("../ipc/commands", () => ({ ptyWrite }));
 vi.mock("../ipc/transport", () => ({ uploadImage }));
 vi.mock("../platform", () => ({
-  platform: { clipboard: { readImage: vi.fn() } },
+  platform: { clipboard: { readImage, readImageBytes } },
 }));
 
 import {
+  imageFromNativeClipboard,
   injectImageFiles,
   injectNativeImagePaste,
   planImagePaste,
@@ -42,6 +45,8 @@ describe("routing of pasted images", () => {
   beforeEach(() => {
     ptyWrite.mockReset().mockResolvedValue(undefined);
     uploadImage.mockReset().mockResolvedValue("/tmp/vlx-uploads/shot.png");
+    readImage.mockReset();
+    readImageBytes.mockReset();
   });
 
   it("hands the paste to the agent only when native mode is explicitly chosen locally", () => {
@@ -106,5 +111,21 @@ describe("routing of pasted images", () => {
     ).toEqual({
       kind: "non-image-files",
     });
+  });
+
+  it("wraps encoded clipboard bytes directly without decoding RGBA or running canvas PNG encoding", async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    readImageBytes.mockResolvedValue({ bytes: pngBytes, mime: "image/png" });
+    const file = await imageFromNativeClipboard();
+    expect(file.name).toBe("clipboard.png");
+    expect(file.type).toBe("image/png");
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(pngBytes);
+    expect(readImage).not.toHaveBeenCalled();
+  });
+
+  it("rejects immediately when readImageBytes reports no clipboard image", async () => {
+    readImageBytes.mockResolvedValue(null);
+    await expect(imageFromNativeClipboard()).rejects.toThrow("Clipboard image is unavailable");
+    expect(readImage).not.toHaveBeenCalled();
   });
 });

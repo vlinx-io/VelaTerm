@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   openDoc: vi.fn(),
   copy: vi.fn(async () => {}),
   send: vi.fn(async () => {}),
-  agent: null as null | { label: string; sends: boolean; send: (text: string) => Promise<void> },
+  agent: null as null | { label: string; busy: boolean; send: (text: string, title?: string) => Promise<void> },
 }));
 vi.mock("../../../i18n", () => ({ useT: () => (key: string, ...args: unknown[]) => [key, ...args].join("|") }));
 vi.mock("../../../store/termStore", () => {
@@ -113,26 +113,26 @@ it("groups files under folders in tree view and acts on a whole folder", async (
   expect(view.container.querySelector('[data-git-path="src/app/a.ts"]')).toBeNull();
 });
 
-it("labels conflicts, marks them resolved, and hands them to the session's agent", async () => {
+it("labels conflicts, marks them resolved, and hands them to a new agent session", async () => {
   const conflict = change("x.txt", { status: "conflicted", index: "modified", conflict: "both-modified" });
   setFiles([conflict]);
   mocks.panel.status = { ...(mocks.panel.status as object), operation: "merge" };
-  mocks.agent = { label: "Claude", sends: true, send: mocks.send };
+  mocks.agent = { label: "Claude", busy: false, send: mocks.send };
   const view = render(<GitTab path="/repo/sub" />);
   expect(screen.getByText("git.conflictKind.both-modified")).toBeTruthy();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "git.ask.resolve|Claude" })); });
-  expect(mocks.send).toHaveBeenCalledWith("git.ask.resolvePrompt|- x.txt");
+  expect(mocks.send).toHaveBeenCalledWith("git.ask.resolvePrompt|- x.txt", "git.ask.session.resolve");
   await act(async () => { fireEvent.click(view.container.querySelector<HTMLElement>('[aria-label="git.markResolved"]')!); });
   expect(mocks.stage).toHaveBeenCalledWith("/repo/sub", ["x.txt"]);
 });
 
-it("asks the agent to fix a failed action and to commit staged work", async () => {
+it("asks a new agent session to fix a failed action and to commit staged work", async () => {
   setFiles([change("s.txt", { index: "modified", worktree: "" })]);
   mocks.panel.actionErr = "fatal: push rejected";
-  mocks.agent = { label: "Codex", sends: false, send: mocks.send };
+  mocks.agent = { label: "Codex", busy: false, send: mocks.send };
   render(<GitTab path="/repo/sub" />);
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "git.ask.fix|Codex" })); });
-  expect(mocks.send).toHaveBeenLastCalledWith("git.ask.fixPrompt|fatal: push rejected");
+  expect(mocks.send).toHaveBeenLastCalledWith("git.ask.fixPrompt|fatal: push rejected", "git.ask.session.fix");
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "git.ask.commit|Codex" })); });
-  expect(mocks.send).toHaveBeenLastCalledWith("git.ask.commitPrompt");
+  expect(mocks.send).toHaveBeenLastCalledWith("git.ask.commitPrompt", "git.ask.session.commit");
 });

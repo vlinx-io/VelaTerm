@@ -52,12 +52,15 @@ export function useTranslationSettings() {
 type State = { originals: TranslationSession["messages"]; sessionId: string; settings: TranslationSettings | null; value: TranslationSession | null; refresh: (required?: boolean) => Promise<void>; save: (preferences: TranslationPreferences) => Promise<void> };
 const Context = createContext<State | null>(null);
 export const useConversationTranslation = () => useContext(Context);
-export function useTranslationSession(sessionId: string): State {
+export function useTranslationSession(sessionId: string, enabled = true): State {
   const { value: settings } = useTranslationSettings();
   const [value, setValue] = useState<TranslationSession | null>(null);
   const originals = useRef<{ session: string; messages: TranslationSession["messages"] }>({ session: sessionId, messages: [] });
   const request = useRef(0);
   const lifetime = useRef(0);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const dirtyWhileHidden = useRef(false);
   const refresh = useCallback(async (required = false) => {
     const generation = lifetime.current;
     for (;;) {
@@ -84,14 +87,27 @@ export function useTranslationSession(sessionId: string): State {
     }
   }, [sessionId]);
   useEffect(() => {
-    setValue(null); void refresh(); const sub = listen(`translation://session/${sessionId}`, () => void refresh());
-    const global = listen("translation://settings", () => void refresh());
-    const defaults = listen("translation://defaults", () => void refresh());
+    setValue(null);
+    dirtyWhileHidden.current = !enabledRef.current;
+    if (enabledRef.current) void refresh();
+    const trigger = () => {
+      if (enabledRef.current) void refresh();
+      else dirtyWhileHidden.current = true;
+    };
+    const sub = listen(`translation://session/${sessionId}`, trigger);
+    const global = listen("translation://settings", trigger);
+    const defaults = listen("translation://defaults", trigger);
     // The host announces every change, so the state is read on mount and on events, never polled. Events
     // sent while a remote connection was down are lost; one read after it returns covers them.
-    const reconnect = onTransportReconnect(() => void refresh());
+    const reconnect = onTransportReconnect(trigger);
     return () => { lifetime.current++; request.current++; void sub.then(off => off()); void global.then(off => off()); void defaults.then(off => off()); reconnect(); };
   }, [refresh, sessionId]);
+  useEffect(() => {
+    if (enabled && dirtyWhileHidden.current) {
+      dirtyWhileHidden.current = false;
+      void refresh();
+    }
+  }, [enabled, refresh]);
   const save = useCallback(async (preferences: TranslationPreferences) => { await saveTranslationPreferences(sessionId, preferences); await refresh(); }, [sessionId, refresh]);
   return { sessionId, originals: originals.current.session === sessionId ? originals.current.messages : [], settings, value: settings ? value : null, refresh, save };
 }

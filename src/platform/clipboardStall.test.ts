@@ -50,4 +50,27 @@ describe("clipboard reads on a local window", () => {
     invoke.mockRejectedValue(new Error("command not allowed"));
     await expect((await tauriClipboard()).readText()).resolves.toBe("pasted");
   });
+
+  it("reads encoded clipboard image bytes after the readiness check and detects MIME type", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).buffer;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "clipboard_wait_ready") return true;
+      if (cmd === "clipboard_read_image") return png;
+      return null;
+    });
+    const res = await (await tauriClipboard()).readImageBytes?.();
+    expect(res?.mime).toBe("image/png");
+    expect(res?.bytes.byteLength).toBe(8);
+    expect(invoke).toHaveBeenCalledWith("clipboard_wait_ready");
+    expect(invoke).toHaveBeenCalledWith("clipboard_read_image");
+  });
+
+  it("returns null from readImageBytes when the clipboard has no image", async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "clipboard_wait_ready") return true;
+      if (cmd === "clipboard_read_image") return new ArrayBuffer(0);
+      return null;
+    });
+    await expect((await tauriClipboard()).readImageBytes?.()).resolves.toBeNull();
+  });
 });

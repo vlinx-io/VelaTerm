@@ -102,8 +102,8 @@ const panelStyle: React.CSSProperties = {
   color: "var(--sh-popover-foreground)",
   border: "1px solid var(--sh-border)",
   borderRadius: "calc(var(--sh-radius) + 2px)",
-  padding: 4,
-  minWidth: 188,
+  padding: 5,
+  minWidth: 204,
   maxWidth: "calc(100vw - 16px)",
   maxHeight: "min(70vh, calc(100vh - 16px))",
   overflowY: "auto",
@@ -123,7 +123,7 @@ function MenuPanel(props: PanelProps) {
         alignItems: "center",
         gap: 8,
         minHeight: 28,
-        padding: "5px 8px",
+        padding: "4px 9px",
         borderRadius: "calc(var(--sh-radius) - 1px)",
         color: item.disabled ? "var(--sh-muted-foreground)" : item.danger ? "var(--sh-destructive)" : "var(--sh-popover-foreground)",
         opacity: item.disabled ? 0.45 : 1,
@@ -147,7 +147,7 @@ function MenuPanel(props: PanelProps) {
         },
         onFocus: (e: React.FocusEvent<HTMLElement>) => { setAnchor(e.currentTarget.getBoundingClientRect()); },
       };
-      const content = <>{aligned && <span aria-hidden style={{ width: 16, flex: "0 0 16px", display: "grid", placeItems: "center", color: item.checked ? "var(--sh-primary)" : "inherit" }}>{item.checked ? <Check className="size-3.5" /> : item.icon}</span>}<span style={{ flex: 1, overflowWrap: "anywhere" }}>{item.label}</span>{item.shortcut && <span aria-hidden style={{ color: "var(--sh-muted-foreground)", fontFamily: "var(--font-mono)", fontSize: 10.5, whiteSpace: "nowrap", paddingLeft: 24 }}>{item.shortcut}</span>}{item.submenu && <ChevronRight aria-hidden className="size-3.5 text-muted-foreground" />}</>;
+      const content = <>{aligned && <span aria-hidden style={{ width: 18, flex: "0 0 18px", display: "grid", placeItems: "center", color: item.checked ? "var(--sh-primary)" : "inherit" }}>{item.checked ? <Check className="size-4" /> : item.icon}</span>}<span style={{ flex: 1, overflowWrap: "anywhere" }}>{item.label}</span>{item.shortcut && <span aria-hidden style={{ color: "var(--sh-muted-foreground)", fontFamily: "var(--font-mono)", fontSize: "var(--ui-fs-xs)", whiteSpace: "nowrap", paddingLeft: 24 }}>{item.shortcut}</span>}{item.submenu && <ChevronRight aria-hidden className="size-4 text-muted-foreground" />}</>;
       return <div key={i} onMouseLeave={() => { if (expanded) { setOpen(path); setActive(itemPath); } }}>
         {item.href && !item.submenu ? <a {...attrs} href={item.disabled ? undefined : item.href}>{content}</a> : <div {...attrs}>{content}</div>}
         {expanded && anchor && <Submenu {...props} panelRef={undefined} path={itemPath} items={item.submenu!} anchor={anchor} />}

@@ -55,6 +55,7 @@ pub fn label(kind: SessionKind) -> &'static str {
         SessionKind::Cline => "Cline",
         SessionKind::Kimi => "Kimi",
         SessionKind::Grok => "Grok",
+        SessionKind::Droid => "Droid",
         SessionKind::Amp => "Amp",
         _ => "Agent",
     }
@@ -77,6 +78,9 @@ pub fn launch_args(kind: SessionKind, model: Option<&str>, effort: Option<&str>,
         SessionKind::Cline => vec!["--acp".into()],
         SessionKind::Kimi => vec!["acp".into()],
         SessionKind::Grok => vec!["agent".into(), "stdio".into()],
+        // Droid serves ACP from its non-interactive entry point. The terminal's own flags (`--auto`, `-r`)
+        // belong to the TUI; the conversation sets mode and model over the protocol.
+        SessionKind::Droid => vec!["exec".into(), "--output-format".into(), "acp".into()],
         // The `amp-acp` adapter is itself the ACP server: it takes no subcommand, and its arguments belong to Amp.
         SessionKind::Amp => Vec::new(),
         other => return Err(format!("The chat engine does not support {} sessions", other.as_str())),
@@ -3545,6 +3549,10 @@ mod tests {
         assert!(launch_args(SessionKind::Antigravity, None, None, &["--conversation=old".into()]).is_err());
         assert_eq!(launch_args(SessionKind::Cursor, None, None, &["--force".into()]).unwrap(), ["--disable-auto-update", "acp"]);
         assert_eq!(launch_args(SessionKind::Cline, None, None, &["--auto-approve=true".into()]).unwrap(), ["--acp"]);
+        // Terminal-era arguments never reach Droid's ACP server.
+        assert_eq!(launch_args(SessionKind::Droid, None, None, &["--auto".into(), "high".into()]).unwrap(), ["exec", "--output-format", "acp"]);
+        assert_eq!(label(SessionKind::Droid), "Droid");
+        assert!(supported(SessionKind::Droid));
         // The `amp-acp` adapter is the server itself; terminal-era arguments never reach it.
         assert!(launch_args(SessionKind::Amp, None, None, &["--dangerously-allow-all".into()]).unwrap().is_empty());
         assert_eq!(label(SessionKind::Amp), "Amp");

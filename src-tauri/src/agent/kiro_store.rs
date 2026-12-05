@@ -147,7 +147,12 @@ pub(crate) fn read_from(roots: &Roots, id: &str) -> Result<Session, String> {
     combine(candidates)
 }
 
+#[cfg(test)]
 pub(crate) fn discover(roots: &Roots, directory: &Path) -> (Vec<Session>, Vec<String>) {
+    discover_filtered(roots, Some(directory))
+}
+
+pub(crate) fn discover_filtered(roots: &Roots, directory: Option<&Path>) -> (Vec<Session>, Vec<String>) {
     let mut warnings = Vec::new();
     let mut candidates: BTreeMap<String, Vec<Session>> = BTreeMap::new();
     let mut invalid = HashSet::new();
@@ -183,7 +188,7 @@ pub(crate) fn discover(roots: &Roots, directory: &Path) -> (Vec<Session>, Vec<St
     for (id, sources) in candidates {
         if invalid.contains(&id) { continue; }
         match combine(sources) {
-            Ok(session) if same_dir(&session.cwd, directory) => {
+            Ok(session) if directory.map_or(true, |dir| same_dir(&session.cwd, dir)) => {
                 if let Err(e) = &session.messages { warnings.push(e.clone()); }
                 sessions.push(session);
             },

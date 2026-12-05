@@ -23,7 +23,7 @@ export function CompletionModeField() {
         disabledOptions={saving ? config.modes : []}
         onChange={mode => save(() => setCompletionMode(mode))} /> : <span role="status">{t("settings.completionUnavailable")}</span>}
     </Field>
-    <p style={{ fontSize: 11, color: "var(--text-dim)", margin: "6px 0 12px" }}>
+    <p style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-dim)", margin: "6px 0 12px" }}>
       {failed ? t("settings.completionUnavailable")
         : config?.mode === "tab" ? t("settings.completionTabOnlyHint")
         : config?.mode === "off" ? null : t("settings.completionHint")}
@@ -36,7 +36,7 @@ export function CompletionModeField() {
           disabledOptions={saving ? tabBehaviors : []}
           onChange={behavior => save(() => setCompletionTabBehavior(behavior))} />
       </Field>
-      <p style={{ fontSize: 11, color: "var(--text-dim)", margin: "6px 0 12px" }}>
+      <p style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-dim)", margin: "6px 0 12px" }}>
         {t(config.tabBehavior === "accept" ? "settings.completionTabAcceptHint" : "settings.completionTabCompleteHint")}
       </p>
     </>}

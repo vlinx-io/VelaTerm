@@ -65,7 +65,7 @@ export function ArtifactHeaderControls({
         aria-pressed={review.picking}
         onClick={() => setPicking(path, !review.picking)}
       >
-        <Icons.feedback size={12} />
+        <Icons.feedback size={14} />
         {t("artifact.comment")}
         {review.comments.length > 0 && <span className="artifact-count">{review.comments.length}</span>}
       </button>
@@ -75,14 +75,14 @@ export function ArtifactHeaderControls({
           title={t("artifact.goToSession")}
           onClick={() => useTermStore.getState().openSession(state.writer!)}
         >
-          <Icons.bot size={12} />
+          <Icons.bot size={14} />
           <span>{writerName}</span>
         </button>
       )}
       {state.live && <span className="artifact-chip live" title={t("artifact.liveTitle")}>{t("artifact.live")}</span>}
       {state.errorCount + state.warnCount > 0 && (
         <button className={"artifact-chip" + (state.errorCount ? " err" : "")} aria-pressed={consoleOpen} onClick={onToggleConsole}>
-          {state.errorCount ? <Icons.warn size={12} /> : null}
+          {state.errorCount ? <Icons.warn size={14} /> : null}
           {state.errorCount ? t("artifact.errorCount", state.errorCount) : t("artifact.warningCount", state.warnCount)}
         </button>
       )}
@@ -92,7 +92,7 @@ export function ArtifactHeaderControls({
         aria-pressed={state.net}
         onClick={() => state.setNet(!state.net)}
       >
-        {state.net ? <Icons.globe size={12} /> : <Icons.shield size={12} />}
+        {state.net ? <Icons.globe size={14} /> : <Icons.shield size={14} />}
         {t(state.net ? "artifact.online" : "artifact.offline")}
       </button>
       {viewport && onViewport && (
@@ -108,7 +108,7 @@ export function ArtifactHeaderControls({
                 aria-label={t(VIEWPORT_LABEL[v])}
                 onClick={() => onViewport(v)}
               >
-                <Icon size={13} />
+                <Icon size={15} />
               </button>
             );
           })}
@@ -170,7 +170,7 @@ export function ArtifactPane({
     <div className="artifact-pane">
       {!state.net && state.blocked > 0 && (
         <div className="docview-banner artifact-banner-warn" role="status">
-          <Icons.shield size={13} />
+          <Icons.shield size={15} />
           <span style={{ flex: 1 }}>{t("artifact.netBlocked", state.blocked)}</span>
           <button onClick={() => state.setNet(true)}>{t("artifact.allowForFile")}</button>
         </div>
@@ -247,14 +247,14 @@ function ArtifactConsole({ state, path, onClose }: { state: ArtifactState; path:
           {t("artifact.clearConsole")}
         </button>
         <button className="artifact-icon-btn" title={t("artifact.closeConsole")} aria-label={t("artifact.closeConsole")} onClick={onClose}>
-          <Icons.close size={13} />
+          <Icons.close size={15} />
         </button>
       </div>
       <div className="artifact-console-list">
         {state.console.length === 0 && <div className="artifact-console-empty">{t("artifact.consoleEmpty")}</div>}
         {state.console.map((e) => (
           <div key={e.id} className={"artifact-console-row " + e.level}>
-            <Icons.warn size={13} />
+            <Icons.warn size={15} />
             <span className="artifact-console-text">{e.text}</span>
             <span className="artifact-console-line">{e.line ? `:${e.line}` : ""}</span>
           </div>
@@ -378,7 +378,7 @@ function ArtifactReviewDrawer({ state, path }: { state: ArtifactState; path: str
     <div className="artifact-review">
       {review.picking && !review.draft && (
         <div className="artifact-review-hint" role="status">
-          <Icons.feedback size={13} />
+          <Icons.feedback size={15} />
           <span className="grow">{t("artifact.pickHint")}</span>
           <Button variant="outline" size="xs" onClick={() => setPicking(path, false)}>{t("common.cancel")}</Button>
         </div>
@@ -420,7 +420,7 @@ function ArtifactReviewDrawer({ state, path }: { state: ArtifactState; path: str
                 </div>
                 <button className="artifact-icon-btn" title={t("artifact.commentRemove")} aria-label={t("artifact.commentRemove")}
                   onClick={() => removeComment(path, c.id)}>
-                  <Icons.close size={12} />
+                  <Icons.close size={14} />
                 </button>
               </div>
             ))}

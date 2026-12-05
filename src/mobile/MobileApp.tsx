@@ -212,7 +212,7 @@ function MobileApp() {
             >
               <Icons.chevL size={15} />
             </button>
-            <strong style={{ fontSize: 14 }}>{activePluginRoute.pluginId}</strong>
+            <strong style={{ fontSize: "var(--ui-fs-lg)" }}>{activePluginRoute.pluginId}</strong>
           </header>
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
             <PluginCenterRoute />

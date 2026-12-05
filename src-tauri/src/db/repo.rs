@@ -61,6 +61,54 @@ fn new_id() -> String {
     Uuid::new_v4().to_string()
 }
 
+/// Compare two directory paths for equality across trailing slashes and Windows path conventions.
+fn same_root_path(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        let unified = s.trim().replace('\\', "/");
+        if unified == "/" {
+            return unified;
+        }
+        if unified.len() == 3 && unified.as_bytes()[1] == b':' && unified.as_bytes()[2] == b'/' {
+            return unified;
+        }
+        unified.trim_end_matches('/').to_string()
+    };
+    let na = norm(a);
+    let nb = norm(b);
+    let win = cfg!(windows)
+        || (na.len() >= 2 && na.as_bytes()[1] == b':')
+        || (nb.len() >= 2 && nb.as_bytes()[1] == b':');
+    if win {
+        na.eq_ignore_ascii_case(&nb)
+    } else {
+        na == nb
+    }
+}
+
+fn parse_extra_roots(raw: Option<String>) -> Vec<String> {
+    let Some(text) = raw.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let parsed: Vec<String> = serde_json::from_str(text).unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for item in parsed {
+        let normalized = normalize_windows_verbatim_path(item.trim().to_string());
+        if normalized.is_empty() || out.iter().any(|existing| same_root_path(existing, &normalized)) {
+            continue;
+        }
+        out.push(normalized);
+    }
+    out
+}
+
+fn encode_extra_roots(roots: &[String]) -> Option<String> {
+    if roots.is_empty() {
+        None
+    } else {
+        serde_json::to_string(roots).ok()
+    }
+}
+
 fn map_project(row: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
         id: row.get(0)?,
@@ -74,6 +122,7 @@ fn map_project(row: &Row) -> rusqlite::Result<Project> {
         mark: row.get(7)?,
         collection_id: row.get(8)?,
         working_dir: normalize_optional_windows_verbatim_path(row.get(9)?),
+        extra_roots: parse_extra_roots(row.get(10)?),
     })
 }
 
@@ -138,6 +187,8 @@ fn map_session(row: &Row) -> rusqlite::Result<Session> {
         legacy_agent_session_id: row.get(26)?,
         // Append the activity timestamp (milliseconds) at index 27.
         last_active_at: row.get(27)?,
+        // Append attached multi-root directories at index 28.
+        extra_roots: parse_extra_roots(row.get(28)?),
     })
 }
 
@@ -146,7 +197,7 @@ const SESSION_COLUMNS: &str = "id, project_id, group_id, name, shell, cwd, env_j
      hotkey, sort_order, created_at, kind, agent_session_id, \
      parent_session_id, collapsed, worktree_path, archived_at, browser_url, agent_args, \
      permission_mode, worktree_base_ref, mark, agent_preset_id, agent_path, engine, collaboration_mode, legacy_agent_session_id, \
-     last_active_at";
+     last_active_at, extra_roots";
 
 /// Import an existing directory as a project, using its directory name.
 pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, String> {
@@ -162,7 +213,7 @@ pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, Str
     // root before comparison so the CLI switches to the project instead of importing a duplicate.
     let mut stmt = conn
         .prepare(
-            "SELECT id, name, root_path, color, sort_order, collapsed, created_at, mark, collection_id, working_dir FROM projects",
+            "SELECT id, name, root_path, color, sort_order, collapsed, created_at, mark, collection_id, working_dir, extra_roots FROM projects",
         )
         .map_err(|e| format!("Failed to inspect existing projects: {e}"))?;
     let existing = stmt
@@ -193,6 +244,7 @@ pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, Str
         collapsed: false,
         mark: None,
         working_dir: None,
+        extra_roots: Vec::new(),
         created_at: now_secs(),
     };
 
@@ -273,6 +325,7 @@ fn create_virtual_project_inner(
         collapsed: false,
         mark: None,
         working_dir,
+        extra_roots: Vec::new(),
         created_at: now_secs(),
     };
 
@@ -373,6 +426,28 @@ pub fn create_group(
     name: &str,
 ) -> Result<Group, String> {
     create_group_full(conn, project_id, parent_group_id, name, None, None)
+}
+
+fn new_session_sort_order(
+    conn: &Connection,
+    project_id: &str,
+    group_id: Option<&str>,
+    parent_session_id: Option<&str>,
+) -> Result<i64, String> {
+    if !app_setting_enabled(conn, "newSessionsAtTop") {
+        return Ok(now_millis());
+    }
+
+    let first: Option<i64> = conn
+        .query_row(
+            "SELECT MIN(sort_order) FROM sessions
+             WHERE project_id = ?1 AND group_id IS ?2 AND parent_session_id IS ?3
+               AND archived_at IS NULL",
+            params![project_id, group_id, parent_session_id.filter(|id| !id.is_empty())],
+            |row| row.get(0),
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(first.map_or_else(now_millis, |order| order.saturating_sub(1000)))
 }
 
 /// Create session configuration under a group or at project root.
@@ -503,6 +578,7 @@ pub fn create_session_identified(
         archived_at: None,
         browser_url: None,
         mark: None,
+        extra_roots: Vec::new(),
         last_active_at: None,
         // A preset's launch values are copied here by the caller; this ID is display data only.
         agent_preset_id: agent_preset_id
@@ -515,7 +591,7 @@ pub fn create_session_identified(
             Some("chat") => "chat".to_string(),
             _ => "tui".to_string(),
         },
-        sort_order: now_millis(),
+        sort_order: new_session_sort_order(conn, project_id, group_id, parent_session_id)?,
         created_at: now_secs(),
     };
 
@@ -594,6 +670,7 @@ pub fn create_fresh_chat_session(
         archived_at: None,
         browser_url: None,
         mark: source.mark.clone(),
+        extra_roots: source.extra_roots.clone(),
         // A fresh line of work starts without activity, even when the source has a timestamp.
         last_active_at: None,
         // The archived source disappears from the live tree, so reusing its order puts the fresh session
@@ -606,9 +683,9 @@ pub fn create_fresh_chat_session(
         "INSERT INTO sessions
            (id, project_id, group_id, name, kind, shell, cwd, env_json, init_cmd, hotkey,
             parent_session_id, collapsed, worktree_path, worktree_base_ref, sort_order, created_at,
-            agent_args, permission_mode, collaboration_mode, mark, agent_preset_id, agent_path, engine)
+            agent_args, permission_mode, collaboration_mode, mark, agent_preset_id, agent_path, engine, extra_roots)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?13, ?14, ?15,
-                 ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
         params![
             session.id,
             session.project_id,
@@ -632,6 +709,7 @@ pub fn create_fresh_chat_session(
             session.agent_preset_id,
             session.agent_path,
             session.engine,
+            encode_extra_roots(&session.extra_roots),
         ],
     )
     .map_err(|e| format!("Failed to create fresh chat session: {e}"))?;
@@ -692,8 +770,9 @@ pub fn persist_session(
         archived_at: None,
         browser_url: None,
         mark: None,
+        extra_roots: Vec::new(),
         last_active_at: None,
-        sort_order: now_millis(),
+        sort_order: new_session_sort_order(conn, project_id, group_id, parent_session_id)?,
         created_at: now_secs(),
     };
 
@@ -1093,6 +1172,15 @@ pub fn get_app_settings(conn: &Connection) -> Result<HashMap<String, String>, St
 }
 
 /// Read one app preference, or `None` when it was never written.
+pub fn app_setting_enabled(conn: &Connection, key: &str) -> bool {
+    get_app_setting(conn, "vlx-settings")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|block| block.get(key).and_then(|value| value.as_bool()))
+        .unwrap_or(false)
+}
+
 pub fn get_app_setting(conn: &Connection, key: &str) -> Result<Option<String>, String> {
     conn.query_row(
         "SELECT value FROM app_settings WHERE key = ?1",
@@ -1453,8 +1541,14 @@ pub fn fork_session(conn: &Connection, source_id: &str) -> Result<Session, Strin
         browser_url: None,
         // A fork continues the same line of work, so it keeps the source's marker.
         mark: source.mark.clone(),
+        extra_roots: source.extra_roots.clone(),
         last_active_at: None,
-        sort_order: now_millis(),
+        sort_order: new_session_sort_order(
+            conn,
+            &source.project_id,
+            source.group_id.as_deref(),
+            source.parent_session_id.as_deref(),
+        )?,
         created_at: now_secs(),
     };
 
@@ -1463,8 +1557,8 @@ pub fn fork_session(conn: &Connection, source_id: &str) -> Result<Session, Strin
            (id, project_id, group_id, name, kind, shell, cwd, env_json, init_cmd, hotkey,
             agent_session_id, parent_session_id, collapsed, worktree_path,
             fork_pending, sort_order, created_at, agent_args, permission_mode, collaboration_mode, mark,
-            agent_preset_id, agent_path, engine)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+            agent_preset_id, agent_path, engine, extra_roots)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
         params![
             session.id,
             session.project_id,
@@ -1488,6 +1582,7 @@ pub fn fork_session(conn: &Connection, source_id: &str) -> Result<Session, Strin
             session.agent_preset_id,
             session.agent_path,
             session.engine,
+            encode_extra_roots(&session.extra_roots),
         ],
     )
     .map_err(|e| format!("Failed to write forked session: {e}"))?;
@@ -2671,12 +2766,147 @@ pub fn set_collection_working_dir(
     Ok(normalized)
 }
 
+/// Attach an additional directory root to a project (shared by all sessions in that folder project)
+/// or to an individual session (for sessions inside collections such as Tasks/Chat).
+pub fn add_extra_root(
+    conn: &Connection,
+    kind: NodeKind,
+    id: &str,
+    raw_path: &str,
+) -> Result<Vec<String>, String> {
+    let dir = normalize_collection_working_dir(Some(raw_path))?
+        .ok_or_else(|| "Folder path must not be empty".to_string())?;
+    match kind {
+        NodeKind::Project => {
+            system_collections::guard(id)?;
+            let row: Option<(String, Option<String>, Option<String>)> = conn
+                .query_row(
+                    "SELECT root_path, working_dir, extra_roots FROM projects WHERE id = ?1 AND deleted_at IS NULL",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| format!("Failed to read project: {e}"))?;
+            let Some((root_path, working_dir, raw_extra)) = row else {
+                return Err(format!("Project not found: {id}"));
+            };
+            let primary = normalize_windows_verbatim_path(root_path);
+            let bound = normalize_optional_windows_verbatim_path(working_dir);
+            if (!primary.is_empty() && same_root_path(&primary, &dir))
+                || bound.as_deref().is_some_and(|b| !b.is_empty() && same_root_path(b, &dir))
+            {
+                return Err("This folder is already open in the file tree".into());
+            }
+            let mut roots = parse_extra_roots(raw_extra);
+            if roots.iter().any(|existing| same_root_path(existing, &dir)) {
+                return Err("This folder is already added".into());
+            }
+            roots.push(dir);
+            conn.execute(
+                "UPDATE projects SET extra_roots = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                params![encode_extra_roots(&roots), id],
+            )
+            .map_err(|e| format!("Failed to update project folders: {e}"))?;
+            Ok(roots)
+        }
+        NodeKind::Session => {
+            let row: Option<(Option<String>, Option<String>)> = conn
+                .query_row(
+                    "SELECT cwd, extra_roots FROM sessions WHERE id = ?1",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| format!("Failed to read session: {e}"))?;
+            let Some((cwd, raw_extra)) = row else {
+                return Err(format!("Session not found: {id}"));
+            };
+            let primary = normalize_optional_windows_verbatim_path(cwd);
+            if primary.as_deref().is_some_and(|p| !p.is_empty() && same_root_path(p, &dir)) {
+                return Err("This folder is already open in the file tree".into());
+            }
+            let mut roots = parse_extra_roots(raw_extra);
+            if roots.iter().any(|existing| same_root_path(existing, &dir)) {
+                return Err("This folder is already added".into());
+            }
+            roots.push(dir);
+            conn.execute(
+                "UPDATE sessions SET extra_roots = ?1 WHERE id = ?2",
+                params![encode_extra_roots(&roots), id],
+            )
+            .map_err(|e| format!("Failed to update session folders: {e}"))?;
+            Ok(roots)
+        }
+        NodeKind::Group => Err("Extra folders can only be attached to a project or session".into()),
+    }
+}
+
+/// Detach a previously attached directory root from a project or session without touching disk.
+/// Does not require the directory to still exist so stale or deleted folders can always be removed.
+pub fn remove_extra_root(
+    conn: &Connection,
+    kind: NodeKind,
+    id: &str,
+    raw_path: &str,
+) -> Result<Vec<String>, String> {
+    let target = normalize_windows_verbatim_path(raw_path.trim().to_string());
+    if target.is_empty() {
+        return Err("Folder path must not be empty".into());
+    }
+    match kind {
+        NodeKind::Project => {
+            system_collections::guard(id)?;
+            let raw_extra: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT extra_roots FROM projects WHERE id = ?1 AND deleted_at IS NULL",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| format!("Failed to read project: {e}"))?;
+            let Some(raw_extra) = raw_extra else {
+                return Err(format!("Project not found: {id}"));
+            };
+            let mut roots = parse_extra_roots(raw_extra);
+            roots.retain(|existing| !same_root_path(existing, &target));
+            conn.execute(
+                "UPDATE projects SET extra_roots = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                params![encode_extra_roots(&roots), id],
+            )
+            .map_err(|e| format!("Failed to update project folders: {e}"))?;
+            Ok(roots)
+        }
+        NodeKind::Session => {
+            let raw_extra: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT extra_roots FROM sessions WHERE id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| format!("Failed to read session: {e}"))?;
+            let Some(raw_extra) = raw_extra else {
+                return Err(format!("Session not found: {id}"));
+            };
+            let mut roots = parse_extra_roots(raw_extra);
+            roots.retain(|existing| !same_root_path(existing, &target));
+            conn.execute(
+                "UPDATE sessions SET extra_roots = ?1 WHERE id = ?2",
+                params![encode_extra_roots(&roots), id],
+            )
+            .map_err(|e| format!("Failed to update session folders: {e}"))?;
+            Ok(roots)
+        }
+        NodeKind::Group => Err("Extra folders can only be attached to a project or session".into()),
+    }
+}
+
 /// Return a complete three-table tree snapshot ordered by sort_order.
 pub fn list_tree(conn: &Connection) -> Result<Tree, String> {
     // Exclude hidden deleted_at tombstones retained only because they contain archived sessions.
     let projects = query_all(
         conn,
-        "SELECT id, name, root_path, color, sort_order, collapsed, created_at, mark, collection_id, working_dir
+        "SELECT id, name, root_path, color, sort_order, collapsed, created_at, mark, collection_id, working_dir, extra_roots
          FROM projects WHERE deleted_at IS NULL ORDER BY sort_order",
         map_project,
     )?;
@@ -2927,6 +3157,40 @@ mod tests {
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         conn.execute_batch(crate::db::schema::SCHEMA).unwrap();
         conn
+    }
+
+    #[test]
+    fn new_sessions_at_top_preserves_existing_sibling_order() {
+        let conn = mem_conn();
+        let project = create_virtual_project(&conn, "Project").unwrap();
+        let group = create_group(&conn, &project.id, None, "Group").unwrap();
+        let create = |group_id, name| {
+            create_session(
+                &conn, &project.id, group_id, name, SessionKind::Claude,
+                None, None, None, None, None,
+            )
+            .unwrap()
+        };
+        let outside = create(None, "Outside");
+        let first = create(Some(group.id.as_str()), "First");
+        let second = create(Some(group.id.as_str()), "Second");
+        conn.execute("UPDATE sessions SET sort_order = 10 WHERE id = ?1", [&second.id]).unwrap();
+        conn.execute("UPDATE sessions SET sort_order = -5000 WHERE id = ?1", [&outside.id]).unwrap();
+        let bottom = create(Some(group.id.as_str()), "Bottom");
+        assert!(bottom.sort_order >= first.sort_order);
+
+        set_app_settings(
+            &conn,
+            &HashMap::from([("vlx-settings".to_string(), r#"{"newSessionsAtTop":true}"#.to_string())]),
+        )
+        .unwrap();
+        let top = create(Some(group.id.as_str()), "Top");
+        assert_eq!(top.sort_order, -990);
+        assert!(create(Some(group.id.as_str()), "New top").sort_order < top.sort_order);
+        let stored_order: i64 = conn.query_row(
+            "SELECT sort_order FROM sessions WHERE id = ?1", [&second.id], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(stored_order, 10);
     }
 
     /// Build a `SessionBrief` list for resolution tests without touching a database.
@@ -4874,6 +5138,83 @@ mod tests {
         assert!(set_collection_working_dir(&conn, system_collections::PROJECTS, Some(parent_dir.to_str().unwrap())).is_err());
         assert!(set_collection_working_dir(&conn, system_collections::TASKS, Some(parent_dir.to_str().unwrap())).is_err());
         assert!(set_collection_working_dir(&conn, system_collections::CHAT, Some(parent_dir.to_str().unwrap())).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extra_roots_project_and_session_lifecycle() {
+        let conn = mem_conn();
+        system_collections::ensure(&conn).unwrap();
+        let base = std::env::temp_dir().join(format!("vlx_extra_roots_{}", new_id()));
+        let main_dir = base.join("main");
+        let ext_a = base.join("ext-a");
+        let ext_b = base.join("ext-b");
+        std::fs::create_dir_all(&main_dir).unwrap();
+        std::fs::create_dir_all(&ext_a).unwrap();
+        std::fs::create_dir_all(&ext_b).unwrap();
+
+        let ext_a_canon = normalize_windows_verbatim_path(ext_a.canonicalize().unwrap().to_string_lossy().into_owned());
+        let ext_b_canon = normalize_windows_verbatim_path(ext_b.canonicalize().unwrap().to_string_lossy().into_owned());
+
+        let proj = import_project(&conn, main_dir.to_str().unwrap()).unwrap();
+        // Reject attaching the project's own primary root or missing directories.
+        assert!(add_extra_root(&conn, NodeKind::Project, &proj.id, main_dir.to_str().unwrap()).is_err());
+        assert!(add_extra_root(&conn, NodeKind::Project, &proj.id, base.join("nope").to_str().unwrap()).is_err());
+        assert!(add_extra_root(&conn, NodeKind::Project, system_collections::TASKS, ext_a.to_str().unwrap()).is_err());
+
+        // Attach two external folders to the folder project and reject duplicates.
+        let added1 = add_extra_root(&conn, NodeKind::Project, &proj.id, ext_a.to_str().unwrap()).unwrap();
+        assert_eq!(added1, vec![ext_a_canon.clone()]);
+        assert!(add_extra_root(&conn, NodeKind::Project, &proj.id, ext_a.to_str().unwrap()).is_err());
+        let added2 = add_extra_root(&conn, NodeKind::Project, &proj.id, ext_b.to_str().unwrap()).unwrap();
+        assert_eq!(added2, vec![ext_a_canon.clone(), ext_b_canon.clone()]);
+
+        // List tree surfaces the attached project roots.
+        let tree = list_tree(&conn).unwrap();
+        let listed_proj = tree.projects.iter().find(|p| p.id == proj.id).unwrap();
+        assert_eq!(listed_proj.extra_roots, vec![ext_a_canon.clone(), ext_b_canon.clone()]);
+
+        // Removing a folder works even after the directory has been deleted on disk.
+        std::fs::remove_dir_all(&ext_b).unwrap();
+        let after_remove = remove_extra_root(&conn, NodeKind::Project, &proj.id, &ext_b_canon).unwrap();
+        assert_eq!(after_remove, vec![ext_a_canon.clone()]);
+
+        // Standalone sessions in a system collection manage their own independent extra roots.
+        let s1 = create_session(
+            &conn,
+            system_collections::TASKS,
+            None,
+            "Task 1",
+            SessionKind::Antigravity,
+            None,
+            Some(main_dir.to_str().unwrap()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let s2 = create_session(
+            &conn,
+            system_collections::TASKS,
+            None,
+            "Task 2",
+            SessionKind::Claude,
+            None,
+            Some(main_dir.to_str().unwrap()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let s1_roots = add_extra_root(&conn, NodeKind::Session, &s1.id, ext_a.to_str().unwrap()).unwrap();
+        assert_eq!(s1_roots, vec![ext_a_canon.clone()]);
+        let tree2 = list_tree(&conn).unwrap();
+        assert_eq!(tree2.sessions.iter().find(|s| s.id == s1.id).unwrap().extra_roots, vec![ext_a_canon.clone()]);
+        assert!(tree2.sessions.iter().find(|s| s.id == s2.id).unwrap().extra_roots.is_empty());
+
+        let cleared = remove_extra_root(&conn, NodeKind::Session, &s1.id, &ext_a_canon).unwrap();
+        assert!(cleared.is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
     }

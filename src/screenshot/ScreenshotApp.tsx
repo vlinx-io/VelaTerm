@@ -641,7 +641,7 @@ function ScreenshotApp({ session, onEnd }: { session: number; onEnd: () => Promi
                   onClick={() => setSizeIdx(i)}
                 >
                   {tool === "text" ? (
-                    <span style={{ fontSize: 10 + i * 3, fontWeight: 600 }}>A</span>
+                    <span style={{ fontSize: "var(--ui-fs-2xs)" + i * 3, fontWeight: 600 }}>A</span>
                   ) : (
                     <span className="shot-dot" style={{ width: 4 + i * 3, height: 4 + i * 3 }} />
                   )}

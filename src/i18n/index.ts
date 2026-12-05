@@ -280,7 +280,13 @@ type Params<K extends I18nKey> = Dict[K] extends (...args: infer A) => string
  */
 export function t<K extends I18nKey>(key: K, ...args: Params<K>): string {
   const dict = loaded.get(currentLocale) ?? en;
-  const entry = (dict[key] ?? en[key]) as string | ((...a: unknown[]) => string);
+  const entry = (
+    Object.prototype.hasOwnProperty.call(dict, key)
+      ? dict[key]
+      : Object.prototype.hasOwnProperty.call(en, key)
+        ? en[key]
+        : String(key)
+  ) as string | ((...a: unknown[]) => string);
   return typeof entry === "function" ? entry(...args) : entry;
 }
 

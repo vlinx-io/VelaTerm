@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useT } from "../../../i18n";
 import { loadChatTool, type ChatRow } from "../../../ipc/chat";
+import { useChatSearchHighlight } from "./chatSearchHighlight";
 import type { DisplayRow } from "./toolRuns";
 
 /** Search content supplied by the engine, including folded and virtualized rows. */
@@ -97,44 +98,18 @@ export function ChatSearch({ entries, onLocate, onClose, scrollRef, loadingHisto
     if (current) onLocate(current.index, query);
     else onLocate(-1, "");
   }, [current, onLocate, query]);
-  useEffect(() => {
-    const root = scrollRef?.current;
-    if (!root || !query || typeof Highlight === "undefined" || !CSS.highlights) return;
-    let located = false;
-    const update = () => {
-      const activeRanges: Range[] = [];
-      const ranges: Range[] = [];
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
-      let node: Node | null;
-      while ((node = walker.nextNode())) {
-        if (node.parentElement?.closest("button, textarea, input, script, style")) continue;
-        for (const match of (node.textContent ?? "").matchAll(pattern)) {
-          const range = document.createRange();
-          range.setStart(node, match.index);
-          range.setEnd(node, match.index + match[0].length);
-          ranges.push(range);
-          if (current && node.parentElement?.closest<HTMLElement>("[data-search-id]")?.dataset.searchId === entries[current.index]?.id) activeRanges.push(range);
-        }
-      }
-      CSS.highlights.set(highlightName, new Highlight(...ranges));
-      if (!located && current && activeRanges.length) {
-        const rect = activeRanges[Math.min(current.ordinal, activeRanges.length - 1)].getBoundingClientRect();
-        const viewport = root.getBoundingClientRect();
-        if (rect.height > 0) {
-          located = true;
-          if (rect.top < Math.max(viewport.top, panel.current?.getBoundingClientRect().bottom ?? viewport.top) + 8 || rect.bottom > viewport.bottom) root.scrollTop += rect.top - viewport.top - root.clientHeight / 2;
-        }
-      }
-    };
-    let frame = requestAnimationFrame(update);
-    const observer = new MutationObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(update);
-    });
-    observer.observe(root, { childList: true, subtree: true, characterData: true });
-    return () => { observer.disconnect(); cancelAnimationFrame(frame); CSS.highlights.delete(highlightName); };
-  }, [query, scrollRef, highlightName, current, entries]);
+  const activeTarget = useMemo(
+    () => (current ? { id: entries[current.index]?.id ?? "", ordinal: current.ordinal } : null),
+    [current, entries],
+  );
+  const highlightTerms = useMemo(() => (query ? [query] : []), [query]);
+  useChatSearchHighlight({
+    scrollRef,
+    panelRef: panel,
+    terms: highlightTerms,
+    highlightName,
+    activeTarget,
+  });
   const move = (delta: number) => { if (at >= 0) setSelected(pin((at + delta + matches.length) % matches.length)); };
   return <div ref={panel} className="sv-search" role="search" onKeyDown={event => {
     event.stopPropagation();

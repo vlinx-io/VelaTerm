@@ -13,5 +13,5 @@ export const STATUS_META: Record<string, { letter: string; color: string }> = {
 
 /** Badge letter for a status, falling back to `?` for values this build does not know. */
 export function statusLetter(status: string): string {
-  return STATUS_META[status]?.letter ?? "?";
+  return Object.prototype.hasOwnProperty.call(STATUS_META, status) ? STATUS_META[status].letter : "?";
 }

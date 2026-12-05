@@ -28,6 +28,7 @@ export const AGENT_ARGS_KINDS: SessionKind[] = [
   "kiro",
   "grok",
   "zoo",
+  "droid",
   "amp",
 ];
 export function supportsAgentArgs(kind: SessionKind): boolean {
@@ -51,6 +52,7 @@ export const RESUMABLE_KINDS: { kind: SessionKind; label: string }[] = [
   { kind: "kimi", label: "Kimi Code" },
   { kind: "kiro", label: "Kiro" },
   { kind: "grok", label: "Grok Build" },
+  { kind: "droid", label: "Droid" },
   { kind: "zoo", label: "Zoo Code" },
 ];
 
@@ -77,6 +79,7 @@ export function kindLabel(kind: SessionKind): string {
   if (kind === "kimi") return "Kimi Code";
   if (kind === "kiro") return "Kiro";
   if (kind === "grok") return "Grok Build";
+  if (kind === "droid") return "Droid";
   if (kind === "amp") return "Amp";
   if (kind === "zcode") return "ZCode";
   if (kind === "deepseek") return "DeepSeek";
@@ -193,7 +196,7 @@ export function InfoRow({
       }}
     >
       <span
-        style={{ flex: "0 0 84px", fontSize: 12, color: "var(--text-muted)" }}
+        style={{ flex: "0 0 84px", fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)" }}
       >
         {label}
       </span>
@@ -201,7 +204,7 @@ export function InfoRow({
         style={{
           flex: 1,
           minWidth: 0,
-          fontSize: 12.5,
+          fontSize: "var(--ui-fs)",
           color: "var(--text-primary)",
           fontFamily: mono
             ? 'Menlo, Monaco, "Courier New", monospace'

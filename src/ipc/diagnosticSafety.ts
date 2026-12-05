@@ -161,6 +161,7 @@ const commands = new Set([
   "git_discard",
   "git_discover_repos",
   "git_draft_message",
+  "git_draft_pull_request",
   "git_fetch",
   "git_file_diff",
   "git_ignore_folder",

@@ -13,6 +13,7 @@ import { processStats, systemStats, type ProcStats, type SystemStats } from "../
 import { type Session } from "../../types";
 import { useTermStore } from "../../store/termStore";
 import { KV, Section } from "./parts";
+import { DroidUsageSection } from "./DroidUsageSection";
 import { AmpBillingSection } from "./AmpBillingSection";
 import { TurnSection } from "./TurnSection";
 import { KiroHistoryLink } from "../KiroHistory/navigation";
@@ -186,19 +187,28 @@ function ResourcesSection({ pid }: { pid: number | undefined }) {
   const setShowSystem = useTermStore((s) => s.setShowSystemResources);
   useEffect(() => {
     let cancelled = false;
+    let procInFlight = false;
+    let sysInFlight = false;
     const sample = () => {
       // Nobody sees the numbers while the window is hidden; sampling resumes the moment it shows again.
       if (document.hidden) return;
-      if (pid == null) setStats(null);
-      else
+      if (pid == null) {
+        setStats(null);
+      } else if (!procInFlight) {
+        procInFlight = true;
         processStats(pid)
           .then((s) => !cancelled && setStats(s))
-          .catch(() => !cancelled && setStats(null));
+          .catch(() => !cancelled && setStats(null))
+          .finally(() => { procInFlight = false; });
+      }
       // Hiding the group also stops sampling the machine: the rows are the only consumer of this call.
-      if (showSystem)
+      if (showSystem && !sysInFlight) {
+        sysInFlight = true;
         systemStats()
           .then((s) => !cancelled && setSys(s))
-          .catch(() => !cancelled && setSys(null));
+          .catch(() => !cancelled && setSys(null))
+          .finally(() => { sysInFlight = false; });
+      }
     };
     sample();
     // Three seconds still appears live to users while reducing sampling cost by one-third versus 2s.
@@ -297,6 +307,7 @@ export function InfoTab({ session, cwd }: { session: Session; cwd: string | null
 
       {provider && <UsagePanel sessionId={session.id} kind={session.kind} provider={provider} />}
 
+      {session.kind === "droid" && <DroidUsageSection sessionId={session.id} />}
       {session.kind === "amp" && session.engine === "chat" && <AmpBillingSection sessionId={session.id} />}
 
       {hasContext && <TurnSection key={session.id} session={session} cwd={cwd} agentState={agentState} currentTool={currentTool} />}

@@ -49,6 +49,10 @@ const MAX_SAFE_STOP_CONTINUATIONS: u64 = 32;
 const RETIRE_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Wake interval for a parked `Stop` hook checking `.system_generated/messages/` for deliveries.
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// Grace window after `Stop(NO_TOOL_CALL)` returns `allow`: ordinary turns answer `session/prompt`
+/// within tens of milliseconds, whereas a prompt still completely silent past this window with no
+/// pending background work or transcript/DB progress means `agy` is wedged on a zombie task.
+const POST_ALLOW_DRAIN_MS: u64 = 2_000;
 /// Default silence threshold before a prompt with no open tool, permission, background task, or
 /// native DB write activity is recovered by replacing the wedged Antigravity process.
 /// Large tool-call generations (e.g. writing a full source file) produce no ACP `session/update`
@@ -254,6 +258,9 @@ pub(super) struct AcpState {
     /// Retired prompt ids that were unparked specifically to hand over to a fresh user turn.
     retiring_prompts: HashSet<String>,
     stop_park: Option<Arc<StopPark>>,
+    post_allow_drain_wait: Option<Arc<RetryWait>>,
+    #[cfg(test)]
+    post_allow_drain_ms: Option<u64>,
     retire_waiter: Arc<RetireWaiter>,
     /// Message filenames already surfaced by a parked `Stop` hook in this process.
     surfaced_unread: HashSet<String>,
@@ -314,6 +321,38 @@ impl AcpState {
             || !self.steers.is_empty()
             || self.retrying_prompt
             || self.startup_prompt.is_some()
+    }
+
+    pub(super) fn has_unretired_prompt(&self) -> bool {
+        self.prompt
+            .as_ref()
+            .is_some_and(|id| !self.retiring_prompts.contains(id))
+            || self
+                .steers
+                .iter()
+                .any(|id| !self.retiring_prompts.contains(id))
+    }
+
+    pub(super) fn can_idle_error_rotate(&self) -> bool {
+        self.needs_error_rotate
+            && !self.has_unretired_prompt()
+            && !self.retrying_prompt
+            && !self.parked_idle
+            && self.requests.is_empty()
+            && !self.tasks.reactive_active()
+    }
+
+    fn active_rpc_snapshot(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(id) = self.prompt.as_ref().filter(|id| !self.retiring_prompts.contains(*id)) {
+            out.push(id.clone());
+        }
+        for steer in &self.steers {
+            if !self.retiring_prompts.contains(steer) {
+                out.push(steer.clone());
+            }
+        }
+        out
     }
 }
 
@@ -1482,8 +1521,11 @@ fn handle_update_with_meta(
         _ => {}
     }
     let mut state = proc.acp.lock().unwrap();
+    let mut drain_guard_to_wake = None;
+    let mut resume_settled_turn = false;
     if proc.kind == SessionKind::Antigravity && state.loading.is_none() {
         state.last_prompt_activity_ms = now_ms();
+        drain_guard_to_wake = state.post_allow_drain_wait.take();
     }
     if proc.kind == SessionKind::Antigravity {
         if kind == "agent_message_chunk" {
@@ -1504,6 +1546,10 @@ fn handle_update_with_meta(
                         return;
                     }
                     state.turn_auth_error = Some(err_msg);
+                    drop(state);
+                    if let Some(wait) = drain_guard_to_wake {
+                        wait.wake();
+                    }
                     return;
                 }
                 if let Some(err_msg) = strip_streamed_transient_warning(&text) {
@@ -1519,6 +1565,10 @@ fn handle_update_with_meta(
                         return;
                     }
                     state.turn_transient_error = Some(err_msg);
+                    drop(state);
+                    if let Some(wait) = drain_guard_to_wake {
+                        wait.wake();
+                    }
                     return;
                 }
             }
@@ -1549,6 +1599,16 @@ fn handle_update_with_meta(
                 }
             }
         }
+    }
+    if proc.kind == SessionKind::Antigravity
+        && state.loading.is_none()
+        && state.settled_while_parked
+        && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call")
+    {
+        state.settled_while_parked = false;
+        state.parked_idle = false;
+        state.mapper.begin_turn();
+        resume_settled_turn = true;
     }
     let rows = state.mapper.update(update);
     if let Some(replay) = state.loading.as_mut() {
@@ -1641,6 +1701,28 @@ fn handle_update_with_meta(
         if state.pending_journal.len() >= JOURNAL_BATCH { flush_journal_locked(&mut state); }
     }
     drop(state);
+    if let Some(wait) = drain_guard_to_wake {
+        wait.wake();
+    }
+    if resume_settled_turn && !suppress_rows {
+        let started_at = {
+            let mut turn = proc.turn.lock().unwrap();
+            if !turn.running {
+                turn.running = true;
+                turn.interrupted = false;
+                let now = now_ms();
+                turn.started_at = Some(now);
+                Some(now)
+            } else {
+                None
+            }
+        };
+        if let Some(started_at) = started_at {
+            emit(app, session_id, json!({"type":"turnStarted","startedAt":started_at}));
+            emit_state(app, session_id, AgentState::Working);
+            start_prompt_watchdog(app, session_id, proc);
+        }
+    }
     if let Some(row_id) = retract_row_id {
         proc.timeline.lock().unwrap().remove_row(&row_id);
     }
@@ -1717,7 +1799,14 @@ fn adopt_mode(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, mode: &st
 
 fn handle_request(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: Value, method: &str, params: Value) {
     if proc.kind == SessionKind::Antigravity {
-        proc.acp.lock().unwrap().last_prompt_activity_ms = now_ms();
+        let drain_wait = {
+            let mut state = proc.acp.lock().unwrap();
+            state.last_prompt_activity_ms = now_ms();
+            state.post_allow_drain_wait.take()
+        };
+        if let Some(wait) = drain_wait {
+            wait.wake();
+        }
     }
     match method {
         "session/request_permission" => {
@@ -2266,6 +2355,9 @@ fn on_prompt_end(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: &s
                         if let Some(inact) = state.inactivity_wait.take() {
                             inact.wake();
                         }
+                        if let Some(drain) = state.post_allow_drain_wait.take() {
+                            drain.wake();
+                        }
                         state.retrying_prompt = true;
                         let _ = state.mapper.finish();
                         cold_retry = Some((
@@ -2337,6 +2429,9 @@ fn on_prompt_end(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: &s
                     if let Some(inact) = state.inactivity_wait.take() {
                         inact.wake();
                     }
+                    if let Some(drain) = state.post_allow_drain_wait.take() {
+                        drain.wake();
+                    }
                     state.retrying_prompt = true;
                     transient_retry = Some((
                         attempt,
@@ -2407,6 +2502,9 @@ fn on_prompt_end(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: &s
             wait.wake();
         }
         if let Some(wait) = state.transient_retry_wait.take() {
+            wait.wake();
+        }
+        if let Some(wait) = state.post_allow_drain_wait.take() {
             wait.wake();
         }
         state.settled_while_parked = false;
@@ -2896,33 +2994,63 @@ pub(super) fn is_stop_parked(proc: &ChatProcess) -> bool {
 /// Retire a parked `Stop` hook cleanly before starting a new user turn so the previous turn finishes
 /// and resets `agy`'s per-turn `executionNum` counter back to 0.
 pub(super) fn retire_parked_stop_before_send(proc: &Arc<ChatProcess>) {
-    let (park, waiter, prompt_id) = {
+    let (park, drain_wait, waiter, prompt_ids) = {
         let mut state = proc.acp.lock().unwrap();
+        let drain_wait = state.post_allow_drain_wait.take();
         if !state.parked_idle {
+            drop(state);
+            if let Some(wait) = drain_wait {
+                wait.wake();
+            }
             return;
         }
-        let Some(prompt_id) = state.prompt.take() else {
+        let mut prompt_ids = Vec::new();
+        if let Some(id) = state.prompt.take() {
+            if !state.retiring_prompts.contains(&id) {
+                prompt_ids.push(id);
+            }
+        }
+        let drained_steers: Vec<String> = state.steers.drain(..).collect();
+        for id in drained_steers {
+            if !state.retiring_prompts.contains(&id) {
+                prompt_ids.push(id);
+            }
+        }
+        if prompt_ids.is_empty() {
             state.parked_idle = false;
             state.settled_while_parked = false;
-            if let Some(park) = state.stop_park.take() {
+            let park = state.stop_park.take();
+            drop(state);
+            if let Some(wait) = drain_wait {
+                wait.wake();
+            }
+            if let Some(park) = park {
                 park.release("allow");
             }
             return;
-        };
+        }
         state.parked_idle = false;
         state.settled_while_parked = false;
-        state.retiring_prompts.insert(prompt_id.clone());
         let waiter = state.retire_waiter.clone();
-        waiter.pending.lock().unwrap().insert(prompt_id.clone());
+        {
+            let mut pending = waiter.pending.lock().unwrap();
+            for id in &prompt_ids {
+                state.retiring_prompts.insert(id.clone());
+                pending.insert(id.clone());
+            }
+        }
         let park = state.stop_park.take();
-        (park, waiter, prompt_id)
+        (park, drain_wait, waiter, prompt_ids)
     };
+    if let Some(wait) = drain_wait {
+        wait.wake();
+    }
     if let Some(park) = park {
         park.release("allow");
     }
     let deadline = Instant::now() + RETIRE_WAIT_TIMEOUT;
     let mut pending = waiter.pending.lock().unwrap();
-    while pending.contains(&prompt_id) && proc.alive.load(Ordering::Relaxed) {
+    while prompt_ids.iter().any(|id| pending.contains(id)) && proc.alive.load(Ordering::Relaxed) {
         let Some(left) = deadline.checked_duration_since(Instant::now()) else {
             break;
         };
@@ -2932,6 +3060,241 @@ pub(super) fn retire_parked_stop_before_send(proc: &Arc<ChatProcess>) {
             break;
         }
     }
+}
+
+fn transcript_file_len(system_dir: Option<&std::path::Path>) -> Option<u64> {
+    let path = system_dir?.join("logs/transcript_full.jsonl");
+    std::fs::metadata(path).ok().map(|meta| meta.len())
+}
+
+/// Guard a `Stop(NO_TOOL_CALL) -> allow` transition against a wedged `agy acp` process.
+///
+/// Normally `agy acp` answers `session/prompt` within tens of milliseconds after `Stop` returns
+/// `allow`. When `agy` leaks an internal zombie background task that survived `manage_task(kill)`
+/// or force cancellation, it refuses to settle `session/prompt` even though VelaTerm sees zero
+/// pending work. After a short silent drain window with no updates, permissions, tasks, or
+/// transcript/DB progress, settle the visible turn cleanly and silently release the poisoned
+/// process so the next turn resumes on a fresh one.
+fn spawn_post_allow_drain_guard(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
+    if proc.kind != SessionKind::Antigravity || !proc.permissions.lock().unwrap().is_empty() {
+        return;
+    }
+    let (wait, drain_ms, expected_ids, stop_activity_ms, system_dir, baseline_watch) = {
+        let mut state = proc.acp.lock().unwrap();
+        let expected_ids = state.active_rpc_snapshot();
+        if expected_ids.is_empty()
+            || state.retrying_prompt
+            || state.parked_idle
+            || state.settled_while_parked
+            || !state.requests.is_empty()
+            || state.mapper.has_running_tool()
+            || state.tasks.reactive_active()
+        {
+            return;
+        }
+        let drain_ms = {
+            #[cfg(test)]
+            { state.post_allow_drain_ms.unwrap_or(POST_ALLOW_DRAIN_MS) }
+            #[cfg(not(test))]
+            { POST_ALLOW_DRAIN_MS }
+        };
+        let wait = Arc::new(RetryWait::default());
+        if let Some(prev) = state.post_allow_drain_wait.replace(wait.clone()) {
+            prev.wake();
+        }
+        (
+            wait,
+            drain_ms,
+            expected_ids,
+            state.last_prompt_activity_ms,
+            state.tasks.system_dir.clone(),
+            state.outcome_watch.clone(),
+        )
+    };
+    let baseline_transcript_len = transcript_file_len(system_dir.as_deref());
+    let mut baseline_db_fp = baseline_watch
+        .as_ref()
+        .and_then(PromptOutcomeWatch::activity_fingerprint);
+    let (app, session_id, proc) = (app.clone(), session_id.to_string(), proc.clone());
+    std::thread::spawn(move || {
+        wait.wait_for(Duration::from_millis(drain_ms));
+        if *wait.woken.lock().unwrap() {
+            return;
+        }
+        if !proc.alive.load(Ordering::Relaxed)
+            || proc.released.load(Ordering::Relaxed)
+            || !app.chat().owns_process(&session_id, &proc)
+            || !proc.permissions.lock().unwrap().is_empty()
+        {
+            return;
+        }
+        // Re-scan disk state outside the `acp` lock to ensure no new task, delivery, or external
+        // `Stop` continuation appeared during the grace window.
+        super::antigravity_tasks::refresh(&app, &session_id, &proc, false);
+        if !proc.alive.load(Ordering::Relaxed)
+            || proc.released.load(Ordering::Relaxed)
+            || !app.chat().owns_process(&session_id, &proc)
+            || !proc.permissions.lock().unwrap().is_empty()
+        {
+            return;
+        }
+        let (cur_system_dir, cur_watch, surfaced, woken_deliveries) = {
+            let state = proc.acp.lock().unwrap();
+            if !state
+                .post_allow_drain_wait
+                .as_ref()
+                .is_some_and(|cur| Arc::ptr_eq(cur, &wait))
+            {
+                return;
+            }
+            (
+                state.tasks.system_dir.clone(),
+                state.outcome_watch.clone(),
+                state.surfaced_unread.clone(),
+                state.tasks.woken_deliveries(),
+            )
+        };
+        let clear_if_current = || {
+            let mut state = proc.acp.lock().unwrap();
+            if state
+                .post_allow_drain_wait
+                .as_ref()
+                .is_some_and(|cur| Arc::ptr_eq(cur, &wait))
+            {
+                state.post_allow_drain_wait = None;
+            }
+        };
+        if transcript_file_len(cur_system_dir.as_deref()) != baseline_transcript_len {
+            clear_if_current();
+            return;
+        }
+        if let Some(sample) = cur_watch
+            .as_ref()
+            .and_then(PromptOutcomeWatch::activity_fingerprint)
+        {
+            let progressed = match baseline_db_fp.as_mut() {
+                Some(prev) => prev.advance_from(sample),
+                None => true,
+            };
+            if progressed {
+                clear_if_current();
+                return;
+            }
+        }
+        if super::antigravity_tasks::has_pending_or_unread(&proc, &surfaced, &woken_deliveries) {
+            clear_if_current();
+            return;
+        }
+        let started_at = {
+            let turn = proc.turn.lock().unwrap();
+            if !turn.running
+                || turn.interrupted
+                || !turn.active_tasks.is_empty()
+                || !turn.background_tasks.is_empty()
+            {
+                drop(turn);
+                clear_if_current();
+                return;
+            }
+            turn.started_at
+        };
+        let (rows, inactivity_wait, native_session) = {
+            let mut state = proc.acp.lock().unwrap();
+            if !state
+                .post_allow_drain_wait
+                .as_ref()
+                .is_some_and(|cur| Arc::ptr_eq(cur, &wait))
+            {
+                return;
+            }
+            state.post_allow_drain_wait = None;
+            if !proc.alive.load(Ordering::Relaxed)
+                || proc.released.load(Ordering::Relaxed)
+                || !app.chat().owns_process(&session_id, &proc)
+                || !proc.permissions.lock().unwrap().is_empty()
+                || state.retrying_prompt
+                || state.parked_idle
+                || state.settled_while_parked
+                || state.active_rpc_snapshot() != expected_ids
+                || !state.requests.is_empty()
+                || state.mapper.has_running_tool()
+                || state.tasks.reactive_active()
+                || state.last_prompt_activity_ms > stop_activity_ms
+            {
+                return;
+            }
+            // Step A: Retire the wedged prompt ids so any late RPC response is ignored, finish the
+            // streamed timeline rows cleanly, and mark the poisoned process for rotation.
+            if state
+                .prompt
+                .as_ref()
+                .is_some_and(|id| expected_ids.iter().any(|expected| expected == id))
+            {
+                if let Some(id) = state.prompt.take() {
+                    state.retiring_prompts.insert(id);
+                }
+            }
+            let mut retired_steers = Vec::new();
+            state.steers.retain(|id| {
+                if expected_ids.iter().any(|expected| expected == id) {
+                    retired_steers.push(id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            for id in retired_steers {
+                state.retiring_prompts.insert(id);
+            }
+            state.active_prompt = None;
+            state.outcome_watch = None;
+            state.needs_error_rotate = true;
+            state.tasks.mark_zombie_task_detected();
+            state.tasks.clear_prompted_turn();
+            let inactivity_wait = state.inactivity_wait.take();
+            let rows = state.mapper.finish();
+            if let (Some(started), true) = (started_at, state.journal.is_some()) {
+                let now = now_ms();
+                state
+                    .pending_journal
+                    .push(wire::journal_turn_end(now.saturating_sub(started), now as i64));
+            }
+            flush_journal_locked(&mut state);
+            (rows, inactivity_wait, proc.agent_session_id.lock().unwrap().clone())
+        };
+        if let Some(inact) = inactivity_wait {
+            inact.wake();
+        }
+        if let Some(row) = rows {
+            proc.timeline.lock().unwrap().upsert(row);
+        }
+        crate::diagnostics::record("WARN", "antigravity_zombie_prompt_drained", json!({
+            "sessionId": session_id,
+            "promptIds": expected_ids,
+            "drainMs": drain_ms,
+        }));
+        if let Some(native) = native_session.as_deref() {
+            let _ = proc.write(&wire::cancel(native));
+        }
+        handle_turn_end(&app, &session_id, &proc, "success", None);
+
+        // Step B: Silently release the poisoned process when idle so subsequent turns resume on a
+        // fresh `agy acp` instance without leaking zombie tasks or 30-minute idle wakeups.
+        if proc.alive.load(Ordering::Relaxed)
+            && !proc.released.load(Ordering::Relaxed)
+            && app.chat().owns_process(&session_id, &proc)
+        {
+            let turn = proc.turn.lock().unwrap();
+            if !turn.running
+                && turn.waiting.is_empty()
+                && turn.active_tasks.is_empty()
+                && turn.background_tasks.is_empty()
+                && proc.permissions.lock().unwrap().is_empty()
+            {
+                super::release_process(&app, &session_id, &proc);
+            }
+        }
+    });
 }
 
 /// Handle `agy`'s `Stop` hook HTTP callback for a running ACP chat session.
@@ -2962,13 +3325,17 @@ pub(super) fn handle_stop_hook(app: &AppCtx, session_id: &str, proc: &Arc<ChatPr
     {
         return r#"{"decision":"allow"}"#.to_string();
     }
-    {
+    let prev_drain_wait = {
         let mut state = proc.acp.lock().unwrap();
         if state.tasks.system_dir.is_none() {
             if let Some(cid) = conv_id.filter(|id| crate::agent::antigravity::is_native_id(id)) {
                 state.tasks.system_dir = crate::agent::antigravity::system_dir(cid);
             }
         }
+        state.post_allow_drain_wait.take()
+    };
+    if let Some(wait) = prev_drain_wait {
+        wait.wake();
     }
     super::antigravity_tasks::refresh(app, session_id, proc, false);
     {
@@ -2979,10 +3346,7 @@ pub(super) fn handle_stop_hook(app: &AppCtx, session_id: &str, proc: &Arc<ChatPr
     }
     let (system_dir, surfaced, woken_deliveries, woken_schedules, can_park) = {
         let state = proc.acp.lock().unwrap();
-        let active_prompt = state
-            .prompt
-            .as_ref()
-            .is_some_and(|id| !state.retiring_prompts.contains(id));
+        let active_prompt = state.has_unretired_prompt();
         (
             state.tasks.system_dir.clone(),
             state.surfaced_unread.clone(),
@@ -3000,7 +3364,7 @@ pub(super) fn handle_stop_hook(app: &AppCtx, session_id: &str, proc: &Arc<ChatPr
                 let mut state = proc.acp.lock().unwrap();
                 if !proc.alive.load(Ordering::Relaxed)
                     || proc.released.load(Ordering::Relaxed)
-                    || state.prompt.as_ref().is_none_or(|id| state.retiring_prompts.contains(id))
+                    || !state.has_unretired_prompt()
                     || !state.surfaced_unread.insert(msg.file_name.clone())
                 {
                     return r#"{"decision":"allow"}"#.to_string();
@@ -3019,7 +3383,7 @@ pub(super) fn handle_stop_hook(app: &AppCtx, session_id: &str, proc: &Arc<ChatPr
             let mut state = proc.acp.lock().unwrap();
             if !proc.alive.load(Ordering::Relaxed)
                 || proc.released.load(Ordering::Relaxed)
-                || state.prompt.as_ref().is_none_or(|id| state.retiring_prompts.contains(id))
+                || !state.has_unretired_prompt()
                 || !state.woken_schedules.insert(due.wake_key.clone())
             {
                 return r#"{"decision":"allow"}"#.to_string();
@@ -3042,14 +3406,17 @@ pub(super) fn handle_stop_hook(app: &AppCtx, session_id: &str, proc: &Arc<ChatPr
     if !has_turn_tasks
         && !super::antigravity_tasks::has_pending_or_unread(proc, &surfaced, &woken_deliveries)
     {
+        if termination_reason == Some("NO_TOOL_CALL") {
+            spawn_post_allow_drain_guard(app, session_id, proc);
+        }
         return r#"{"decision":"allow"}"#.to_string();
     }
 
-    let (rows, prior_park, park) = {
+    let (rows, prior_park, park, prev_drain_wait) = {
         let mut state = proc.acp.lock().unwrap();
         if !proc.alive.load(Ordering::Relaxed)
             || proc.released.load(Ordering::Relaxed)
-            || state.prompt.as_ref().is_none_or(|id| state.retiring_prompts.contains(id))
+            || !state.has_unretired_prompt()
         {
             return r#"{"decision":"allow"}"#.to_string();
         }
@@ -3057,10 +3424,14 @@ pub(super) fn handle_stop_hook(app: &AppCtx, session_id: &str, proc: &Arc<ChatPr
         flush_journal_locked(&mut state);
         let park = Arc::new(StopPark::default());
         let prior_park = state.stop_park.replace(park.clone());
+        let prev_drain_wait = state.post_allow_drain_wait.take();
         state.parked_idle = true;
         state.settled_while_parked = true;
-        (rows, prior_park, park)
+        (rows, prior_park, park, prev_drain_wait)
     };
+    if let Some(wait) = prev_drain_wait {
+        wait.wake();
+    }
     if let Some(prev) = prior_park {
         prev.release("allow");
     }
@@ -3093,6 +3464,7 @@ pub(super) fn handle_stop_hook(app: &AppCtx, session_id: &str, proc: &Arc<ChatPr
     // rather than flagging a workflow blocked while Antigravity awaits its own background work.
     emit(app, session_id, json!({"type":"turnCompleted","stopParked":true}));
     emit_state(app, session_id, if bg { AgentState::Background } else { AgentState::Waiting });
+    crate::search::reindex_session_quiet(app, session_id);
     if bg {
         super::settle_background_state(app, session_id, proc);
     }
@@ -3362,7 +3734,7 @@ pub(super) fn start_prompt_watchdog(app: &AppCtx, session_id: &str, proc: &Arc<C
     }
     let (wait, limit_ms, initial_watch) = {
         let mut state = proc.acp.lock().unwrap();
-        if state.prompt.is_none() {
+        if !state.has_unretired_prompt() {
             return;
         }
         let limit_ms = state.prompt_inactivity_limit_ms.unwrap_or(DEFAULT_PROMPT_INACTIVITY_MS);
@@ -3403,9 +3775,10 @@ pub(super) fn start_prompt_watchdog(app: &AppCtx, session_id: &str, proc: &Arc<C
             let (watch, paused) = {
                 let mut state = proc.acp.lock().unwrap();
                 if !state.inactivity_wait.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &wait))
-                    || state.prompt.is_none()
+                    || !state.has_unretired_prompt()
                     || state.retrying_prompt
                     || state.parked_idle
+                    || state.settled_while_parked
                 {
                     return;
                 }
@@ -3454,9 +3827,10 @@ pub(super) fn start_prompt_watchdog(app: &AppCtx, session_id: &str, proc: &Arc<C
             let stalled = {
                 let mut state = proc.acp.lock().unwrap();
                 if !state.inactivity_wait.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &wait))
-                    || state.prompt.is_none()
+                    || !state.has_unretired_prompt()
                     || state.retrying_prompt
                     || state.parked_idle
+                    || state.settled_while_parked
                 {
                     return;
                 }
@@ -3562,6 +3936,11 @@ fn trigger_antigravity_stall_recovery(
                 false,
             ) {
                 proc.acp.lock().unwrap().pending_401_continuation = None;
+                {
+                    let mut turn = proc.turn.lock().unwrap();
+                    turn.running = false;
+                    turn.started_at = None;
+                }
                 proc.timeline.lock().unwrap().upsert(ChatRow::Error {
                     id: format!("e-acp-stall-{}", now_ms()),
                     message: "Antigravity did not respond for too long, and automatic recovery could not restart it. Please try again.".into(),
@@ -3683,6 +4062,11 @@ fn trigger_antigravity_401_recovery(
         }
         if signed_in == Some(false) {
             proc.acp.lock().unwrap().pending_401_continuation = None;
+            {
+                let mut turn = proc.turn.lock().unwrap();
+                turn.running = false;
+                turn.started_at = None;
+            }
             let _ = crate::command_core::chat_start(
                 &app,
                 &session_id,
@@ -3706,6 +4090,11 @@ fn trigger_antigravity_401_recovery(
             false,
         ) {
             proc.acp.lock().unwrap().pending_401_continuation = None;
+            {
+                let mut turn = proc.turn.lock().unwrap();
+                turn.running = false;
+                turn.started_at = None;
+            }
             proc.timeline.lock().unwrap().upsert(ChatRow::Error {
                 id: format!("e-acp-401-{}", now_ms()),
                 message: format!("{reason_owned} ({err})"),
@@ -3740,7 +4129,7 @@ fn evict_or_require_auth_after_401(app: AppCtx, session_id: String, proc: Arc<Ch
 
 /// The process is gone: close whatever was streaming and keep the journal complete.
 pub(super) fn finish(proc: &Arc<ChatProcess>) {
-    let (rows, reactive_rows, park, retry_wait, transient_wait, inactivity_wait, waiter) = {
+    let (rows, reactive_rows, park, drain_wait, retry_wait, transient_wait, inactivity_wait, waiter) = {
         let mut state = proc.acp.lock().unwrap();
         state.parked_idle = false;
         state.settled_while_parked = false;
@@ -3755,6 +4144,7 @@ pub(super) fn finish(proc: &Arc<ChatProcess>) {
         state.startup_native = None;
         state.startup_prompt = None;
         let park = state.stop_park.take();
+        let drain_wait = state.post_allow_drain_wait.take();
         let retry_wait = state.model_retry_wait.take();
         let transient_wait = state.transient_retry_wait.take();
         let inactivity_wait = state.inactivity_wait.take();
@@ -3762,10 +4152,13 @@ pub(super) fn finish(proc: &Arc<ChatProcess>) {
         let rows: Vec<ChatRow> = state.mapper.finish().into_iter().chain(state.mapper.settle_running(true)).collect();
         let reactive_rows = state.tasks.take_aborted_reactive_rows();
         flush_journal_locked(&mut state);
-        (rows, reactive_rows, park, retry_wait, transient_wait, inactivity_wait, waiter)
+        (rows, reactive_rows, park, drain_wait, retry_wait, transient_wait, inactivity_wait, waiter)
     };
     if let Some(park) = park {
         park.release("allow");
+    }
+    if let Some(wait) = drain_wait {
+        wait.wake();
     }
     if let Some(wait) = retry_wait {
         wait.wake();
@@ -3801,7 +4194,7 @@ pub(super) fn dispatch(proc: &Arc<ChatProcess>, text: &str, images: &[ChatImage]
     let id = proc.request_id("prompt");
     let outcome_watch = (proc.kind == SessionKind::Antigravity)
         .then(|| PromptOutcomeWatch::capture(&session, &proc.auth_settings_args));
-    let (wire_text, reactive_rows, prev_retry_wait, prev_transient_wait, prev_inactivity_wait) = {
+    let (wire_text, reactive_rows, prev_drain_wait, prev_retry_wait, prev_transient_wait, prev_inactivity_wait) = {
         let mut state = proc.acp.lock().unwrap();
         let wire_text = match (proc.kind == SessionKind::Antigravity)
             .then(|| state.pending_context_carryover.take())
@@ -3817,7 +4210,7 @@ pub(super) fn dispatch(proc: &Arc<ChatProcess>, text: &str, images: &[ChatImage]
         state.parked_idle = false;
         state.settled_while_parked = false;
         state.retrying_prompt = false;
-        state.needs_error_rotate = false;
+        state.needs_error_rotate = state.tasks.zombie_task_detected();
         state.usage_limit_reset = None;
         state.turn_auth_error = None;
         state.split_auth_row_id = None;
@@ -3826,6 +4219,7 @@ pub(super) fn dispatch(proc: &Arc<ChatProcess>, text: &str, images: &[ChatImage]
         state.split_transient_row_id = None;
         state.last_prompt_activity_ms = now_ms();
         state.outcome_watch = outcome_watch;
+        let prev_drain_wait = state.post_allow_drain_wait.take();
         let prev_retry_wait = state.model_retry_wait.take();
         let prev_transient_wait = state.transient_retry_wait.take();
         let prev_inactivity_wait = state.inactivity_wait.take();
@@ -3845,8 +4239,11 @@ pub(super) fn dispatch(proc: &Arc<ChatProcess>, text: &str, images: &[ChatImage]
             state.pending_journal.push(wire::journal_prompt(text, now_ms() as i64));
             flush_journal_locked(&mut state);
         }
-        (wire_text, reactive_rows, prev_retry_wait, prev_transient_wait, prev_inactivity_wait)
+        (wire_text, reactive_rows, prev_drain_wait, prev_retry_wait, prev_transient_wait, prev_inactivity_wait)
     };
+    if let Some(wait) = prev_drain_wait {
+        wait.wake();
+    }
     if let Some(wait) = prev_retry_wait {
         wait.wake();
     }
@@ -3878,7 +4275,7 @@ pub(super) fn steer(proc: &Arc<ChatProcess>, text: &str, images: &[ChatImage]) -
     let session = proc.agent_session_id.lock().unwrap().clone().ok_or("The agent has not opened its conversation yet")?;
     let outcome_watch = (proc.kind == SessionKind::Antigravity)
         .then(|| PromptOutcomeWatch::capture(&session, &proc.auth_settings_args));
-    let (id, rows, reactive_rows) = {
+    let (id, rows, reactive_rows, prev_drain_wait) = {
         let mut state = proc.acp.lock().unwrap();
         if state.retrying_prompt {
             if state.transient_retry_wait.is_some() {
@@ -3898,6 +4295,7 @@ pub(super) fn steer(proc: &Arc<ChatProcess>, text: &str, images: &[ChatImage]) -
         } else {
             Vec::new()
         };
+        let prev_drain_wait = state.post_allow_drain_wait.take();
         let id = proc.request_id("prompt");
         let rows: Vec<ChatRow> = state.mapper.finish().into_iter().collect();
         state.active_prompt = None;
@@ -3910,8 +4308,11 @@ pub(super) fn steer(proc: &Arc<ChatProcess>, text: &str, images: &[ChatImage]) -
             state.pending_journal.push(wire::journal_prompt(text, now_ms() as i64));
             flush_journal_locked(&mut state);
         }
-        (id, rows, reactive_rows)
+        (id, rows, reactive_rows, prev_drain_wait)
     };
+    if let Some(wait) = prev_drain_wait {
+        wait.wake();
+    }
     super::antigravity_tasks::settle_rows(proc, &reactive_rows);
     for row in rows { proc.timeline.lock().unwrap().upsert(row); }
     let result = proc.write(&wire::prompt(&id, &session, text, images));
@@ -3930,7 +4331,7 @@ pub(super) fn cancel(proc: &Arc<ChatProcess>) -> Result<(), String> {
     }
     let session = proc.agent_session_id.lock().unwrap().clone().ok_or("The agent has not opened its conversation yet")?;
     release_parked_stop(proc, "allow");
-    let (retry_wait, transient_wait, inactivity_wait) = {
+    let (drain_wait, retry_wait, transient_wait, inactivity_wait) = {
         let mut state = proc.acp.lock().unwrap();
         state.retrying_prompt = false;
         if state.active_prompt.as_ref().is_some_and(|active| active.chunk_cold_error.is_some())
@@ -3946,11 +4347,15 @@ pub(super) fn cancel(proc: &Arc<ChatProcess>) -> Result<(), String> {
         state.transient_retry_attempts = 0;
         state.split_transient_row_id = None;
         (
+            state.post_allow_drain_wait.take(),
             state.model_retry_wait.take(),
             state.transient_retry_wait.take(),
             state.inactivity_wait.take(),
         )
     };
+    if let Some(wait) = drain_wait {
+        wait.wake();
+    }
     if let Some(wait) = retry_wait {
         wait.wake();
     }
@@ -7262,5 +7667,492 @@ while True:
         // The first turn at or after the interval polls again.
         assert!(amp_billing_due(Some(start), start + AMP_BILLING_MIN_INTERVAL));
         assert!(amp_billing_due(Some(start), start + Duration::from_secs(900)));
+    }
+
+    #[test]
+    fn stop_hook_parks_and_retires_cleanly_after_steer_clears_primary_prompt() {
+        let app = ctx("acp-stop-park-after-steer");
+        let sys_dir = std::env::temp_dir().join(format!("vlx-agy-steer-stop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(sys_dir.join("messages")).unwrap();
+
+        let (proc, mut agent) = wired(SessionKind::Antigravity);
+        *proc.agent_session_id.lock().unwrap() = Some("main-conv".into());
+        proc.ready.store(true, Ordering::Relaxed);
+        proc.acp.lock().unwrap().tasks.system_dir = Some(sys_dir.clone());
+        proc.turn.lock().unwrap().running = true;
+
+        dispatch(&proc, "turn one", &[]).unwrap();
+        let first = written(&mut agent);
+        steer(&proc, "briefly", &[]).unwrap();
+        let second = written(&mut agent);
+        let second_id = second["id"].as_str().unwrap().to_string();
+
+        // Antigravity answers the first prompt immediately on steer, leaving `state.prompt == None`
+        // while `state.steers` still holds the active second prompt.
+        reply(&app, &proc, &first, json!({"stopReason":"end_turn"}));
+        assert!(proc.acp.lock().unwrap().prompt.is_none());
+        assert_eq!(proc.acp.lock().unwrap().steers, vec![second_id.clone()]);
+        assert!(proc.turn.lock().unwrap().running);
+
+        proc.turn.lock().unwrap().active_tasks.insert("task-bg".into());
+        let (app_t, proc_t) = (app.clone(), proc.clone());
+        let hook_handle = std::thread::spawn(move || {
+            handle_stop_hook(&app_t, "s", &proc_t, r#"{"conversationId":"main-conv","terminationReason":"NO_TOOL_CALL","executionNum":0}"#)
+        });
+        for _ in 0..40 {
+            if is_stop_parked(&proc) { break; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(is_stop_parked(&proc), "steered prompt must still park on NO_TOOL_CALL when tasks are active");
+        assert!(!proc.turn.lock().unwrap().running, "parking must settle the visible working turn");
+
+        let (app_end, proc_end, sid_end) = (app.clone(), proc.clone(), second_id.clone());
+        let end_thread = std::thread::spawn(move || {
+            for _ in 0..40 {
+                if !is_stop_parked(&proc_end) { break; }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            handle_line(&app_end, "s", &proc_end, &json!({"jsonrpc":"2.0","id":sid_end,"result":{"stopReason":"end_turn"}}).to_string());
+        });
+        retire_parked_stop_before_send(&proc);
+        assert_eq!(hook_handle.join().unwrap(), r#"{"decision":"allow"}"#);
+        end_thread.join().unwrap();
+        assert!(proc.acp.lock().unwrap().steers.is_empty());
+        let _ = std::fs::remove_dir_all(sys_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_allow_wedged_by_zombie_task_settles_turn_and_releases_process() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("vlx-agy-zombie-drain-{}", uuid::Uuid::new_v4()));
+        let workdir = dir.join("work");
+        let sys_dir = dir.join("system");
+        std::fs::create_dir_all(&workdir).unwrap();
+        std::fs::create_dir_all(sys_dir.join("logs")).unwrap();
+        std::fs::create_dir_all(sys_dir.join("messages")).unwrap();
+
+        let state_path = dir.join("state.json");
+        std::fs::write(
+            &state_path,
+            json!({
+                "acp_spawns": 0,
+                "resumed_ids": [],
+                "prompts": [],
+                "cancels": 0,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let conv_id = format!("11111111-2222-3333-4444-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        let bin_path = dir.join("mock-agy-zombie");
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys
+
+STATE_PATH = {state:?}
+CONV_ID = {conv_id:?}
+
+def load_state():
+    with open(STATE_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def save_state(st):
+    tmp = STATE_PATH + f".tmp.{{os.getpid()}}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    os.replace(tmp, STATE_PATH)
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def notify(sid, update):
+    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": update}}}})
+
+if any(arg in ("--version", "-v", "version") for arg in sys.argv[1:]):
+    sys.stdout.write("agy 1.5.14\n")
+    sys.stdout.flush()
+    sys.exit(0)
+
+st = load_state()
+st["acp_spawns"] += 1
+spawn_num = st["acp_spawns"]
+save_state(st)
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    rid = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {{}}
+    if method == "initialize":
+        send({{
+            "jsonrpc": "2.0",
+            "id": rid,
+            "result": {{
+                "agentCapabilities": {{
+                    "loadSession": True,
+                    "sessionCapabilities": {{"resume": {{}}}},
+                }},
+            }},
+        }})
+    elif method == "session/new":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"sessionId": CONV_ID}}}})
+    elif method == "session/resume":
+        sid = params.get("sessionId") or CONV_ID
+        st = load_state()
+        st["resumed_ids"].append(sid)
+        save_state(st)
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"sessionId": sid}}}})
+    elif method == "session/cancel":
+        st = load_state()
+        st["cancels"] += 1
+        save_state(st)
+    elif method == "session/prompt":
+        sid = params.get("sessionId") or CONV_ID
+        items = params.get("prompt") or []
+        text = items[0].get("text", "") if items else ""
+        st = load_state()
+        st["prompts"].append({{"spawn": spawn_num, "text": text}})
+        save_state(st)
+        if spawn_num == 1:
+            # Simulate a zombie task keeping `session/prompt` open indefinitely after final text.
+            notify(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": "All done."}}}})
+        else:
+            notify(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"Completed: {{text}}"}}}})
+            send({{"jsonrpc": "2.0", "id": rid, "result": {{"stopReason": "end_turn"}}}})
+"#,
+            state = state_path.to_string_lossy(),
+            conv_id = conv_id,
+        );
+        std::fs::write(&bin_path, script).unwrap();
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let db = crate::db::Db::open(&dir.join("t.db")).unwrap();
+        let app = AppCtx::Headless(Arc::new(crate::host::HeadlessHost::new(dir.clone(), db)));
+        #[allow(irrefutable_let_patterns)]
+        if let AppCtx::Headless(host) = &app {
+            host.set_hooks(crate::agent::server::HookServer { port: 0, token: "fixture".into() });
+        }
+        let sid = format!("sid-zombie-{}", uuid::Uuid::new_v4());
+        {
+            let conn = app.db().conn.lock().unwrap();
+            crate::db::system_collections::ensure(&conn).unwrap();
+            crate::db::repo::create_session_identified(
+                &conn,
+                &sid,
+                crate::db::system_collections::CHAT,
+                None,
+                "zombie-drain",
+                SessionKind::Antigravity,
+                None,
+                workdir.to_str(),
+                None,
+                None,
+                None,
+                None,
+                Some("default"),
+                None,
+                None,
+                bin_path.to_str(),
+                Some("chat"),
+            )
+            .unwrap();
+        }
+        crate::command_core::chat_start(&app, &sid, None, None, false).unwrap();
+        let proc1 = app.chat().get(&sid).unwrap();
+        let ready_deadline = Instant::now() + Duration::from_secs(10);
+        while !proc1.ready.load(Ordering::Relaxed) && Instant::now() < ready_deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(proc1.ready.load(Ordering::Relaxed));
+        {
+            let mut state = proc1.acp.lock().unwrap();
+            state.tasks.system_dir = Some(sys_dir.clone());
+            state.post_allow_drain_ms = Some(60);
+        }
+
+        // Write transcript entries for a background command launched and killed via `manage_task(kill)`.
+        let transcript_path = sys_dir.join("logs/transcript_full.jsonl");
+        let transcript = [
+            json!({
+                "step_index": 0,
+                "type": "PLANNER_RESPONSE",
+                "created_at": "2026-12-01T07:25:29Z",
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "ssh host long", "toolSummary": "Remote check"}}]
+            }),
+            json!({
+                "step_index": 1,
+                "type": "GENERIC",
+                "status": "RUNNING",
+                "created_at": "2026-12-01T07:25:39Z",
+                "content": format!("Tool is running as a background task with task id: {conv_id}/task-35\nTask Description: Remote check\n")
+            }),
+            json!({
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "created_at": "2026-12-01T07:26:08Z",
+                "tool_calls": [{"name": "manage_task", "args": {"Action": "kill", "TaskId": "task-35"}}]
+            }),
+            json!({
+                "step_index": 3,
+                "type": "GENERIC",
+                "status": "DONE",
+                "created_at": "2026-12-01T07:26:08Z",
+                "content": "Task \"task-35\" cancelled."
+            }),
+            json!({
+                "step_index": 4,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-01T07:39:18Z",
+                "content": "All done."
+            }),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+            + "\n";
+        std::fs::write(&transcript_path, transcript).unwrap();
+
+        let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let events_rx = events.clone();
+        app.listen(&format!("chat://event/{sid}"), move |payload| {
+            if let Ok(value) = serde_json::from_str::<Value>(payload) {
+                events_rx.lock().unwrap().push(value);
+            }
+        });
+
+        let mid1 = format!("msg-{}", uuid::Uuid::new_v4());
+        assert_eq!(
+            crate::command_core::chat_send(&app, &sid, "Run check", vec![], Some("queue"), Some(&mid1)).unwrap(),
+            "sent"
+        );
+        let text_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < text_deadline {
+            if proc1.timeline.lock().unwrap().rows.iter().any(|r| {
+                matches!(r, ChatRow::Assistant { text, .. } if text == "All done.")
+            }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(proc1.turn.lock().unwrap().running);
+
+        let decision = handle_stop_hook(
+            &app,
+            &sid,
+            &proc1,
+            &json!({"conversationId": conv_id, "terminationReason": "NO_TOOL_CALL", "executionNum": 0}).to_string(),
+        );
+        assert_eq!(decision, r#"{"decision":"allow"}"#);
+
+        // Wait for the drain guard to settle Turn 1 and silently release the poisoned process.
+        let drain_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < drain_deadline {
+            if !proc1.turn.lock().unwrap().running
+                && proc1.released.load(Ordering::Relaxed)
+                && !proc1.alive.load(Ordering::Relaxed)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(!proc1.turn.lock().unwrap().running, "drain guard must settle wedged turn");
+        assert!(proc1.released.load(Ordering::Relaxed), "poisoned process must be silently released");
+        assert!(!proc1.alive.load(Ordering::Relaxed), "poisoned process must stop");
+        assert_eq!(
+            crate::session_state::snapshot()
+                .get(&sid)
+                .and_then(|s| s.agent_state.as_deref()),
+            Some("waiting")
+        );
+        assert!(
+            !proc1.timeline.lock().unwrap().rows.iter().any(|r| matches!(r, ChatRow::Error { .. })),
+            "timeline must not show an inactivity error card"
+        );
+        let ev_deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < ev_deadline {
+            if events.lock().unwrap().iter().any(|e| {
+                e.get("type").and_then(Value::as_str) == Some("turnCompleted")
+                    && e.get("stopParked").is_none()
+            }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(events.lock().unwrap().iter().any(|e| {
+            e.get("type").and_then(Value::as_str) == Some("turnCompleted")
+                && e.get("stopParked").is_none()
+        }));
+
+        // Sending a follow-up via `chat_send` must auto-spawn a fresh process with `session/resume`
+        // and answer directly without needing `steer`.
+        let mid2 = format!("msg-{}", uuid::Uuid::new_v4());
+        assert_eq!(
+            crate::command_core::chat_send(&app, &sid, "Follow-up", vec![], Some("queue"), Some(&mid2)).unwrap(),
+            "sent"
+        );
+        let proc2 = app.chat().get(&sid).unwrap();
+        assert!(!Arc::ptr_eq(&proc1, &proc2), "follow-up must run on a fresh process");
+        let turn2_deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < turn2_deadline {
+            let snap = app.chat().snapshot(&sid);
+            if !proc2.turn.lock().unwrap().running
+                && snap.rows.iter().any(|r| matches!(r, ChatRow::Assistant { text, .. } if text == "Completed: Follow-up"))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let snap = app.chat().snapshot(&sid);
+        assert!(snap.rows.iter().any(|r| matches!(r, ChatRow::Assistant { text, .. } if text == "Completed: Follow-up")));
+        assert!(!proc2.turn.lock().unwrap().running);
+
+        let st: Value = serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+        assert_eq!(st["acp_spawns"], 2);
+        assert_eq!(st["resumed_ids"], json!([conv_id]));
+
+        app.chat().stop(&app, &sid).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_allow_with_continued_transcript_activity_does_not_false_trigger() {
+        let app = ctx("acp-stop-allow-transcript-active");
+        let sys_dir = std::env::temp_dir().join(format!("vlx-agy-drain-active-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(sys_dir.join("logs")).unwrap();
+        std::fs::create_dir_all(sys_dir.join("messages")).unwrap();
+        let transcript_path = sys_dir.join("logs/transcript_full.jsonl");
+        std::fs::write(
+            &transcript_path,
+            format!("{}\n", json!({"step_index": 0, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Initial"})),
+        )
+        .unwrap();
+
+        let (proc, mut agent) = wired(SessionKind::Antigravity);
+        *proc.agent_session_id.lock().unwrap() = Some("main-conv".into());
+        proc.ready.store(true, Ordering::Relaxed);
+        {
+            let mut state = proc.acp.lock().unwrap();
+            state.tasks.system_dir = Some(sys_dir.clone());
+            state.post_allow_drain_ms = Some(120);
+        }
+        app.chat().sessions.lock().unwrap().insert("s".into(), proc.clone());
+        proc.turn.lock().unwrap().running = true;
+
+        dispatch(&proc, "work", &[]).unwrap();
+        let prompt_req = written(&mut agent);
+
+        let decision = handle_stop_hook(
+            &app,
+            "s",
+            &proc,
+            r#"{"conversationId":"main-conv","terminationReason":"NO_TOOL_CALL","executionNum":0}"#,
+        );
+        assert_eq!(decision, r#"{"decision":"allow"}"#);
+
+        // Simulate an external `Stop` hook returning `continue`: transcript grows during the grace window.
+        std::thread::sleep(Duration::from_millis(30));
+        {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new().append(true).open(&transcript_path).unwrap();
+            writeln!(
+                file,
+                "{}",
+                json!({"step_index": 1, "type": "PLANNER_RESPONSE", "status": "RUNNING", "content": "Continuing"})
+            )
+            .unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(180));
+
+        assert!(proc.turn.lock().unwrap().running, "drain guard must abort when transcript grows");
+        assert!(proc.alive.load(Ordering::Relaxed));
+        assert!(!proc.released.load(Ordering::Relaxed));
+        assert!(!proc.acp.lock().unwrap().needs_error_rotate);
+
+        reply(&app, &proc, &prompt_req, json!({"stopReason": "end_turn"}));
+        assert!(!proc.turn.lock().unwrap().running);
+        assert!(proc.alive.load(Ordering::Relaxed));
+        assert!(!proc.released.load(Ordering::Relaxed));
+
+        app.chat().sessions.lock().unwrap().remove("s");
+        let _ = std::fs::remove_dir_all(&sys_dir);
+    }
+
+    #[test]
+    fn steered_turn_participates_in_stop_hook_and_watchdog() {
+        // 1) Prompt inactivity watchdog starts and fires even when `state.prompt` is `None` and
+        // only `state.steers` holds the active RPC request id.
+        let app = ctx("acp-steer-watchdog");
+        let (proc, mut agent) = wired(SessionKind::Antigravity);
+        *proc.agent_session_id.lock().unwrap() = Some("main-conv".into());
+        proc.ready.store(true, Ordering::Relaxed);
+        proc.acp.lock().unwrap().prompt_inactivity_limit_ms = Some(80);
+        let _ = app.chat().claim_antigravity_stall_recovery("s-watch");
+        proc.turn.lock().unwrap().running = true;
+
+        dispatch(&proc, "turn one", &[]).unwrap();
+        let first = written(&mut agent);
+        steer(&proc, "steered prompt", &[]).unwrap();
+        let second = written(&mut agent);
+        let second_id = second["id"].as_str().unwrap().to_string();
+
+        reply(&app, &proc, &first, json!({"stopReason": "end_turn"}));
+        assert!(proc.acp.lock().unwrap().prompt.is_none());
+        assert_eq!(proc.acp.lock().unwrap().steers, vec![second_id.clone()]);
+        assert!(proc.acp.lock().unwrap().has_unretired_prompt());
+
+        start_prompt_watchdog(&app, "s-watch", &proc);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while proc.turn.lock().unwrap().running && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(!proc.turn.lock().unwrap().running, "watchdog must monitor steered-only turns");
+        assert!(proc.acp.lock().unwrap().needs_error_rotate);
+
+        // 2) `handle_stop_hook` post-allow drain guard also covers steered-only turns.
+        let app2 = ctx("acp-steer-drain");
+        let (proc2, mut agent2) = wired(SessionKind::Antigravity);
+        *proc2.agent_session_id.lock().unwrap() = Some("main-conv".into());
+        proc2.ready.store(true, Ordering::Relaxed);
+        proc2.acp.lock().unwrap().post_allow_drain_ms = Some(50);
+        app2.chat().sessions.lock().unwrap().insert("s-drain".into(), proc2.clone());
+        proc2.turn.lock().unwrap().running = true;
+
+        dispatch(&proc2, "turn one", &[]).unwrap();
+        let first2 = written(&mut agent2);
+        steer(&proc2, "steered two", &[]).unwrap();
+        let second2 = written(&mut agent2);
+        let second2_id = second2["id"].as_str().unwrap().to_string();
+        reply(&app2, &proc2, &first2, json!({"stopReason": "end_turn"}));
+        assert!(proc2.acp.lock().unwrap().prompt.is_none());
+        assert_eq!(proc2.acp.lock().unwrap().steers, vec![second2_id.clone()]);
+
+        let decision = handle_stop_hook(
+            &app2,
+            "s-drain",
+            &proc2,
+            r#"{"conversationId":"main-conv","terminationReason":"NO_TOOL_CALL","executionNum":0}"#,
+        );
+        assert_eq!(decision, r#"{"decision":"allow"}"#);
+
+        let drain_deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < drain_deadline {
+            if !proc2.turn.lock().unwrap().running && proc2.released.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(!proc2.turn.lock().unwrap().running, "drain guard must settle steered-only wedged turn");
+        assert!(proc2.released.load(Ordering::Relaxed), "drain guard must release steered-only poisoned process");
+        assert!(proc2.acp.lock().unwrap().steers.is_empty());
+        assert!(proc2.acp.lock().unwrap().retiring_prompts.contains(&second2_id));
+        app2.chat().sessions.lock().unwrap().remove("s-drain");
     }
 }

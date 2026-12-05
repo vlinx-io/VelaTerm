@@ -57,6 +57,16 @@ export function memoryRouteHidesRightPanel(search: string) {
 /** Archive sidebar header actions; the tree is lazily mounted, so they travel as window events. */
 export const COLLECTIONS_CHANGED = "memory:collections";
 export const COLLECTIONS_COLLAPSE = "memory:collections-collapse";
+/** Close-tab request dispatched by keyboard shortcuts so MemoryTab clears pinned state and honors dirty guards. */
+export const MEMORY_CLOSE_TAB_EVENT = "memory:closeTab";
+
+/** Close the active Memory / Collections tab if one is open. */
+export function requestCloseMemoryTab(): boolean {
+  if (!new URLSearchParams(window.location.search).get("memory")) return false;
+  const handled = !window.dispatchEvent(new CustomEvent(MEMORY_CLOSE_TAB_EVENT, { cancelable: true }));
+  if (!handled) memoryNavigate(memoryUrl(""));
+  return true;
+}
 export function useMemoryLocation() { return useSyncExternalStore(subscribe, () => window.location.search); }
 export function memoryUrl(route = "library", values: Record<string, string | number | null> = {}) {
   const url = new URL(window.location.href);

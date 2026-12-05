@@ -260,6 +260,12 @@ it("sets and clears a collection working directory from its menu and shows paren
   expect(screen.getByText("collection.workingDirInheritHint")).toBeTruthy();
   const dirInput = screen.getByRole("textbox", { name: /collection.workingDir/ });
   fireEvent.change(dirInput, { target: { value: "/tmp/course/app" } });
+  const clearBtn = screen.getByRole("button", { name: "collection.clearWorkingDir" });
+  fireEvent.click(clearBtn);
+  expect((dirInput as HTMLInputElement).value).toBe("");
+  expect(document.activeElement).toBe(dirInput);
+  expect(screen.queryByRole("button", { name: "collection.clearWorkingDir" })).toBeNull();
+  fireEvent.change(dirInput, { target: { value: "/tmp/course/app" } });
   fireEvent.click(screen.getByRole("button", { name: "common.save" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(storeState.setCollectionWorkingDir).toHaveBeenCalledWith("c2", "/tmp/course/app");

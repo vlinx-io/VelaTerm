@@ -113,15 +113,17 @@ fn limit_chars(s: &str) -> String {
     }
 }
 
-/// Bring one session's search rows up to date after it stops, in the background.
+/// Bring one session's search rows up to date after a turn or process stops, in the background.
 pub fn reindex_session_quiet(app: &AppCtx, session_id: &str) {
+    let has_file_db=app.db().conn.lock().unwrap().path().is_some_and(|path|!path.is_empty());
+    if !has_file_db {return;}
     let app=app.clone();let id=session_id.to_owned();
     std::thread::spawn(move || {
-        let session=corpus::sessions(&app,None).ok().and_then(|_|{
+        let session={
             let conn=app.db().conn.lock().unwrap();
             repo::get_session(&conn,&id).ok().flatten().map(|session|corpus::Session {id:session.id,project_id:session.project_id,name:session.name,kind:session.kind,
                 native:session.agent_session_id.or(session.legacy_agent_session_id),archived:session.archived_at.is_some()})
-        });
+        };
         let Some(session)=session else {return;};
         let cancel=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Ok(conn)=corpus::open(&app) {let _=corpus::refresh_session(&app,&conn,&session,&cancel);}
@@ -601,5 +603,44 @@ mod tests {
             ["s-chat"]
         );
         assert!(search_in_project(&db, "deploy", SearchScope::All, None, Some("nonexistent")).is_empty());
+    }
+
+    #[test]
+    fn inline_code_emails_in_markdown_table_match_full_local_and_partial_queries() {
+        let db = Fixture::new();
+        insert_session(&db, "agy1", "Protector4J", "antigravity");
+        let mut table = String::from("| # | Channel | Name | Email |\n|---:|---|---|---|\n");
+        for row in 1..=66 {
+            let email = match row {
+                9 => "papasound@gmail.com".to_string(),
+                10 => "hoaint-hn@mk.com.vn".to_string(),
+                43 => "ssr_rnd@ssrinc.co.kr".to_string(),
+                _ => format!("client{row}@example.com"),
+            };
+            table.push_str(&format!("| {row} | `p4j-support-{row}` | User {row} | `{email}` |\n"));
+        }
+        insert_fts(&db, "agy1", "transcript", Some(21), 21, &table);
+
+        let full = search(&db, "papasound@gmail.com", SearchScope::Live);
+        assert_eq!(full.len(), 1);
+        assert_eq!(full[0].matches[0].message_index, Some(21));
+        assert_eq!(full[0].matches[0].matched, vec!["papasound@gmail.com".to_string()]);
+        assert!(full[0].matches[0].snippet.contains("papasound@gmail.com"));
+
+        let local = search(&db, "papasound", SearchScope::Live);
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].matches[0].matched, vec!["papasound".to_string()]);
+
+        let partial = search(&db, "papasound@gmail.co", SearchScope::Live);
+        assert_eq!(partial.len(), 1);
+        assert_eq!(partial[0].matches[0].matched, vec!["papasound@gmail.co".to_string()]);
+
+        let hyphen = search(&db, "hoaint-hn@mk.com.vn", SearchScope::Live);
+        assert_eq!(hyphen.len(), 1);
+        assert_eq!(hyphen[0].matches[0].matched, vec!["hoaint-hn@mk.com.vn".to_string()]);
+
+        let underscore = search(&db, "ssr_rnd@ssrinc.co.kr", SearchScope::Live);
+        assert_eq!(underscore.len(), 1);
+        assert_eq!(underscore[0].matches[0].matched, vec!["ssr_rnd@ssrinc.co.kr".to_string()]);
     }
 }

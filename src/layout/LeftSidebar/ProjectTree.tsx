@@ -3,7 +3,7 @@
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Icons from "../../components/Icons";
+import Icons, { lookupIcon } from "../../components/Icons";
 import { StatusIndicator } from "../../components/StatusIndicator";
 import { useT } from "../../i18n";
 import { isShareSurface } from "../../ipc/shareBase";
@@ -37,7 +37,7 @@ import { treeKeyAction, type KeyNavRow } from "./treeKeyNav";
 import { focusTerminal } from "../../terminal/registry";
 import { focusComposer } from "../CenterPane/session/composerFocus";
 import { useGitBranch, useLinkedWorktrees } from "../../hooks/useGitBranch";
-import { stripControlChars, useCtrlCharGuard } from "../../hooks/textInputGuards";
+import { isImeComposing, stripControlChars, useCtrlCharGuard } from "../../hooks/textInputGuards";
 import { setProjectCollection } from "../../store/projectCollections";
 import { arrangeProjectsInCollections, sectionEntries } from "./projectCollectionLayout";
 import { compareByActivity, isDropZoneAllowed, orderTreeByActivity } from "./activityOrder";
@@ -91,6 +91,8 @@ interface DragPayload {
 
 /** What expanding a folder-backed project reveals: session groups/sessions, directory files, or nothing. */
 export type ProjectChildMode = "sessions" | "files" | "none";
+/** How clicking a file row opens it in `childMode === "files"`. */
+export type ProjectFileOpenMode = "single-click" | "double-click";
 
 /** Tree interaction callbacks supplied by LeftSidebar for menus, inline rename, and hover creation. */
 export interface TreeHandlers {
@@ -104,6 +106,10 @@ export interface TreeHandlers {
   section?: RailSection;
   /** Controls whether expanding a project shows sessions (Projects view), files (Rebased/Explorer/Audit), or stays leaf. */
   childMode?: ProjectChildMode;
+  /** Controls whether file entries open on single-click (default) or double-click. */
+  fileOpenMode?: ProjectFileOpenMode;
+  /** Whether hidden files and directories (dotfiles / OS-hidden entries) are shown in `childMode === "files"`. Defaults to the store setting. */
+  showHiddenFiles?: boolean;
   onContext: (node: TreeNodeRef, x: number, y: number) => void;
   /** Current context-menu target, highlighted temporarily without changing persistent selection. */
   contextId: string | null;
@@ -121,10 +127,13 @@ export interface TreeHandlers {
   onNewCollection: () => void;
 }
 
+const SESSION_PAGE_SIZE = 5;
+
 /** One-dimensional virtualized row model flattening the project/group/session recursion. useVirtualizer renders only
  *  visible rows and reuses nodes while scrolling. This is separate from `flat`, which contains only persistent nodes
  *  for Shift-range selection. */
 type TreeRow =
+  | { kind: "showMore"; id: string; containerId: string; depth: number; visibleCount: number }
   | { kind: "section"; id: string }
   | { kind: "project"; id: string; project: Project; expanded: boolean; indent: number }
   | { kind: "group"; id: string; group: Group; depth: number; expanded: boolean }
@@ -232,7 +241,7 @@ const groupItem = (group: Group): TreeItem => ({ kind: "group", group });
 const sessionItem = (session: Session): TreeItem => ({ kind: "session", session });
 
 function Chevron({ open }: { open: boolean }) {
-  return open ? <Icons.chevD size={13} /> : <Icons.chevR size={13} />;
+  return open ? <Icons.chevD size={14} /> : <Icons.chevR size={14} />;
 }
 
 /** Hand the keyboard to a session's own input: its composer for a chat-engine session, which has no
@@ -282,7 +291,7 @@ function GroupWorktreeBadge({ path }: { path: string }) {
   const text = branch || leaf;
   return (
     <span className="wt-badge" title={`${t("spawn.worktreeLabel")}: ${text}\n${path}`}>
-      <Icons.branch size={8} sw={2} />
+      <Icons.branch size={9} sw={2} />
     </span>
   );
 }
@@ -397,7 +406,7 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
         {/* The worktree badge comes with SessionKindIcon: it sits at the bottom right of the session
             kind icon and follows the light/dark theme (see .wt-badge). It takes no inline width and
             does not cover the session name. */}
-        <SessionKindIcon session={s} size={isAgent ? 15 : 14} rootPath={p.rootPath} />
+        <SessionKindIcon session={s} size={isAgent ? 17 : 16} rootPath={p.rootPath} />
       </span>
       {p.renaming ? (
         <input
@@ -408,6 +417,7 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => p.setRenameVal(stripControlChars(e.target.value))}
           onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
             if (e.key === "Enter") p.commitRename();
             if (e.key === "Escape") p.cancelRename();
           }}
@@ -433,7 +443,7 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
             p.onAddSession(ref, e);
           }}
         >
-          <Icons.plus size={12} />
+          <Icons.plus size={14} />
         </span>
       </span>}
     </div>
@@ -465,6 +475,12 @@ export function ProjectTree(h: TreeHandlers) {
   const rawGroups = useTermStore((s) => s.groups);
   const rawSessions = useTermStore((s) => s.sessions);
   const sortByActivity = useTermStore((s) => s.sortByActivity);
+  const newSessionsAtTop = useTermStore((s) => s.newSessionsAtTop);
+  const limitSidebarSessions = useTermStore((s) => s.limitSidebarSessions);
+  const storeShowHiddenProjectFiles = useTermStore((s) => s.showHiddenProjectFiles ?? false);
+  const showHiddenFiles = h.showHiddenFiles ?? storeShowHiddenProjectFiles;
+  const showFromTop = sortByActivity || newSessionsAtTop;
+  const [sessionLimits, setSessionLimits] = useState<Record<string, number>>({});
   // Subscribe to the live activity map only while the mode is on, so recording activity costs no rerender
   // in the manual order.
   const sessionActivity = useTermStore((s) => (s.sortByActivity ? s.sessionActivity : null));
@@ -482,9 +498,10 @@ export function ProjectTree(h: TreeHandlers) {
   const fixedLayout = useMemo(() => projects.some((p) => p.id === SYSTEM_PROJECTS), [projects]);
   const pluginsList = usePlugins();
   const pluginId = pluginIdFromSection(section);
-  const pluginSidebarMode = fixedLayout && pluginId
-    ? pluginsList.find((p) => p.id === pluginId && p.enabled)?.ui?.rail?.sidebarMode ?? null
+  const activePluginRail = fixedLayout && pluginId
+    ? pluginsList.find((p) => p.id === pluginId && p.enabled)?.ui?.rail ?? null
     : null;
+  const pluginSidebarMode = activePluginRail?.sidebarMode ?? null;
   const effectiveChildMode: ProjectChildMode =
     h.childMode ??
     (pluginSidebarMode === "project-files"
@@ -492,6 +509,9 @@ export function ProjectTree(h: TreeHandlers) {
       : pluginSidebarMode === "projects"
         ? "none"
         : "sessions");
+  const effectiveFileOpenMode: ProjectFileOpenMode =
+    h.fileOpenMode ??
+    (activePluginRail?.fileOpenMode === "double-click" ? "double-click" : "single-click");
   const filesMode = effectiveChildMode === "files";
   const projectsOnly = fixedLayout && (Boolean(pluginId && isProjectsSidebarMode(pluginSidebarMode)) || effectiveChildMode !== "sessions");
   const pluginLocation = usePluginLocation();
@@ -604,8 +624,9 @@ export function ProjectTree(h: TreeHandlers) {
   const activeSessionId = useTermStore((s) => s.activeSessionId);
   const revealProjectId = useTermStore((s) => s.revealProjectId);
   const setRevealProject = useTermStore((s) => s.setRevealProject);
-  // Subscribe to density/navigation layout so virtualization receives the exact row height after changes.
+  // Subscribe to density, UI font size, and navigation layout so virtualization receives the exact row height after changes.
   const density = useTermStore((s) => s.density);
+  const uiFontSize = useTermStore((s) => s.uiFontSize);
   const navLayout = useTermStore((s) => s.navLayout);
   const moveNode = useTermStore((s) => s.moveNode);
   const moveMany = useTermStore((s) => s.moveMany);
@@ -647,11 +668,19 @@ export function ProjectTree(h: TreeHandlers) {
   const nodeCollapsed = (id: string, shared: boolean | undefined) =>
     collapsedOverrides && id in collapsedOverrides ? collapsedOverrides[id] : !startsExpanded && !!shared;
   const toggleNodeCollapsed = (kind: NodeKind, id: string, shared: boolean | undefined) => {
+    const willCollapse = !nodeCollapsed(id, shared);
+    if (willCollapse && kind !== "session" && sessionLimits[id] !== undefined) {
+      setSessionLimits((limits) => {
+        const next = { ...limits };
+        delete next[id];
+        return next;
+      });
+    }
     if (!collapsedOverrides) {
       void toggleCollapsed(kind, id);
       return;
     }
-    setViewCollapsed(view.id, id, !nodeCollapsed(id, shared));
+    setViewCollapsed(view.id, id, willCollapse);
   };
   // Worktree nodes have no database row: the primary pane keeps their state in localStorage, split-off panes in
   // their own override map like every other node.
@@ -963,8 +992,19 @@ export function ProjectTree(h: TreeHandlers) {
     sessions.some((c) => c.parentSessionId === s.id && sessionSubtreeVisible(c));
   const sessionVisible = (s: Session) => !filtering || sessionSubtreeVisible(s);
 
+  const activeRootSessionId = useMemo(() => {
+    let session = activeSessionId ? sessionsById.get(activeSessionId) : undefined;
+    while (session?.parentSessionId) session = sessionsById.get(session.parentSessionId);
+    return session?.id;
+  }, [activeSessionId, sessionsById]);
+
   // Visible groups followed by top-level sessions of one project or group level.
-  const levelItems = (projectId: string, parentGroupId: string | null, ancestorMatched: boolean): TreeItem[] => {
+  const levelItems = (
+    projectId: string,
+    parentGroupId: string | null,
+    ancestorMatched: boolean,
+    inWorktree: boolean,
+  ) => {
     let childGroups = groups.filter(
       (g) =>
         g.projectId === projectId &&
@@ -982,7 +1022,46 @@ export function ProjectTree(h: TreeHandlers) {
     if (filtering && !ancestorMatched) {
       childSessions = childSessions.filter((s) => sessionVisible(s));
     }
-    return [...childGroups.map(groupItem), ...childSessions.map(sessionItem)];
+    let visibleCount = childSessions.length;
+    if (limitSidebarSessions && !filtering) {
+      const activeIndex = childSessions.findIndex((session) => session.id === activeRootSessionId);
+      const activePosition = activeIndex < 0 ? 0 : showFromTop ? activeIndex + 1 : childSessions.length - activeIndex;
+      visibleCount = Math.max(
+        sessionLimits[parentGroupId ?? projectId] ?? SESSION_PAGE_SIZE,
+        Math.ceil(activePosition / SESSION_PAGE_SIZE) * SESSION_PAGE_SIZE,
+      );
+    }
+    let visibleSessions = visibleCount < childSessions.length
+      ? showFromTop ? childSessions.slice(0, visibleCount) : childSessions.slice(-visibleCount)
+      : childSessions;
+    // Keep sibling worktree nodes whole so slicing never splits a rendered worktree group in half.
+    if (!inWorktree && visibleSessions.length < childSessions.length) {
+      const own = projectWorktree(projectId);
+      const shownIds = new Set(visibleSessions.map((s) => s.id));
+      const shownWorktrees = new Set<string>();
+      for (const s of visibleSessions) {
+        const wt = sessionGroupWt.get(s.id) ?? "";
+        if (wt && wt !== own) shownWorktrees.add(wt);
+      }
+      if (shownWorktrees.size > 0) {
+        visibleSessions = childSessions.filter((s) => {
+          if (shownIds.has(s.id)) return true;
+          const wt = sessionGroupWt.get(s.id) ?? "";
+          return !!wt && shownWorktrees.has(wt);
+        });
+      }
+    }
+    const hasMore = visibleSessions.length < childSessions.length;
+    const effectiveVisibleCount = Math.max(visibleCount, visibleSessions.length);
+    const groupWorktrees = new Set(
+      childGroups.map((g) => normalizeWorktreePath(g.worktreePath)).filter(Boolean),
+    );
+    return {
+      items: [...childGroups.map(groupItem), ...visibleSessions.map(sessionItem)],
+      visibleCount: effectiveVisibleCount,
+      hasMore,
+      groupWorktrees,
+    };
   };
 
   // Flattened visible order for Shift-range selection.
@@ -1031,7 +1110,7 @@ export function ProjectTree(h: TreeHandlers) {
       ancestorMatched: boolean,
     ) => {
       levelWalk(
-        levelItems(projectId, parentGroupId, ancestorMatched), parentGroupId || projectId, projectId, inWorktree,
+        levelItems(projectId, parentGroupId, ancestorMatched, inWorktree).items, parentGroupId || projectId, projectId, inWorktree,
         ancestorMatched,
       );
     };
@@ -1054,6 +1133,7 @@ export function ProjectTree(h: TreeHandlers) {
   }, [
     projectsOnly, projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
     visGroups, visProjects, collapsedOverrides, projectEntries, worktreeCollapsed, otherProjects,
+    limitSidebarSessions, showFromTop, sessionLimits, activeRootSessionId,
   ]);
 
   // Flatten the visible tree, including pinned temporary draft types, into virtualized render rows matching the old
@@ -1120,11 +1200,24 @@ export function ProjectTree(h: TreeHandlers) {
       depth: number,
       ancestorMatched: boolean,
     ) => {
-      levelWalk(
-        levelItems(projectId, parentGroupId, ancestorMatched),
-        { projectId, groupId: parentGroupId, parentSessionId: null },
-        inWorktree, depth, ancestorMatched,
+      const { items, visibleCount, hasMore, groupWorktrees } = levelItems(
+        projectId,
+        parentGroupId,
+        ancestorMatched,
+        inWorktree,
       );
+      const containerId = parentGroupId ?? projectId;
+      const moreRow: TreeRow = { kind: "showMore", id: `show-more:${containerId}`, containerId, depth, visibleCount };
+      const start = out.length;
+      levelWalk(items, { projectId, groupId: parentGroupId, parentSessionId: null }, inWorktree, depth, ancestorMatched);
+      if (hasMore) {
+        const firstSession = showFromTop ? -1 : out.slice(start).findIndex(
+          (row) => (
+            row.kind === "session" || (row.kind === "worktree" && !groupWorktrees.has(row.path))
+          ) && row.depth === depth,
+        );
+        out.splice(firstSession === -1 ? out.length : start + firstSession, 0, moreRow);
+      }
     };
 
     // The Terminals section holds two runtime lists: running terminals, then the agents started in them. The
@@ -1162,11 +1255,13 @@ export function ProjectTree(h: TreeHandlers) {
         return;
       }
       for (const entry of entries) {
+        const isHidden = entry.isHidden || entry.name.startsWith(".");
+        if (!showHiddenFiles && isHidden) continue;
         if (filter && !entry.isDir && !entry.name.toLowerCase().includes(filter)) continue;
         const fullPath = joinChildPath(key, entry.name);
         const normFull = normalizeFilePath(fullPath);
         const childExpanded = entry.isDir ? Boolean(fileExpanded[normFull]) : false;
-        const dimmed = entry.isDir && (entry.isHidden || DIMMED_FILE_DIRS.has(entry.name));
+        const dimmed = isHidden || (entry.isDir && DIMMED_FILE_DIRS.has(entry.name));
         out.push({
           kind: "fileEntry",
           id: `file:${normFull}`,
@@ -1176,7 +1271,7 @@ export function ProjectTree(h: TreeHandlers) {
           relPath: relativeFilePath(rootPath, fullPath),
           name: entry.name,
           isDir: entry.isDir,
-          isHidden: entry.isHidden,
+          isHidden,
           dimmed,
           gitBadge: entry.gitBadge,
           depth,
@@ -1222,15 +1317,18 @@ export function ProjectTree(h: TreeHandlers) {
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    projectsOnly, filesMode, fileExpanded, dirCache, dirLoading, dirError, projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
+    projectsOnly, filesMode, showHiddenFiles, fileExpanded, dirCache, dirLoading, dirError, projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
     visGroups, visProjects, filtering, collapsedOverrides, projectEntries, worktreeCollapsed, liveLists, liveSection, otherProjects,
+    limitSidebarSessions, showFromTop, sessionLimits, activeRootSessionId,
   ]);
 
-  // Exact row heights are compact 24, regular 28, or comfy 32, reduced by 3 in compact navigation. Supplying this
-  // to estimateSize keeps unmeasured offscreen rows and scrollbar proportions accurate; measureElement verifies visible rows.
-  const rowH =
-    (density === "compact" ? 24 : density === "comfy" ? 32 : 28) -
-    (navLayout === "compact" ? 3 : 0);
+  // Match vlinx.css --row-h = max(--row-h-base, calc(--ui-fs + 13px)), reduced by 3 in compact navigation.
+  const effectiveUiFs = uiFontSize ?? (density === "compact" ? 12.5 : density === "comfy" ? 13.5 : 13);
+  const baseRowH = Math.max(
+    density === "compact" ? 24 : density === "comfy" ? 32 : 28,
+    Math.ceil(effectiveUiFs + 13),
+  );
+  const rowH = baseRowH - (navLayout === "compact" ? 3 : 0);
 
   // Render only visible rows. Stable ID keys preserve the correct DOM through drag reordering or draft conversion;
   // measureElement covers any difference between estimated and actual heights.
@@ -1548,6 +1646,8 @@ export function ProjectTree(h: TreeHandlers) {
             return { depth: 1, expandable: false, expanded: false };
           case "fileEntry":
             return { depth: r.depth, expandable: r.isDir, expanded: r.expanded };
+          case "showMore":
+            return { depth: r.depth, expandable: false, expanded: false };
           case "fileStatus":
             return { depth: r.depth, expandable: false, expanded: false, focusable: false };
         }
@@ -1584,6 +1684,10 @@ export function ProjectTree(h: TreeHandlers) {
       return;
     }
     const row = rows[action.index];
+    if (row.kind === "showMore") {
+      showMoreSessions(row);
+      return;
+    }
     if (row.kind === "section" || row.kind === "fileStatus") return;
     if (action.kind === "toggle") {
       if (row.kind === "live") {
@@ -1693,7 +1797,7 @@ export function ProjectTree(h: TreeHandlers) {
       badge.style.cssText =
         "position:absolute;right:6px;top:50%;transform:translateY(-50%);min-width:16px;" +
         "height:16px;padding:0 4px;border-radius:9px;background:var(--accent);color:var(--text-on-accent);" +
-        "font-size:10px;line-height:16px;text-align:center;font-weight:600;";
+        "font-size:var(--ui-fs-2xs);line-height:16px;text-align:center;font-weight:600;";
       clone.appendChild(badge);
     }
     document.body.appendChild(clone);
@@ -2079,6 +2183,7 @@ export function ProjectTree(h: TreeHandlers) {
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => setRenameVal(stripControlChars(e.target.value))}
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         if (e.key === "Enter") commitRename();
         if (e.key === "Escape") cancelRename();
       }}
@@ -2097,7 +2202,7 @@ export function ProjectTree(h: TreeHandlers) {
           onAddSession(ref, e.clientX, e.clientY);
         }}
       >
-        <Icons.plus size={12} />
+        <Icons.plus size={14} />
       </span>
       {canAddGroup && (
         <a
@@ -2111,13 +2216,17 @@ export function ProjectTree(h: TreeHandlers) {
             onAddGroup(ref);
           }}
         >
-          <Icons.newGroup size={12} />
+          <Icons.newGroup size={14} />
         </a>
       )}
     </span>
   );
 
   // Render one flattened row by kind, centralizing JSX formerly spread across three recursive render paths.
+  const showMoreSessions = ({ containerId, visibleCount }: Extract<TreeRow, { kind: "showMore" }>) => {
+    setSessionLimits((limits) => ({ ...limits, [containerId]: visibleCount + SESSION_PAGE_SIZE }));
+  };
+
   const renderRow = (row: TreeRow): React.ReactNode => {
     switch (row.kind) {
       case "section":
@@ -2202,7 +2311,7 @@ export function ProjectTree(h: TreeHandlers) {
               title={iconTitle}
             >
               {fixed ? <SystemCollectionIcon section={fixed} />
-                : virtual ? <Icons.collection size={15} /> : <Icons.project size={15} />}
+                : virtual ? <Icons.collection size={17} /> : <Icons.project size={17} />}
             </span>
             {renaming ? (
               renameInput
@@ -2255,7 +2364,7 @@ export function ProjectTree(h: TreeHandlers) {
               <Chevron open={row.expanded} />
             </span>
             <span className="ic" style={{ color: "var(--text-dim)" }}>
-              {row.expanded ? <Icons.folderOpen size={15} /> : <Icons.folder size={15} />}
+              {row.expanded ? <Icons.folderOpen size={17} /> : <Icons.folder size={17} />}
               {/* Worktree badge: at the bottom right of the folder icon, carried by .ic which is already
                   position:relative. It matches the session icon badge, follows the light/dark theme,
                   takes no inline width and does not cover the group name. */}
@@ -2304,7 +2413,7 @@ export function ProjectTree(h: TreeHandlers) {
                     void newScratchTab();
                   }}
                 >
-                  <Icons.plus size={12} />
+                  <Icons.plus size={14} />
                 </span>
               </span>
             )}
@@ -2364,12 +2473,26 @@ export function ProjectTree(h: TreeHandlers) {
               <Chevron open={row.expanded} />
             </span>
             <span className="ic" style={{ color: "var(--text-dim)" }}>
-              <Icons.branch size={14} />
+              <Icons.branch size={16} />
             </span>
             <WorktreeRowLabel path={row.path} name={row.name} />
           </div>
         );
       }
+      case "showMore":
+        return (
+          <button
+            type="button"
+            className="row tree-show-more"
+            style={{ paddingLeft: 6 + row.depth * 13 }}
+            onClick={() => showMoreSessions(row)}
+            tabIndex={-1}
+          >
+            <span className="tw leaf" aria-hidden="true" />
+            <span className="ic" aria-hidden="true" />
+            <span className="nm">{t("tree.showMoreSessions")}</span>
+          </button>
+        );
       case "fileStatus": {
         return (
           <div
@@ -2387,7 +2510,7 @@ export function ProjectTree(h: TreeHandlers) {
       }
       case "fileEntry": {
         const iconSpec = fileIcon(row.name, row.isDir, row.expanded);
-        const IconComp = Icons[iconSpec.icon as keyof typeof Icons] ?? (row.isDir ? Icons.folder : Icons.file);
+        const IconComp = lookupIcon(iconSpec.icon, row.isDir ? Icons.folder : Icons.file);
         const isFilteredPath =
           Boolean(activePluginPathFilter) &&
           (pluginId === "explorer"
@@ -2419,7 +2542,14 @@ export function ProjectTree(h: TreeHandlers) {
                     }),
                   );
                 }
-              } else {
+              } else if (effectiveFileOpenMode !== "double-click") {
+                clearPluginSearchParams();
+                openDocTab(row.path);
+              }
+            }}
+            onDoubleClick={() => {
+              if (!row.isDir && effectiveFileOpenMode === "double-click") {
+                setSelectedFilePath(row.path);
                 clearPluginSearchParams();
                 openDocTab(row.path);
               }
@@ -2439,7 +2569,7 @@ export function ProjectTree(h: TreeHandlers) {
               <span className="tw leaf" />
             )}
             <span className="ic" style={{ color: iconSpec.color }}>
-              <IconComp size={14} />
+              <IconComp size={16} />
             </span>
             <span className="nm">{row.name}</span>
             {row.gitBadge && (
@@ -2474,7 +2604,7 @@ export function ProjectTree(h: TreeHandlers) {
                     }
                   }}
                 >
-                  <Icons.clock size={12} />
+                  <Icons.clock size={14} />
                 </span>
               </span>
             )}
@@ -2528,12 +2658,12 @@ export function ProjectTree(h: TreeHandlers) {
               display: "flex",
               alignItems: "center",
               gap: 6,
-              fontSize: 12,
+              fontSize: "var(--ui-fs-sm)",
               color: "var(--text-faint)",
             }}
           >
             <span className="spin" style={{ display: "inline-flex" }}>
-              <Icons.restart size={12} />
+              <Icons.restart size={14} />
             </span>
             {t("common.loading")}
           </div>
@@ -2553,7 +2683,7 @@ export function ProjectTree(h: TreeHandlers) {
           className="empty-action primary sm block"
           onClick={(e) => onAddSession({ kind: "project", id: root, name: "", projectId: root, groupId: null }, e.clientX, e.clientY)}
         >
-          <Icons.plus size={14} />
+          <Icons.plus size={16} />
           {t(section === "tasks" ? "newSession.newTask" : "newSession.newChat")}
         </button>
         <a
@@ -2565,7 +2695,7 @@ export function ProjectTree(h: TreeHandlers) {
             onAddGroup({ kind: "project", id: root, name: "", projectId: root, groupId: null });
           }}
         >
-          <Icons.newGroup size={14} />
+          <Icons.newGroup size={16} />
           {t("tree.newGroup")}
         </a>
       </div>
@@ -2586,29 +2716,29 @@ export function ProjectTree(h: TreeHandlers) {
           textAlign: "center",
         }}
       >
-        <div style={{ fontSize: 12, color: "var(--text-faint)", lineHeight: 1.8 }}>
+        <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-faint)", lineHeight: 1.8 }}>
           {t("tree.noProjectsPre")}
           <kbd className="hint-kbd">{formatCombo(openProjectCombo)}</kbd>
           {t("tree.noProjectsPost")}
         </div>
         <div className="project-empty-actions">
           <button className="empty-action primary" onClick={() => void importProject()}>
-            <Icons.projectOpen size={14} />
+            <Icons.projectOpen size={16} />
             {t("tree.openProject")}
           </button>
           <button className="empty-action" onClick={() => setCreateProjectModalOpen(true)}>
-            <Icons.projectPlus size={14} />
+            <Icons.projectPlus size={16} />
             {t("tree.createProject")}
           </button>
           <button className="empty-action" onClick={() => setCloneModalOpen(true)}>
-            <Icons.projectClone size={14} />
+            <Icons.projectClone size={16} />
             {t("tree.cloneProject")}
           </button>
           <a className="empty-action" href={collectionDialogUrl("create")} onClick={event => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault(); onNewCollection();
           }}>
-            <Icons.collection size={14} />
+            <Icons.collection size={16} />
             {t("tree.newCollection")}
           </a>
         </div>
@@ -2666,7 +2796,7 @@ export function ProjectTree(h: TreeHandlers) {
       {...blankProps}
     >
       {showEmptyHint ? (
-        <div style={{ padding: "12px", fontSize: 12, color: "var(--text-faint)" }}>
+        <div style={{ padding: "12px", fontSize: "var(--ui-fs-sm)", color: "var(--text-faint)" }}>
           {statusFiltering && !filter ? t("tree.noAttention") : t("tree.noMatch")}
         </div>
       ) : (

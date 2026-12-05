@@ -84,6 +84,8 @@ pub struct UiRailManifest {
     pub separator_before: bool,
     #[serde(default)]
     pub sidebar_mode: Option<String>,
+    #[serde(default)]
+    pub file_open_mode: Option<String>,
 }
 
 fn default_route() -> String {
@@ -333,6 +335,11 @@ impl PluginManifest {
                         return Err(format!("Unsupported ui.rail.sidebarMode: '{mode}'"));
                     }
                 }
+                if let Some(mode) = &rail.file_open_mode {
+                    if !matches!(mode.as_str(), "single-click" | "double-click") {
+                        return Err(format!("Unsupported ui.rail.fileOpenMode: '{mode}'"));
+                    }
+                }
             }
         }
         for cli in &self.cli {
@@ -435,5 +442,46 @@ mod tests {
         assert!(m.is_secret_command("colab_login_start"));
         assert!(!m.is_secret_command("colab_snapshot"));
         assert!(m.handles_pty_scheme("colab"));
+    }
+
+    #[test]
+    fn validates_rail_file_open_mode() {
+        let valid = serde_json::json!({
+            "schemaVersion": 1,
+            "id": "vlx-audit",
+            "name": "vlx-audit",
+            "version": "1.0.12",
+            "ui": {
+                "entry": "ui/entry.js",
+                "rail": {
+                    "labelKey": "systemCollection.vlxAudit",
+                    "sidebarMode": "project-files",
+                    "fileOpenMode": "double-click"
+                }
+            }
+        });
+        let m: PluginManifest = serde_json::from_value(valid).unwrap();
+        assert!(m.validate().is_ok());
+        assert_eq!(
+            m.ui.as_ref().and_then(|u| u.rail.as_ref()).and_then(|r| r.file_open_mode.as_deref()),
+            Some("double-click")
+        );
+
+        let invalid = serde_json::json!({
+            "schemaVersion": 1,
+            "id": "vlx-audit",
+            "name": "vlx-audit",
+            "version": "1.0.12",
+            "ui": {
+                "entry": "ui/entry.js",
+                "rail": {
+                    "labelKey": "systemCollection.vlxAudit",
+                    "sidebarMode": "project-files",
+                    "fileOpenMode": "triple-click"
+                }
+            }
+        });
+        let bad: PluginManifest = serde_json::from_value(invalid).unwrap();
+        assert!(bad.validate().is_err());
     }
 }

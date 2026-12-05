@@ -3,7 +3,7 @@
 //! RightPanel; FileNodeT, FileRow, ConfirmModal, and related helpers remain private to this tab.
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import Icons from "../../components/Icons";
+import Icons, { lookupIcon } from "../../components/Icons";
 import { Backdrop } from "../../components/Backdrop";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,13 +14,14 @@ import {
   canExpandInFilter,
   collapseAllBelow,
   directoriesToRefresh,
+  filterSearchRoots,
   flattenVisibleNodes,
   hasOpenDescendant,
   isNodeOpen,
   openFilterDescendants,
   reconcileChildren,
+  rootDisambiguationHints,
   shouldRefreshSearch,
-  toNode,
   updateFileNode,
   visibleChildren,
   visibleDirectories,
@@ -84,7 +85,18 @@ import { explorerPluginUrl, isExplorerPluginActive, useExplorerPluginActive } fr
 import { pluginNavigate } from "../../plugins/navigation";
 import { onFsChanged } from "../../ipc/events";
 import { isMobileView } from "../../mobile/detect";
+import { FolderPickerModal } from "../../remote/FolderPickerModal";
 /* ===================== Files: real tree, preview, and one-level lazy loading ===================== */
+
+/** Whether `candidate` equals `ancestor` or sits anywhere below it. */
+function isSameOrDescendant(candidate: string, ancestor: string): boolean {
+  if (sameFilePath(candidate, ancestor)) return true;
+  const isWin = detectFlavor(ancestor) === "win";
+  const normA = ancestor.replace(/[\\/]+$/, "").replace(/\\/g, "/");
+  const normC = candidate.replace(/\\/g, "/");
+  const prefix = normA + "/";
+  return isWin ? normC.toLowerCase().startsWith(prefix.toLowerCase()) : normC.startsWith(prefix);
+}
 
 /** Open a directory in its own File Manager plugin tab without inheriting another tab's filters or dialogs. */
 function fileBrowserUrl(node: FileNodeT): string {
@@ -103,11 +115,70 @@ function findNodeByPath(root: FileNodeT | null, path: string): FileNodeT | null 
   return null;
 }
 
+/** Find the most specific root tree owning `path` (preferring an explicit root hint or the longest prefix). */
+function ownerRootFor(
+  roots: readonly FileNodeT[],
+  path: string,
+  preferredRootPath?: string,
+): FileNodeT | null {
+  if (preferredRootPath) {
+    const preferred = roots.find((r) => sameFilePath(r.path, preferredRootPath));
+    if (preferred && isSameOrDescendant(path, preferred.path)) return preferred;
+  }
+  let best: FileNodeT | null = null;
+  for (const root of roots) {
+    if (!isSameOrDescendant(path, root.path)) continue;
+    if (!best || root.path.length > best.path.length) best = root;
+  }
+  return best ?? roots[0] ?? null;
+}
+
+/** Find a node across multiple root trees, checking an explicit or owning root first. */
+function findNodeInRoots(
+  roots: readonly FileNodeT[],
+  path: string,
+  preferredRootPath?: string,
+): FileNodeT | null {
+  if (preferredRootPath) {
+    const preferred = roots.find((r) => sameFilePath(r.path, preferredRootPath));
+    const hit = preferred ? findNodeByPath(preferred, path) : null;
+    if (hit) return hit;
+  }
+  const owner = ownerRootFor(roots, path);
+  if (owner) {
+    const hit = findNodeByPath(owner, path);
+    if (hit) return hit;
+  }
+  for (const root of roots) {
+    if (root === owner) continue;
+    const hit = findNodeByPath(root, path);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Update a matching node within a specific root (when given) or across every root that contains it. */
+function updateInRoots(
+  roots: FileNodeT[],
+  targetPath: string,
+  update: (node: FileNodeT) => FileNodeT,
+  preferredRootPath?: string,
+): FileNodeT[] {
+  let changed = false;
+  const next = roots.map((root) => {
+    if (preferredRootPath && !sameFilePath(root.path, preferredRootPath)) return root;
+    const updated = updateFileNode(root, targetPath, update);
+    if (updated !== root) changed = true;
+    return updated;
+  });
+  return changed ? next : roots;
+}
+
 /** Render project outline icons with muted type colors from fileIcons.tsx. Strokes use currentColor,
  * and directories switch between folder and folderOpen according to `open`. */
 function renderFileIcon(name: string, isDir: boolean, open = false) {
   const { icon, color } = fileIcon(name, isDir, open);
-  const Cmp = Icons[icon] ?? Icons.file;
+  const Cmp = lookupIcon(icon);
   return <Cmp size={isDir ? 14 : 13} style={{ color }} />;
 }
 
@@ -136,6 +207,10 @@ function FileRow({
   node,
   rootPath,
   depth,
+  isRoot = false,
+  isExtraRoot = false,
+  multiRoot = false,
+  rootHint,
   selPaths,
   cutPaths,
   ancestorCut = false,
@@ -148,10 +223,15 @@ function FileRow({
   onDir,
   onContext,
   onDropFiles,
+  onRemoveRoot,
 }: {
   node: FileNodeT;
   rootPath: string;
   depth: number;
+  isRoot?: boolean;
+  isExtraRoot?: boolean;
+  multiRoot?: boolean;
+  rootHint?: string;
   selPaths: string[];
   cutPaths: string[];
   ancestorCut?: boolean;
@@ -160,18 +240,20 @@ function FileRow({
   /** Lowercase trimmed query; shows matching items and their ancestors while respecting user collapse toggles. */
   filter: string;
   filterCollapsed: ReadonlySet<string>;
-  onFile: (n: FileNodeT, e?: React.MouseEvent) => void;
+  onFile: (n: FileNodeT, e?: React.MouseEvent, ownerRootPath?: string) => void;
   onOpen: (n: FileNodeT) => void;
-  onDir: (n: FileNodeT, e?: React.MouseEvent) => void;
-  onContext: (e: React.MouseEvent, n: FileNodeT) => void;
+  onDir: (n: FileNodeT, e?: React.MouseEvent, ownerRootPath?: string) => void;
+  onContext: (e: React.MouseEvent, n: FileNodeT, ownerRootPath?: string) => void;
   /** An external file drop onto this row; null disables the drop target. */
   onDropFiles: ((n: FileNodeT, transfer: DataTransfer) => void) | null;
+  /** Detaches an attached extra root folder without touching disk. */
+  onRemoveRoot?: (path: string) => void;
 }) {
   const t = useT();
   // Highlight the row under an external file drag. Tracked per row so nested directories do not all light up.
   const [dropOver, setDropOver] = useState(false);
   // A drag carrying files comes from the OS; internal drags (tab and session reordering) carry other types only.
-  const dragProps = onDropFiles
+  const dragProps = onDropFiles && !node.missing
     ? {
         onDragOver: (e: React.DragEvent) => {
           if (!e.dataTransfer.types.includes("Files")) return;
@@ -205,26 +287,54 @@ function FileRow({
   const isCut = ancestorCut || isPathInList(cutPaths, node.path);
   const selCls = selected ? " sel" : "";
   const cutCls = isCut ? " cut-entry" : "";
+  const rootCls = isRoot && multiRoot ? " file-row-root" : "";
+  const missingCls = node.missing ? " missing-root" : "";
   if (node.isDir) {
     // When hidden items are off, omit a dot-prefixed directory and its entire subtree.
-    const kids = visibleChildren(node, rootPath, showHidden, filter);
-    const open = isNodeOpen(node, rootPath, filter, filterCollapsed, kids.length);
-    const expandable = !filter || node.path === rootPath || canExpandInFilter(node, kids.length);
+    const kids = node.missing ? [] : visibleChildren(node, rootPath, showHidden, filter);
+    const open = !node.missing && isNodeOpen(node, rootPath, filter, filterCollapsed, kids.length);
+    const expandable = !node.missing && (!filter || node.path === rootPath || canExpandInFilter(node, kids.length));
     return (
       <div>
         <div
-          className={"file-row" + selCls + (node.isHidden ? " hidden-entry" : "") + cutCls + focusCls + dropCls}
-          onClick={(e) => onDir(node, e)}
-          onContextMenu={(e) => onContext(e, node)}
+          className={
+            "file-row" +
+            selCls +
+            (node.isHidden ? " hidden-entry" : "") +
+            cutCls +
+            focusCls +
+            dropCls +
+            rootCls +
+            missingCls
+          }
+          title={isRoot ? node.path : undefined}
+          onClick={(e) => onDir(node, e, rootPath)}
+          onContextMenu={(e) => onContext(e, node, rootPath)}
           {...dragProps}
         >
           {inds}
           <span className={"tw" + (expandable ? "" : " leaf")}>
-            {open ? <Icons.chevD size={13} /> : <Icons.chevR size={13} />}
+            {open ? <Icons.chevD size={14} /> : <Icons.chevR size={14} />}
           </span>
           <span className="ic">{renderFileIcon(node.name, true, open)}</span>
           <span className="nm">{node.name}</span>
-          {node.badge && <span className={"gb gb-" + node.badge}>{node.badge}</span>}
+          {isRoot && rootHint && <span className="file-root-hint">{rootHint}</span>}
+          {node.missing && <span className="file-root-missing">{t("files.folderMissing")}</span>}
+          {!node.missing && node.badge && <span className={"gb gb-" + node.badge}>{node.badge}</span>}
+          {isExtraRoot && onRemoveRoot && (
+            <button
+              type="button"
+              className={"file-row-remove" + (node.missing ? " always" : "")}
+              title={t("files.removeFolder")}
+              aria-label={t("files.removeFolder")}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemoveRoot(node.path);
+              }}
+            >
+              <Icons.x size={13} />
+            </button>
+          )}
         </div>
         {open &&
           (node.loading ? (
@@ -237,7 +347,7 @@ function FileRow({
               </span>
               <span className="tw">
                 <span className="spin" style={{ display: "inline-flex" }}>
-                  <Icons.restart size={12} />
+                  <Icons.restart size={14} />
                 </span>
               </span>
               <span className="nm" style={{ color: "var(--text-faint)" }}>
@@ -280,9 +390,9 @@ function FileRow({
         dropCls
       }
       title={t("files.dblClickOpen")}
-      onClick={(e) => onFile(node, e)}
+      onClick={(e) => onFile(node, e, rootPath)}
       onDoubleClick={() => onOpen(node)}
-      onContextMenu={(e) => onContext(e, node)}
+      onContextMenu={(e) => onContext(e, node, rootPath)}
       {...dragProps}
     >
       {inds}
@@ -303,10 +413,19 @@ export function isMissingDirectoryError(err: unknown): boolean {
 export function FilesTab({
   rootPath,
   rootName,
+  extraRoots = [],
+  onAddExtraRoot,
+  onRemoveExtraRoot,
   onMissingRoot,
 }: {
   rootPath: string | null;
   rootName: string | null;
+  /** Additional root directories attached to this project or standalone session. */
+  extraRoots?: string[];
+  /** Called when the user selects an additional folder to attach. */
+  onAddExtraRoot?: (path: string) => Promise<void> | void;
+  /** Called when the user detaches an additional folder (never deletes from disk). */
+  onRemoveExtraRoot?: (path: string) => Promise<void> | void;
   /** Invoked instead of surfacing an error when `rootPath` no longer exists and a fallback root is available. */
   onMissingRoot?: (missingPath: string) => void;
 }) {
@@ -314,9 +433,40 @@ export function FilesTab({
   const explorerPluginActive = useExplorerPluginActive();
   const onMissingRootRef = useRef(onMissingRoot);
   onMissingRootRef.current = onMissingRoot;
-  const [root, setRoot] = useState<FileNodeT | null>(null);
-  const rootRef = useRef(root);
-  rootRef.current = root;
+  const desiredRoots = useMemo(() => {
+    const list: Array<{ path: string; name: string; isPrimary: boolean }> = [];
+    if (rootPath) {
+      list.push({
+        path: rootPath,
+        name: rootName || baseName(rootPath, detectFlavor(rootPath)) || rootPath,
+        isPrimary: true,
+      });
+    }
+    for (const raw of extraRoots) {
+      const p = raw.trim();
+      if (!p) continue;
+      if (list.some((item) => sameFilePath(item.path, p))) continue;
+      list.push({
+        path: p,
+        name: baseName(p, detectFlavor(p)) || p,
+        isPrimary: false,
+      });
+    }
+    return list;
+  }, [rootPath, rootName, extraRoots]);
+  const desiredRootsRef = useRef(desiredRoots);
+  desiredRootsRef.current = desiredRoots;
+  const rootsKey = useMemo(
+    () => desiredRoots.map((r) => `${r.path}\0${r.name}`).join("\n"),
+    [desiredRoots],
+  );
+  const rootsKeyRef = useRef(rootsKey);
+  rootsKeyRef.current = rootsKey;
+
+  const [roots, setRoots] = useState<FileNodeT[]>([]);
+  const rootsRef = useRef(roots);
+  rootsRef.current = roots;
+  const prevPrimaryRef = useRef<string | null | undefined>(undefined);
   const treeGeneration = useRef(0);
   const treeRevision = useRef(0);
   const [selPaths, setSelPaths] = useState<string[]>([]);
@@ -330,7 +480,9 @@ export function FilesTab({
   // Hide dotfiles by default, like system file browsers. The header toggle is in-memory only.
   const [showHidden, setShowHidden] = useState(false);
   // Context menu state; creation targets the clicked node's containing directory.
-  const [menu, setMenu] = useState<{ x: number; y: number; node: FileNodeT } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; node: FileNodeT; ownerRootPath?: string } | null>(null);
+  // Browser/remote folder picker dialog for attaching additional root directories.
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   // Create/rename dialog state. Create within `dir`; rename `node` and refresh its containing `dir`.
   const [dialog, setDialog] = useState<
     { mode: "newFile" | "newDir" | "rename"; dir: FileNodeT; node?: FileNodeT } | null
@@ -358,12 +510,12 @@ export function FilesTab({
   const [filter, setFilter] = useState("");
   // Directories manually collapsed while a filter is active (kept separate from `root`'s `open` flags).
   const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(() => new Set());
-  // Latest recursive backend search result for the active query.
+  // Latest recursive backend search result across all attached roots for the active query.
   const [searchState, setSearchState] = useState<{
-    rootPath: string;
+    rootsKey: string;
     showHidden: boolean;
     query: string;
-    root: FileNodeT;
+    roots: FileNodeT[];
     truncated: boolean;
   } | null>(null);
   const [searching, setSearching] = useState(false);
@@ -388,33 +540,72 @@ export function FilesTab({
   const showHiddenRef = useRef(showHidden);
   showHiddenRef.current = showHidden;
 
-  const runSearch = async (targetRoot: string, queryText: string, includeHidden: boolean) => {
-    if (!targetRoot || !queryText) return;
+  const isAnyRoot = (path: string, list: readonly FileNodeT[] = rootsRef.current): boolean =>
+    list.some((r) => sameFilePath(r.path, path));
+
+  const isExtraRoot = (path: string): boolean =>
+    desiredRootsRef.current.some((r) => !r.isPrimary && sameFilePath(r.path, path));
+
+  const runSearch = async (targetRootsKey: string, queryText: string, includeHidden: boolean) => {
+    const targets = desiredRootsRef.current;
+    if (!targets.length || !queryText) return;
     const gen = ++searchGen.current;
     setSearching(true);
     try {
-      const res = await searchFiles(targetRoot, queryText, includeHidden);
+      const results = await Promise.allSettled(
+        targets.map((target) => searchFiles(target.path, queryText, includeHidden)),
+      );
       if (gen !== searchGen.current) return;
-      if (rootRef.current?.path !== targetRoot || qRef.current !== queryText || showHiddenRef.current !== includeHidden) {
+      if (
+        rootsKeyRef.current !== targetRootsKey ||
+        qRef.current !== queryText ||
+        showHiddenRef.current !== includeHidden
+      ) {
         return;
       }
-      const currentRoot = rootRef.current;
-      const name = currentRoot?.name || rootName || targetRoot.split("/").filter(Boolean).pop() || targetRoot;
-      const tree = buildSearchTree(targetRoot, name, currentRoot?.badge, res.entries);
+      const primaryResult = results[0];
+      if (
+        targets[0]?.isPrimary &&
+        primaryResult?.status === "rejected" &&
+        isMissingDirectoryError(primaryResult.reason) &&
+        onMissingRootRef.current
+      ) {
+        onMissingRootRef.current(targets[0].path);
+        return;
+      }
+      let truncated = false;
+      let firstError: string | null = null;
+      const builtRoots: FileNodeT[] = targets.map((target, index) => {
+        const existing = rootsRef.current.find((r) => sameFilePath(r.path, target.path));
+        const res = results[index];
+        if (res.status === "fulfilled") {
+          if (res.value.truncated) truncated = true;
+          return buildSearchTree(target.path, target.name, existing?.badge, res.value.entries);
+        }
+        const missing = !target.isPrimary && isMissingDirectoryError(res.reason);
+        if (!missing && !firstError) firstError = String(res.reason);
+        return {
+          name: target.name,
+          path: target.path,
+          isDir: true,
+          isHidden: false,
+          badge: existing?.badge ?? null,
+          open: !missing,
+          loaded: true,
+          missing,
+          children: [],
+        };
+      });
       setSearchState({
-        rootPath: targetRoot,
+        rootsKey: targetRootsKey,
         showHidden: includeHidden,
         query: queryText,
-        root: tree,
-        truncated: res.truncated,
+        roots: builtRoots,
+        truncated,
       });
-      setRefreshErr(null);
+      setRefreshErr(firstError);
     } catch (e) {
       if (gen !== searchGen.current) return;
-      if (isMissingDirectoryError(e) && onMissingRootRef.current) {
-        onMissingRootRef.current(targetRoot);
-        return;
-      }
       setRefreshErr(String(e));
     } finally {
       if (gen === searchGen.current) setSearching(false);
@@ -423,72 +614,146 @@ export function FilesTab({
   const runSearchRef = useRef(runSearch);
   runSearchRef.current = runSearch;
 
-  // Rebuild the root and load its first level when the session root changes.
+  // Rebuild all roots when the primary root switches, or reconcile added/removed extra roots
+  // without discarding expanded folders, loaded children, or selection in surviving roots.
   useEffect(() => {
-    treeGeneration.current++;
-    searchGen.current++;
-    setSelPaths([]);
-    anchorPath.current = null;
-    setConflictPrompt(null);
-    setPreview(null);
-    setPreviewNode(null);
-    setErr(null);
-    setRefreshErr(null);
-    // A filter belongs to the tree it was typed for; don't carry it into another project's root.
-    setFilter("");
-    setFilterOn(false);
-    setFilterCollapsed(new Set());
-    setSearchState(null);
-    setSearching(false);
-    setFocusPath(null);
-    if (!rootPath) {
-      setRoot(null);
-      return;
-    }
-    const node: FileNodeT = {
-      name: rootName || rootPath.split("/").filter(Boolean).pop() || rootPath,
-      path: rootPath,
-      isDir: true,
-      isHidden: false,
-      open: true,
-      loaded: false,
-      loading: true,
-    };
-    setRoot(node);
+    const primaryChanged = prevPrimaryRef.current !== rootPath;
+    prevPrimaryRef.current = rootPath;
     let cancelled = false;
-    listDir(rootPath)
-      .then((kids) => {
-        if (cancelled) return;
-        node.children = kids.map((k) => toNode(k, rootPath));
-        node.loaded = true;
-        node.loading = false;
-        setRoot({ ...node });
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        if (isMissingDirectoryError(e) && onMissingRootRef.current) {
-          onMissingRootRef.current(rootPath);
-          return;
-        }
-        setRefreshErr(String(e));
-        node.children = [];
-        node.loaded = true;
-        node.loading = false;
-        setRoot({ ...node });
-      });
+
+    const loadRootNode = (
+      item: { path: string; name: string; isPrimary: boolean },
+      generation: number,
+    ) => {
+      listDir(item.path)
+        .then((kids) => {
+          if (cancelled || generation !== treeGeneration.current) return;
+          setRoots((prev) =>
+            updateInRoots(
+              prev,
+              item.path,
+              (current) => ({
+                ...reconcileChildren(current, kids),
+                missing: false,
+              }),
+              item.path,
+            ),
+          );
+        })
+        .catch((e) => {
+          if (cancelled || generation !== treeGeneration.current) return;
+          if (item.isPrimary && isMissingDirectoryError(e) && onMissingRootRef.current) {
+            onMissingRootRef.current(item.path);
+            return;
+          }
+          const missingExtra = !item.isPrimary && isMissingDirectoryError(e);
+          if (!missingExtra) setRefreshErr(String(e));
+          setRoots((prev) =>
+            updateInRoots(
+              prev,
+              item.path,
+              (current) => ({
+                ...current,
+                children: [],
+                loaded: true,
+                loading: false,
+                missing: missingExtra,
+                open: missingExtra ? false : current.open,
+              }),
+              item.path,
+            ),
+          );
+        });
+    };
+
+    if (primaryChanged) {
+      const generation = ++treeGeneration.current;
+      searchGen.current++;
+      setSelPaths([]);
+      anchorPath.current = null;
+      setConflictPrompt(null);
+      setPreview(null);
+      setPreviewNode(null);
+      setErr(null);
+      setRefreshErr(null);
+      // A filter belongs to the workspace it was typed for; don't carry it into another project's root.
+      setFilter("");
+      setFilterOn(false);
+      setFilterCollapsed(new Set());
+      setSearchState(null);
+      setSearching(false);
+      setFocusPath(null);
+      setFolderPickerOpen(false);
+      if (!desiredRoots.length) {
+        setRoots([]);
+        return;
+      }
+      const initial: FileNodeT[] = desiredRoots.map((item) => ({
+        name: item.name,
+        path: item.path,
+        isDir: true,
+        isHidden: false,
+        open: true,
+        loaded: false,
+        loading: true,
+      }));
+      setRoots(initial);
+      desiredRoots.forEach((item) => loadRootNode(item, generation));
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Same primary root: preserve existing roots and only load newly attached extra folders.
+    const existingByPath = new Map(rootsRef.current.map((r) => [r.path, r]));
+    const findExisting = (path: string) => {
+      const exact = existingByPath.get(path);
+      if (exact) return exact;
+      return rootsRef.current.find((r) => sameFilePath(r.path, path));
+    };
+    const toLoad: Array<{ path: string; name: string; isPrimary: boolean }> = [];
+    const nextRoots: FileNodeT[] = desiredRoots.map((item) => {
+      const prev = findExisting(item.path);
+      if (prev) {
+        return prev.name === item.name ? prev : { ...prev, name: item.name };
+      }
+      toLoad.push(item);
+      return {
+        name: item.name,
+        path: item.path,
+        isDir: true,
+        isHidden: false,
+        open: true,
+        loaded: false,
+        loading: true,
+      };
+    });
+    const generation = treeGeneration.current;
+    setRoots(nextRoots);
+    const stillInAnyRoot = (p: string) => nextRoots.some((r) => isSameOrDescendant(p, r.path));
+    setSelPaths((prev) => prev.filter(stillInAnyRoot));
+    setFocusPath((prev) => (prev && stillInAnyRoot(prev) ? prev : null));
+    setPreviewNode((prev) => {
+      if (prev && !stillInAnyRoot(prev.path)) {
+        setPreview(null);
+        return null;
+      }
+      return prev;
+    });
+    toLoad.forEach((item) => loadRootNode(item, generation));
     return () => {
       cancelled = true;
     };
-  }, [rootPath, rootName]);
+  }, [rootPath, rootsKey]);
 
-  // Reset manual filter collapses whenever the root or query changes so new search matches start expanded.
+  // Reset manual filter collapses whenever the primary root or query changes so new search matches start expanded.
   useEffect(() => {
     setFilterCollapsed(new Set());
   }, [rootPath, q]);
 
-  // Run debounced recursive backend filtering whenever the query, root, or hidden toggle changes.
+  // Run debounced recursive backend filtering whenever the query, roots, or hidden toggle changes.
   useEffect(() => {
-    if (!rootPath || !q) {
+    if (!desiredRoots.length || !q) {
       searchGen.current++;
       setSearchState(null);
       setSearching(false);
@@ -496,26 +761,41 @@ export function FilesTab({
     }
     setSearching(true);
     const timer = setTimeout(() => {
-      void runSearchRef.current(rootPath, q, showHidden);
+      void runSearchRef.current(rootsKey, q, showHidden);
     }, 150);
     return () => clearTimeout(timer);
-  }, [rootPath, q, showHidden]);
+  }, [rootsKey, q, showHidden, desiredRoots.length]);
 
-  // Refresh visible directory facts without replacing expansion, selection, or loaded descendants.
+  // Refresh visible directory facts across all roots without replacing expansion, selection, or loaded descendants.
   //
-  // Where the backend can watch the directory (macOS, Windows), a change event re-reads just the
-  // shown directories it names, and a full re-read runs only every 30 seconds as a safety net that
-  // also renews the watch lease. Elsewhere, or until the lease answers, every shown directory is
-  // re-read every 5 seconds.
+  // Where the backend can watch directories (macOS, Windows), a change event re-reads just the
+  // shown directories it names in the matching root, and a full re-read runs only every 30 seconds
+  // as a safety net that also renews each watch lease. Elsewhere, or until every root is watched,
+  // every shown directory is re-read every 5 seconds.
   useEffect(() => {
     let cancelled = false;
     let running = false;
     // Directories named by events that arrived while a read was running; read right after it.
     let queued: Set<string> | null = null;
     const sample = async (only?: string[]) => {
-      const current = rootRef.current;
-      if (cancelled || document.hidden || !current || current.path !== rootPath) return;
-      const paths = only ?? visibleDirectories(current);
+      const currentRoots = rootsRef.current;
+      if (cancelled || document.hidden || !currentRoots.length) return;
+      const paths: string[] = [];
+      const addUnique = (dirPath: string) => {
+        if (!isPathInList(paths, dirPath)) paths.push(dirPath);
+      };
+      if (only) {
+        only.forEach(addUnique);
+      } else {
+        for (const r of currentRoots) {
+          if (r.missing) {
+            // Probe missing extra roots during full refreshes so they recover automatically if recreated.
+            addUnique(r.path);
+          } else {
+            visibleDirectories(r).forEach(addUnique);
+          }
+        }
+      }
       if (!paths.length) return;
       if (running) {
         queued = new Set([...(queued ?? []), ...paths]);
@@ -523,26 +803,56 @@ export function FilesTab({
       }
       running = true;
       const revision = treeRevision.current;
+      const expectedKey = rootsKeyRef.current;
       try {
         const results = await Promise.allSettled(paths.map((path) => listDir(path)));
-        if (cancelled || revision !== treeRevision.current) return;
-        const rootIdx = rootPath ? paths.indexOf(rootPath) : -1;
-        const rootResult = rootIdx >= 0 ? results[rootIdx] : undefined;
-        if (
-          rootPath &&
-          rootResult?.status === "rejected" &&
-          isMissingDirectoryError(rootResult.reason) &&
-          onMissingRootRef.current
-        ) {
-          onMissingRootRef.current(rootPath);
-          return;
+        if (cancelled || revision !== treeRevision.current || expectedKey !== rootsKeyRef.current) return;
+        const primary = desiredRootsRef.current[0];
+        if (primary?.isPrimary) {
+          const primaryIdx = paths.findIndex((p) => sameFilePath(p, primary.path));
+          const primaryResult = primaryIdx >= 0 ? results[primaryIdx] : undefined;
+          if (
+            primaryResult?.status === "rejected" &&
+            isMissingDirectoryError(primaryResult.reason) &&
+            onMissingRootRef.current
+          ) {
+            onMissingRootRef.current(primary.path);
+            return;
+          }
         }
-        setRoot((latest) => {
-          if (!latest || latest.path !== rootPath) return latest;
-          return results.reduce((tree, result, index) => result.status === "fulfilled"
-            ? updateFileNode(tree, paths[index], (node) => reconcileChildren(node, result.value)) : tree, latest);
+        setRoots((latest) => {
+          if (!latest.length || rootsKeyRef.current !== expectedKey) return latest;
+          return results.reduce((trees, result, index) => {
+            const targetPath = paths[index];
+            if (result.status === "fulfilled") {
+              return updateInRoots(trees, targetPath, (node) => ({
+                ...reconcileChildren(node, result.value),
+                missing: false,
+              }));
+            }
+            if (isMissingDirectoryError(result.reason) && isExtraRoot(targetPath)) {
+              return updateInRoots(
+                trees,
+                targetPath,
+                (node) => ({
+                  ...node,
+                  children: [],
+                  loaded: true,
+                  loading: false,
+                  missing: true,
+                  open: false,
+                }),
+                targetPath,
+              );
+            }
+            return trees;
+          }, latest);
         });
-        const failure = results.find((result) => result.status === "rejected");
+        const failure = results.find(
+          (result, idx) =>
+            result.status === "rejected" &&
+            !(isMissingDirectoryError(result.reason) && isExtraRoot(paths[idx])),
+        );
         setRefreshErr(failure?.status === "rejected" ? String(failure.reason) : null);
       } finally {
         running = false;
@@ -556,50 +866,82 @@ export function FilesTab({
     const refresh = () => {
       void sample();
       if (!document.hidden) void refreshFileClipboardStatus();
-      if (rootPath && qRef.current) {
-        void runSearchRef.current(rootPath, qRef.current, showHiddenRef.current);
+      if (desiredRootsRef.current.length && qRef.current) {
+        void runSearchRef.current(rootsKeyRef.current, qRef.current, showHiddenRef.current);
       }
     };
 
-    let watchedRoot: string | null = null;
+    const watchedRoots = new Map<string, string>();
     let lastFull = Date.now();
     const renew = () => {
-      if (!rootPath) return;
-      void fsWatch(rootPath)
-        .then((info) => { if (!cancelled) watchedRoot = info.supported ? info.root : null; })
-        .catch(() => { if (!cancelled) watchedRoot = null; });
+      const targets = desiredRootsRef.current;
+      if (!targets.length) return;
+      for (const target of targets) {
+        void fsWatch(target.path)
+          .then((info) => {
+            if (cancelled) return;
+            if (info.supported) watchedRoots.set(target.path, info.root);
+            else watchedRoots.delete(target.path);
+          })
+          .catch(() => {
+            if (!cancelled) watchedRoots.delete(target.path);
+          });
+      }
     };
     renew();
     void refreshFileClipboardStatus();
-    // Events within a short window are merged so a build writing many files costs one read per
+    // Events within a short window are merged per root so a build writing many files costs one read per
     // directory, not one per file.
-    let pending: { dirs: Set<string> | null; git: boolean } | null = null;
+    const pendingByRoot = new Map<string, { dirs: Set<string> | null; git: boolean }>();
     let debounce: ReturnType<typeof setTimeout> | null = null;
-    const unlisten = onFsChanged(({ root, dirs, git }) => {
-      if (cancelled || root !== watchedRoot) return;
-      pending = {
-        dirs: dirs === null || pending?.dirs === null ? null : new Set([...(pending?.dirs ?? []), ...dirs]),
-        git: git || Boolean(pending?.git),
-      };
+    const unlisten = onFsChanged(({ root: changedRoot, dirs, git }) => {
+      if (cancelled) return;
+      const matchedRoots: string[] = [];
+      for (const [rootKey, watched] of watchedRoots.entries()) {
+        if (watched === changedRoot) matchedRoots.push(rootKey);
+      }
+      if (!matchedRoots.length) return;
+      for (const rootKey of matchedRoots) {
+        const existing = pendingByRoot.get(rootKey);
+        pendingByRoot.set(rootKey, {
+          dirs: dirs === null || existing?.dirs === null ? null : new Set([...(existing?.dirs ?? []), ...dirs]),
+          git: git || Boolean(existing?.git),
+        });
+      }
       if (debounce) return;
       debounce = setTimeout(() => {
         debounce = null;
-        const batch = pending;
-        pending = null;
-        const current = rootRef.current;
-        if (!batch || !current) return;
-        const batchDirs = batch.dirs && [...batch.dirs];
-        const paths = directoriesToRefresh(current, batchDirs, batch.git);
-        if (paths.length) void sample(paths);
-        if (rootPath && qRef.current && shouldRefreshSearch(batchDirs, batch.git, showHiddenRef.current)) {
-          void runSearchRef.current(rootPath, qRef.current, showHiddenRef.current);
+        const batches = [...pendingByRoot.entries()];
+        pendingByRoot.clear();
+        const currentRoots = rootsRef.current;
+        if (!batches.length || !currentRoots.length) return;
+        const dirsToReload: string[] = [];
+        let needsSearch = false;
+        for (const [rootKey, batch] of batches) {
+          const tree = currentRoots.find((r) => sameFilePath(r.path, rootKey));
+          const batchDirs = batch.dirs && [...batch.dirs];
+          if (tree) {
+            for (const dirPath of directoriesToRefresh(tree, batchDirs, batch.git)) {
+              if (!isPathInList(dirsToReload, dirPath)) dirsToReload.push(dirPath);
+            }
+          }
+          if (qRef.current && shouldRefreshSearch(batchDirs, batch.git, showHiddenRef.current)) {
+            needsSearch = true;
+          }
+        }
+        if (dirsToReload.length) void sample(dirsToReload);
+        if (needsSearch && desiredRootsRef.current.length && qRef.current) {
+          void runSearchRef.current(rootsKeyRef.current, qRef.current, showHiddenRef.current);
         }
       }, 150);
     });
     const timer = setInterval(() => {
-      if (watchedRoot && Date.now() - lastFull < 30_000 - 100) return;
+      const liveRoots = rootsRef.current.filter((r) => !r.missing);
+      const allWatched =
+        liveRoots.length > 0 && liveRoots.every((r) => watchedRoots.has(r.path));
+      if (allWatched && Date.now() - lastFull < 30_000 - 100) return;
       lastFull = Date.now();
-      if (watchedRoot) renew();
+      if (watchedRoots.size > 0) renew();
       refresh();
     }, 5000);
     window.addEventListener("focus", refresh);
@@ -612,21 +954,35 @@ export function FilesTab({
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [rootPath, rootName]);
+  }, [rootsKey]);
 
-  // Return selectable (non-root) visible node paths in top-to-bottom display order for range selection.
-  const visibleSelectablePaths = (): string[] => {
-    const activeTree = displayRoot ?? root;
-    if (!activeTree) return [];
-    return flattenVisibleNodes(activeTree, activeTree.path, showHidden, q, filterCollapsed)
-      .filter((n) => !sameFilePath(n.path, activeTree.path))
+  const displayRoots = useMemo(() => {
+    if (!roots.length) return [];
+    if (!q) return roots;
+    if (
+      searchState &&
+      searchState.rootsKey === rootsKey &&
+      searchState.showHidden === showHidden &&
+      (searchState.query === q || (q.startsWith(searchState.query) && !searchState.truncated))
+    ) {
+      return filterSearchRoots(searchState.roots, showHidden, q);
+    }
+    return filterSearchRoots(roots, showHidden, q);
+  }, [roots, rootsKey, q, searchState, showHidden]);
+
+  const activeRoots = displayRoots.length ? displayRoots : roots;
+  const primaryRoot = roots[0] ?? null;
+
+  // Return selectable (non-root) visible node paths across all roots in top-to-bottom display order.
+  const visibleSelectablePaths = (): string[] =>
+    activeRoots
+      .flatMap((tree) => flattenVisibleNodes(tree, tree.path, showHidden, q, filterCollapsed))
+      .filter((n) => !isAnyRoot(n.path, activeRoots))
       .map((n) => n.path);
-  };
 
   // Update tree selection from a pointer click; returns true when modifiers consumed the click.
   const applyClickSelection = (node: FileNodeT, e?: React.MouseEvent): boolean => {
-    const activeTree = displayRoot ?? root;
-    const isRootNode = !!activeTree && sameFilePath(node.path, activeTree.path);
+    const isRootNode = isAnyRoot(node.path, activeRoots);
     setFocusPath(node.path);
     if (isRootNode) {
       if (e && (hasMod(e) || e.shiftKey)) return true;
@@ -661,12 +1017,14 @@ export function FilesTab({
   };
 
   // Toggle a directory, fetching its children before the first expansion (or toggling filterCollapsed when filtering).
-  const onDir = async (node: FileNodeT, e?: React.MouseEvent) => {
+  const onDir = async (node: FileNodeT, e?: React.MouseEvent, ownerRootPath?: string) => {
     if (applyClickSelection(node, e)) return;
-    if (q && root) {
-      if (node.path === root.path) return;
+    if (node.missing) return;
+    const owningRoot = ownerRootFor(activeRoots, node.path, ownerRootPath);
+    if (q && owningRoot) {
+      if (sameFilePath(node.path, owningRoot.path)) return;
       if (node.loaded) {
-        const kids = visibleChildren(node, root.path, showHidden, q);
+        const kids = visibleChildren(node, owningRoot.path, showHidden, q);
         if (!kids.length) return;
         setFilterCollapsed((prev) => {
           const next = new Set(prev);
@@ -678,33 +1036,47 @@ export function FilesTab({
       }
       const generation = treeGeneration.current;
       treeRevision.current++;
-      setRoot((r) => r ? updateFileNode(r, node.path, (current) => ({ ...current, loading: true })) : r);
+      setRoots((list) =>
+        updateInRoots(list, node.path, (current) => ({ ...current, loading: true }), ownerRootPath),
+      );
       try {
         const kids = await listDir(node.path);
         if (generation !== treeGeneration.current) return;
-        setRoot((r) => r ? updateFileNode(r, node.path, (current) => reconcileChildren(current, kids)) : r);
+        setRoots((list) =>
+          updateInRoots(list, node.path, (current) => reconcileChildren(current, kids), ownerRootPath),
+        );
       } catch (err) {
         if (generation !== treeGeneration.current) return;
         setErr(String(err));
-        setRoot((r) => r ? updateFileNode(r, node.path, (current) => ({ ...current, loading: false })) : r);
+        setRoots((list) =>
+          updateInRoots(list, node.path, (current) => ({ ...current, loading: false }), ownerRootPath),
+        );
       }
       return;
     }
     if (node.loaded) {
-      setRoot((r) => r ? updateFileNode(r, node.path, (current) => ({ ...current, open: !current.open })) : r);
+      setRoots((list) =>
+        updateInRoots(list, node.path, (current) => ({ ...current, open: !current.open }), ownerRootPath),
+      );
       return;
     }
     const generation = treeGeneration.current;
     treeRevision.current++;
-    setRoot((r) => r ? updateFileNode(r, node.path, (current) => ({ ...current, loading: true, open: true })) : r);
+    setRoots((list) =>
+      updateInRoots(list, node.path, (current) => ({ ...current, loading: true, open: true }), ownerRootPath),
+    );
     try {
       const kids = await listDir(node.path);
       if (generation !== treeGeneration.current) return;
-      setRoot((r) => r ? updateFileNode(r, node.path, (current) => reconcileChildren(current, kids)) : r);
+      setRoots((list) =>
+        updateInRoots(list, node.path, (current) => reconcileChildren(current, kids), ownerRootPath),
+      );
     } catch (err) {
       if (generation !== treeGeneration.current) return;
       setErr(String(err));
-      setRoot((r) => r ? updateFileNode(r, node.path, (current) => ({ ...current, loading: false })) : r);
+      setRoots((list) =>
+        updateInRoots(list, node.path, (current) => ({ ...current, loading: false }), ownerRootPath),
+      );
     }
   };
 
@@ -778,21 +1150,24 @@ export function FilesTab({
     try {
       const results = await Promise.allSettled(uniqueDirs.map((dirPath) => listDir(dirPath)));
       if (generation !== treeGeneration.current) return;
-      setRoot((r) => {
-        if (!r) return r;
-        let next = r;
+      setRoots((list) => {
+        if (!list.length) return list;
+        let next = list;
         results.forEach((result, index) => {
           if (result.status !== "fulfilled") return;
           const dirPath = uniqueDirs[index];
           const forceOpen = isPathInList(expandTargets, dirPath);
-          const target = findNodeByPath(next, dirPath);
-          if (!target) return;
-          // Preserve collapsed source parents on external cuts unless expansion was requested.
-          if (!forceOpen && !target.loaded) return;
-          next = updateFileNode(next, target.path, (current) => ({
-            ...reconcileChildren(current, result.value),
-            open: forceOpen ? true : current.open,
-          }));
+          next = next.map((tree) => {
+            const target = findNodeByPath(tree, dirPath);
+            if (!target) return tree;
+            // Preserve collapsed source parents on external cuts unless expansion was requested.
+            if (!forceOpen && !target.loaded) return tree;
+            return updateFileNode(tree, target.path, (current) => ({
+              ...reconcileChildren(current, result.value),
+              missing: false,
+              open: forceOpen ? true : current.open,
+            }));
+          });
         });
         return next;
       });
@@ -800,8 +1175,8 @@ export function FilesTab({
       if (rejected && rejected.status === "rejected") {
         setErr(String(rejected.reason));
       }
-      if (rootPath && qRef.current) {
-        await runSearchRef.current(rootPath, qRef.current, showHiddenRef.current);
+      if (desiredRootsRef.current.length && qRef.current) {
+        await runSearchRef.current(rootsKeyRef.current, qRef.current, showHiddenRef.current);
       }
     } catch (e) {
       if (generation === treeGeneration.current) setErr(String(e));
@@ -863,13 +1238,61 @@ export function FilesTab({
     uploadInputRef.current?.click();
   };
 
+  // Attach an additional directory root, rejecting paths already present in this workspace.
+  const attachExtraRoot = async (pickedPath: string) => {
+    const trimmed = pickedPath.trim();
+    if (!trimmed || !onAddExtraRoot) return;
+    if (desiredRootsRef.current.some((r) => sameFilePath(r.path, trimmed))) {
+      throw new Error(t("files.folderAlreadyAdded"));
+    }
+    await onAddExtraRoot(trimmed);
+  };
+
+  // Trigger native directory picker on desktop or the server folder browser on browser/remote.
+  const onAddFolder = async () => {
+    if (!onAddExtraRoot) return;
+    setErr(null);
+    if (env.isBrowser) {
+      setFolderPickerOpen(true);
+      return;
+    }
+    try {
+      const picked = await platform.dialog.pickDirectory();
+      if (!picked) return;
+      await attachExtraRoot(picked);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // Detach an attached extra root without touching anything on disk.
+  const onRemoveFolder = async (path: string) => {
+    if (!onRemoveExtraRoot) return;
+    setErr(null);
+    try {
+      await onRemoveExtraRoot(path);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // Resolve the currently focused/selected root, falling back to the primary workspace root.
+  const activeTargetRoot = (): FileNodeT | null => {
+    const candidate = selPaths[selPaths.length - 1] ?? focusPath;
+    if (candidate) {
+      const owner = ownerRootFor(roots, candidate);
+      if (owner && !owner.missing) return owner;
+    }
+    return primaryRoot;
+  };
+
   // Open the context menu at the pointer; create in the directory itself or a file's parent.
-  const onContext = (e: React.MouseEvent, node: FileNodeT) => {
+  const onContext = (e: React.MouseEvent, node: FileNodeT, ownerRootPath?: string) => {
     e.preventDefault();
     e.stopPropagation();
     setErr(null);
     void refreshFileClipboardStatus();
-    if (root && sameFilePath(node.path, root.path)) {
+    if (isAnyRoot(node.path, activeRoots)) {
       setSelPaths([]);
       anchorPath.current = null;
       setFocusPath(node.path);
@@ -880,26 +1303,28 @@ export function FilesTab({
     } else {
       setFocusPath(node.path);
     }
-    setMenu({ x: e.clientX, y: e.clientY, node });
+    setMenu({ x: e.clientX, y: e.clientY, node, ownerRootPath });
   };
 
-  // The header + is equivalent to opening the root context menu beneath the button.
+  // The header + targets the currently focused root (or the primary root).
   const onPlus = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setErr(null);
     void refreshFileClipboardStatus();
     setSelPaths([]);
     anchorPath.current = null;
-    if (root) setMenu({ x: r.left, y: r.bottom + 4, node: root });
+    const target = activeTargetRoot();
+    if (target) setMenu({ x: r.left, y: r.bottom + 4, node: target, ownerRootPath: target.path });
   };
 
-  // Display path relative to the root for Copy Relative Path across POSIX and Windows roots.
-  const relativeTo = (p: string) => {
-    if (!root) return p;
-    if (sameFilePath(p, root.path)) return root.name;
-    const isWin = detectFlavor(root.path) === "win";
+  // Display path relative to its owning root for Copy Relative Path across POSIX and Windows roots.
+  const relativeTo = (p: string, preferredRootPath?: string) => {
+    const owningRoot = ownerRootFor(roots, p, preferredRootPath);
+    if (!owningRoot) return p;
+    if (sameFilePath(p, owningRoot.path)) return owningRoot.name;
+    const isWin = detectFlavor(owningRoot.path) === "win";
     const sep = isWin ? "\\" : "/";
-    const normRoot = (isWin ? root.path.replace(/\//g, "\\") : root.path).replace(/[\\/]+$/, "");
+    const normRoot = (isWin ? owningRoot.path.replace(/\//g, "\\") : owningRoot.path).replace(/[\\/]+$/, "");
     const normPath = isWin ? p.replace(/\//g, "\\") : p;
     const cmpRoot = isWin ? normRoot.toLowerCase() : normRoot;
     const cmpPath = isWin ? normPath.toLowerCase() : normPath;
@@ -920,68 +1345,49 @@ export function FilesTab({
     treeRef.current?.querySelector(".kbd-focus")?.scrollIntoView?.({ block: "nearest" });
   }, [focusPath]);
 
-  // Focus a row and select it when it is not the workspace root.
+  // Focus a row and select it when it is not a workspace root.
   const focusRow = (n: FileNodeT) => {
     setFocusPath(n.path);
-    if (root && sameFilePath(n.path, root.path)) return;
+    if (isAnyRoot(n.path, activeRoots)) return;
     setSelPaths([n.path]);
     anchorPath.current = n.path;
   };
 
-  const displayRoot = useMemo(() => {
-    if (!root) return null;
-    if (!q) return root;
-    if (
-      searchState &&
-      searchState.rootPath === root.path &&
-      searchState.showHidden === showHidden &&
-      (searchState.query === q || (q.startsWith(searchState.query) && !searchState.truncated))
-    ) {
-      return searchState.root;
-    }
-    return root;
-  }, [root, q, searchState, showHidden]);
-
   const openFilteredPaths = useMemo(
-    () => (displayRoot && q ? openFilterDescendants(displayRoot, displayRoot.path, showHidden, q, filterCollapsed) : []),
-    [displayRoot, q, showHidden, filterCollapsed],
+    () =>
+      q
+        ? activeRoots.flatMap((tree) =>
+            openFilterDescendants(tree, tree.path, showHidden, q, filterCollapsed),
+          )
+        : [],
+    [activeRoots, q, showHidden, filterCollapsed],
   );
-
-  const isSameOrDescendant = (candidate: string, ancestor: string) => {
-    if (sameFilePath(candidate, ancestor)) return true;
-    const isWin = detectFlavor(ancestor) === "win";
-    const normA = ancestor.replace(/[\\/]+$/, "").replace(/\\/g, "/");
-    const normC = candidate.replace(/\\/g, "/");
-    const prefix = normA + "/";
-    return isWin ? normC.toLowerCase().startsWith(prefix.toLowerCase()) : normC.startsWith(prefix);
-  };
 
   // Resolve target paths for clipboard/copy-path/delete actions (right-clicked multi-selection, single node, or active selection).
   const selectedActionPaths = (fallbackNode?: FileNodeT): string[] => {
     if (fallbackNode) {
-      if (root && sameFilePath(fallbackNode.path, root.path)) return [];
+      if (isAnyRoot(fallbackNode.path, activeRoots)) return [];
       if (isPathInList(selPaths, fallbackNode.path)) {
-        return selPaths.filter((p) => !(root && sameFilePath(p, root.path)));
+        return selPaths.filter((p) => !isAnyRoot(p, activeRoots));
       }
       return [fallbackNode.path];
     }
-    const nonRoot = selPaths.filter((p) => !(root && sameFilePath(p, root.path)));
+    const nonRoot = selPaths.filter((p) => !isAnyRoot(p, activeRoots));
     if (nonRoot.length) return nonRoot;
-    if (focusPath && !(root && sameFilePath(focusPath, root.path))) return [focusPath];
+    if (focusPath && !isAnyRoot(focusPath, activeRoots)) return [focusPath];
     return [];
   };
 
   // Resolve the paste destination directory for keyboard/DOM paste based on current selection or focus.
   const keyboardPasteDir = (): string | null => {
-    const activeTree = displayRoot ?? root;
     const activePath = selPaths[selPaths.length - 1] ?? focusPath;
-    const node = activePath && activeTree ? findNodeByPath(activeTree, activePath) : null;
-    if (node) return targetPasteDir(node);
-    return root?.path ?? null;
+    const node = activePath ? findNodeInRoots(activeRoots, activePath) : null;
+    if (node && !node.missing) return targetPasteDir(node);
+    return primaryRoot?.path ?? null;
   };
 
   const doCopy = async (rawPaths: string[]) => {
-    const paths = normalizeSourcePaths(rawPaths.filter((p) => !(root && sameFilePath(p, root.path))));
+    const paths = normalizeSourcePaths(rawPaths.filter((p) => !isAnyRoot(p, activeRoots)));
     if (!paths.length) return;
     setErr(null);
     try {
@@ -992,7 +1398,7 @@ export function FilesTab({
   };
 
   const doCut = async (rawPaths: string[]) => {
-    const paths = normalizeSourcePaths(rawPaths.filter((p) => !(root && sameFilePath(p, root.path))));
+    const paths = normalizeSourcePaths(rawPaths.filter((p) => !isAnyRoot(p, activeRoots)));
     if (!paths.length) return;
     setErr(null);
     try {
@@ -1119,8 +1525,7 @@ export function FilesTab({
 
   // Tree keys: clipboard shortcuts, Escape to cancel cut/multi-select, arrows navigate/extend/expand, and Enter opens.
   const onTreeKeyDown = (e: React.KeyboardEvent) => {
-    const activeRoot = displayRoot ?? root;
-    if (!activeRoot || conflictPrompt || del || dialog) return;
+    if (!activeRoots.length || conflictPrompt || del || dialog) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("input, textarea, [contenteditable]")) return;
 
@@ -1174,18 +1579,25 @@ export function FilesTab({
     }
 
     if (!["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Enter"].includes(e.key)) return;
-    const rows = flattenVisibleNodes(activeRoot, activeRoot.path, showHidden, q, filterCollapsed);
+    const rows = activeRoots.flatMap((tree) =>
+      flattenVisibleNodes(tree, tree.path, showHidden, q, filterCollapsed).map((node) => ({
+        node,
+        rootPath: tree.path,
+      })),
+    );
     if (!rows.length) return;
     e.preventDefault();
     e.stopPropagation();
-    const idx = rows.findIndex((n) => focusPath ? sameFilePath(n.path, focusPath) : false);
-    const cur = idx >= 0 ? rows[idx] : null;
-    const curKids = cur?.isDir ? visibleChildren(cur, activeRoot.path, showHidden, q) : [];
-    const curOpen = cur ? isNodeOpen(cur, activeRoot.path, q, filterCollapsed, curKids.length) : false;
+    const idx = rows.findIndex((r) => (focusPath ? sameFilePath(r.node.path, focusPath) : false));
+    const curRow = idx >= 0 ? rows[idx] : null;
+    const cur = curRow?.node ?? null;
+    const curRootPath = curRow?.rootPath ?? activeRoots[0].path;
+    const curKids = cur?.isDir && !cur.missing ? visibleChildren(cur, curRootPath, showHidden, q) : [];
+    const curOpen = cur && !cur.missing ? isNodeOpen(cur, curRootPath, q, filterCollapsed, curKids.length) : false;
     switch (e.key) {
       case "ArrowDown": {
-        const next = rows[idx < 0 ? 0 : Math.min(rows.length - 1, idx + 1)];
-        if (e.shiftKey && !sameFilePath(next.path, activeRoot.path)) {
+        const next = rows[idx < 0 ? 0 : Math.min(rows.length - 1, idx + 1)].node;
+        if (e.shiftKey && !isAnyRoot(next.path, activeRoots)) {
           const order = visibleSelectablePaths();
           const anchor = anchorPath.current && isPathInList(order, anchorPath.current)
             ? anchorPath.current
@@ -1201,8 +1613,8 @@ export function FilesTab({
         break;
       }
       case "ArrowUp": {
-        const next = rows[idx <= 0 ? 0 : idx - 1];
-        if (e.shiftKey && !sameFilePath(next.path, activeRoot.path)) {
+        const next = rows[idx <= 0 ? 0 : idx - 1].node;
+        if (e.shiftKey && !isAnyRoot(next.path, activeRoots)) {
           const order = visibleSelectablePaths();
           const anchor = anchorPath.current && isPathInList(order, anchorPath.current)
             ? anchorPath.current
@@ -1218,32 +1630,70 @@ export function FilesTab({
         break;
       }
       case "ArrowRight":
-        if (cur?.isDir && !curOpen && (!q || canExpandInFilter(cur, curKids.length))) void onDir(cur);
-        else if (cur?.isDir && curOpen && idx + 1 < rows.length) focusRow(rows[idx + 1]);
+        if (cur?.isDir && !cur.missing && !curOpen && (!q || canExpandInFilter(cur, curKids.length))) {
+          void onDir(cur, undefined, curRootPath);
+        } else if (cur?.isDir && curOpen && idx + 1 < rows.length) {
+          focusRow(rows[idx + 1].node);
+        }
         break;
       case "ArrowLeft":
-        if (cur?.isDir && curOpen && !sameFilePath(cur.path, activeRoot.path)) void onDir(cur);
-        else if (cur) {
-          const parent = rows.find((n) => sameFilePath(n.path, parentPathOf(cur.path)));
-          if (parent) focusRow(parent);
+        if (
+          cur?.isDir &&
+          curOpen &&
+          (!sameFilePath(cur.path, curRootPath) || (!q && activeRoots.length > 1))
+        ) {
+          void onDir(cur, undefined, curRootPath);
+        } else if (cur && !sameFilePath(cur.path, curRootPath)) {
+          const parent = rows.find(
+            (r) => sameFilePath(r.rootPath, curRootPath) && sameFilePath(r.node.path, parentPathOf(cur.path)),
+          );
+          if (parent) focusRow(parent.node);
         }
         break;
       case "Enter":
-        if (cur?.isDir) void onDir(cur);
-        else if (cur) onOpen(cur);
+        if (cur?.isDir && !cur.missing) void onDir(cur, undefined, curRootPath);
+        else if (cur && !cur.isDir) onOpen(cur);
         break;
     }
   };
 
   // Build node-specific or multi-selection context actions for clipboard, create, open, copy path, rename, and delete.
-  const menuItems = (node: FileNodeT): MenuItem[] => {
-    const activeTree = displayRoot ?? root!;
-    const dir = node.isDir ? node : findNodeByPath(activeTree, parentPathOf(node.path)) ?? activeTree;
-    const isRoot = !!root && sameFilePath(node.path, root.path);
-    const parent = findNodeByPath(activeTree, parentPathOf(node.path)) ?? activeTree;
+  const menuItems = (node: FileNodeT, ownerRootPath?: string): MenuItem[] => {
+    const owningRoot = ownerRootFor(activeRoots, node.path, ownerRootPath) ?? activeRoots[0];
+    const dir = node.isDir
+      ? node
+      : findNodeInRoots(activeRoots, parentPathOf(node.path), owningRoot?.path) ?? owningRoot;
+    const isRoot = isAnyRoot(node.path, activeRoots);
+    const isExtra = isExtraRoot(node.path);
+    const parent = findNodeInRoots(activeRoots, parentPathOf(node.path), owningRoot?.path) ?? owningRoot;
     const targets = selectedActionPaths(node);
     const many = targets.length > 1;
     const modPrefix = env.isMac ? "⌘" : "Ctrl+";
+
+    // A missing extra root cannot be mutated or opened; offer only Copy Path and Remove Folder.
+    if (isExtra && node.missing) {
+      return [
+        {
+          label: t("files.copyPath"),
+          icon: <Icons.copy size={14} />,
+          onClick: () => {
+            notifyTextCopied();
+            void copyText(node.path);
+          },
+        },
+        ...(onRemoveExtraRoot
+          ? ([
+              { separator: true, label: "" },
+              {
+                label: t("files.removeFolder"),
+                icon: <Icons.x size={14} />,
+                onClick: () => void onRemoveFolder(node.path),
+              },
+            ] as MenuItem[])
+          : []),
+      ];
+    }
+
     const clipboardItems: MenuItem[] = [
       {
         label: t("common.cut"),
@@ -1281,7 +1731,11 @@ export function FilesTab({
         icon: <Icons.copy size={14} />,
         onClick: () => {
           notifyTextCopied();
-          void copyText(targets.length > 1 ? targets.map(relativeTo).join("\n") : relativeTo(node.path));
+          void copyText(
+            targets.length > 1
+              ? targets.map((p) => relativeTo(p)).join("\n")
+              : relativeTo(node.path, owningRoot?.path),
+          );
         },
       },
     ];
@@ -1294,7 +1748,10 @@ export function FilesTab({
         setErr(null);
         const deleteTargets = normalizeSourcePaths(targets);
         if (!deleteTargets.length) return;
-        const single = deleteTargets.length === 1 ? (findNodeByPath(activeTree, deleteTargets[0]) ?? node) : null;
+        const single =
+          deleteTargets.length === 1
+            ? (findNodeInRoots(activeRoots, deleteTargets[0], owningRoot?.path) ?? node)
+            : null;
         setDel({
           paths: deleteTargets,
           label: single ? t("files.deleteConfirm", single.name) : t("files.deleteManyConfirm", deleteTargets.length),
@@ -1309,6 +1766,21 @@ export function FilesTab({
         { separator: true, label: "" },
         deleteItem,
       ];
+    }
+    const workspaceRootItems: MenuItem[] = [];
+    if (isRoot && onAddExtraRoot) {
+      workspaceRootItems.push({
+        label: t("files.addFolder"),
+        icon: <Icons.folderPlus size={14} />,
+        onClick: () => void onAddFolder(),
+      });
+    }
+    if (isExtra && onRemoveExtraRoot) {
+      workspaceRootItems.push({
+        label: t("files.removeFolder"),
+        icon: <Icons.x size={14} />,
+        onClick: () => void onRemoveFolder(node.path),
+      });
     }
     return [
       {
@@ -1327,6 +1799,7 @@ export function FilesTab({
           setDialog({ mode: "newDir", dir });
         },
       },
+      ...(workspaceRootItems.length ? [{ separator: true, label: "" }, ...workspaceRootItems] : []),
       { separator: true, label: "" },
       // Group editor (files only), terminal, and file-manager open/reveal actions.
       ...(!node.isDir
@@ -1476,7 +1949,9 @@ export function FilesTab({
     }
   };
 
-  if (!root) {
+  const rootHints = useMemo(() => rootDisambiguationHints(roots), [roots]);
+
+  if (!primaryRoot) {
     return (
       <div className="insp-section" style={{ color: "var(--text-faint)" }}>
         {t("panel.noSession")}
@@ -1484,25 +1959,26 @@ export function FilesTab({
     );
   }
 
-  const activeRoot = displayRoot ?? root;
-  const lastSelNode = selPaths.length ? findNodeByPath(activeRoot, selPaths[selPaths.length - 1]) : null;
+  const lastSelNode = selPaths.length ? findNodeInRoots(activeRoots, selPaths[selPaths.length - 1]) : null;
+  const headerRoot = activeTargetRoot() ?? primaryRoot;
+  const multiRoot = roots.length > 1;
   const showPreview = !!previewNode;
   const previewBadge = previewNode
-    ? (findNodeByPath(activeRoot, previewNode.path)?.badge ?? findNodeByPath(root, previewNode.path)?.badge)
+    ? (findNodeInRoots(activeRoots, previewNode.path)?.badge ?? findNodeInRoots(roots, previewNode.path)?.badge)
     : null;
   const visibleError = err ?? refreshErr;
-  const canCollapse = q ? openFilteredPaths.length > 0 : hasOpenDescendant(root);
+  const canCollapse = q ? openFilteredPaths.length > 0 : roots.some((r) => hasOpenDescendant(r));
   const onCollapseAll = () => {
     if (q) {
       if (!openFilteredPaths.length) return;
       setFilterCollapsed((prev) => new Set([...prev, ...openFilteredPaths]));
       return;
     }
-    setRoot((r) => (r ? collapseAllBelow(r) : r));
+    setRoots((list) => list.map((r) => collapseAllBelow(r)));
   };
   const showTruncated =
     !!q &&
-    searchState?.rootPath === root.path &&
+    searchState?.rootsKey === rootsKey &&
     searchState.showHidden === showHidden &&
     searchState.query === q &&
     searchState.truncated;
@@ -1510,20 +1986,30 @@ export function FilesTab({
   return (
     <div ref={wrapRef} style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
       <div className="files-head">
-        <span className="files-path" title={root.path}>{root.name}</span>
+        <span className="files-path" title={primaryRoot.path}>{primaryRoot.name}</span>
+        {onAddExtraRoot && (
+          <button
+            className="files-toggle"
+            title={t("files.addFolder")}
+            aria-label={t("files.addFolder")}
+            onClick={() => void onAddFolder()}
+          >
+            <Icons.folderPlus size={15} />
+          </button>
+        )}
         {!isShareSurface && explorerPluginActive && (
           <a
             className="files-toggle"
             title={t("files.openInBrowser")}
             aria-label={t("files.openInBrowser")}
-            href={fileBrowserUrl(root)}
+            href={fileBrowserUrl(headerRoot)}
             onClick={(event) => {
               if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
-              pluginNavigate(fileBrowserUrl(root));
+              pluginNavigate(fileBrowserUrl(headerRoot));
             }}
           >
-            <Icons.folderOpen size={13} />
+            <Icons.folderOpen size={15} />
           </a>
         )}
         {/* Disabled rather than hidden when nothing is expanded so the button stays discoverable and
@@ -1535,7 +2021,7 @@ export function FilesTab({
           disabled={!canCollapse}
           onClick={onCollapseAll}
         >
-          <Icons.collapse size={13} />
+          <Icons.collapse size={15} />
         </button>
         <button
           className={"files-toggle" + (filterOn ? " on" : "")}
@@ -1544,19 +2030,19 @@ export function FilesTab({
           aria-pressed={filterOn}
           onClick={() => setFilterOn((v) => { if (v) setFilter(""); return !v; })}
         >
-          <Icons.search size={13} />
+          <Icons.search size={15} />
         </button>
         <button className="files-toggle" title={t("files.newTooltip")} aria-label={t("files.newTooltip")} onClick={onPlus}>
-          <Icons.filePlus size={13} />
+          <Icons.filePlus size={15} />
         </button>
         {canTransfer && (
           <button
             className="files-toggle"
             title={t("transfer.uploadTooltip")}
             aria-label={t("transfer.uploadTooltip")}
-            onClick={() => pickUpload(lastSelNode?.isDir ? lastSelNode.path : root.path)}
+            onClick={() => pickUpload(lastSelNode?.isDir && !lastSelNode.missing ? lastSelNode.path : headerRoot.path)}
           >
-            <Icons.upload size={13} />
+            <Icons.upload size={15} />
           </button>
         )}
         <button
@@ -1566,17 +2052,17 @@ export function FilesTab({
           aria-pressed={showHidden}
           onClick={() => setShowHidden((v) => !v)}
         >
-          {showHidden ? <Icons.eye size={13} /> : <Icons.eyeOff size={13} />}
+          {showHidden ? <Icons.eye size={15} /> : <Icons.eyeOff size={15} />}
         </button>
       </div>
       {filterOn && (
         <div className="files-filter">
           {searching ? (
             <span className="spin" style={{ display: "inline-flex" }}>
-              <Icons.restart size={12} />
+              <Icons.restart size={14} />
             </span>
           ) : (
-            <Icons.search size={12} />
+            <Icons.search size={14} />
           )}
           <input
             autoFocus
@@ -1597,7 +2083,7 @@ export function FilesTab({
               aria-label={t("common.close")}
               onClick={() => setFilter("")}
             >
-              <Icons.x size={12} />
+              <Icons.x size={14} />
             </button>
           )}
         </div>
@@ -1662,36 +2148,47 @@ export function FilesTab({
           e.dataTransfer.dropEffect = "copy";
         }}
         onDrop={(e) => {
-          if (!canDropFiles || !root || !e.dataTransfer.types.includes("Files")) return;
+          if (!canDropFiles || !primaryRoot || !e.dataTransfer.types.includes("Files")) return;
           e.preventDefault();
-          onDropFiles(root, e.dataTransfer);
+          onDropFiles(primaryRoot, e.dataTransfer);
         }}
         onContextMenu={(e) => {
-          // Right-clicking empty tree space creates or pastes in the root directory.
+          // Right-clicking empty tree space creates or pastes in the primary workspace root.
           e.preventDefault();
           setErr(null);
           void refreshFileClipboardStatus();
           setSelPaths([]);
           anchorPath.current = null;
-          if (root) setMenu({ x: e.clientX, y: e.clientY, node: root });
+          if (primaryRoot) setMenu({ x: e.clientX, y: e.clientY, node: primaryRoot, ownerRootPath: primaryRoot.path });
         }}
       >
-        <FileRow
-          node={activeRoot}
-          rootPath={activeRoot.path}
-          depth={0}
-          selPaths={selPaths}
-          cutPaths={clipboard.cutPaths}
-          focusPath={focusPath}
-          showHidden={showHidden}
-          filter={q}
-          filterCollapsed={filterCollapsed}
-          onFile={onFile}
-          onOpen={onOpen}
-          onDir={onDir}
-          onContext={onContext}
-          onDropFiles={canDropFiles ? onDropFiles : null}
-        />
+        {activeRoots.map((rootNode) => {
+          const extra = isExtraRoot(rootNode.path);
+          return (
+            <FileRow
+              key={rootNode.path}
+              node={rootNode}
+              rootPath={rootNode.path}
+              depth={0}
+              isRoot
+              isExtraRoot={extra}
+              multiRoot={multiRoot}
+              rootHint={rootHints.get(rootNode.path)}
+              selPaths={selPaths}
+              cutPaths={clipboard.cutPaths}
+              focusPath={focusPath}
+              showHidden={showHidden}
+              filter={q}
+              filterCollapsed={filterCollapsed}
+              onFile={onFile}
+              onOpen={onOpen}
+              onDir={onDir}
+              onContext={onContext}
+              onDropFiles={canDropFiles ? onDropFiles : null}
+              onRemoveRoot={extra && onRemoveExtraRoot ? (p) => void onRemoveFolder(p) : undefined}
+            />
+          );
+        })}
         {showTruncated && (
           <div className="files-filter-truncated">{t("files.filterTruncated")}</div>
         )}
@@ -1739,7 +2236,7 @@ export function FilesTab({
                   padding: "1px 8px",
                   border: "1px solid var(--border-strong)",
                   borderRadius: "var(--r-sm)",
-                  fontSize: 11,
+                  fontSize: "var(--ui-fs-xs)",
                   color: "var(--text)",
                   flex: "none",
                 }}
@@ -1764,7 +2261,7 @@ export function FilesTab({
                   cursor: "pointer",
                 }}
               >
-                <Icons.x size={13} />
+                <Icons.x size={15} />
               </button>
             </div>
             <pre style={{ flex: 1, overflow: "auto" }}>
@@ -1783,7 +2280,19 @@ export function FilesTab({
         </>
       )}
       {menu && (
-        <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.node)} onClose={() => setMenu(null)} />
+        <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.node, menu.ownerRootPath)} onClose={() => setMenu(null)} />
+      )}
+      {folderPickerOpen && onAddExtraRoot && (
+        <FolderPickerModal
+          title={t("files.addFolder")}
+          confirmLabel={t("files.addFolderConfirm")}
+          initialPath={headerRoot.path}
+          onChoose={async (picked) => {
+            await attachExtraRoot(picked);
+            setFolderPickerOpen(false);
+          }}
+          onCancel={() => setFolderPickerOpen(false)}
+        />
       )}
       {dialog && (
         <FormModal
@@ -1880,7 +2389,7 @@ function TransferQueue({ items }: { items: Transfer[] }) {
         return (
           <div key={x.id} className={"transfer-row " + x.state} title={x.savedPath ?? x.path}>
             <span className="transfer-dir">
-              {download ? <Icons.download size={12} /> : <Icons.upload size={12} />}
+              {download ? <Icons.download size={14} /> : <Icons.upload size={14} />}
             </span>
             <span className="transfer-name">{x.name}</span>
             <span className="transfer-detail">{detail}</span>
@@ -1891,7 +2400,7 @@ function TransferQueue({ items }: { items: Transfer[] }) {
                 aria-label={t("common.cancel")}
                 onClick={() => cancelTransfer(x.id)}
               >
-                <Icons.x size={11} />
+                <Icons.x size={13} />
               </button>
             ) : (
               <span className="transfer-cancel" />
@@ -1934,7 +2443,7 @@ function ConfirmModal({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 18 }}>
+        <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 18 }}>
           {body}
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
@@ -1987,16 +2496,16 @@ function PasteConflictModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)" }}>
+          <div style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text-primary)" }}>
             {t("files.pasteConflictTitle")}
           </div>
           {conflicts.length > 1 && (
-            <span style={{ fontSize: 12, color: "var(--text-faint)" }}>
+            <span style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-faint)" }}>
               {t("files.pasteConflictProgress", index + 1, conflicts.length)}
             </span>
           )}
         </div>
-        <div style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: remaining > 1 ? 12 : 18 }}>
+        <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: remaining > 1 ? 12 : 18 }}>
           {t("files.pasteConflictBody", current.name)}
         </div>
         {remaining > 1 && (
@@ -2005,7 +2514,7 @@ function PasteConflictModal({
               display: "flex",
               alignItems: "center",
               gap: 8,
-              fontSize: 12,
+              fontSize: "var(--ui-fs-sm)",
               color: "var(--text-secondary)",
               marginBottom: 16,
               cursor: "pointer",

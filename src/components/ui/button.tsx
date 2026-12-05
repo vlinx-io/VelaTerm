@@ -6,7 +6,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[length:var(--ui-fs,12.5px)] font-medium transition-[color,background-color,border-color,box-shadow] outline-none select-none cursor-pointer disabled:pointer-events-none disabled:opacity-50 focus-visible:ring-[3px] focus-visible:ring-ring/45 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-ui font-medium transition-[color,background-color,border-color,box-shadow] outline-none select-none cursor-pointer disabled:pointer-events-none disabled:opacity-50 focus-visible:ring-[3px] focus-visible:ring-ring/45 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -25,13 +25,13 @@ const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-[var(--sh-ctrl-h,30px)] px-3 py-1",
-        sm: "h-[var(--sh-ctrl-h-sm,26px)] px-2.5 text-[calc(var(--ui-fs,12.5px)-0.5px)]",
-        xs: "h-[22px] rounded-sm px-2 text-[11px] gap-1",
-        lg: "h-9 px-4 text-[13px]",
-        icon: "h-[var(--sh-ctrl-h,30px)] w-[var(--sh-ctrl-h,30px)] p-0",
-        "icon-sm": "h-[var(--sh-ctrl-h-sm,26px)] w-[var(--sh-ctrl-h-sm,26px)] p-0",
-        "icon-xs": "h-[22px] w-[22px] rounded-sm p-0",
+        default: "min-h-[var(--sh-ctrl-h,34px)] px-3.5 py-1.5",
+        sm: "min-h-[var(--sh-ctrl-h-sm,30px)] px-3 py-1 text-ui-sm",
+        xs: "min-h-[26px] rounded-sm px-2.5 py-0.5 text-ui-xs gap-1",
+        lg: "min-h-10 px-4 py-2 text-ui-md",
+        icon: "h-[var(--sh-ctrl-h,34px)] w-[var(--sh-ctrl-h,34px)] p-0",
+        "icon-sm": "h-[var(--sh-ctrl-h-sm,30px)] w-[var(--sh-ctrl-h-sm,30px)] p-0",
+        "icon-xs": "h-[26px] w-[26px] rounded-sm p-0",
       },
     },
     defaultVariants: {

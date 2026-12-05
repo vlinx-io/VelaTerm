@@ -272,7 +272,7 @@ export function CloneProjectModal() {
             </div>
           )}
 
-          {error && <Alert variant="destructive" className="fp-error py-2 text-[12px]">{error}</Alert>}
+          {error && <Alert variant="destructive" className="fp-error py-2 text-ui-sm">{error}</Alert>}
         </div>
 
         <div className="fp-foot">

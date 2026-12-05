@@ -127,7 +127,7 @@ fn run(task:&Task) -> Result<State,String> {
     };
     let conn=corpus::open(&task.app)?;corpus::attach_earlier(&task.app,&conn)?;
     let keys=task.query.split_whitespace().count();
-    let mut after=None;let mut names=HashMap::new();
+    let mut after:Option<(i64,String)>=None;let mut names=HashMap::new();
     let searching=corpus::Searching::begin(&task.app)?;
     // Trips when the search is canceled or its refresh time is up; refreshing stops there.
     let budget=Arc::new(AtomicBool::new(false));let refreshing=Arc::new(AtomicBool::new(true));
@@ -139,14 +139,16 @@ fn run(task:&Task) -> Result<State,String> {
         });
     }
     loop {
-        let sessions=corpus::sessions(&task.app,after.as_deref())?;if sessions.is_empty() {break;}
-        for session in sessions {
-            check(&task.job.cancel)?;after=Some(session.id.clone());
+        let cursor=after.as_ref().map(|(activity,id)|(*activity,id.as_str()));
+        let sessions=corpus::sessions_recent(&task.app,cursor)?;if sessions.is_empty() {break;}
+        for (activity,session) in sessions {
+            check(&task.job.cancel)?;after=Some((activity,session.id.clone()));
+            if names.contains_key(&session.id) {continue;}
             names.insert(session.id.clone(),(session.name.clone(),session.kind,session.archived));
             if keys==0 || !in_scope(&session,task,allowed_projects.as_ref()) {continue;}
             // One conversation that cannot be read must not discard every other result. Only
             // cancellation and storage exhaustion end the whole search.
-            match corpus::refresh_for_search(&task.app,&conn,&session,&task.job.cancel,&budget) {
+            match corpus::refresh_for_search(&task.app,&conn,&session,task.session.is_some(),&task.job.cancel,&budget) {
                 Ok(Refreshed::Indexed(bytes))=>{task.job.bytes.fetch_add(bytes,Ordering::Relaxed);},
                 Ok(Refreshed::Deferred)=>{task.job.pending.fetch_add(1,Ordering::Relaxed);},
                 Ok(_)=>{},
@@ -398,5 +400,28 @@ mod tests {
         let missing_task=fixture.task_in("needle",SearchScope::Live,None,Some("missing"));
         assert!(fixture.hits(&missing_task).is_empty());
         assert_eq!(missing_task.job.sessions.load(Ordering::Relaxed),0);
+    }
+
+    #[test]
+    fn recent_sessions_are_prioritized_and_targeted_session_is_not_deferred_during_background_pass() {
+        let fixture=Fixture::new();
+        fixture.session("a-older","old needle\n",false);
+        fixture.session("z-newest","papasound@gmail.com\n",false);
+        {
+            let conn=fixture.app.db().conn.lock().unwrap();
+            conn.execute("UPDATE sessions SET last_active_at=1000 WHERE id='a-older'",[]).unwrap();
+            conn.execute("UPDATE sessions SET last_active_at=9000 WHERE id='z-newest'",[]).unwrap();
+        }
+        let ordered=corpus::sessions_recent(&fixture.app,None).unwrap().into_iter().map(|(_,s)|s.id).collect::<Vec<_>>();
+        assert_eq!(ordered,["z-newest","a-older"],"most recently active sessions refresh before older UUIDs");
+
+        // Even while a background warmup pass is running, an explicit single-session search refreshes its target.
+        let background=corpus::Background::begin(&fixture.app).unwrap();
+        let targeted=fixture.task("papasound@gmail.com",SearchScope::All,Some("z-newest"));
+        let hits=fixture.hits(&targeted);
+        assert_eq!(hits.len(),1);
+        assert_eq!(hits[0]["sessionId"],"z-newest");
+        assert_eq!(targeted.job.pending.load(Ordering::Relaxed),0);
+        drop(background);
     }
 }

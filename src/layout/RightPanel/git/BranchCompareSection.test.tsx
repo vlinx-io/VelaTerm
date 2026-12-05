@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   provider: vi.fn(),
   status: vi.fn(),
   openPr: vi.fn(),
+  draftPr: vi.fn(),
   removeWt: vi.fn(),
   delBranch: vi.fn(),
   external: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock("../../../ipc/commands", () => ({
   gitPrProvider: mocks.provider,
   gitPrStatus: mocks.status,
   gitOpenPullRequest: mocks.openPr,
+  gitDraftPullRequest: mocks.draftPr,
   removeWorktree: mocks.removeWt,
   deleteBranch: mocks.delBranch,
 }));

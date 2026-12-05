@@ -570,6 +570,10 @@ pub struct AgentSessionRequest {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] pub worktree: bool,
     /// Name the new worktree's folder and branch are derived from; absent uses the session name.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub worktree_name: Option<String>,
+    /// Explicit session title; absent falls back to preset name, prompt prefix, or numbered label.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub name: Option<String>,
+    /// Explicit working directory (for example, a nested Git repository selected in the Git panel).
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub cwd: Option<String>,
     /// First task. A conversation receives it as its first message; a terminal session takes it as the
     /// launch argument the client passes when it starts the process.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub prompt: Option<String>,
@@ -730,7 +734,8 @@ fn agent_launch(app: &AppCtx, conn: &Connection, request: &AgentSessionRequest, 
     if kind == SessionKind::Antigravity {
         super::antigravity_models::normalize_selection_with_conn(conn, &mut selection);
     }
-    let name = if let Some(preset) = &preset { preset.name.clone() }
+    let name = if let Some(explicit) = request.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) { explicit.to_string() }
+        else if let Some(preset) = &preset { preset.name.clone() }
         else if let Some(prompt) = prompt { prompt.lines().next().unwrap_or(prompt).trim().chars().take(24).collect() }
         else {
             let label = launch_options::label(kind);
@@ -739,8 +744,9 @@ fn agent_launch(app: &AppCtx, conn: &Connection, request: &AgentSessionRequest, 
                 .filter_map(|s| s.name.strip_prefix(&prefix)?.parse::<u64>().ok()).max().unwrap_or(0).saturating_add(1);
             format!("{label} {next}")
         };
+    let cwd = request.cwd.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string).or(location.cwd);
     Ok(Launch { project_id: location.project_id, group_id: location.group_id, parent_id: location.parent_id,
-        name, kind, cwd: location.cwd, selection, args, permission, engine,
+        name, kind, cwd, selection, args, permission, engine,
         preset_id: preset.as_ref().map(|p| p.id.clone()), agent_path: preset.and_then(|p| p.exec_path), worktree: location.worktree, base: location.base })
 }
 
@@ -1107,7 +1113,7 @@ mod tests {
     fn selector(f: &Fixture) -> AgentSessionRequest {
         AgentSessionRequest { request_id: uuid::Uuid::new_v4().to_string(), context: AgentSessionContext {
             project_id: Some(f.parent.project_id.clone()), group_id: None, active_session_id: Some(f.parent.id.clone()), placement: Placement::Child,
-        }, kind: Some("claude".into()), preset_id: None, engine: None, model: None, effort: None, permission_mode: None, worktree: false, worktree_name: None, prompt: None, images: Vec::new() }
+        }, kind: Some("claude".into()), preset_id: None, engine: None, model: None, effort: None, permission_mode: None, worktree: false, worktree_name: None, name: None, cwd: None, prompt: None, images: Vec::new() }
     }
 
     #[test]
@@ -1533,6 +1539,25 @@ mod tests {
         let mut tui_req = selector(&f);
         tui_req.kind = Some("antigravity".into());
         assert_eq!(create_agent_session(&f.app, &tui_req).unwrap().engine, "tui");
+    }
+
+    #[test]
+    fn explicit_name_and_cwd_override_derived_location_defaults() {
+        let f = fixture();
+        let nested = f.directory.0.join("subrepo");
+        std::fs::create_dir_all(&nested).unwrap();
+        let nested_str = nested.to_string_lossy().to_string();
+        for kind in ["claude", "codex", "antigravity"] {
+            let mut req = selector(&f);
+            req.context.placement = Placement::Sibling;
+            req.kind = Some(kind.into());
+            req.name = Some("  Resolve conflicts  ".into());
+            req.cwd = Some(format!("  {nested_str}  "));
+            let created = create_agent_session(&f.app, &req).unwrap();
+            assert_eq!(created.name, "Resolve conflicts");
+            assert_eq!(created.cwd.as_deref(), Some(nested_str.as_str()));
+            assert_eq!(created.parent_session_id, None);
+        }
     }
 }
 

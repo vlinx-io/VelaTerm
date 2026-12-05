@@ -12,7 +12,7 @@ export function ServerRegionField() {
         options={[["global", t("settings.serverRegionGlobal")], ["cn", t("settings.serverRegionChina")]]}
         onChange={saveServerRegion} />
     </Field>
-    <p style={{ fontSize: 11, color: "var(--text-dim)", margin: "6px 0 12px" }}>
+    <p style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-dim)", margin: "6px 0 12px" }}>
       {t("settings.serverRegionHint")}
     </p>
   </>;

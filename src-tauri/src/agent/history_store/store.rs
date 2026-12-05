@@ -373,7 +373,9 @@ impl Store {
                 index.cancel();
                 *state=State::new(uuid::Uuid::new_v4().to_string(),&stamp,Bytes::File);
             } else if stamp.size>state.size {
-                state.size=stamp.size;state.modified=stamp.modified.clone();
+                // Keep `head_hash` aligned with `state.size.min(64 KiB)` as a small file grows so the
+                // next registration does not mistake an append for a replaced file and discard the index.
+                state.size=stamp.size;state.modified=stamp.modified.clone();state.head_hash=stamp.head_hash.clone();
                 if state.status=="complete" {state.status="partial".into();}
             }
             (state.generation.clone(),state.indexed)
@@ -460,9 +462,10 @@ impl Store {
         let hasher=if tail {None} else {Some(std::rc::Rc::new(std::cell::RefCell::new(BlockHasher::resume(&source.index,&mut file,start)?)))};
         file.seek(SeekFrom::Start(start)).map_err(|e|e.to_string())?;
         let validation=file.try_clone().map_err(|e|e.to_string())?;
+        let scan_file=std::cell::RefCell::new(file.try_clone().map_err(|e|e.to_string())?);
         let reader=Hashing {file:&mut file,hasher:hasher.clone(),cancel};
         let mut parser=Projector::new(reader.take(limit-start),start).long_checkpoints_only();
-        let mut gaps=false;let mut checkpoints=Vec::new();let mut published=start;
+        let mut gaps=false;let mut checkpoints=Vec::new();let mut published=start;let mut checked=start;
         loop {
             if cancel.load(Ordering::Relaxed) {return Err("read_canceled".into());}
             checkpoints.clear();
@@ -474,11 +477,19 @@ impl Store {
             let Some(mut record)=record else {break;};
             if !record.complete {break;}
             if source.segment.end_ordinal.is_some_and(|end|record.value["ordinal"].as_u64().is_some_and(|ordinal|ordinal>=end)) {break;}
-            source::opened_source_unchanged(&validation,&source.segment.path,&stamp)?;
+            if record.end.saturating_sub(checked)>=INPUT_BYTES as u64 {
+                source::opened_source_unchanged(&validation,&source.segment.path,&stamp)?;
+                checked=record.end;
+            }
             gaps|=record.error.is_some();
-            let scanned=super::adapter::Scanned {source,checkpoints:&checkpoints,bytes:None};
+            let mut scanned=super::adapter::Scanned {source,checkpoints:&checkpoints,bytes:None,file:Some(&scan_file),agy_user:None};
             let mut refs=super::adapter::refs(source,&record);
-            if record.error.is_none() {super::adapter::expand_arguments(&scanned,&mut record,&mut refs)?;}
+            if record.error.is_none() {
+                super::adapter::expand_arguments(&scanned,&mut record,&mut refs)?;
+                if kind==SessionKind::Antigravity && record.value["type"].as_str()==Some("USER_INPUT") {
+                    scanned.agy_user=Some(super::antigravity_adapter::visible_user(&scanned,&record,&refs)?);
+                }
+            }
             let mut state=source.index.write();
             if state.generation!=source.generation {return Err("source_changed: history generation changed".into());}
             super::adapter::store_record(&mut state,kind,&scanned,&record,&refs)?;
@@ -554,7 +565,7 @@ fn scan_memory(kind:SessionKind,source:&RegisteredSource,cancel:&AtomicBool) -> 
         let Some(mut record)=parser.next(&mut |checkpoint| {checkpoints.push(checkpoint);Ok(())})? else {break;};
         if !record.complete {break;}
         gaps|=record.error.is_some();
-        let scanned=super::adapter::Scanned {source,checkpoints:&checkpoints,bytes:Some(&bytes)};
+        let scanned=super::adapter::Scanned {source,checkpoints:&checkpoints,bytes:Some(&bytes),file:None,agy_user:None};
         let mut refs=super::adapter::refs(source,&record);
         if record.error.is_none() {super::adapter::expand_arguments(&scanned,&mut record,&mut refs)?;}
         let mut state=source.index.write();

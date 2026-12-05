@@ -35,6 +35,7 @@ import {
   type GitChangeSide,
 } from "../../../ipc/commands";
 import { copyText, revealPath } from "../../../ipc/info";
+import { platform } from "../../../platform";
 import { useTermStore } from "../../../store/termStore";
 import type { Session } from "../../../types";
 import { useAgentHandoff } from "./agentHandoff";
@@ -45,10 +46,12 @@ import { GitDirRow, GitFileRow, type RowAction } from "./GitFileRow";
 import { GitOperationBanner } from "./GitOperationBanner";
 import { GitConfirm, GitSection, type SectionAction } from "./GitSection";
 import { GitSyncBar, type RemoteAction } from "./GitSyncBar";
+import { PullRequestModal } from "./PullRequestModal";
+import { useAutoCreatePr, writeCompareBase } from "./useAutoCreatePr";
 import { buildGitRows, type GitViewMode } from "./gitTree";
 import { useGitPanel } from "./useGitPanel";
 import { filesForSide } from "../../../components/diff/changeGroups";
-import { RebasedPluginLink, useRebasedPluginActive } from "../../../plugins/rebasedLink";
+import { RebasedPluginLink } from "../../../plugins/rebasedLink";
 import { useRepoTarget } from "./useRepoTarget";
 
 /** Which groups start open. Committed history stays closed so a big repository costs nothing. */
@@ -93,14 +96,23 @@ export function rangeBetween(order: string[], from: string, to: string): string[
   return order.slice(Math.min(a, b), Math.max(a, b) + 1);
 }
 
-export function GitTab({ path, session }: { path: string | null; session?: Session }) {
+export function GitTab({
+  path,
+  session,
+  projectId,
+  groupId,
+}: {
+  path: string | null;
+  session?: Session;
+  projectId?: string | null;
+  groupId?: string | null;
+}) {
   const t = useT();
-  const rebasedActive = useRebasedPluginActive();
   // On a folder holding several repositories, the tab works on the one picked above the branch row.
   const target = useRepoTarget(path);
   const panel = useGitPanel(target.repoPath);
   const openChanges = useTermStore((s) => s.openChanges);
-  const agent = useAgentHandoff(session);
+  const prConfirmBeforeCreate = useTermStore((s) => (s as Partial<typeof s>)?.prConfirmBeforeCreate ?? true);
   const [open, setOpen] = useState(DEFAULT_OPEN);
   const [filter, setFilter] = useState("");
   const [viewMode, setViewMode] = useState<GitViewMode>(readViewMode);
@@ -111,12 +123,15 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   // Remote action in flight, so its button can say what is happening while the network works.
   const [remoteOp, setRemoteOp] = useState<RemoteAction | null>(null);
+  const [handoffErr, setHandoffErr] = useState("");
 
   const toggle = (key: SectionKey) => setOpen((o) => ({ ...o, [key]: !o[key] }));
   const cwd = target.repoPath ?? "";
   const { groups, busy, isRepo } = panel;
   const status = panel.status;
   const operation = status?.operation ?? null;
+  const root = status?.root || cwd;
+  const agent = useAgentHandoff({ session, projectId, groupId, cwd: root || cwd || path });
   const query = filter.trim().toLocaleLowerCase();
   const matches = (f: ChangedFile) => !query || `${f.path} ${f.originalPath ?? ""}`.toLocaleLowerCase().includes(query);
 
@@ -150,6 +165,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
     setSelection(null);
     setPending(null);
     setCollapsed(new Set());
+    setHandoffErr("");
   }, [cwd]);
 
   const setMode = (mode: GitViewMode) => {
@@ -181,37 +197,75 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
   // two ways to combine them right there instead of leaving only git's message.
   const diverged = Boolean(status?.upstream) && /fast-forward/i.test(panel.actionErr);
 
-  const root = status?.root || cwd;
+  const autoPr = useAutoCreatePr({
+    cwd: isRepo ? cwd : "",
+    root,
+    status,
+    groups,
+    busy,
+    refreshToken: panel.historyRefresh,
+    confirmBeforeCreate: prConfirmBeforeCreate,
+    caller: session?.kind ?? null,
+    onRefresh: panel.refresh,
+  });
+  const effectiveBusy = busy || Boolean(autoPr.step);
+  const isGitLab = autoPr.provider?.provider === "gitlab";
+  const hasActiveOrMergedPr =
+    autoPr.prStatus != null &&
+    (autoPr.prStatus.state === "open" || autoPr.prStatus.state === "draft" || autoPr.prStatus.state === "merged");
+  const syncCreatePr =
+    isRepo && status?.branch && autoPr.provider?.available && !hasActiveOrMergedPr
+      ? {
+          label: autoPr.step
+            ? t(`git.pr.step.${autoPr.step}`)
+            : isGitLab
+              ? t("git.pr.autoCreateMr")
+              : t("git.pr.autoCreate"),
+          title: prConfirmBeforeCreate
+            ? isGitLab
+              ? t("git.pr.autoCreateMrTitle")
+              : t("git.pr.autoCreateTitle")
+            : isGitLab
+              ? t("git.pr.autoCreateDirectMrTitle")
+              : t("git.pr.autoCreateDirectTitle"),
+          disabled: !autoPr.canRun,
+          onClick: () => void autoPr.startAutoPr(),
+        }
+      : null;
   const absolute = (p: string) => `${root.replace(/[\\/]+$/, "")}/${p.replace(/\/$/, "")}`;
   const openable = (f: ChangedFile) => !f.path.endsWith("/");
   // A file deleted in the worktree has nothing to open in an editor.
   const onDisk = (f: ChangedFile) => f.worktree !== "deleted" && !(f.status === "deleted" && !f.worktree);
 
-  // A failed chat delivery shows in the conversation's own outbox; a failed paste leaves the
-  // terminal as it was, which the user sees when the session opens.
-  const ask = (text: string) => {
-    if (agent) void agent.send(text).catch(() => {});
+  // Launches a dedicated sibling agent session for the requested Git task.
+  const ask = (text: string, title?: string) => {
+    if (!agent || agent.busy) return;
+    setHandoffErr("");
+    void agent.send(text, title).catch((error) => {
+      setHandoffErr(error instanceof Error ? error.message : String(error));
+    });
   };
-  const askResolve = (paths: string[]) => ask(t("git.ask.resolvePrompt", paths.map((p) => `- ${p}`).join("\n")));
+  const askResolve = (paths: string[]) =>
+    ask(t("git.ask.resolvePrompt", paths.map((p) => `- ${p}`).join("\n")), t("git.ask.session.resolve"));
 
   /** What each group can do to a set of its files: stage, unstage, discard, or mark resolved. */
   const groupActions = (kind: Kind, paths: string[], single: boolean): RowAction[] => {
     switch (kind) {
       case "staged":
-        return [{ key: "unstage", title: t("git.unstage"), icon: <Icons.minus size={13} />, onClick: () => unstagePaths(paths) }];
+        return [{ key: "unstage", title: t("git.unstage"), icon: <Icons.minus size={15} />, onClick: () => unstagePaths(paths) }];
       case "conflicted":
-        return [{ key: "resolve", title: t("git.markResolved"), icon: <Icons.check size={13} />, onClick: () => stagePaths(paths) }];
+        return [{ key: "resolve", title: t("git.markResolved"), icon: <Icons.check size={15} />, onClick: () => stagePaths(paths) }];
       case "changes":
       case "untracked":
         return [
           {
             key: "discard",
             title: kind === "untracked" ? t("git.deleteFile") : t("git.discard"),
-            icon: <Icons.restart size={13} />,
+            icon: <Icons.restart size={15} />,
             onClick: () => askDiscard(kind, paths, single),
             danger: true,
           },
-          { key: "stage", title: t("git.stage"), icon: <Icons.plus size={13} />, onClick: () => stagePaths(paths) },
+          { key: "stage", title: t("git.stage"), icon: <Icons.plus size={15} />, onClick: () => stagePaths(paths) },
         ];
     }
   };
@@ -240,7 +294,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
     }
     items.push(...toMenu(groupActions(kind, paths, !many)));
     if (kind === "conflicted" && agent) {
-      items.push({ label: t("git.ask.resolve", agent.label), icon: <Icons.sparkle size={14} />, onClick: () => askResolve(paths) });
+      items.push({ label: t("git.ask.resolve", agent.label), icon: <Icons.sparkle size={14} />, disabled: agent.busy, onClick: () => askResolve(paths) });
     }
     if (!many) {
       items.push(
@@ -296,7 +350,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
             ))}
             <button type="button" className="git-bulk-clear" title={t("git.clearSelection")} aria-label={t("git.clearSelection")}
               onClick={() => setSelection(null)}>
-              <Icons.x size={11} />
+              <Icons.x size={13} />
             </button>
           </div>
         )}
@@ -324,7 +378,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
                 onContextMenu={(e) => openMenu(e, [
                   ...toMenu(actions),
                   ...(kind === "conflicted" && agent
-                    ? [{ label: t("git.ask.resolve", agent.label), icon: <Icons.sparkle size={14} />, onClick: () => askResolve(paths) }]
+                    ? [{ label: t("git.ask.resolve", agent.label), icon: <Icons.sparkle size={14} />, disabled: agent.busy, onClick: () => askResolve(paths) }]
                     : []),
                   { label: "", separator: true },
                   { label: t("files.copyPath"), icon: <Icons.copy size={14} />, onClick: () => void copyText(absolute(row.path)) },
@@ -365,8 +419,8 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
     { label: t("git.copyCommitHash"), icon: <Icons.copy size={14} />, onClick: () => void copyText(commit.oid ?? commit.hash) },
     { label: t("git.copyCommitMessage"), icon: <Icons.copy size={14} />, onClick: () => void copyText(commit.message ?? commit.subject) },
     ...(agent
-      ? [{ label: t("git.ask.explain", agent.label), icon: <Icons.sparkle size={14} />,
-          onClick: () => ask(t("git.ask.explainPrompt", commit.oid ?? commit.hash, commit.subject)) }]
+      ? [{ label: t("git.ask.explain", agent.label), icon: <Icons.sparkle size={14} />, disabled: agent.busy,
+          onClick: () => ask(t("git.ask.explainPrompt", commit.oid ?? commit.hash, commit.subject), t("git.ask.session.explain", commit.hash)) }]
       : []),
   ]);
 
@@ -374,18 +428,18 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
   const filtered = busy || Boolean(query);
   const sectionActions: Record<Kind, SectionAction[]> = {
     conflicted: [],
-    staged: [{ key: "unstage", label: t("git.unstageAll"), icon: <Icons.minus size={13} />,
+    staged: [{ key: "unstage", label: t("git.unstageAll"), icon: <Icons.minus size={15} />,
       onClick: () => unstagePaths(visible.staged.map((f) => f.path)), disabled: filtered }],
     changes: [
-      { key: "discard", label: t("git.discardAll"), icon: <Icons.restart size={13} />, danger: true,
+      { key: "discard", label: t("git.discardAll"), icon: <Icons.restart size={15} />, danger: true,
         onClick: () => askDiscard("changes", visible.changes.map((f) => f.path), false), disabled: filtered },
-      { key: "stage", label: t("git.stageAll"), icon: <Icons.plus size={13} />,
+      { key: "stage", label: t("git.stageAll"), icon: <Icons.plus size={15} />,
         onClick: () => stagePaths(visible.changes.map((f) => f.path)), disabled: filtered },
     ],
     untracked: [
-      { key: "delete", label: t("git.deleteAll"), icon: <Icons.trash size={13} />, danger: true,
+      { key: "delete", label: t("git.deleteAll"), icon: <Icons.trash size={15} />, danger: true,
         onClick: () => askDiscard("untracked", visible.untracked.map((f) => f.path), false), disabled: filtered },
-      { key: "stage", label: t("git.stageAll"), icon: <Icons.plus size={13} />,
+      { key: "stage", label: t("git.stageAll"), icon: <Icons.plus size={15} />,
         onClick: () => stagePaths(visible.untracked.map((f) => f.path)), disabled: filtered },
     ],
   };
@@ -418,7 +472,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
       )}
       <div className="git-head">
         <span className="ic">
-          <Icons.branch size={13} />
+          <Icons.branch size={15} />
         </span>
         <span className="br" title={status?.branch ?? ""}>
           {isRepo ? (status?.branch ?? t("git.detached")) : "—"}
@@ -438,6 +492,16 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
             {t("git.viewAll")}
           </button>
         )}
+        {isRepo && (
+          <RebasedPluginLink
+            cwd={cwd}
+            className="git-head-icon"
+            title={t("gw.title")}
+            aria-label={t("gw.title")}
+          >
+            <Icons.external size={15} />
+          </RebasedPluginLink>
+        )}
         <button
           type="button"
           className="insp-refresh"
@@ -452,23 +516,88 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
         </button>
       </div>
 
-      {isRepo && rebasedActive && (
-        <div className="git-pad">
-          <RebasedPluginLink cwd={cwd} className="vlx-btn">
-            {t("gw.title")}
-          </RebasedPluginLink>
-        </div>
-      )}
-
       {isRepo && status && (
         <GitSyncBar
           status={status}
           running={remoteOp}
-          disabled={busy}
+          disabled={effectiveBusy}
           onFetch={() => remote("fetch", () => gitFetch(cwd))}
           onPull={(mode) => remote("pull", () => gitPull(cwd, mode))}
           onPush={(force) => remote(status.upstream ? "push" : "publish", () => gitPush(cwd, force))}
+          createPr={syncCreatePr}
         />
+      )}
+
+      {isRepo && autoPr.step && (
+        <div className="git-auto-pr-banner is-running" role="status">
+          <span className="git-auto-pr-text">{t(`git.pr.step.${autoPr.step}`)}</span>
+        </div>
+      )}
+
+      {isRepo && autoPr.opened && !autoPr.step && (
+        <div className="git-auto-pr-banner is-done" role="status">
+          <span className="git-auto-pr-text">
+            {autoPr.opened.url ? (
+              <a
+                href={autoPr.opened.url}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void platform.opener.openExternal(autoPr.opened!.url);
+                }}
+              >
+                {isGitLab ? t("git.pr.openedMr") : t("git.pr.opened")}
+              </a>
+            ) : (
+              isGitLab ? t("git.pr.openedMr") : t("git.pr.opened")
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={autoPr.clearOpened}
+            title={t("common.close")}
+            aria-label={t("common.close")}
+          >
+            <Icons.x size={13} />
+          </button>
+        </div>
+      )}
+
+      {isRepo && autoPr.error && !autoPr.step && (
+        <div className="git-action-err">
+          <span className="git-action-err-text">{autoPr.error}</span>
+          {agent && (
+            <button
+              type="button"
+              className="git-action-err-ask"
+              disabled={agent.busy}
+              onClick={() => ask(t("git.ask.fixPrompt", autoPr.error), t("git.ask.session.fix"))}
+            >
+              {t("git.ask.fix", agent.label)}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={autoPr.clearError}
+            title={t("common.close")}
+            aria-label={t("common.close")}
+          >
+            <Icons.x size={13} />
+          </button>
+        </div>
+      )}
+
+      {handoffErr && (
+        <div className="git-action-err">
+          <span className="git-action-err-text">{handoffErr}</span>
+          <button
+            type="button"
+            onClick={() => setHandoffErr("")}
+            title={t("common.close")}
+            aria-label={t("common.close")}
+          >
+            <Icons.x size={13} />
+          </button>
+        </div>
       )}
 
       {isRepo && panel.files && panel.files.length > 0 && <div className="git-filter">
@@ -483,7 +612,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
             aria-label={viewMode === "tree" ? t("git.viewAsList") : t("git.viewAsTree")}
             onClick={() => setMode(viewMode === "tree" ? "list" : "tree")}
           >
-            {viewMode === "tree" ? <Icons.menu size={13} /> : <Icons.folder size={13} />}
+            {viewMode === "tree" ? <Icons.menu size={15} /> : <Icons.folder size={15} />}
           </button>
         </div>
         <Input id="git-file-filter" className="h-[var(--sh-ctrl-h-sm,26px)]" type="search" value={filter}
@@ -519,7 +648,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
                     title={t("common.close")}
                     aria-label={t("common.close")}
                   >
-                    <Icons.x size={11} />
+                    <Icons.x size={13} />
                   </button>
                 </div>
               )}
@@ -547,7 +676,8 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
                 <button
                   type="button"
                   className="git-action-err-ask"
-                  onClick={() => ask(t("git.ask.fixPrompt", panel.actionErr))}
+                  disabled={agent.busy}
+                  onClick={() => ask(t("git.ask.fixPrompt", panel.actionErr), t("git.ask.session.fix"))}
                 >
                   {t("git.ask.fix", agent.label)}
                 </button>
@@ -559,7 +689,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
                 title={t("common.close")}
                 aria-label={t("common.close")}
               >
-                <Icons.x size={11} />
+                <Icons.x size={13} />
               </button>
               )}
             </div>
@@ -573,6 +703,7 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
               onContinue={() => void panel.run(() => gitContinueOperation(cwd))}
               onAbort={() => void panel.run(() => gitAbortOperation(cwd))}
               agentLabel={agent?.label ?? null}
+              agentBusy={agent?.busy}
               onAskAgent={() => askResolve(groups.conflicts.map((f) => f.path))}
             />
           )}
@@ -631,10 +762,11 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
             cwd={cwd}
             head={status?.head ?? null}
             stagedCount={groups.staged.length}
-            busy={busy || groups.conflicts.length > 0}
+            busy={effectiveBusy || groups.conflicts.length > 0}
             onCommit={(message, amend, expectHead) => panel.run(() => gitCommit(cwd, message, amend, expectHead))}
             agentLabel={agent?.label ?? null}
-            onAskAgent={() => ask(t("git.ask.commitPrompt"))}
+            agentBusy={agent?.busy}
+            onAskAgent={() => ask(t("git.ask.commitPrompt"), t("git.ask.session.commit"))}
           />}
 
           <BranchCompareSection
@@ -647,6 +779,9 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
             open={open.branch}
             onToggle={() => toggle("branch")}
             session={session}
+            sharedProvider={autoPr.provider}
+            sharedPrStatus={autoPr.prStatus}
+            onPrStatusChange={autoPr.reloadPrStatus}
           />
 
           <GitSection
@@ -659,6 +794,23 @@ export function GitTab({ path, session }: { path: string | null; session?: Sessi
               refreshToken={panel.historyRefresh} onContextMenu={commitMenu} />}
           </GitSection>
         </>
+      )}
+      {autoPr.preview && (
+        <PullRequestModal
+          cwd={cwd}
+          provider={autoPr.preview.provider}
+          branch={autoPr.preview.branch}
+          base={autoPr.preview.base}
+          candidates={autoPr.preview.candidates}
+          initialTitle={autoPr.preview.title}
+          initialBody={autoPr.preview.body}
+          initialDraft={autoPr.preview.draft}
+          initialError={autoPr.preview.notice}
+          caller={session?.kind ?? null}
+          onBaseChange={(nextBase) => writeCompareBase(root, nextBase)}
+          onSubmitted={autoPr.handlePreviewSubmitted}
+          onCancel={autoPr.closePreview}
+        />
       )}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </div>

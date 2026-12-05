@@ -26,9 +26,10 @@ pub enum PromptDelivery {
     /// under the operating system's argument cap, which a long transcript will not.
     Arg { marker: Option<&'static str> },
     /// Written to stdin, which is then closed. `marker`, when set, is the argument that tells the CLI to
-    /// read its prompt from stdin. Only claude and codex document this, and only they can therefore take
-    /// a transcript of any size.
+    /// read its prompt from stdin.
     Stdin { marker: Option<&'static str> },
+    /// Written to stdin wrapped in an Antigravity `stream-json` user message envelope.
+    AntigravityJsonStdin,
 }
 
 /// How stdout becomes the one answer returned to `vrefer`.
@@ -38,6 +39,8 @@ pub enum OutputShape {
     Plain,
     /// OpenCode writes JSONL events; concatenate completed text parts from the event stream.
     OpenCodeJson,
+    /// Antigravity writes stream-json NDJSON events; extract the final result response.
+    AntigravityStreamJson,
 }
 
 /// How one agent CLI runs a single non-interactive prompt.
@@ -57,7 +60,7 @@ pub struct HeadlessSpec {
 impl HeadlessSpec {
     /// Whether this CLI can take a prompt too large to pass as an argument.
     pub fn accepts_long_prompt(&self) -> bool {
-        matches!(self.prompt, PromptDelivery::Stdin { .. })
+        matches!(self.prompt, PromptDelivery::Stdin { .. } | PromptDelivery::AntigravityJsonStdin)
     }
 }
 
@@ -96,6 +99,21 @@ pub fn spec(kind: SessionKind) -> Option<HeadlessSpec> {
             ],
             prompt: PromptDelivery::Stdin { marker: Some("-") },
             output: OutputShape::Plain,
+        }),
+        // Antigravity CLI (`agy`): stream-json stdin/stdout runs one non-interactive turn in sandbox mode.
+        SessionKind::Antigravity => Some(HeadlessSpec {
+            key: "antigravity",
+            bin: "agy",
+            args: &[
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--disable-slash-commands",
+                "--sandbox",
+            ],
+            prompt: PromptDelivery::AntigravityJsonStdin,
+            output: OutputShape::AntigravityStreamJson,
         }),
         // Cursor CLI 2026.07.01: `-p` is headless; `--trust` skips the workspace-trust prompt, which only
         // exists in that mode. Its help documents no stdin path, so the prompt goes in an argument.
@@ -189,6 +207,7 @@ pub struct Summarizer {
 const PREFERENCE: &[SessionKind] = &[
     SessionKind::Claude,
     SessionKind::Codex,
+    SessionKind::Antigravity,
     SessionKind::Opencode,
     SessionKind::Pi,
     SessionKind::Omp,
@@ -368,6 +387,7 @@ pub fn run(
                 command.arg(marker);
             }
         }
+        PromptDelivery::AntigravityJsonStdin => {}
     }
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
@@ -381,7 +401,16 @@ pub fn run(
     command.env_remove("VLX_TOKEN");
     command.env_remove("VLX_AUTH");
     command.env_remove(super::hook_bridge::CHAT_ENGINE_ENV);
-    run_command(command, matches!(delivery, PromptDelivery::Stdin { .. }).then_some(prompt), timeout)
+    let wrapped;
+    let stdin_payload = match delivery {
+        PromptDelivery::Stdin { .. } => Some(prompt),
+        PromptDelivery::AntigravityJsonStdin => {
+            wrapped = format!("{}\n", super::chat::antigravity_protocol::user_message(prompt));
+            Some(wrapped.as_str())
+        }
+        PromptDelivery::Arg { .. } => None,
+    };
+    run_command(command, stdin_payload, timeout)
 }
 
 /// Capture a prepared one-shot command with the same pipe draining and process-tree deadline.
@@ -583,6 +612,15 @@ pub(crate) fn run_selected_stream(
     command.args(super::inject::split_extra_args(flags.as_deref()));
     let source=match summarizer.spec.prompt {
         PromptDelivery::Stdin {marker}=>{if let Some(marker)=marker {command.arg(marker);}Some(source)},
+        PromptDelivery::AntigravityJsonStdin=>{
+            let wrapped:PromptSource=Box::new(move |writer| {
+                let mut raw=Vec::new();source(&mut raw)?;
+                let prompt=String::from_utf8(raw).map_err(|e|e.to_string())?;
+                let payload=format!("{}\n",super::chat::antigravity_protocol::user_message(&prompt));
+                writer.write_all(payload.as_bytes()).map_err(|e|e.to_string())
+            });
+            Some(wrapped)
+        },
         PromptDelivery::Arg {marker}=>{
             let mut writer=ArgumentPrompt(Vec::new());source(&mut writer).map_err(HeadlessError::Input)?;
             let prompt=String::from_utf8(writer.0).map_err(|e|HeadlessError::Input(e.to_string()))?;
@@ -645,6 +683,42 @@ fn decode_output(shape: OutputShape, stdout: &str) -> Result<String, HeadlessErr
         return (!answer.is_empty())
             .then_some(answer)
             .ok_or(HeadlessError::Empty);
+    }
+    if shape == OutputShape::AntigravityStreamJson {
+        let mut answer = None;
+        for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
+            let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            if event.get("event").and_then(serde_json::Value::as_str) != Some("result") {
+                continue;
+            }
+            let result = &event["result"];
+            if result.get("status").and_then(serde_json::Value::as_str) != Some("SUCCESS") {
+                let err = result
+                    .get("error")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("Antigravity returned an error event");
+                return Err(HeadlessError::Failed {
+                    code: None,
+                    stderr: tail(err, STDERR_TAIL),
+                });
+            }
+            let text = result
+                .get("structured_output")
+                .filter(|v| !v.is_null())
+                .map(serde_json::Value::to_string)
+                .or_else(|| {
+                    result
+                        .get("response")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                });
+            if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
+                answer = Some(text.trim().to_string());
+            }
+        }
+        return answer.ok_or(HeadlessError::Empty);
     }
     let mut parts = Vec::new();
     for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
@@ -729,6 +803,7 @@ mod tests {
         for kind in [
             SessionKind::Claude,
             SessionKind::Codex,
+            SessionKind::Antigravity,
             SessionKind::Opencode,
             SessionKind::Pi,
             SessionKind::Omp,
@@ -747,10 +822,11 @@ mod tests {
 
     #[test]
     fn only_stdin_agents_accept_a_long_prompt() {
-        // A whole transcript is far past any argument limit, so these two are the only ones that can
+        // A whole transcript is far past any argument limit, so only stdin-capable agents can
         // summarize a large session.
         assert!(spec(SessionKind::Claude).unwrap().accepts_long_prompt());
         assert!(spec(SessionKind::Codex).unwrap().accepts_long_prompt());
+        assert!(spec(SessionKind::Antigravity).unwrap().accepts_long_prompt());
         assert!(!spec(SessionKind::Cursor).unwrap().accepts_long_prompt());
         assert!(!spec(SessionKind::Copilot).unwrap().accepts_long_prompt());
         assert!(!spec(SessionKind::Grok).unwrap().accepts_long_prompt());
@@ -766,6 +842,28 @@ mod tests {
             spec(SessionKind::Claude).unwrap().prompt,
             PromptDelivery::Stdin { marker: None }
         );
+        assert_eq!(
+            spec(SessionKind::Antigravity).unwrap().prompt,
+            PromptDelivery::AntigravityJsonStdin
+        );
+    }
+
+    #[test]
+    fn decodes_antigravity_stream_json_results() {
+        let ok = "{\"event\":\"assistant\"}\n{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"  hello world  \"}}\n";
+        assert_eq!(
+            decode_output(OutputShape::AntigravityStreamJson, ok).unwrap(),
+            "hello world"
+        );
+        let err = "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"rate limited\"}}\n";
+        assert!(matches!(
+            decode_output(OutputShape::AntigravityStreamJson, err),
+            Err(HeadlessError::Failed { stderr, .. }) if stderr.contains("rate limited")
+        ));
+        assert!(matches!(
+            decode_output(OutputShape::AntigravityStreamJson, "{\"event\":\"assistant\"}\n"),
+            Err(HeadlessError::Empty)
+        ));
     }
 
     #[test]
@@ -833,10 +931,10 @@ mod tests {
 
     #[test]
     fn a_long_prompt_narrows_the_field_to_the_stdin_agents() {
-        // A whole transcript cannot go in an argument, so only claude and codex remain — even for a
+        // A whole transcript cannot go in an argument, so only stdin-capable agents remain — even for a
         // caller running something else.
         let got = candidates(None, Some(SessionKind::Cursor), ARG_PROMPT_LIMIT + 1);
-        assert_eq!(got, vec![SessionKind::Claude, SessionKind::Codex]);
+        assert_eq!(got, vec![SessionKind::Claude, SessionKind::Codex, SessionKind::Antigravity]);
         assert!(
             !got.contains(&SessionKind::Cursor),
             "the caller's own agent cannot take it: {got:?}"

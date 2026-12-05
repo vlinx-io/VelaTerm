@@ -98,6 +98,33 @@ it("accepts history capability from the current hello and clears it when a conne
   } finally { ensure.mockRestore(); client.ws = previous; client.historyProtocol = null; }
 });
 
+it("treats a missing hello timeout as a transport disconnect rather than an outdated server", async () => {
+  vi.useFakeTimers();
+  const client = wsClient as unknown as {
+    ensure: () => Promise<void>; ws: WebSocket | null; historyProtocol: unknown;
+  };
+  const previous = client.ws;
+  const ensure = vi.spyOn(client, "ensure").mockResolvedValue();
+  const send = vi.fn();
+  vi.stubGlobal("WebSocket", { OPEN: 1 });
+  client.ws = { readyState: 1, send } as unknown as WebSocket;
+  client.historyProtocol = null;
+  try {
+    const read = wsClient.invoke("chat_snapshot", { sessionId: "s" });
+    const outcome = read.then(() => null, (err: Error) => err);
+    await vi.advanceTimersByTimeAsync(5000);
+    const err = await outcome;
+    expect(err?.name).toBe("TransportError");
+    expect(err?.message).toBe("transport.wsDisconnected");
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    ensure.mockRestore();
+    client.ws = previous;
+    client.historyProtocol = null;
+  }
+});
+
 it("reattaches a terminal with a fresh request ID when HTTP hides randomUUID", async () => {
   vi.stubGlobal("crypto", { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) });
   const client = wsClient as unknown as {
@@ -313,6 +340,45 @@ describe("wsClient superseded-socket isolation", () => {
     await inflight;
     expect(rejected).toBeDefined();
     expect(reconnect.pending.size).toBe(0);
+  });
+
+  it("keeps concurrent ensure() callers waiting until E2EE authentication finishes and omits ?token= in pairing mode", async () => {
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    wsClient.setSessionToken("leftover-plaintext-token");
+    reconnect.pairing = { token: "device-token", serverPub: nacl.box.keyPair().publicKey };
+    reconnect.password = "pw";
+    try {
+      const firstEnsure = reconnect.ensure();
+      const ws = created[0];
+      expect(ws.url).not.toContain("token=");
+      ws.readyState = FakeWebSocket.OPEN;
+      ws.onopen?.();
+      // Socket is physically OPEN, but E2EE authentication has not completed yet.
+      let secondResolved = false;
+      void reconnect.ensure().then(() => { secondResolved = true; });
+      await Promise.resolve();
+      expect(secondResolved).toBe(false);
+      expect(firstEnsure).toBe(reconnect.connectPromise);
+    } finally {
+      wsClient.setSessionToken("");
+    }
+  });
+
+  it("sends an immediate pong on plaintext token open so older servers emit hello without deadlocking", async () => {
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    reconnect.pairing = null;
+    wsClient.setSessionToken("valid-session-token");
+    try {
+      const connected = reconnect.ensure();
+      const ws = created[0];
+      expect(ws.url).toContain("?token=valid-session-token");
+      ws.readyState = FakeWebSocket.OPEN;
+      ws.onopen?.();
+      await connected;
+      expect(ws.sent).toEqual([JSON.stringify({ t: "pong" })]);
+    } finally {
+      wsClient.setSessionToken("");
+    }
   });
 });
 

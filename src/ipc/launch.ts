@@ -166,6 +166,10 @@ export interface NewAgentSessionRequest extends AgentSessionSelection {
   worktree?: boolean;
   /** Name the new worktree's folder and branch are derived from; omitted uses the session name. */
   worktreeName?: string;
+  /** Explicit session title; omitted falls back to preset name, prompt prefix, or numbered label. */
+  name?: string;
+  /** Explicit working directory (for example, a nested Git repository selected in the Git panel). */
+  cwd?: string;
   /** First task: sent as the first message of a conversation; a terminal session's client passes it at launch. */
   prompt?: string;
 }

@@ -22,7 +22,7 @@ import { readRecording } from "../../ipc/commands";
 import { useTermStore } from "../../store/termStore";
 import { terminalLinkHandler, webLinkActivate } from "../../terminal/openLink";
 import { installSyncOutputFix } from "../../terminal/syncOutputFix";
-import { xtermTheme } from "../../theme";
+import { fontStack, xtermTheme } from "../../theme";
 
 const SEARCH_OPTS = {
   decorations: {
@@ -63,17 +63,18 @@ export function RecordingViewer({
     const container = containerRef.current;
     if (!container) return;
 
+    const storeState = useTermStore.getState();
     const term = new Terminal({
-      fontFamily: 'Menlo, Monaco, "Courier New", monospace',
-      fontSize: 13,
-      lineHeight: 1.2,
+      fontFamily: fontStack(storeState.termFontFamily),
+      fontSize: storeState.termFontSize,
+      lineHeight: storeState.termLineHeight,
       cursorBlink: false,
       disableStdin: true,
       // Archived sessions may be long; use a large scrollback to retain as much as possible.
       scrollback: 200000,
       // Handle OSC 8 links like usePtySession; see terminal/openLink.ts.
       linkHandler: terminalLinkHandler,
-      theme: xtermTheme(useTermStore.getState().theme),
+      theme: xtermTheme(storeState.theme),
     });
     const fitAddon = new FitAddon();
     const searchAddon = new SearchAddon();
@@ -209,7 +210,7 @@ export function RecordingViewer({
               border: "none",
               outline: "none",
               color: "var(--text-primary)",
-              fontSize: 12.5,
+              fontSize: "var(--ui-fs)",
             }}
           />
         </div>

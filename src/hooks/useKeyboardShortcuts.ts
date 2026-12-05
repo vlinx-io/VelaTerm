@@ -25,7 +25,10 @@ import { isTauri } from "../ipc/transport";
 import { isShareSurface } from "../ipc/shareBase";
 import { env } from "../platform";
 import { useTermStore } from "../store/termStore";
+import { requestCloseMemoryTab } from "../layout/Memory/navigation";
 import { activeAgentLocation, agentPickerUrl, navigateAgentPicker, newAgentPickerRoute, readAgentPickerRoute } from "../layout/NewAgentSession/navigation";
+import { getPluginTabs, pluginHasManagedTabs } from "../plugins/host";
+import { readPluginRoute, requestClosePluginTab } from "../plugins/navigation";
 import { copyText } from "../ipc/info";
 import {
   getSelection as getTerminalSelection,
@@ -72,10 +75,29 @@ export function useKeyboardShortcuts() {
       return activeSessionId;
     };
 
+    const isExplorerRoute = () =>
+      new URLSearchParams(window.location.search).get("plugin") === "explorer";
+    const isExplorerKey = (e: KeyboardEvent, letters: readonly string[]) =>
+      (e.metaKey || e.ctrlKey) &&
+      letters.some((letter) => e.key.toLowerCase() === letter || e.code === `Key${letter.toUpperCase()}`);
+
+    const closeActivePluginTab = (pluginId: string): boolean => {
+      if (pluginHasManagedTabs(pluginId)) {
+        const activeEntry = getPluginTabs().find(
+          (entry) => entry.pluginId === pluginId && entry.tab.active,
+        );
+        if (activeEntry) {
+          activeEntry.tab.onClose();
+          return true;
+        }
+      }
+      requestClosePluginTab(pluginId);
+      return true;
+    };
+
     const handler = (e: KeyboardEvent) => {
       // File-manager plugin navigation and editing shortcuts belong to its focused surface.
-      if (new URLSearchParams(window.location.search).get("plugin") === "explorer" && (e.metaKey || e.ctrlKey)
-        && ["t", "w", "l", "f"].includes(e.key.toLowerCase())) return;
+      if (isExplorerRoute() && isExplorerKey(e, ["t", "l", "f"])) return;
       // ── Fixed shortcut 1: Cmd+1–9 selects the nth tab ──
       const tabIdx = digitIndex(e);
       // Cmd/Ctrl+Alt+digit is left to editors, where the document editor maps it to heading levels.
@@ -160,8 +182,18 @@ export function useKeyboardShortcuts() {
       }
 
       if (matchCombo(e, sc("closePane"))) {
-        const { activeTabId, docTabs, browserTabs, taskTabs, newSessionTabs, requestCloseDocTab, closeTab, activeSessionId, closePane } =
-          useTermStore.getState();
+        const {
+          activeTabId,
+          docTabs,
+          browserTabs,
+          taskTabs,
+          newSessionTabs,
+          paneTrees,
+          requestCloseDocTab,
+          closeTab,
+          activeSessionId,
+          closePane,
+        } = useTermStore.getState();
         // Document tabs close directly when clean or route dirty state to DocView confirmation.
         if (activeTabId && docTabs[activeTabId]) {
           e.preventDefault();
@@ -175,10 +207,30 @@ export function useKeyboardShortcuts() {
           closeTab(activeTabId);
           return;
         }
-        if (activeSessionId) {
+        if (activeSessionId || (activeTabId && paneTrees?.[activeTabId])) {
           e.preventDefault();
           // Close the current pane, or the tab when it is the final pane.
           closePane();
+          return;
+        }
+        if (new URLSearchParams(window.location.search).get("memory")) {
+          e.preventDefault();
+          requestCloseMemoryTab();
+          return;
+        }
+        const activePlugin = readPluginRoute(window.location.search);
+        if (activePlugin) {
+          // Let File Manager handle Cmd/Ctrl+W inside its surface first so split panes close before the tab;
+          // unhandled presses (e.g. from its search input) fall back in bubble phase below.
+          if (
+            activePlugin.pluginId === "explorer" &&
+            e.target instanceof Element &&
+            e.target.closest(".explorer")
+          ) {
+            return;
+          }
+          e.preventDefault();
+          closeActivePluginTab(activePlugin.pluginId);
         }
         return;
       }
@@ -273,7 +325,23 @@ export function useKeyboardShortcuts() {
       }
     };
 
+    // Bubble-phase fallback for File Manager: if its surface ignored closePane (e.g. focus was in a search input
+    // rather than the file list), close the active Explorer tab instead of dropping the shortcut.
+    const bubbleFallback = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !isExplorerRoute()) return;
+      if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
+      const { shortcutOverrides } = useTermStore.getState();
+      const closeCombo = shortcutOverrides.closePane || DEFAULT_BINDINGS.closePane;
+      if (!matchCombo(e, closeCombo)) return;
+      e.preventDefault();
+      closeActivePluginTab("explorer");
+    };
+
     document.addEventListener("keydown", handler, true);
-    return () => document.removeEventListener("keydown", handler, true);
+    document.addEventListener("keydown", bubbleFallback, false);
+    return () => {
+      document.removeEventListener("keydown", handler, true);
+      document.removeEventListener("keydown", bubbleFallback, false);
+    };
   }, []);
 }

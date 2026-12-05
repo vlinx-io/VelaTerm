@@ -34,13 +34,13 @@
 }
 
 .agent-catalog-toolbar-label {
-  font-size: 12.5px;
+  font-size: var(--ui-fs);
   font-weight: 600;
   color: var(--text);
 }
 
 .agent-catalog-toolbar-hint {
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   line-height: 1.5;
   color: var(--text-dim);
 }
@@ -59,7 +59,7 @@
 }
 
 .agent-catalog-group-title {
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -130,7 +130,7 @@
 }
 
 .agent-catalog-row-name {
-  font-size: 13px;
+  font-size: var(--ui-fs);
   font-weight: 600;
   color: var(--text);
 }
@@ -141,7 +141,7 @@
   gap: 4px;
   padding: 1px 7px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: var(--ui-fs-xs);
   font-weight: 500;
   border: 1px solid var(--border);
   background: var(--bg-0);
@@ -165,14 +165,14 @@
 }
 
 .agent-catalog-version {
-  font-size: 11px;
-  font-family: var(--font-mono, monospace);
+  font-size: var(--ui-fs-xs);
+  font-family: var(--font-mono);
   color: var(--text-dim);
 }
 
 .agent-catalog-path-preview {
-  font-size: 11px;
-  font-family: var(--font-mono, monospace);
+  font-size: var(--ui-fs-xs);
+  font-family: var(--font-mono);
   color: var(--text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -199,7 +199,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   color: var(--text-dim);
 }
 
@@ -235,9 +235,9 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   color: var(--text-dim);
 }
 
@@ -260,7 +260,7 @@
 }
 
 .agent-catalog-error {
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   line-height: 1.5;
   color: var(--red);
 }
@@ -280,12 +280,12 @@
 }
 
 .agent-catalog-drawer-label {
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   color: var(--text-dim);
 }
 
 .agent-catalog-drawer-hint {
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   line-height: 1.5;
   color: var(--text-dim);
 }

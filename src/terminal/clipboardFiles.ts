@@ -62,7 +62,8 @@ export function imageMimeForPath(path: string): string | null {
   const name = basenameOfPath(path);
   const dot = name.lastIndexOf(".");
   if (dot <= 0 || dot === name.length - 1) return null;
-  return IMAGE_EXT_MIME[name.slice(dot + 1).toLowerCase()] ?? null;
+  const ext = name.slice(dot + 1).toLowerCase();
+  return Object.prototype.hasOwnProperty.call(IMAGE_EXT_MIME, ext) ? IMAGE_EXT_MIME[ext] : null;
 }
 
 async function loadImageFileFromPath(path: string, mime: string): Promise<File | null> {

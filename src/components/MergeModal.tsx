@@ -220,7 +220,7 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
       >
         <div
           style={{
-            fontSize: 14,
+            fontSize: "var(--ui-fs-lg)",
             fontWeight: 600,
             color: "var(--text-primary)",
             marginBottom: 6,
@@ -228,18 +228,18 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
         >
           {t("merge.title")}
         </div>
-        <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 14 }}>
+        <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)", marginBottom: 14 }}>
           {t("merge.desc")}
         </div>
 
         {phase === "loading" && (
-          <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+          <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-muted)" }}>
             {t("merge.loadingBranches")}
           </div>
         )}
 
         {phase === "notRepo" && (
-          <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+          <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-muted)" }}>
             {t("merge.notRepo")}
           </div>
         )}
@@ -249,7 +249,7 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
             {/* Direction: source branch to target branch, with a swap action. */}
             <div style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+                <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
                   {t("merge.sourceLabel")}
                 </div>
                 <Select
@@ -269,12 +269,12 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
                 aria-label={t("merge.swap")}
                 onClick={swap}
                 disabled={phase === "working" || (!source && !targetBranch)}
-                style={{ height: 32, padding: "0 9px", fontSize: 14, flex: "none" }}
+                style={{ height: 32, padding: "0 9px", fontSize: "var(--ui-fs-lg)", flex: "none" }}
               >
                 ⇄
               </button>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+                <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
                   {t("merge.targetLabel")}
                 </div>
                 <Select
@@ -291,21 +291,21 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
 
             {/* Preflight: identical/incomplete selections, loading, diff summary, and notices. */}
             {sameBranch ? (
-              <div style={{ fontSize: 11.5, color: "var(--warning, #c9a227)" }}>
+              <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--warning, #c9a227)" }}>
                 {t("merge.sameBranch")}
               </div>
             ) : !source || !targetBranch ? (
-              <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)" }}>
                 {t("merge.pickHint")}
               </div>
             ) : previewLoading ? (
-              <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+              <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-muted)" }}>
                 {t("merge.loadingDiff")}
               </div>
             ) : preview ? (
               <>
                 <div>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+                  <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
                     {t("merge.changes", preview.target)}
                   </div>
                   <pre
@@ -318,7 +318,7 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
                       border: "1px solid var(--border)",
                       borderRadius: 6,
                       fontFamily: mono,
-                      fontSize: 12,
+                      fontSize: "var(--ui-fs-sm)",
                       lineHeight: 1.5,
                       color: "var(--text-primary)",
                       whiteSpace: "pre-wrap",
@@ -330,26 +330,26 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
 
                 {/* Why merging is unavailable, such as an unchecked-out target or missing branch. */}
                 {!preview.available && (
-                  <div style={{ fontSize: 11.5, color: "var(--warning, #c9a227)" }}>
+                  <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--warning, #c9a227)" }}>
                     {reasonText(preview.reason)}
                   </div>
                 )}
                 {/* Already up to date: the source is contained in the target. */}
                 {preview.available && preview.upToDate && (
-                  <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                  <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)" }}>
                     {t("merge.upToDate")}
                   </div>
                 )}
                 {/* Warn, but do not block, when the target worktree is dirty. */}
                 {preview.available && !preview.upToDate && preview.targetDirty && (
-                  <div style={{ fontSize: 11.5, color: "var(--warning, #c9a227)" }}>
+                  <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--warning, #c9a227)" }}>
                     {t("merge.targetDirty")}
                   </div>
                 )}
                 {/* Commit a dirty source worktree first using the user's message. */}
                 {preview.available && !preview.upToDate && preview.sourceDirty && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                    <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)" }}>
                       {t("merge.commitMsgLabel")}
                     </div>
                     <Input
@@ -359,7 +359,7 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
                       placeholder={t("merge.commitMsgPlaceholder")}
                       disabled={phase === "working"}
                     />
-                    <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                    <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)" }}>
                       {t("merge.sourceDirtyNote")}
                     </div>
                   </div>
@@ -371,7 +371,7 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
 
         {phase === "conflict" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontSize: 12.5, color: "var(--text-primary)" }}>
+            <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-primary)" }}>
               {t("merge.conflictMsg", targetBranch)}
             </div>
             <pre
@@ -382,7 +382,7 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
                 border: "1px solid var(--border)",
                 borderRadius: 6,
                 fontFamily: mono,
-                fontSize: 12,
+                fontSize: "var(--ui-fs-sm)",
                 color: "var(--text-primary)",
                 whiteSpace: "pre-wrap",
               }}
@@ -394,7 +394,7 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
         )}
 
         {phase === "done" && (
-          <div style={{ fontSize: 13, color: "var(--text-primary)" }}>
+          <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-primary)" }}>
             {t("merge.doneMsg", source, targetBranch)}
           </div>
         )}
@@ -402,7 +402,7 @@ export function RepositoryMergeModal({ repoDir, displayName = "", initialSource 
         {phase === "error" && (
           <div
             style={{
-              fontSize: 12.5,
+              fontSize: "var(--ui-fs)",
               color: "var(--danger, #e05252)",
               whiteSpace: "pre-wrap",
             }}

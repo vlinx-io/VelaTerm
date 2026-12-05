@@ -10,6 +10,8 @@ import {
   DEEPSEEK_BRAND_COLOR,
   GROK_BRAND_COLOR,
   grokMarkEl,
+  droidMarkEl,
+  DROID_BRAND_COLOR,
   ampMarkEl,
   AMP_BRAND_COLOR,
   kimiMarkEl,
@@ -50,6 +52,7 @@ const KIND_COLOR: Partial<Record<SessionKind, string>> = {
   omp: "#F97316",
   antigravity: "#4285F4", // Google blue; the arch mark supplies the official gradient in dark mode
   crush: "#EC4899", // Pink, echoing Crush's love theme and remaining clear in both themes
+  droid: DROID_BRAND_COLOR, // Factory's orange; the asterisk mark tells it apart from Claude's terracotta
   amp: AMP_BRAND_COLOR, // Amp's orange-red; the bolt mark tells it apart from Claude's terracotta and OMP's orange
   kimi: "#7C6CF2", // Moon purple, distinct from the Codex blue and Copilot purple
   grok: GROK_BRAND_COLOR, // Official black mark in light mode, reversed to white in dark mode
@@ -76,6 +79,7 @@ export const AGENT_KIND_LABEL: Partial<Record<SessionKind, string>> = {
   kimi: "Kimi Code",
   kiro: "Kiro",
   grok: "Grok Build",
+  droid: "Factory Droid",
   amp: "Amp",
   zoo: "Zoo Code",
   zcode: "ZCode",
@@ -130,6 +134,8 @@ function rawKindIcon(kind: SessionKind, size: number) {
       return crushMarkEl(size);
     case "kimi":
       return kimiMarkEl(size);
+    case "droid":
+      return droidMarkEl(size);
     case "amp":
       return ampMarkEl(size);
     case "grok":
@@ -229,7 +235,7 @@ export function SessionKindIcon({
       {sessionIconEl(session, presets, size)}
       {inWorktree && (
         <span className="wt-badge" title={`${t("spawn.worktreeLabel")}${wtDir ? `: ${wtDir}` : ""}`}>
-          <Icons.branch size={8} sw={2} />
+          <Icons.branch size={9} sw={2} />
         </span>
       )}
     </>
@@ -304,6 +310,7 @@ export function assistantLabel(kind: Session["kind"]): string {
   if (kind === "kimi") return "Kimi Code";
   if (kind === "kiro") return "Kiro";
   if (kind === "grok") return "Grok Build";
+  if (kind === "droid") return "Droid";
   if (kind === "amp") return "Amp";
   if (kind === "zoo") return "Zoo Code";
   if (kind === "zcode") return "ZCode";

@@ -35,7 +35,7 @@ const AlertDialogContent = React.forwardRef<
         ref={ref}
         data-slot="alert-dialog-content"
         className={cn(
-          "fixed left-1/2 top-1/2 z-[1001] grid w-full max-w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-border bg-card p-5 text-card-foreground shadow-[var(--sh-shadow-md)] outline-none",
+          "fixed left-1/2 top-1/2 z-[1001] grid w-full max-w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-border bg-card p-5 text-card-foreground shadow-[var(--sh-shadow-md)] outline-none",
           className,
         )}
         {...props}
@@ -72,7 +72,7 @@ const AlertDialogTitle = React.forwardRef<
   <AlertDialogPrimitive.Title
     ref={ref}
     data-slot="alert-dialog-title"
-    className={cn("text-[14px] font-semibold leading-snug text-foreground", className)}
+    className={cn("text-ui-lg font-semibold leading-snug text-foreground", className)}
     {...props}
   />
 ));
@@ -85,7 +85,7 @@ const AlertDialogDescription = React.forwardRef<
   <AlertDialogPrimitive.Description
     ref={ref}
     data-slot="alert-dialog-description"
-    className={cn("text-[12px] leading-relaxed text-muted-foreground", className)}
+    className={cn("text-ui-sm leading-relaxed text-muted-foreground", className)}
     {...props}
   />
 ));

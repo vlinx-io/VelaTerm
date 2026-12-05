@@ -57,7 +57,7 @@ impl Model {
         }
         for s in tree.sessions {
             let alive = s.kind != crate::models::SessionKind::Browser
-                && (app.pty().is_running(&s.id) || app.chat().is_alive(&s.id));
+                && (app.pty().is_running(&s.id) || app.chat().has_process(app, &s.id));
             nodes.push(Node { id: s.id, kind: Kind::Session, name: s.name, project: Some(s.project_id), group: s.group_id,
                 parent_session: s.parent_session_id, collection: None, sort_order: s.sort_order, path: String::new(), agent: json!(s.kind), alive });
         }
@@ -458,7 +458,7 @@ fn run_kill_process(app: &AppCtx, action: &Value, origin: CallOrigin) -> Result<
         return Err("This session does not have a process to stop".into());
     }
     let mut stopped_chat = false;
-    if session.engine == "chat" || app.chat().is_alive(id) {
+    if session.engine == "chat" || app.chat().has_process(app, id) {
         call(app, "chat_stop", json!({"sessionId": id}), origin)?;
         stopped_chat = true;
     }

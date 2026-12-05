@@ -91,7 +91,7 @@ pub(crate) fn version_exits_cleanly(kind: SessionKind) -> bool {
     matches!(kind,
         SessionKind::Claude | SessionKind::Codex | SessionKind::Opencode | SessionKind::Copilot
         | SessionKind::Cursor | SessionKind::Antigravity | SessionKind::Pi | SessionKind::Omp
-        | SessionKind::Kimi | SessionKind::Grok | SessionKind::Zcode | SessionKind::Deepseek)
+        | SessionKind::Kimi | SessionKind::Grok | SessionKind::Zcode | SessionKind::Deepseek | SessionKind::Droid)
 }
 
 fn judge(kind: SessionKind, outcome: &Outcome) -> Health {

@@ -48,10 +48,10 @@ export function DormantPane({
       onMouseDown={() => onActivate?.()}
     >
       <div className="flex max-w-[320px] flex-col items-center gap-2.5 text-center">
-        <div className="max-w-full truncate text-[13px] font-semibold text-foreground">
+        <div className="max-w-full truncate text-ui-md font-semibold text-foreground">
           {session.name}
         </div>
-        <div className="text-[12px] leading-relaxed text-muted-foreground">
+        <div className="text-ui-sm leading-relaxed text-muted-foreground">
           {t("dormant.body")}
         </div>
         <div className="flex flex-wrap justify-center gap-2.5 pt-1">

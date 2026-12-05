@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS projects (
   mark        TEXT,
   collection_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
   working_dir TEXT,
+  extra_roots TEXT,
   created_at  INTEGER NOT NULL
 );
 
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   browser_url TEXT,
   engine      TEXT NOT NULL DEFAULT 'tui',
   mark        TEXT,
+  extra_roots TEXT,
   sort_order  INTEGER NOT NULL DEFAULT 0,
   created_at  INTEGER NOT NULL
 );

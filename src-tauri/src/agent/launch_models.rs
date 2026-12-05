@@ -163,6 +163,21 @@ pub fn list(app: &AppCtx, kind: SessionKind, context: &Context) -> Result<Catalo
                 .ok_or("ZCode needs a working directory to list its models")?;
             serde_json::to_value(super::zcode::list_models(&bin, &dir)?)
         }
+        SessionKind::Droid => {
+            // Droid lists its own models, display names included; a custom model's id alone says little.
+            let text = super::model_catalog::run_list_command("droid", &bin)?;
+            let models = super::model_catalog::parse_droid_help(&text)
+                .into_iter()
+                .map(|(id, label)| Model {
+                    id,
+                    label,
+                    effort_levels: Vec::new(),
+                    description: String::new(),
+                    large_context: false,
+                })
+                .collect();
+            return Ok(Catalog { models, effort_levels: Vec::new() });
+        }
         _ => {
             let levels = super::launch_options::catalog()
                 .into_iter()

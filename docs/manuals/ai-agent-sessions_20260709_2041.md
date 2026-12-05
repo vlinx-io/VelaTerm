@@ -8,7 +8,7 @@ Updated: 2026-11-14 12:26
 
 ## 1. Supported agents
 
-VelaTerm can start these agents: **Claude Code** (shown as "Claude"), **Codex**, **OpenCode**, **Copilot**, **Cursor**, **Antigravity**, **Cline**, **Pi**, **OMP**, **Crush**, **Kimi Code**, **Kiro**, **Grok Build**, **Amp** and **Zoo Code**. Each agent's own CLI must be installed and signed in. Amp's conversation view also needs the `amp-acp` adapter (`npm install -g amp-acp`), which VelaTerm's install card sets up together with the `amp` CLI.
+VelaTerm can start these agents: **Claude Code** (shown as "Claude"), **Codex**, **OpenCode**, **Copilot**, **Cursor**, **Antigravity**, **Cline**, **Pi**, **OMP**, **Crush**, **Kimi Code**, **Kiro**, **Grok Build**, **Droid** (Factory), **Amp** and **Zoo Code**. Each agent's own CLI must be installed and signed in. Amp's conversation view also needs the `amp-acp` adapter (`npm install -g amp-acp`), which VelaTerm's install card sets up together with the `amp` CLI.
 
 Capabilities differ by agent:
 
@@ -27,11 +27,13 @@ Capabilities differ by agent:
 | Kimi Code | Reported by the agent | ✅ | ✅ | ✗ | Skip switch | ✗ |
 | Kiro | Reported by the agent | ✗ | ✅ | ✗ | Skip switch | ✗ |
 | Grok Build | Reported by the agent | ✅ | ✅ | ✗ | Skip switch | ✗ |
+| Droid | Reported by the agent | ✅ | ✅ | ✅ | Skip switch | ✅ |
 | Amp | Read from the screen | ✗ | ✗ | ✗ | Skip switch | ✅ |
 | Zoo Code | Read from the screen | ✅ | ✅ | ✗ | Skip switch | ✗ |
 
 - **Reported by the agent** means the agent itself tells VelaTerm when it starts working, needs you and finishes, so the status is exact. Codex reports every stage when its version supports lifecycle hooks; older Codex versions only report when a turn ends. Where a column shows ✗ under "Needs you", the agent does not report questions or permission prompts, so the session shows "working" until the turn ends.
 - **Read from the screen** means VelaTerm recognizes the agent's state from its terminal interface.
+- For Droid, the status hooks and the model you pick in the New Session dialog apply to that launch only, so your `~/.factory` settings are never changed; Droid still asks "Trust this folder?" the first time it opens a folder.
 - For Copilot, Cursor, Antigravity, Kimi Code, Kiro and Grok Build, VelaTerm adds its own entries to the agent's user configuration the first time you start such a session. These entries do nothing when the agent runs outside VelaTerm.
 - Agents you start yourself in a plain terminal are not affected; status reporting applies only to agent sessions that VelaTerm starts.
 
@@ -120,6 +122,7 @@ With an agent session open, the Info tab of the right panel shows:
 - **Agent**: the agent type, session name, working directory, Git branch, start time and uptime. For Kiro sessions it also links to a read-only view of the conversation history.
 - **Usage** (Claude, Codex, Grok Build, Amp): account quota usage, for example the five-hour and seven-day windows, with their reset times. The ↻ button refreshes immediately. Automatic refresh and its interval are set in Settings ▸ Behavior ("Usage auto-refresh", "Usage refresh"). When a refresh fails, the last values stay visible with a "stale" mark.
 - **Amp credit and session billing:** for Amp, the Usage section shows the remaining dollars in your plan's agent-usage pool and any workspace credit, read from `amp usage`. In the conversation view a **Session billing** block shows what Amp recorded for this conversation: cost, tokens and requests (read with `amp threads usage` a few seconds after a turn ends, at most once every five minutes per conversation, so the figures can lag behind the latest turns). Cost is only what Amp itself billed, so usage through a linked subscription or your own API key shows as $0.00 while tokens still count. Terminal-view Amp sessions show the account credit only.
+- **Session usage (Droid):** the Factory credits and tokens this conversation has used, updated when a turn ends; custom (BYOK) models record 0 credits, and there is no account-level quota.
 - **This turn** (Claude, Codex, Grok Build, OpenCode, Pi, OMP, Kiro, ZCode, DeepSeek, Antigravity): the model, how full the context window is, and the current turn's token counts and tools.
 - **Resources**: CPU and memory of the session's processes; the "system" option adds figures for the whole computer.
 

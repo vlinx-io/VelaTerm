@@ -56,7 +56,7 @@
   outline: none;
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: calc(var(--ui-fs) + 2.5px);
+  font-size: var(--ui-fs-lg);
   font-weight: 450;
   line-height: 1.4;
 }
@@ -66,8 +66,8 @@
 }
 .gs-clear-btn {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
@@ -123,7 +123,7 @@
   height: 40px;
   padding: 0 10px;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   font-weight: 500;
   white-space: nowrap;
   transition: color 0.12s;
@@ -148,7 +148,7 @@
 }
 .gs-tab-badge {
   font-family: var(--font-mono);
-  font-size: max(10px, calc(var(--ui-fs) - 2px));
+  font-size: var(--ui-fs-xs);
   font-weight: 600;
   line-height: 1;
   padding: 2px 5px;
@@ -174,13 +174,13 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px;
+  min-height: 30px;
+  padding: 2px 11px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-0);
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   font-weight: 500;
   white-space: nowrap;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
@@ -243,7 +243,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 14px 4px;
-  font-size: max(10.5px, calc(var(--ui-fs) - 2px));
+  font-size: var(--ui-fs-xs);
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -256,7 +256,7 @@
   gap: 6px;
 }
 .gs-section-action {
-  font-size: max(11px, calc(var(--ui-fs) - 1.5px));
+  font-size: var(--ui-fs-xs);
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
@@ -279,14 +279,14 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 25px;
+  min-height: 28px;
   max-width: 100%;
-  padding: 0 9px;
+  padding: 2px 10px;
   border-radius: 99px;
   border: 1px solid var(--border-strong);
   background: var(--bg-2);
   color: var(--text-mid);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 .gs-recent-chip:hover {
@@ -351,14 +351,14 @@
   white-space: nowrap;
 }
 .gs-row-sub {
-  font-size: max(11px, calc(var(--ui-fs) - 1.5px));
+  font-size: var(--ui-fs-xs);
   color: var(--text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .gs-row-snippet {
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.45;
   color: var(--text-mid);
   word-break: break-word;
@@ -383,7 +383,7 @@
   height: 18px;
   padding: 0 6px;
   border-radius: 4px;
-  font-size: max(10px, calc(var(--ui-fs) - 2px));
+  font-size: var(--ui-fs-xs);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -485,7 +485,7 @@
   gap: 6px;
 }
 .gs-hit-role {
-  font-size: max(11px, calc(var(--ui-fs) - 1.5px));
+  font-size: var(--ui-fs-xs);
   font-weight: 600;
   color: var(--text-dim);
 }
@@ -493,11 +493,11 @@
   color: var(--accent);
 }
 .gs-hit-ts {
-  font-size: max(10.5px, calc(var(--ui-fs) - 2px));
+  font-size: var(--ui-fs-xs);
   color: var(--text-faint);
 }
 .gs-hit-snippet {
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
   color: var(--text);
   word-break: break-word;
@@ -541,7 +541,7 @@
   white-space: nowrap;
 }
 .gs-preview-loc {
-  font-size: max(11px, calc(var(--ui-fs) - 1.5px));
+  font-size: var(--ui-fs-xs);
   color: var(--text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -555,7 +555,7 @@
 }
 .gs-preview-pos {
   font-family: var(--font-mono);
-  font-size: max(11px, calc(var(--ui-fs) - 1.5px));
+  font-size: var(--ui-fs-xs);
   color: var(--text-dim);
   padding: 0 4px;
   white-space: nowrap;
@@ -567,7 +567,7 @@
   height: 28px;
   padding: 0 11px;
   border-radius: var(--r-sm);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   font-weight: 550;
   flex: none;
   white-space: nowrap;
@@ -595,7 +595,7 @@
   gap: 6px;
 }
 .gs-kb-preview-title {
-  font-size: calc(var(--ui-fs) + 4px);
+  font-size: var(--ui-fs-xl);
   font-weight: 650;
   color: var(--text);
   line-height: 1.35;
@@ -605,7 +605,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   color: var(--text-dim);
 }
 .gs-kb-tags {
@@ -618,7 +618,7 @@
   border-radius: 99px;
   background: var(--bg-2);
   border: 1px solid var(--border);
-  font-size: max(11px, calc(var(--ui-fs) - 1.5px));
+  font-size: var(--ui-fs-xs);
   color: var(--text-mid);
 }
 .gs-kb-card {
@@ -665,7 +665,7 @@
 }
 .gs-empty-desc {
   max-width: 380px;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   color: var(--text-dim);
 }
 .gs-inline-notice {
@@ -677,7 +677,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   color: var(--text-mid);
 }
 .gs-inline-notice.error {
@@ -694,7 +694,7 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg-1);
   flex: none;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
 }
 .gs-controls-status {
   flex: 1;
@@ -722,7 +722,7 @@
   border-top: 1px solid var(--border);
   background: var(--bg-2);
   flex: none;
-  font-size: max(11px, calc(var(--ui-fs) - 1.5px));
+  font-size: var(--ui-fs-xs);
   color: var(--text-dim);
 }
 .gs-footer-status {
@@ -750,7 +750,7 @@
 }
 .gs-pager .vlx-btn {
   padding: 3px 9px;
-  font-size: max(11px, calc(var(--ui-fs) - 1.5px));
+  font-size: var(--ui-fs-xs);
 }
 .gs-hints {
   display: inline-flex;
@@ -773,7 +773,7 @@
   padding: 0 5px;
   border-radius: 4px;
   font-family: var(--font-ui);
-  font-size: 10.5px;
+  font-size: var(--ui-fs-xs);
   font-weight: 500;
   background: var(--bg-1);
   border: 1px solid var(--border-strong);

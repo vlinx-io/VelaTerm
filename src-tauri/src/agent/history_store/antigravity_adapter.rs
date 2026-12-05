@@ -26,9 +26,33 @@ fn find(scanned:&Scanned,field:&FieldMeta,start:u64,marker:&str) -> Result<Optio
     }
 }
 
-fn visible_user(scanned:&Scanned,record:&Record,refs:&Refs) -> Result<Option<(String,String,u64,FieldMeta)>,String> {
+pub(super) fn visible_user(scanned:&Scanned,record:&Record,refs:&Refs) -> Result<Option<(String,String,u64,FieldMeta)>,String> {
     let Some((_,content))=refs.get("/content").cloned() else {return Ok(None);};
     if content.encoding!="string" || content.decoded_bytes==0 {return Ok(None);}
+    // Fast path: when `/content` fits in the in-memory record projection, avoid re-opening and
+    // re-reading the transcript file from disk.
+    let truncated=record.fields.iter().any(|field|field.path=="/content" && field.truncated);
+    if !truncated {
+        if let Some(full)=record.value["content"].as_str() {
+            let (start,end)=if let Some(open)=full.find("<USER_REQUEST>") {
+                let start=open+"<USER_REQUEST>".len();
+                let Some(rel_end)=full[start..].find("</USER_REQUEST>") else {return Ok(None);};
+                (start,start+rel_end)
+            } else {(0,full.len())};
+            if start==end {return Ok(None);}
+            let slice=&full[start..end];
+            let trimmed=slice.trim();
+            if trimmed.is_empty() {return Ok(None);}
+            let lead=slice.as_ptr() as usize;
+            let first=(start+(trimmed.as_ptr() as usize-lead)) as u64;
+            let last=first+trimmed.len() as u64;
+            let path="@visible/content";let source=scanned.source;
+            let sliced=digest(format!("{}:{}:{}:{path}:{first}:{last}",source.id,source.generation,record.start).as_bytes());
+            let meta=FieldMeta {record_start:record.start,path:path.into(),raw_start:first,raw_end:last,decoded_bytes:last-first,parent:Some(Box::new(content)),
+                encoding:"slice".into(),hash:None};
+            return Ok(Some((sliced,preview(trimmed,PREVIEW_BYTES),last-first,meta)));
+        }
+    }
     let (start,end)=if let Some(open)=find(scanned,&content,0,"<USER_REQUEST>")? {
         let start=open+"<USER_REQUEST>".len() as u64;
         let Some(end)=find(scanned,&content,start,"</USER_REQUEST>")? else {return Ok(None);};
@@ -89,7 +113,11 @@ pub(super) fn store(state:&mut State,scanned:&Scanned,record:&Record,refs:&Refs)
     match value["type"].as_str() {
         Some("USER_INPUT")=>{
             for (_,(_,active)) in state.pending.range_mut(..(record.start,0)) {*active=false;}
-            if let Some((reference,text,size,meta))=visible_user(scanned,record,refs)? {
+            let extracted=match &scanned.agy_user {
+                Some(precomputed)=>precomputed.clone(),
+                None=>visible_user(scanned,record,refs)?,
+            };
+            if let Some((reference,text,size,meta))=extracted {
                 let row=json!({"kind":"user","id":id,"text":text,"at":at,"bodyAvailable":size>PREVIEW_BYTES as u64});
                 write_row(state,scanned,record,0,None,&row,refs);
                 state.attach(&id,"body",&[(reference,meta)]);

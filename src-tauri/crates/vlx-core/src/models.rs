@@ -42,6 +42,10 @@ pub enum SessionKind {
     Grok,
     /// Zoo Code headless CLI, currently executable as `roo`, using screen/activity state fallbacks.
     Zoo,
+    /// Factory Droid (`droid`). One binary serves both views: the terminal runs the TUI and the conversation
+    /// view runs `droid exec --output-format acp`. Status comes from Droid's lifecycle hooks, injected per
+    /// launch through `--settings`.
+    Droid,
     /// Sourcegraph Amp (`amp`). The terminal runs `amp`; the conversation view speaks ACP through the
     /// separate `amp-acp` adapter (npm `amp-acp`), which the agent module resolves as its own executable.
     Amp,
@@ -72,7 +76,7 @@ impl SessionKind {
     pub fn uses_acp(self) -> bool {
         matches!(
             self,
-            Self::Antigravity | Self::Copilot | Self::Cursor | Self::Cline | Self::Kimi | Self::Grok | Self::Amp
+            Self::Antigravity | Self::Copilot | Self::Cursor | Self::Cline | Self::Kimi | Self::Grok | Self::Droid | Self::Amp
         )
     }
 
@@ -115,6 +119,7 @@ impl SessionKind {
             SessionKind::Kimi => "kimi",
             SessionKind::Kiro => "kiro",
             SessionKind::Grok => "grok",
+            SessionKind::Droid => "droid",
             SessionKind::Zoo => "zoo",
             SessionKind::Amp => "amp",
             SessionKind::Zcode => "zcode",
@@ -139,6 +144,7 @@ impl SessionKind {
             "kimi" => SessionKind::Kimi,
             "kiro" => SessionKind::Kiro,
             "grok" => SessionKind::Grok,
+            "droid" => SessionKind::Droid,
             "zoo" => SessionKind::Zoo,
             "amp" => SessionKind::Amp,
             "zcode" => SessionKind::Zcode,
@@ -204,6 +210,9 @@ pub struct Project {
     /// Always None for folder projects (which use `root_path`) and fixed system collections.
     #[serde(default)]
     pub working_dir: Option<String>,
+    /// Additional root directories attached to this project for multi-root file browsing.
+    #[serde(default)]
+    pub extra_roots: Vec<String>,
     pub created_at: i64,
 }
 
@@ -301,6 +310,9 @@ pub struct Session {
     /// usable as a sidebar filter. The stored value is the emoji itself rather than an enumerated code, so
     /// markers written by a newer build survive round-trips here. None or empty means unmarked.
     pub mark: Option<String>,
+    /// Additional root directories attached to this session when it lives in a collection rather than a folder project.
+    #[serde(default)]
+    pub extra_roots: Vec<String>,
     pub sort_order: i64,
     pub created_at: i64,
 }

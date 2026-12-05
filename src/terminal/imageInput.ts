@@ -24,7 +24,7 @@ const MIME_EXT: Record<string, string> = {
 };
 
 export function extOf(file: File): string {
-  return MIME_EXT[file.type] ?? file.name.split(".").pop() ?? "png";
+  return (Object.prototype.hasOwnProperty.call(MIME_EXT, file.type) ? MIME_EXT[file.type] : undefined) ?? file.name.split(".").pop() ?? "png";
 }
 
 /** Extract image files from a paste event's clipboardData. */
@@ -105,10 +105,24 @@ export function injectNativeImagePaste(sessionId: string): Promise<void> {
 }
 
 /**
- * Tauri/WKWebView fallback for paste events that omit DataTransfer image files: read RGBA from the
- * native clipboard, encode a PNG File, and reuse the upload path.
+ * Tauri/WKWebView fallback for paste events that omit DataTransfer image files: prefer raw encoded
+ * bytes directly from the native clipboard, falling back to RGBA + canvas PNG encoding only when the
+ * host does not expose `readImageBytes`.
  */
 export async function imageFromNativeClipboard(): Promise<File> {
+  if (typeof platform.clipboard.readImageBytes === "function") {
+    const encoded = await platform.clipboard.readImageBytes();
+    if (!encoded || encoded.bytes.byteLength === 0) {
+      throw new Error("Clipboard image is unavailable");
+    }
+    const ext =
+      (Object.prototype.hasOwnProperty.call(MIME_EXT, encoded.mime) ? MIME_EXT[encoded.mime] : undefined) ??
+      "png";
+    // Copy into a plain ArrayBuffer-backed Uint8Array so TypeScript's BlobPart typing accepts it cleanly.
+    const payload = new Uint8Array(encoded.bytes.byteLength);
+    payload.set(encoded.bytes);
+    return new File([payload], `clipboard.${ext}`, { type: encoded.mime });
+  }
   const image = await platform.clipboard.readImage();
   if (!image) throw new Error("Clipboard image is unavailable");
   const { width, height, rgba } = image;

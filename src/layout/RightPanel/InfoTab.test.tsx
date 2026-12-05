@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { InfoTab } from "./InfoTab";
-import { agentTurnStats } from "../../ipc/commands";
+import { agentTurnStats, droidSessionUsage } from "../../ipc/commands";
 import { useTermStore } from "../../store/termStore";
 import type { Session } from "../../types";
 
@@ -9,6 +9,7 @@ vi.mock("../../ipc/commands", () => ({
   agentContextInfo: vi.fn().mockResolvedValue(null),
   agentTurnStats: vi.fn().mockResolvedValue({ model: "Kiro model", contextLimit: 200000, contextPercent: 37 }),
   usageRefresh: vi.fn().mockResolvedValue(null),
+  droidSessionUsage: vi.fn().mockResolvedValue(null),
 }));
 let ampExtrasListener: ((event: unknown) => void) | null = null;
 vi.mock("../../ipc/chat", () => ({
@@ -308,6 +309,37 @@ describe("InfoTab sections", () => {
     expect(within(process).queryByText("shell")).toBeNull();
     expect(screen.getByText("Resources")).toBeTruthy();
     expect(useTermStore.getState().infoCollapsed).toEqual({ agent: true });
+  });
+});
+
+describe("Droid session usage", () => {
+  const droid = { ...session, kind: "droid", agentSessionId: "d-1" } as unknown as Session;
+  it("waits for the first reply, then shows credits and total tokens", async () => {
+    render(<InfoTab session={droid} cwd="/tmp" />);
+    expect(await screen.findByText("Appears after the first reply")).toBeTruthy();
+    expect(screen.getByText("Session usage")).toBeTruthy();
+  });
+  it("shows credits and the sum of every token kind", async () => {
+    vi.mocked(droidSessionUsage).mockResolvedValue({
+      credits: 75458, inputTokens: 524, outputTokens: 110, cacheReadTokens: 16454, cacheWriteTokens: 26667, thinkingTokens: 0,
+    });
+    render(<InfoTab session={droid} cwd="/tmp" />);
+    expect(await screen.findByText("75,458")).toBeTruthy();
+    // 524 + 110 + 16,454 + 26,667
+    expect(screen.getByText("43,755")).toBeTruthy();
+    expect(screen.queryByText(/\$/)).toBeNull();
+  });
+  it("still counts tokens when a custom model records no credits", async () => {
+    vi.mocked(droidSessionUsage).mockResolvedValue({
+      credits: 0, inputTokens: 9642, outputTokens: 3, cacheReadTokens: 128, cacheWriteTokens: 0, thinkingTokens: 0,
+    });
+    render(<InfoTab session={droid} cwd="/tmp" />);
+    expect(await screen.findByText("9,773")).toBeTruthy();
+    expect(screen.getByText("0")).toBeTruthy();
+  });
+  it("is not shown for other agents", async () => {
+    render(<InfoTab session={{ ...session, kind: "claude" } as unknown as Session} cwd="/tmp" />);
+    expect(screen.queryByText("Session usage")).toBeNull();
   });
 });
 

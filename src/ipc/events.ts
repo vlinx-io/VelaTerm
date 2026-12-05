@@ -95,6 +95,7 @@ export type StatusSignal =
         | "kiro"
         | "grok"
         | "zoo"
+        | "droid"
         | "amp"
         | "zcode"
         | null;

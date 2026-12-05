@@ -54,6 +54,7 @@ import { startUsageSync } from "./store/usageSync";
 import { watchSystemTheme } from "./theme";
 import { memoryRouteHidesRightPanel, useMemoryLocation } from "./layout/Memory/navigation";
 import { readMobileAppRoute, useMobileAppLocation } from "./layout/MobileApp/navigation";
+import { useOnboardingGate } from "./layout/Onboarding/useOnboardingGate";
 import { initPluginHost, pluginRouteHidesRightPanel } from "./plugins/host";
 import { usePluginLocation } from "./plugins/navigation";
 
@@ -104,6 +105,9 @@ const MobileAppSpace = lazy(() =>
 const GlobalSearch = lazy(() =>
   import("./layout/GlobalSearch/GlobalSearch").then((m) => ({ default: m.GlobalSearch })),
 );
+const OnboardingWizard = lazy(() =>
+  import("./layout/Onboarding/OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })),
+);
 
 /** Isolated notification side-effect host. Changes to activeSessionId, notifications, and
  * windowFocused rerender only this null component instead of the entire App tree, avoiding stalls
@@ -120,6 +124,7 @@ function App() {
   const pluginLocation = usePluginLocation();
   const mobileAppLocation = useMobileAppLocation();
   const mobileAppOpen = !isShareSurface && !!readMobileAppRoute(mobileAppLocation);
+  const onboarding = useOnboardingGate();
   const noRightPanel =
     memoryRouteHidesRightPanel(memoryLocation) ||
     pluginRouteHidesRightPanel(pluginLocation);
@@ -297,7 +302,15 @@ function App() {
   return (
     <div className="app">
       <TitleBar />
-      <div className="body">
+      {onboarding.open && (
+        <Suspense fallback={null}>
+          <OnboardingWizard
+            explicitRoute={onboarding.explicit}
+            routeStep={onboarding.step}
+          />
+        </Suspense>
+      )}
+      <div className="body" style={onboarding.open ? { display: "none" } : undefined}>
         <SidebarRail />
         <div
           className="workspace-columns"
@@ -325,7 +338,7 @@ function App() {
           </Suspense>
         )}
       </div>
-      <StatusBar />
+      {!onboarding.open && <StatusBar />}
       <Suspense fallback={null}>
         <ImportSessionsRoute />
         {!isShareSurface && <NewAgentSessionRoute />}

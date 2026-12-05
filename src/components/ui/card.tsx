@@ -30,7 +30,7 @@ function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElem
   return (
     <h3
       data-slot="card-title"
-      className={cn("text-[13px] font-semibold leading-snug tracking-tight text-foreground", className)}
+      className={cn("text-ui-md font-semibold leading-snug tracking-tight text-foreground", className)}
       {...props}
     />
   );
@@ -40,7 +40,7 @@ function CardDescription({ className, ...props }: React.HTMLAttributes<HTMLParag
   return (
     <p
       data-slot="card-description"
-      className={cn("text-[11.5px] leading-normal text-muted-foreground", className)}
+      className={cn("text-ui-sm leading-normal text-muted-foreground", className)}
       {...props}
     />
   );

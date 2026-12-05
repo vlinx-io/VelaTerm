@@ -51,7 +51,7 @@ export function SessionStatusBadge({ sessionId }: { sessionId: string }) {
         gap: 5,
         minWidth: 0,
         color: STATUS_COLORS[displayStatus],
-        fontSize: 11,
+        fontSize: "var(--ui-fs-xs)",
         whiteSpace: "nowrap",
       }}
     >

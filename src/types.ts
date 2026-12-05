@@ -5,7 +5,7 @@ export type SessionId = string;
 export type SessionStatus = "idle" | "running" | "exited" | "error";
 
 /** AI agent kind detected within a session. */
-export type AgentKind = "claude" | "codex" | "opencode" | "copilot" | "cursor" | "antigravity" | "cline" | "pi" | "omp" | "crush" | "kimi" | "kiro" | "grok" | "zoo" | "amp" | "zcode" | "deepseek";
+export type AgentKind = "claude" | "codex" | "opencode" | "copilot" | "cursor" | "antigravity" | "cline" | "pi" | "omp" | "crush" | "kimi" | "kiro" | "grok" | "zoo" | "droid" | "amp" | "zcode" | "deepseek";
 
 /**
  * Session kind, which determines launch behavior.
@@ -20,11 +20,11 @@ export type AgentKind = "claude" | "codex" | "opencode" | "copilot" | "cursor" |
  * - deepseek: DeepSeek, which runs through OpenCode's local server but keeps its own session type.
  *   It has no terminal interface and runs only in the conversation view.
  */
-export type SessionKind = "terminal" | "claude" | "codex" | "opencode" | "copilot" | "cursor" | "antigravity" | "cline" | "pi" | "omp" | "crush" | "kimi" | "kiro" | "grok" | "zoo" | "amp" | "zcode" | "deepseek" | "browser";
+export type SessionKind = "terminal" | "claude" | "codex" | "opencode" | "copilot" | "cursor" | "antigravity" | "cline" | "pi" | "omp" | "crush" | "kimi" | "kiro" | "grok" | "zoo" | "droid" | "amp" | "zcode" | "deepseek" | "browser";
 
 /** Agents with permission controls. Claude/Codex/OpenCode obtain their choices from the backend;
  * other supported agents expose a bypass switch. OpenCode injects configuration rather than a flag. */
-export const PERMISSION_TOGGLE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "copilot", "cursor", "antigravity", "cline", "omp", "crush", "kimi", "kiro", "grok", "zoo", "amp", "zcode", "deepseek"];
+export const PERMISSION_TOGGLE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "copilot", "cursor", "antigravity", "cline", "omp", "crush", "kimi", "kiro", "grok", "zoo", "droid", "amp", "zcode", "deepseek"];
 export function supportsPermissionToggle(kind: SessionKind): boolean {
   return PERMISSION_TOGGLE_KINDS.includes(kind);
 }
@@ -42,7 +42,7 @@ export function supportsPermissionToggle(kind: SessionKind): boolean {
 export type SessionEngine = "tui" | "chat";
 
 /** Agent kinds the chat engine can drive. The backend refuses the rest, so nothing may offer them. */
-export const CHAT_ENGINE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "pi", "omp", "antigravity", "zcode", "copilot", "cursor", "cline", "kimi", "grok", "amp", "deepseek"];
+export const CHAT_ENGINE_KINDS: SessionKind[] = ["claude", "codex", "opencode", "pi", "omp", "antigravity", "zcode", "copilot", "cursor", "cline", "kimi", "grok", "droid", "amp", "deepseek"];
 export function supportsChatEngine(kind: SessionKind): boolean {
   return CHAT_ENGINE_KINDS.includes(kind);
 }
@@ -61,7 +61,7 @@ export function hasTerminalInterface(kind: SessionKind): boolean {
 }
 
 /** Agents driven over the Agent Client Protocol. ACP has no way to add a message to a running turn. */
-export const ACP_CHAT_KINDS: SessionKind[] = ["antigravity", "copilot", "cursor", "cline", "kimi", "grok", "amp"];
+export const ACP_CHAT_KINDS: SessionKind[] = ["antigravity", "copilot", "cursor", "cline", "kimi", "grok", "droid", "amp"];
 
 /** Whether a message can be added to the turn already running, rather than waiting behind it. Most ACP
  * agents queue a message sent mid-turn; Antigravity's server accepts another prompt and delivers it at the
@@ -137,6 +137,8 @@ export interface Project {
   collectionId?: string | null;
   /** Optional working directory bound to a collection. Child collections without one inherit from the nearest ancestor collection with one. */
   workingDir?: string | null;
+  /** Additional root directories attached to this project for multi-root file browsing. */
+  extraRoots?: string[];
   createdAt: number;
 }
 
@@ -309,6 +311,8 @@ export interface Session {
    *  sidebar filter. The stored value is the emoji itself, so markers unknown to this build still round-trip.
    *  Empty or absent means unmarked. */
   mark?: string | null;
+  /** Additional root directories attached to this session when it lives in a collection rather than a folder project. */
+  extraRoots?: string[];
   sortOrder: number;
   createdAt: number;
 }
