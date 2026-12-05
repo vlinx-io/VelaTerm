@@ -1905,6 +1905,7 @@ const de: typeof en = {
   "doc.imgLoading": (title, size) => `${title} (${size}) wird geladen…`, // Loading {title} ({size})…
   "doc.imgBeingWritten":
     "Die Datei wird gerade geschrieben; sie wird automatisch neu geladen, sobald sie stabil ist.", // The file is being written; it will reload automatically once it settles.
+  "doc.videoDecodeFailed": "Dieses Video kann nicht abgespielt werden. Der Codec wird möglicherweise nicht unterstützt oder die Datei ist beschädigt.",
   "doc.imgDecodeFailed":
     "Dieses Bild kann nicht angezeigt werden (nicht unterstütztes oder beschädigtes Format).", // Cannot display this image (unsupported or corrupted format).
   "doc.imgFit": "Einpassen", // Fit

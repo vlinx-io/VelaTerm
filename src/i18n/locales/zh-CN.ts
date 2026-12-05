@@ -1858,6 +1858,7 @@ const zhCN: typeof en = {
     `只读：仅显示前 10 MB（共 ${size}）。已禁用保存，以免覆盖文件其余部分。`,
   "doc.imgLoading": (title, size) => `正在加载 ${title}（${size}）…`,
   "doc.imgBeingWritten": "文件正在被写入，待写入稳定后将自动重新加载。",
+  "doc.videoDecodeFailed": "无法播放此视频。可能不支持其编解码器，或文件已损坏。",
   "doc.imgDecodeFailed": "无法显示该图片（格式不支持或文件已损坏）。",
   "doc.imgFit": "适应窗口",
   "doc.imgActual": "1:1",

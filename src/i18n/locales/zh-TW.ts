@@ -1861,6 +1861,7 @@ const zhTW: typeof en = {
     `唯讀：僅顯示前 10 MB（共 ${size}）。已停用儲存，以免覆蓋檔案其餘部分。`,
   "doc.imgLoading": (title, size) => `正在載入 ${title}（${size}）…`, // Loading {title} ({size})…
   "doc.imgBeingWritten": "檔案正在寫入，待寫入穩定後將自動重新載入。", // The file is being written; it will reload automatically once it settles.
+  "doc.videoDecodeFailed": "無法播放此影片。可能不支援其編解碼器，或檔案已損壞。",
   "doc.imgDecodeFailed": "無法顯示該圖片（格式不支援或檔案已損壞）。", // Cannot display this image (unsupported or corrupted format).
   "doc.imgFit": "適應視窗", // Fit
   "doc.imgActual": "1:1", // 1:1

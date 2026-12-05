@@ -1918,6 +1918,7 @@ const ru: typeof en = {
   "doc.imgLoading": (title, size) => `Загрузка ${title} (${size})…`, // Loading {title} ({size})…
   "doc.imgBeingWritten":
     "Файл сейчас записывается; он будет перезагружен автоматически, как только запись завершится.", // The file is being written; it will reload automatically once it settles.
+  "doc.videoDecodeFailed": "Не удалось воспроизвести видео. Кодек может не поддерживаться или файл повреждён.",
   "doc.imgDecodeFailed":
     "Не удаётся отобразить это изображение (неподдерживаемый или повреждённый формат).", // Cannot display this image (unsupported or corrupted format).
   "doc.imgFit": "Вписать", // Fit

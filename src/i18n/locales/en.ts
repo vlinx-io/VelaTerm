@@ -1912,6 +1912,7 @@ const en = {
     `Loading ${title} (${size})…`,
   "doc.imgBeingWritten":
     "The file is being written; it will reload automatically once it settles.",
+  "doc.videoDecodeFailed": "Cannot play this video. Its codec may be unsupported, or the file may be damaged.",
   "doc.imgDecodeFailed":
     "Cannot display this image (unsupported or corrupted format).",
   "doc.imgFit": "Fit",

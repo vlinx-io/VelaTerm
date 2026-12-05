@@ -1913,6 +1913,7 @@ const es: typeof en = {
   "doc.imgLoading": (title, size) => `Cargando ${title} (${size})…`, // Loading {title} ({size})…
   "doc.imgBeingWritten":
     "El archivo se está escribiendo; se recargará automáticamente cuando se estabilice.", // The file is being written; it will reload automatically once it settles.
+  "doc.videoDecodeFailed": "No se puede reproducir este vídeo. El códec puede no ser compatible o el archivo puede estar dañado.",
   "doc.imgDecodeFailed":
     "No se puede mostrar esta imagen (formato no compatible o archivo dañado).", // Cannot display this image (unsupported or corrupted format).
   "doc.imgFit": "Ajustar", // Fit

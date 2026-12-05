@@ -31,6 +31,12 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it("opens an MP4 chat link in a document tab", () => {
+  render(<Markdown text="[Play video](/tmp/film.mp4)" />);
+  fireEvent.click(screen.getByRole("link", { name: "Play video" }));
+  expect(openDocTab).toHaveBeenCalledWith("/tmp/film.mp4");
+});
+
 it("opens the screenshot link in an application document tab instead of navigating to a web path", () => {
   render(<Markdown text="[查看对照截图](/tmp/vlx-chinese-font-comparison.png)" />);
   const link = screen.getByRole("link", { name: "查看对照截图" });

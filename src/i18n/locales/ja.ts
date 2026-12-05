@@ -1900,6 +1900,7 @@ const ja: typeof en = {
   "doc.imgLoading": (title, size) => `${title}（${size}）を読み込み中…`, // Loading {title} ({size})…
   "doc.imgBeingWritten":
     "ファイルは書き込み中です。安定したら自動で再読み込みします。", // The file is being written; it will reload automatically once it settles.
+  "doc.videoDecodeFailed": "この動画を再生できません。コーデックが未対応か、ファイルが破損している可能性があります。",
   "doc.imgDecodeFailed":
     "この画像を表示できません（未対応の形式か破損しています）。", // Cannot display this image (unsupported or corrupted format).
   "doc.imgFit": "ウィンドウに合わせる", // Fit

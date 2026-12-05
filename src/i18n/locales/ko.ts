@@ -1888,6 +1888,7 @@ const ko: typeof en = {
   "doc.imgLoading": (title, size) => `${title} (${size}) 불러오는 중…`, // Loading {title} ({size})…
   "doc.imgBeingWritten":
     "파일이 기록되는 중입니다. 안정되면 자동으로 다시 불러옵니다.", // The file is being written; it will reload automatically once it settles.
+  "doc.videoDecodeFailed": "동영상을 재생할 수 없습니다. 지원하지 않는 코덱이거나 파일이 손상되었을 수 있습니다.",
   "doc.imgDecodeFailed":
     "이 이미지를 표시할 수 없습니다 (지원되지 않거나 손상된 형식).", // Cannot display this image (unsupported or corrupted format).
   "doc.imgFit": "창에 맞춤", // Fit
