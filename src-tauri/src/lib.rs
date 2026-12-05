@@ -16,6 +16,9 @@ pub mod plugins;
 // GUI-only Windows fix returning keyboard focus to the webview when a window is reactivated.
 #[cfg(all(feature = "gui", target_os = "windows"))]
 mod focus_win;
+// macOS App Nap opt-out so backgrounded/headless hosts never get starved behind child workloads.
+#[cfg(target_os = "macos")]
+mod macos_activity;
 // Tauri command registry is compiled only for GUI builds.
 #[cfg(feature = "gui")]
 mod commands;
@@ -1024,6 +1027,7 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
                     }
                 });
                 install_macos_dock_menu(app.handle());
+                macos_activity::disable_app_nap();
             }
 
             // Register the Windows AppUserModelId so bare no-bundle releases can display toasts.
@@ -1039,8 +1043,9 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
                 .map_err(|e| format!("failed to get app data dir: {e}"))?;
             std::fs::create_dir_all(&data_dir)
                 .map_err(|e| format!("failed to create data dir: {e}"))?;
-            // Record data_dir so Windows SSH connections prefer bundled tools over a broken/missing PATH install.
+            // Record data_dir so Windows SSH connections and Git Bash lookups resolve full installations.
             ssh_remote::set_data_dir(data_dir.clone());
+            agent::gitbash::set_data_dir(data_dir.clone());
             diagnostics::init(&data_dir, VERSION);
             let db = Db::open(&data_dir.join("vlx-term.db"))?;
             db::system_collections::ensure(&db.conn.lock().unwrap())?;
@@ -1386,6 +1391,7 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
             commands::gitbash_status,
             commands::download_full_gitbash,
             commands::read_recording,
+            commands::clipboard_read_image,
             commands::save_pasted_image,
             commands::save_doc_image,
             // 3) Remote-access host management that owns live WebServer state.
@@ -2290,9 +2296,12 @@ fn serve_args_error_message(error: &str) -> String {
 
 /// Fallible `run_serve` implementation extracted for `?` error propagation.
 fn serve_main(args: &ServeArgs) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    macos_activity::disable_app_nap();
     let identifier = serve_identifier();
     let data_dir = serve_data_dir(args, &identifier)?;
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("failed to create data dir: {e}"))?;
+    agent::gitbash::set_data_dir(data_dir.clone());
     diagnostics::init(&data_dir, VERSION);
     let db = Db::open(&data_dir.join("vlx-term.db"))?;
     db::system_collections::ensure(&db.conn.lock().unwrap())?;

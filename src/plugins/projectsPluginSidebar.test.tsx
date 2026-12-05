@@ -46,6 +46,7 @@ vi.mock("../ipc/transport", async (original) => ({
 }));
 
 import { setLang } from "../i18n";
+import { LeftSidebar } from "../layout/LeftSidebar/LeftSidebar";
 import { ProjectTree } from "../layout/LeftSidebar/ProjectTree";
 import { SYSTEM_PROJECTS } from "../layout/LeftSidebar/systemCollections";
 import { useTermStore } from "../store/termStore";
@@ -330,5 +331,254 @@ describe("projects-mode plugin sidebar and hot-reload lifecycle", () => {
       fireEvent.click(screen.getByText("src").closest(".row.file-entry")!);
     });
     expect(await screen.findByText("main.ts")).toBeTruthy();
+  });
+
+  it("opens files only on double-click when rail.fileOpenMode is double-click", async () => {
+    const { invoke } = await import("../ipc/transport");
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "list_dir") {
+        const p = String(args?.path ?? "");
+        if (p === "/Users/test/vlx-audit") {
+          return [{ name: "package.json", isDir: false, isHidden: false, gitBadge: null }];
+        }
+      }
+      return { isRepo: false };
+    });
+
+    const summary = makeRebasedSummary(1, true, "0.1.0");
+    summary.id = "vlx-audit";
+    summary.ui!.rail!.sidebarMode = "project-files";
+    summary.ui!.rail!.fileOpenMode = "double-click";
+    mockPluginIpc.list = [summary];
+    await act(async () => {
+      await refreshPlugins();
+    });
+
+    act(() => {
+      pluginNavigate(pluginUrl("vlx-audit", "overview", { git: "/Users/test/vlx-audit" }));
+    });
+
+    await act(async () => {
+      render(
+        <ProjectTree
+          section="plugin:vlx-audit"
+          childMode="files"
+          view={{
+            id: "v1",
+            name: "Main",
+            treeFilter: "",
+            statusFilter: null,
+            statusFilterIds: null,
+            markFilter: null,
+            collapsedOverrides: null,
+          }}
+          isPrimary
+          onContext={() => {}}
+          contextId={null}
+          renamingId={null}
+          renameVal=""
+          renameError={null}
+          setRenameVal={() => {}}
+          commitRename={() => {}}
+          cancelRename={() => {}}
+          onAddSession={() => {}}
+          onAddGroup={() => {}}
+          onNewCollection={() => {}}
+        />,
+      );
+    });
+
+    const fileRow = (await screen.findByText("package.json")).closest(".row.file-entry")!;
+
+    // Single click only selects the row without leaving the audit plugin or opening a doc tab.
+    await act(async () => {
+      fireEvent.click(fileRow);
+    });
+    expect(Object.keys(useTermStore.getState().docTabs)).toHaveLength(0);
+    expect(fileRow.className).toContain("sel");
+
+    // Double click opens the file in a document tab.
+    await act(async () => {
+      fireEvent.doubleClick(fileRow);
+    });
+    expect(Object.values(useTermStore.getState().docTabs).some((t) => t.path === "/Users/test/vlx-audit/package.json")).toBe(true);
+  });
+
+  it("hides dotfiles and OS-hidden entries by default in project-files mode and reveals them when toggled", async () => {
+    const { invoke } = await import("../ipc/transport");
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "list_dir") {
+        const p = String(args?.path ?? "");
+        if (p === "/Users/test/vlx-audit") {
+          return [
+            { name: ".claude", isDir: true, isHidden: true, gitBadge: null },
+            { name: ".env", isDir: false, isHidden: true, gitBadge: null },
+            { name: "AppData", isDir: true, isHidden: true, gitBadge: null },
+            { name: "src", isDir: true, isHidden: false, gitBadge: null },
+            { name: "package.json", isDir: false, isHidden: false, gitBadge: null },
+          ];
+        }
+        if (p === "/Users/test/vlx-audit/.claude") {
+          return [{ name: "settings.json", isDir: false, isHidden: false, gitBadge: null }];
+        }
+      }
+      return { isRepo: false };
+    });
+
+    const summary = makeRebasedSummary(1, true, "0.1.0");
+    summary.ui!.rail!.sidebarMode = "project-files";
+    mockPluginIpc.list = [summary];
+    await act(async () => {
+      await refreshPlugins();
+    });
+
+    useTermStore.setState({ showHiddenProjectFiles: false });
+    act(() => {
+      pluginNavigate(pluginUrl("rebased", "log", { git: "/Users/test/vlx-audit" }));
+    });
+
+    await act(async () => {
+      render(
+        <ProjectTree
+          section="plugin:rebased"
+          childMode="files"
+          view={{
+            id: "v1",
+            name: "Main",
+            treeFilter: "",
+            statusFilter: null,
+            statusFilterIds: null,
+            markFilter: null,
+            collapsedOverrides: null,
+          }}
+          isPrimary
+          onContext={() => {}}
+          contextId={null}
+          renamingId={null}
+          renameVal=""
+          renameError={null}
+          setRenameVal={() => {}}
+          commitRename={() => {}}
+          cancelRename={() => {}}
+          onAddSession={() => {}}
+          onAddGroup={() => {}}
+          onNewCollection={() => {}}
+        />,
+      );
+    });
+
+    // Visible files render immediately; hidden dotfiles and OS-hidden folders stay hidden by default.
+    expect(await screen.findByText("src")).toBeTruthy();
+    expect(screen.getByText("package.json")).toBeTruthy();
+    expect(screen.queryByText(".claude")).toBeNull();
+    expect(screen.queryByText(".env")).toBeNull();
+    expect(screen.queryByText("AppData")).toBeNull();
+
+    // Enabling showHiddenProjectFiles reveals all hidden items and allows expanding hidden folders.
+    await act(async () => {
+      useTermStore.setState({ showHiddenProjectFiles: true });
+    });
+    expect(await screen.findByText(".claude")).toBeTruthy();
+    expect(screen.getByText(".env")).toBeTruthy();
+    expect(screen.getByText("AppData")).toBeTruthy();
+    expect(screen.getByText(".env").closest(".row.file-entry")?.className).toContain("dimmed");
+
+    await act(async () => {
+      fireEvent.click(screen.getByText(".claude").closest(".row.file-entry")!);
+    });
+    expect(await screen.findByText("settings.json")).toBeTruthy();
+
+    // Turning it back off hides both the hidden folder and its expanded descendants.
+    await act(async () => {
+      useTermStore.setState({ showHiddenProjectFiles: false });
+    });
+    expect(screen.queryByText(".claude")).toBeNull();
+    expect(screen.queryByText("settings.json")).toBeNull();
+    expect(screen.queryByText(".env")).toBeNull();
+    expect(screen.getByText("src")).toBeTruthy();
+  });
+
+  it("renders a show/hide hidden files toggle in LeftSidebar for project-files mode", async () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    try {
+    const { invoke } = await import("../ipc/transport");
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "list_dir") {
+        const p = String(args?.path ?? "");
+        if (p === "/Users/test/vlx-audit") {
+          return [
+            { name: ".agents", isDir: true, isHidden: true, gitBadge: null },
+            { name: "src", isDir: true, isHidden: false, gitBadge: null },
+          ];
+        }
+      }
+      return { isRepo: false };
+    });
+
+    const summary = makeRebasedSummary(1, true, "0.1.0");
+    summary.ui!.rail!.sidebarMode = "project-files";
+    mockPluginIpc.list = [summary];
+    await act(async () => {
+      await refreshPlugins();
+    });
+
+    useTermStore.setState({
+      showHiddenProjectFiles: false,
+      sidebarTreeViews: [
+        {
+          id: "rebased-view",
+          name: "Rebased",
+          treeFilter: "",
+          statusFilter: null,
+          statusFilterIds: null,
+          markFilter: null,
+          collapsedOverrides: null,
+        },
+      ],
+      sidebarTreeTabs: [
+        {
+          id: "tab-rebased",
+          section: "plugin:rebased",
+          root: { kind: "leaf", paneId: "p-rebased", viewId: "rebased-view" },
+          activeViewId: "rebased-view",
+        },
+      ],
+      primarySidebarTreeViewId: "rebased-view",
+      activeSidebarTreeViewId: "rebased-view",
+    });
+
+    act(() => {
+      pluginNavigate(pluginUrl("rebased", "log", { git: "/Users/test/vlx-audit" }));
+    });
+
+    await act(async () => {
+      render(<LeftSidebar />);
+    });
+
+    expect(await screen.findByText("src")).toBeTruthy();
+    expect(screen.queryByText(".agents")).toBeNull();
+
+    const toggle = screen.getByRole("button", { name: "Show hidden files" });
+    expect(toggle.closest(".sidebar-tree-search")).not.toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+
+    expect(await screen.findByText(".agents")).toBeTruthy();
+    const hideBtn = screen.getByRole("button", { name: "Hide hidden files" });
+    expect(hideBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(hideBtn.classList.contains("on")).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(hideBtn);
+    });
+
+    expect(screen.queryByText(".agents")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show hidden files" }).getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

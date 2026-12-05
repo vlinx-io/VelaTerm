@@ -123,13 +123,13 @@ function renderBlocks(tokens: Token[] | undefined, kp: string): ReactNode[] {
             style={
               isVersion
                 ? {
-                    fontSize: 13,
+                    fontSize: "var(--ui-fs)",
                     fontWeight: 600,
                     color: "var(--text-primary)",
                     margin: "18px 0 8px",
                   }
                 : {
-                    fontSize: 11,
+                    fontSize: "var(--ui-fs-xs)",
                     fontWeight: 600,
                     letterSpacing: 0.6,
                     textTransform: "uppercase",
@@ -188,7 +188,7 @@ function renderBlocks(tokens: Token[] | undefined, kp: string): ReactNode[] {
               overflowX: "auto",
               background: "var(--bg-elevated)",
               fontFamily: "var(--font-mono, monospace)",
-              fontSize: 11.5,
+              fontSize: "var(--ui-fs-sm)",
             }}
           >
             {(tk as Tokens.Code).text}
@@ -235,7 +235,7 @@ function ReleaseNotes({ markdown }: { markdown: string }) {
   const t = useT();
   if (!markdown.trim()) {
     return (
-      <div style={{ fontSize: 12.5, color: "var(--text-dim)", fontStyle: "italic" }}>
+      <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-dim)", fontStyle: "italic" }}>
         {t("updater.noNotes")}
       </div>
     );
@@ -270,14 +270,14 @@ export function UpdateModal() {
 
         <Separator />
 
-        <div className="max-h-[320px] overflow-y-auto pr-3 text-[12.5px] leading-relaxed text-muted-foreground">
+        <div className="max-h-[320px] overflow-y-auto pr-3 text-ui leading-relaxed text-muted-foreground">
           <ReleaseNotes markdown={releaseNotes} />
         </div>
 
         <Separator />
 
         <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-[var(--accent-line)] bg-[var(--accent-soft)] px-3 py-2.5">
-          <div className="flex-1 basis-[280px] text-[12px] leading-relaxed text-foreground">
+          <div className="flex-1 basis-[280px] text-ui-sm leading-relaxed text-foreground">
             {t("share.subtitle")}
           </div>
           <Button
@@ -295,7 +295,7 @@ export function UpdateModal() {
         </div>
 
         {stage.kind === "available" && win && (
-          <div className="text-[11.5px] text-muted-foreground">
+          <div className="text-ui-sm text-muted-foreground">
             {manualOnly ? t("updater.portableNotice") : t("updater.windowsNotice")}
           </div>
         )}
@@ -303,17 +303,17 @@ export function UpdateModal() {
           <DownloadProgress received={stage.received} total={stage.total} />
         )}
         {stage.kind === "installing" && (
-          <div className="text-[12px] text-muted-foreground">
+          <div className="text-ui-sm text-muted-foreground">
             {win ? t("updater.installingWindows") : t("updater.installing")}
           </div>
         )}
         {stage.kind === "ready" && (
-          <div className="text-[12px] text-muted-foreground">
+          <div className="text-ui-sm text-muted-foreground">
             {t("updater.installed")}
           </div>
         )}
         {stage.kind === "error" && (
-          <Alert variant="warning" className="py-2 text-[12px]">
+          <Alert variant="warning" className="py-2 text-ui-sm">
             {t("updater.downloadFailed", stage.detail)}
           </Alert>
         )}
@@ -394,7 +394,7 @@ function DownloadProgress({ received, total }: { received: number; total: number
         value={total > 0 ? pct : 100}
         indicatorClassName={total > 0 ? undefined : "opacity-40 animate-pulse"}
       />
-      <div className="text-[11.5px] text-muted-foreground">
+      <div className="text-ui-sm text-muted-foreground">
         {total > 0
           ? t("updater.downloadingPct", pct)
           : t("updater.downloadingBytes", mb(received))}

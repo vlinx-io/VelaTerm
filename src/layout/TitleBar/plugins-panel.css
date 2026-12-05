@@ -65,6 +65,6 @@
   flex: 1;
   min-width: 0;
   width: auto;
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   padding: 5px 8px;
 }

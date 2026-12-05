@@ -392,7 +392,7 @@ export function SidebarRail() {
               }}
             >
               <span className="sys-collection-ic is-mobile">
-                <Icons.phone size={16} />
+                <Icons.phone size={18} />
               </span>
             </button>
           );
@@ -438,7 +438,7 @@ export function SidebarRail() {
                 }
               }}
             >
-              <PluginIcon plugin={plugin} size={16} />
+              <PluginIcon plugin={plugin} size={18} />
               <PluginRailBadge pluginId={plugin.id} />
             </button>
           );
@@ -486,7 +486,7 @@ export function SidebarRail() {
               }
             }}
           >
-            <SystemCollectionIcon section={id} size={16} />
+            <SystemCollectionIcon section={id} size={18} />
             {pending > 0 && (
               <span className="sidebar-rail-pending" aria-hidden="true">
                 {pending > 99 ? "99+" : pending}
@@ -554,7 +554,7 @@ function RailFooter() {
             }
           }}
         >
-          <Icons.gear size={16} />
+          <Icons.gear size={18} />
         </button>
       )}
 
@@ -565,7 +565,7 @@ function RailFooter() {
           title={accountLabel}
           aria-label={accountLabel}
         >
-          <Icons.account size={16} />
+          <Icons.account size={18} />
         </SharingLink>
       )}
 
@@ -579,7 +579,7 @@ function RailFooter() {
           void platform.opener.openExternal(siteUrl("/feedback")).catch(() => {});
         }}
       >
-        <Icons.feedback size={16} />
+        <Icons.feedback size={18} />
       </button>
 
       {/* Public share windows serve a single grant, so sharing and settings stay hidden there. */}
@@ -591,11 +591,11 @@ function RailFooter() {
           aria-label={t("titlebar.share")}
           onClick={() => setShareOpen(!shareOpen)}
         >
-          <Icons.share size={16} />
+          <Icons.share size={18} />
         </button>
       )}
 
-      {!isShareSurface && <GameCenterLink className="sidebar-rail-btn sidebar-rail-tool" iconSize={16} />}
+      {!isShareSurface && <GameCenterLink className="sidebar-rail-btn sidebar-rail-tool" iconSize={18} />}
     </>
   );
 }

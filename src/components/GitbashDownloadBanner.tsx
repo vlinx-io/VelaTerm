@@ -83,7 +83,7 @@ export function GitbashDownloadBanner() {
       className="fixed bottom-9 right-4 z-[1000] w-auto max-w-[360px] flex-col gap-2 shadow-[var(--sh-shadow-md)]"
     >
       <div className="flex w-full items-center gap-2">
-        <span className="flex-1 truncate text-[12px]">{text}</span>
+        <span className="flex-1 truncate text-ui-sm">{text}</span>
         {state.kind === "error" && (
           <Button
             type="button"

@@ -1,6 +1,6 @@
 /* New Session tab: a centered setup card above a chat-style composer, filling the center stage. */
 .nsv {
-  --seg-font-size: calc(var(--ui-fs) - 1px);
+  --seg-font-size: var(--ui-fs-sm);
   position: absolute;
   inset: 0;
   display: flex;
@@ -16,9 +16,10 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: safe center;
+  /* Top-anchor so switching between Project, Task, and Chat keeps the hero and mode buttons fixed. */
+  justify-content: flex-start;
   gap: 18px;
-  padding: 32px 24px 16px;
+  padding: clamp(28px, 10vh, 104px) 24px 16px;
 }
 .nsv-main > * { flex-shrink: 0; }
 .nsv-hero {
@@ -29,19 +30,19 @@
   text-align: center;
 }
 .nsv-hero-icon { display: grid; place-items: center; }
-.nsv-hero h1 { margin: 0; font-size: calc(var(--ui-fs) + 7.5px); font-weight: 600; }
-.nsv-target { margin: 0; color: var(--text-dim); font-size: var(--ui-fs); overflow-wrap: anywhere; }
+.nsv-hero h1 { margin: 0; font-size: var(--ui-fs-2xl); font-weight: 600; }
+.nsv-target { margin: 0; min-height: 1.4em; line-height: 1.4; color: var(--text-dim); font-size: var(--ui-fs); overflow-wrap: anywhere; }
 .nsv-card {
-  width: min(640px, 100%);
+  width: min(680px, 100%);
   box-sizing: border-box;
-  padding: 16px;
+  padding: 20px;
   border: 1px solid var(--sh-border);
   border-radius: calc(var(--sh-radius) + 2px);
   background: var(--sh-card);
   box-shadow: var(--sh-shadow-xs);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 .nsv-grid {
   display: grid;
@@ -49,8 +50,10 @@
   gap: 12px 14px;
 }
 .nsv-grid .launch-field { min-width: 0; }
-.nsv-grid .vlx-field-label, .nsv .vlx-btn { font-size: calc(var(--ui-fs) - 0.5px); }
-.nsv-grid .vlx-field-hint { font-size: calc(var(--ui-fs) - 1.5px); }
+/* Full-width project row keeps Agent/Model and Reasoning effort/Permission aligned across modes. */
+.nsv-location { grid-column: 1 / -1; min-width: 0; }
+.nsv-grid .vlx-field-label, .nsv .vlx-btn { font-size: var(--ui-fs-sm); }
+.nsv-grid .vlx-field-hint { font-size: var(--ui-fs-xs); }
 .nsv-empty { align-items: center; text-align: center; }
 .nsv-empty p { margin: 0; }
 .nsv-notice {
@@ -64,7 +67,7 @@
 }
 .nsv-composer-wrap {
   flex: none;
-  width: min(760px, calc(100% - 48px));
+  width: min(800px, calc(100% - 48px));
   margin: 0 auto 20px;
   display: flex;
   flex-direction: column;
@@ -104,13 +107,15 @@
   gap: 10px;
   padding: 6px 8px 8px 16px;
 }
-.nsv-hint { color: var(--text-faint); font-size: calc(var(--ui-fs) - 1px); }
+.nsv-hint { color: var(--text-faint); font-size: var(--ui-fs-sm); }
 .nsv-start { display: inline-flex; align-items: center; gap: 6px; }
 .nsv-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 14px;
+  /* Reserve toolbar height in Chat mode so the composer does not shift vertically on mode switches. */
+  min-height: max(var(--sh-ctrl-h, 34px), calc(var(--sh-ctrl-h-sm, 30px) + 6px));
   padding: 0 6px;
 }
 .nsv-check {
@@ -122,13 +127,13 @@
   cursor: pointer;
 }
 .nsv-check.is-disabled { color: var(--text-faint); cursor: not-allowed; }
-.nsv-check-note { margin-left: -8px; color: var(--text-faint); font-size: calc(var(--ui-fs) - 1px); }
+.nsv-check-note { margin-left: -8px; color: var(--text-faint); font-size: var(--ui-fs-sm); }
 /* The shared .vlx-input supplies border, background, radius, font and focus; this only sizes it to the
    view switch beside it. */
 .nsv-worktree-name {
-  width: 220px;
+  width: 232px;
   max-width: 100%;
-  height: calc(var(--ui-fs) + 13.5px);
+  min-height: var(--sh-ctrl-h, 34px);
 }
 .nsv-worktree-name::placeholder { color: var(--text-faint); }
 .nsv-error { margin: 0; padding: 0 6px; color: var(--red); font-size: var(--ui-fs); overflow-wrap: anywhere; }
@@ -139,18 +144,18 @@
 
 /* Session type switch: three choices above the setup card. The selected one has an accent border all round. */
 .nsv-types {
-  width: min(640px, 100%);
+  width: min(680px, 100%);
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 .nsv-type {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--sh-border);
   border-radius: calc(var(--sh-radius) + 2px);
   background: var(--sh-card);
@@ -161,13 +166,13 @@
   cursor: pointer;
   transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
 }
-.nsv-type:hover:not(:disabled) { background: var(--sh-accent); border-color: var(--sh-input); }
+.nsv-type:hover:not(:disabled):not(.is-active) { background: var(--sh-accent); border-color: var(--sh-input); }
 .nsv-type.is-active { border-color: var(--accent); background: var(--accent-soft); }
 .nsv-type:disabled { opacity: .5; cursor: default; }
 .nsv-type:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .nsv-type-head { display: flex; align-items: center; gap: 6px; }
-.nsv-type-name { font-weight: 600; font-size: calc(var(--ui-fs) + 0.5px); }
-.nsv-type-hint { color: var(--text-dim); font-size: calc(var(--ui-fs) - 1px); line-height: 1.4; }
+.nsv-type-name { font-weight: 600; font-size: var(--ui-fs); }
+.nsv-type-hint { color: var(--text-dim); font-size: var(--ui-fs-sm); line-height: 1.4; }
 @media (max-width: 560px) {
   .nsv-types { grid-template-columns: minmax(0, 1fr); }
 }

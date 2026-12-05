@@ -440,18 +440,17 @@ export async function revealPath(path: string): Promise<void> {
 
 /**
  * Uploads a pasted/dropped image and returns its absolute server path for insertion into the terminal so an agent
- * can read it. Desktop calls `save_pasted_image` with number[] bytes. Browser/remote invokes it over the authenticated
- * terminal WebSocket, inheriting E2EE in paired mode. This replaces cookie-only POST /api/upload, which returned 401
- * for pairing links. Base64 is roughly three times smaller than number[] and stays within the WS frame limit.
+ * can read it. Desktop sends raw binary bytes over Tauri IPC (`x-vlx-ext` header) to avoid multi-megabyte JSON
+ * number-array serialization. Browser/remote invokes it over the authenticated terminal WebSocket, inheriting E2EE
+ * in paired mode. Base64 is roughly three times smaller than number[] and stays within the WS frame limit.
  */
 export async function uploadImage(
   bytes: Uint8Array,
   ext: string,
 ): Promise<string> {
   if (isTauri) {
-    return tauriInvoke<string>("save_pasted_image", {
-      bytes: Array.from(bytes),
-      ext,
+    return tauriInvoke<string>("save_pasted_image", bytes, {
+      headers: { "x-vlx-ext": encodeURIComponent(ext) },
     });
   }
   return wsClient.invoke<string>("save_pasted_image", {
@@ -465,7 +464,7 @@ export async function uploadImage(
  * `assets/xxx.png` path. Unlike temporary absolute-path {@link uploadImage} assets for terminal agents, document
  * images must persist and remain portable through Git or sharing, matching Typora.
  *
- * For saved documents, `save_doc_image` writes on the document host via native Tauri or authenticated WebSocket.
+ * For saved documents, `save_doc_image` writes on the document host via raw binary Tauri IPC or authenticated WebSocket.
  * Only an explicitly missing docPath falls back to temporary-image handling.
  */
 export async function uploadDocImage(
@@ -475,10 +474,11 @@ export async function uploadDocImage(
 ): Promise<string> {
   if (docPath) {
     if (isTauri) {
-      return tauriInvoke<string>("save_doc_image", {
-        docPath,
-        bytes: Array.from(bytes),
-        ext,
+      return tauriInvoke<string>("save_doc_image", bytes, {
+        headers: {
+          "x-vlx-doc-path": encodeURIComponent(docPath),
+          "x-vlx-ext": encodeURIComponent(ext),
+        },
       });
     }
     return wsClient.invoke<string>("save_doc_image", {
@@ -596,4 +596,10 @@ export function onTransportReconnect(callback: () => void): () => void {
 export function onTransportDisconnect(callback: () => void): () => void {
   if (isTauri) return () => {};
   return wsClient.onConnState(state => { if (state === "offline") callback(); });
+}
+
+/** Whether the underlying transport is currently connected (always online for local desktop IPC). */
+export function getTransportState(): "online" | "offline" {
+  if (isTauri) return "online";
+  return wsClient.getConnState();
 }

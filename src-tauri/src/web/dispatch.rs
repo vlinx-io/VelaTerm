@@ -551,6 +551,12 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 .map_err(|e| format!("Invalid sessions: {e}"))?;
             to_value(crate::agent::history::import(app, &req_str(args, "projectId")?, selected)?)
         }
+        "discover_agent_projects" => to_value(crate::agent::history::discover_projects(app)?),
+        "import_agent_projects" => {
+            let items = serde_json::from_value(args.get("projects").cloned().ok_or("Missing projects")?)
+                .map_err(|e| format!("Invalid projects: {e}"))?;
+            to_value(crate::agent::history::import_projects(app, items)?)
+        }
         "create_session" => to_value(core::create_session(
             app,
             &req_str(args, "projectId")?,
@@ -695,6 +701,22 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 working_dir.as_deref(),
             )?)
         }
+        "add_extra_root" => {
+            let path = req_str(args, "path")?;
+            guard_remote_path(app, origin, &path)?;
+            to_value(core::add_extra_root(
+                app,
+                req_kind::<NodeKind>(args, "kind")?,
+                &req_str(args, "id")?,
+                &path,
+            )?)
+        }
+        "remove_extra_root" => to_value(core::remove_extra_root(
+            app,
+            req_kind::<NodeKind>(args, "kind")?,
+            &req_str(args, "id")?,
+            &req_str(args, "path")?,
+        )?),
         "set_session_archived" => {
             core::set_session_archived(app, &req_str(args, "id")?, req_bool(args, "archived")?)?;
             Ok(Value::Null)
@@ -771,8 +793,16 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         // on the staged diff; session changes read agent recordings but return only repository paths.
         "git_draft_message" => {
             let cwd = req_str(args, "cwd")?;
+            let caller = args.get("caller").and_then(Value::as_str).filter(|s| !s.is_empty()).map(crate::models::SessionKind::from_db);
             guard_remote_path(app, origin, &cwd)?;
-            crate::git::assist::draft_message(app, &cwd, |path| guard_remote_path(app, origin, path))
+            crate::git::assist::draft_message(app, &cwd, caller, |path| guard_remote_path(app, origin, path))
+        }
+        "git_draft_pull_request" => {
+            let cwd = req_str(args, "cwd")?;
+            let base = args.get("base").and_then(Value::as_str);
+            let caller = args.get("caller").and_then(Value::as_str).filter(|s| !s.is_empty()).map(crate::models::SessionKind::from_db);
+            guard_remote_path(app, origin, &cwd)?;
+            crate::git::assist::draft_pull_request(app, &cwd, base, caller, |path| guard_remote_path(app, origin, path))
         }
         "git_session_changes" => {
             let cwd = req_str(args, "cwd")?;
@@ -2130,6 +2160,11 @@ mod tests {
         std::fs::create_dir_all(&inside).unwrap();
         assert!(remote("create_virtual_project", json!({"name": "Bad", "workingDir": inside})).is_err());
         assert!(remote("set_collection_working_dir", json!({"projectId": child["id"], "workingDir": inside})).is_err());
+        assert!(remote("add_extra_root", json!({"kind": "project", "id": child["id"], "path": inside})).is_err());
+        let added = local("add_extra_root", json!({"kind": "session", "id": session["id"], "path": child_dir})).unwrap();
+        assert_eq!(added, json!([expected_child]));
+        let removed = local("remove_extra_root", json!({"kind": "session", "id": session["id"], "path": expected_child})).unwrap();
+        assert_eq!(removed, json!([]));
 
         drop(app);
         let _ = std::fs::remove_dir_all(&workspace);
@@ -3075,6 +3110,7 @@ mod tests {
         "git_continue_operation",
         "git_watch", // returns the repository root; events carry no file content
         "fs_watch",  // metadata only: changed directory paths below a directory, like list_dir
+        "remove_extra_root", // database-only detach: removes a saved path string without touching the filesystem (must work for deleted directories)
         // Object-database reads like the history arms above; never a caller-named file on disk.
         "git_branch_compare",
         "git_range_files",

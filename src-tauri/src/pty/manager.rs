@@ -297,7 +297,7 @@ impl PtyManager {
         }
         // A delayed terminal launch must not cross a completed Chat handoff.
         let transition_app=app.clone();
-        let _transition=kind.supports_chat().then(||transition_app.chat().engine_guard());
+        let _transition=kind.supports_chat().then(||transition_app.chat().engine_guard(&id));
         if kind.supports_chat() {
             let session=crate::db::repo::get_session(&app.db().conn.lock().unwrap(),&id)?
                 .ok_or("Session not found")?;
@@ -651,6 +651,20 @@ impl PtyManager {
         // Hooks and shims call this absolute path. Keep it outside data-directory handling so Codex lifecycle
         // hooks remain available even if the data directory cannot be resolved.
         cmd.env("VLX_EXE", &exe_path);
+
+        // On Windows, point Claude Code at VelaTerm's bundled/full Git Bash (or system Git Bash) when the
+        // user has not configured CLAUDE_CODE_GIT_BASH_PATH, so clean Windows installs work out of the box.
+        #[cfg(windows)]
+        if wsl_distro.is_none() {
+            let env_key = crate::agent::gitbash::CLAUDE_GIT_BASH_ENV;
+            let already_set = cmd.get_env(env_key).is_some_and(|v| !v.is_empty())
+                || std::env::vars_os().any(|(k, v)| k.eq_ignore_ascii_case(env_key) && !v.is_empty());
+            if !already_set {
+                if let Some(bash) = crate::agent::gitbash::claude_git_bash(app.data_dir().ok().as_deref()) {
+                    cmd.env(env_key, bash.as_os_str());
+                }
+            }
+        }
 
         // Build in-memory injection and the launch command for typed sessions. Read the configured executable
         // path at spawn time so settings changes apply to the next launch. A generated wrapper whose payload is

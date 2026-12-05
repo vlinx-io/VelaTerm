@@ -153,6 +153,27 @@ async function ensureClipboardResponsive(): Promise<void> {
   }
 }
 
+/** Detect common encoded image MIME types from leading magic bytes. */
+function detectImageMime(bytes: Uint8Array): string {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+    return "image/gif";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return "image/png";
+}
+
 const clipboard: ClipboardCapability = {
   writeText: copyText,
   async readText() {
@@ -176,6 +197,15 @@ const clipboard: ClipboardCapability = {
       /* Return an empty string when unavailable. */
     }
     return "";
+  },
+  async readImageBytes() {
+    if (!env.isTauri) return null;
+    await ensureClipboardResponsive();
+    const { invoke } = await import("@tauri-apps/api/core");
+    const raw = await invoke<ArrayBuffer>("clipboard_read_image");
+    const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    if (!bytes.byteLength) return null;
+    return { bytes, mime: detectImageMime(bytes) };
   },
   async readImage() {
     if (!env.isTauri) return null;

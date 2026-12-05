@@ -125,7 +125,7 @@ function LoadedTranscript(props: SessionContentProps) {
         alignItems: "center",
         justifyContent: "center",
         color: "var(--text-muted)",
-        fontSize: 13,
+        fontSize: "var(--ui-fs)",
       }}
     >
       {t("archive.loadingTranscript")}

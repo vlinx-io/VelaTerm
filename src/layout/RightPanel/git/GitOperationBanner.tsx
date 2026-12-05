@@ -22,6 +22,7 @@ export function GitOperationBanner({
   onContinue,
   onAbort,
   agentLabel,
+  agentBusy,
   onAskAgent,
 }: {
   operation: GitOperation;
@@ -30,8 +31,9 @@ export function GitOperationBanner({
   disabled: boolean;
   onContinue: () => void;
   onAbort: () => void;
-  /** Agent of the shown session that can be asked to resolve the conflicts; null when none. */
+  /** Agent that will be launched in a new session to resolve the conflicts; null when none. */
   agentLabel?: string | null;
+  agentBusy?: boolean;
   onAskAgent?: () => void;
 }) {
   const t = useT();
@@ -78,7 +80,7 @@ export function GitOperationBanner({
               {t("git.abort")}
             </Button>
             {agentLabel && onAskAgent && conflicts > 0 && (
-              <Button type="button" variant="outline" size="xs" onClick={onAskAgent}>
+              <Button type="button" variant="outline" size="xs" disabled={Boolean(agentBusy)} onClick={onAskAgent}>
                 {t("git.ask.resolve", agentLabel)}
               </Button>
             )}

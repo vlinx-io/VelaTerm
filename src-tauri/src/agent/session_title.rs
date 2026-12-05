@@ -449,7 +449,7 @@ fn generate_and_save(app: &AppCtx, id: &str, agent: Option<SessionKind>, model: 
     let output = match result {
         Ok(output) => output,
         Err(error) => {
-            let code = title_error_code(&error);
+            let code = title_error_code(kind, &error);
             crate::diagnostics::record(if code == "cancelled" { "INFO" } else { "ERROR" }, "session_title", json!({
                 "sessionId":id,"step":"ai_failed","method":"AI",
                 "agent":kind.as_str(),"status":if code=="cancelled"{"cancelled"}else{"failed"},"errorCode":if code=="timeout"{"timeout"}else{"operation_failed"},"inputCount":messages.len(),
@@ -588,13 +588,30 @@ fn available_binary_with_settings(kind: SessionKind, path: Option<&str>, setting
         .filter(|bin| super::executable::is_executable_file(std::path::Path::new(bin)))
 }
 
-fn title_error_code(error: &HeadlessError) -> &'static str {
+fn is_invalid_selection_error(kind: SessionKind, text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    match kind {
+        SessionKind::Antigravity => {
+            lower.contains("invalid model selection")
+                || lower.contains("not recognized as a known model")
+                || lower.contains("--effort is not supported")
+        }
+        SessionKind::Grok => {
+            lower.contains("unknown effort level")
+                || lower.contains("unknown reasoning effort")
+        }
+        _ => false,
+    }
+}
+
+fn title_error_code(kind: SessionKind, error: &HeadlessError) -> &'static str {
     match error {
         HeadlessError::InvalidSelection(_) => "invalid_selection",
         HeadlessError::Timeout(_) => "timeout",
         HeadlessError::Cancelled => "cancelled",
         HeadlessError::Start(_) => "agent_unavailable",
         HeadlessError::PromptTooLarge { .. } => "too_large",
+        HeadlessError::Failed { stderr, .. } if is_invalid_selection_error(kind, stderr) => "invalid_selection",
         HeadlessError::Failed { .. }
         | HeadlessError::Empty
         | HeadlessError::Input(_)
@@ -849,7 +866,14 @@ pub(crate) fn answer_text(kind: SessionKind, output: &str) -> Result<(String, Va
             let Ok(value) = serde_json::from_str::<Value>(line) else { continue };
             if value["event"] != "result" { continue; }
             let result = &value["result"];
-            if result["status"] != "SUCCESS" { return Err("session_title:failed".into()); }
+            if result["status"] != "SUCCESS" {
+                let code = if result["error"].as_str().is_some_and(|err| is_invalid_selection_error(SessionKind::Antigravity, err)) {
+                    "session_title:invalid_selection"
+                } else {
+                    "session_title:failed"
+                };
+                return Err(code.into());
+            }
             let text = result.get("structured_output").filter(|value| !value.is_null()).map(Value::to_string)
                 .or_else(|| result["response"].as_str().map(str::to_string))
                 .ok_or("session_title:invalid")?;
@@ -1511,18 +1535,25 @@ mod tests {
         let err_ndjson = "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"quota\"}}\n";
         assert_eq!(answer_text(SessionKind::Antigravity, err_ndjson).unwrap_err(), "session_title:failed");
 
+        let invalid_model_ndjson = "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"invalid model selection (--model \\\"gemini-3.8-flash\\\" --effort \\\"low\\\"): --effort is not supported\"}}\n";
+        assert_eq!(answer_text(SessionKind::Antigravity, invalid_model_ndjson).unwrap_err(), "session_title:invalid_selection");
+
         assert_eq!(answer_text(SessionKind::Antigravity, "{\"event\":\"assistant\"}\n").unwrap_err(), "session_title:invalid");
     }
 
     #[test]
     fn process_failures_report_failed_instead_of_agent_unavailable() {
-        assert_eq!(title_error_code(&HeadlessError::Start("missing".into())), "agent_unavailable");
-        assert_eq!(title_error_code(&HeadlessError::Failed { code: Some(1), stderr: "bad flag".into() }), "failed");
-        assert_eq!(title_error_code(&HeadlessError::Empty), "failed");
-        assert_eq!(title_error_code(&HeadlessError::Timeout(Duration::from_secs(1))), "timeout");
-        assert_eq!(title_error_code(&HeadlessError::Cancelled), "cancelled");
-        assert_eq!(title_error_code(&HeadlessError::PromptTooLarge { limit: 10, actual: 20 }), "too_large");
-        assert_eq!(title_error_code(&HeadlessError::InvalidSelection("bad".into())), "invalid_selection");
+        assert_eq!(title_error_code(SessionKind::Claude, &HeadlessError::Start("missing".into())), "agent_unavailable");
+        assert_eq!(title_error_code(SessionKind::Claude, &HeadlessError::Failed { code: Some(1), stderr: "bad flag".into() }), "failed");
+        assert_eq!(title_error_code(SessionKind::Antigravity, &HeadlessError::Failed {
+            code: Some(1),
+            stderr: "error: invalid model selection (--model \"gemini-3.8-flash\" --effort \"low\")".into(),
+        }), "invalid_selection");
+        assert_eq!(title_error_code(SessionKind::Claude, &HeadlessError::Empty), "failed");
+        assert_eq!(title_error_code(SessionKind::Claude, &HeadlessError::Timeout(Duration::from_secs(1))), "timeout");
+        assert_eq!(title_error_code(SessionKind::Claude, &HeadlessError::Cancelled), "cancelled");
+        assert_eq!(title_error_code(SessionKind::Claude, &HeadlessError::PromptTooLarge { limit: 10, actual: 20 }), "too_large");
+        assert_eq!(title_error_code(SessionKind::Claude, &HeadlessError::InvalidSelection("bad".into())), "invalid_selection");
     }
 
     #[test]

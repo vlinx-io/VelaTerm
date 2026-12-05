@@ -45,8 +45,10 @@
       (function () {
         var mode = null;
         try { mode = localStorage.getItem("vlx-theme"); } catch (e) { /* storage unavailable */ }
-        if (mode !== "dark" && mode !== "light") {
+        if (mode === "system") {
           mode = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        } else if (mode !== "dark" && mode !== "light") {
+          mode = "dark";
         }
         document.documentElement.dataset.theme = mode;
       })();

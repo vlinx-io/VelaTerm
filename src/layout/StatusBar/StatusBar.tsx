@@ -129,7 +129,7 @@ function StatusSegs() {
               className={pulse && n > 0 ? "vlx-status-pulse" : undefined}
               style={{ display: "inline-flex" }}
             >
-              <Icon size={11} />
+              <Icon size={13} />
             </span>
             {`${n} ${t(labelKey)}`}
           </span>
@@ -155,7 +155,7 @@ export function PortsSeg() {
         s.setInspectorTab("ports");
       }}
     >
-      <Icons.connect size={11} />
+      <Icons.connect size={13} />
       {t("statusbar.ports", count)}
     </span>
   );
@@ -214,14 +214,14 @@ export function StatusBar() {
       <span className="seg">{t("statusbar.sessions", sessions.length)}</span>
       <span className="seg">{session ? kindLabel(session.kind) : t("status.idle")}</span>
       <span className="seg">
-        <Icons.branch size={11} />
+        <Icons.branch size={13} />
         <span className="accent">{branch ?? "—"}</span>
         {isWorktree && (
           <span
             title={worktreeDir ?? undefined}
             style={{ display: "inline-flex", marginLeft: 1, color: "var(--text-dim)" }}
           >
-            <Icons.folder size={10} />
+            <Icons.folder size={12} />
           </span>
         )}
       </span>
@@ -239,7 +239,7 @@ export function StatusBar() {
       <PortsSeg />
       {web?.running && (
         <span className="seg web-on" title={t("statusbar.webTooltip", web.url ?? "")}>
-          <Icons.globe size={11} />:{web.port}
+          <Icons.globe size={13} />:{web.port}
         </span>
       )}
       <VelaSkillsSeg />
@@ -297,7 +297,7 @@ function UpdateSeg() {
       title={t("statusbar.updateTooltip")}
       onClick={openUpdateModal}
     >
-      <Icon size={11} />
+      <Icon size={13} />
       {label}
     </span>
   );
@@ -324,7 +324,7 @@ function VelaSkillsSeg() {
       title={t("statusbar.updateTooltip")}
       onClick={openVelaSkillsModal}
     >
-      <Icons.sparkle size={11} />
+      <Icons.sparkle size={13} />
       {t("statusbar.skillsAvailable")}
     </span>
   );
@@ -362,7 +362,7 @@ function NotifySeg() {
         }
       }}
     >
-      <Icon size={11} />
+      <Icon size={13} />
       {notifyEnabled ? t("statusbar.notifyOn") : t("statusbar.notifyOff")}
     </span>
   );
@@ -411,7 +411,7 @@ export function ZoomSeg() {
         disabled={zoom <= UI_ZOOM_MIN}
         onClick={() => setUiZoom(stepUiZoom(-1))}
       >
-        <Icons.minus size={11} />
+        <Icons.minus size={13} />
       </button>
       {editing ? (
         <input
@@ -427,8 +427,8 @@ export function ZoomSeg() {
           onChange={(e) => setDraft(e.target.value)}
           onBlur={finishEdit}
           onKeyDown={(e) => {
-            // An IME uses Enter to confirm its composition; do not commit on that key press.
-            if (e.nativeEvent.isComposing) return;
+            // An IME uses Enter to confirm its composition; WebKit reports the confirming Enter with keyCode 229.
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Enter") {
               e.preventDefault();
               e.currentTarget.blur();
@@ -458,7 +458,7 @@ export function ZoomSeg() {
         disabled={zoom >= UI_ZOOM_MAX}
         onClick={() => setUiZoom(stepUiZoom(1))}
       >
-        <Icons.plus size={11} />
+        <Icons.plus size={13} />
       </button>
     </span>
   );
@@ -511,7 +511,7 @@ function BackgroundTabsSeg() {
             return (
               <div
                 key={tabId}
-                className="flex items-center gap-1.5 rounded-sm px-2 py-1.5 text-[12px] text-popover-foreground transition-colors hover:bg-accent"
+                className="flex items-center gap-1.5 rounded-sm px-2 py-1.5 text-ui-sm text-popover-foreground transition-colors hover:bg-accent"
                 style={{ cursor: switchTo ? "pointer" : "default" }}
                 onClick={() => {
                   if (!switchTo) return;
@@ -550,7 +550,7 @@ function BackgroundTabsSeg() {
                     closeLiveTab(tabId);
                   }}
                 >
-                  <Icons.x size={12} />
+                  <Icons.x size={14} />
                 </Button>
               </div>
             );
@@ -634,7 +634,7 @@ export function PermissionSeg() {
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-accent"
+      className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-ui-sm transition-colors hover:bg-accent"
       style={{ color: danger ? "var(--status-asking)" : "var(--sh-popover-foreground)" }}
     >
       <span className="inline-flex w-3.5 flex-none items-center justify-center text-primary">
@@ -662,7 +662,7 @@ export function PermissionSeg() {
           className={["skip", "bypassPermissions", "full-access"].includes(effectivePermission(permissionState?.value) ?? "") ? "seg btn on" : "seg btn"}
           title={t(catalogued ? "chat.modeTooltip" : "statusbar.permTooltip")}
         >
-          <Icons.lock size={11} />
+          <Icons.lock size={13} />
           {currentPermissionLabel(permissionState?.value)}
           {permissionState?.value?.pending && <span style={{ marginLeft: 6 }}>{pendingPermissionLabel(permissionState.value)}</span>}
         </span>
@@ -676,13 +676,13 @@ export function PermissionSeg() {
         onOpenAutoFocus={(e) => e.preventDefault()}
         onClick={(e) => e.stopPropagation()}
       >
-        {permissionError && <div role="alert" className="px-2 py-1 text-[11.5px] text-destructive">{permissionError}</div>}
+        {permissionError && <div role="alert" className="px-2 py-1 text-ui-sm text-destructive">{permissionError}</div>}
         <div className="mb-1.5 px-2.5 py-1.5">
           <PermissionStateDetails state={permissionState?.value} error={permissionState?.error} />
         </div>
         {step === "mode" && (
           <>
-            <div className="px-2.5 pb-1.5 pt-0.5 text-[11px] text-muted-foreground">
+            <div className="px-2.5 pb-1.5 pt-0.5 text-ui-xs text-muted-foreground">
               {t("statusbar.permMenuTitle")}
             </div>
             {catalogued ? <>
@@ -693,19 +693,19 @@ export function PermissionSeg() {
               {permissionCatalog?.catalog && (
                 <>
                   <Separator className="my-1" />
-                  <label className="flex cursor-pointer select-none items-center gap-2 px-2.5 py-1.5 text-[12px] text-muted-foreground">
+                  <label className="flex cursor-pointer select-none items-center gap-2 px-2.5 py-1.5 text-ui-sm text-muted-foreground">
                     <Checkbox checked={keepPermission} onCheckedChange={(next) => setKeepPermission(next === true)} />
                     <span>{t("chat.keepChoice")}</span>
                   </label>
                 </>
               )}
-              {permissionCatalog?.error && <div role="alert" className="px-2 py-1 text-[11.5px] text-destructive">{permissionCatalog.error}</div>}
+              {permissionCatalog?.error && <div role="alert" className="px-2 py-1 text-ui-sm text-destructive">{permissionCatalog.error}</div>}
             </> : <>
               {menuOption(!isSkip, false, t("statusbar.permOptAsk"), () => void chooseMode("default").catch(error => setPermissionError(String(error))))}
               {menuOption(isSkip, true, t("tree.permissionSkipLabel"), () => void chooseMode("skip").catch(error => setPermissionError(String(error))))}
             </>}
             {!catalogued && (
-              <div className="px-2.5 pb-0.5 pt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <div className="px-2.5 pb-0.5 pt-1.5 text-ui-xs leading-relaxed text-muted-foreground">
                 {t("statusbar.permScopeHint")}
               </div>
             )}
@@ -713,7 +713,7 @@ export function PermissionSeg() {
         )}
         {step === "restart" && (
           <>
-            <div className="px-2.5 pb-2.5 pt-1 text-[12px] leading-relaxed">
+            <div className="px-2.5 pb-2.5 pt-1 text-ui-sm leading-relaxed">
               {t("statusbar.permRestartMsg")}
             </div>
             <div className="flex justify-end gap-2 px-1 pb-0.5">
@@ -726,7 +726,7 @@ export function PermissionSeg() {
                 size="xs"
                 onClick={() => void doRestart().catch(error => setPermissionError(String(error)))}
               >
-                <Icons.restart size={12} />
+                <Icons.restart size={14} />
                 {t("statusbar.permRestartNow")}
               </Button>
             </div>

@@ -38,8 +38,8 @@ export function Seg<T extends string>({
             }}
             className={cn(
               active && "on",
-              compact ? "px-2" : "px-3",
-              "text-[length:var(--seg-font-size,11.5px)] leading-tight",
+              compact ? "px-2.5" : "px-3.5",
+              "text-[length:var(--seg-font-size,var(--ui-fs-sm))] leading-tight",
             )}
           >
             {label}
@@ -62,8 +62,8 @@ export function Field({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-[38px] items-center gap-4 border-b border-border py-2">
-      <span className="flex w-[150px] shrink-0 items-center gap-1.5 text-[12.5px] font-medium text-muted-foreground">
+    <div className="flex min-h-[44px] items-center gap-4 border-b border-border py-2.5">
+      <span className="flex w-[176px] shrink-0 items-center gap-1.5 text-ui font-medium text-muted-foreground">
         {label}
         {hint && (
           <span
@@ -72,7 +72,7 @@ export function Field({
             title={hint}
             className="inline-flex cursor-help text-muted-foreground/75"
           >
-            <Info className="size-3" />
+            <Info className="size-3.5" />
           </span>
         )}
       </span>
@@ -86,7 +86,7 @@ export function Field({
 /** Uppercase heading at the top of a category section. */
 export function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mb-2.5 mt-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+    <div className="mb-2.5 mt-1 text-ui-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
       {children}
     </div>
   );

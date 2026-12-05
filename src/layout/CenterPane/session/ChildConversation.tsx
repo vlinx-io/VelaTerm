@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../../../i18n";
+import { formatSubmissionError } from "../../../ipc/backendError";
 import { chatChildSnapshot, chatHistorySessionId, chatHistoryChildPath, chatReadCancel, chatToolContextKey, type ChatRow, type ChatSnapshot } from "../../../ipc/chat";
 import { STALE_CURSOR, failureText } from "./historyCursor";
+import { HistoryIndexingProgress } from "./SyncProgress";
 
 /** Only an expanded parent owns a child page; moving between pages replaces the previous window. */
 export function ChildConversation({ row, renderRows }: { row: ChatRow; renderRows: (rows: ChatRow[]) => ReactNode }) {
@@ -81,8 +83,14 @@ export function ChildConversation({ row, renderRows }: { row: ChatRow; renderRow
   },[context,load]);
   return <div className="sv-subagent" ref={section}>
     {page?.hasMore && <button className="vlx-btn" disabled={loading} onClick={()=>void load("before")}>{t("chat.sync.history")}</button>}
-    {error && <div role="alert">{error}<button className="vlx-btn" disabled={loading} onClick={()=>void load()}>{t("common.retry")}</button></div>}
-    {page?.coverage==="partial" || loading && !page ? <div className="sv-sync-state sv-loading-hint" role="status">{t("chat.history.indexing")}</div> : null}
+    {error && <div role="alert">{formatSubmissionError(error)}<button className="vlx-btn" disabled={loading} onClick={()=>void load()}>{t("common.retry")}</button></div>}
+    {page?.coverage==="partial" || loading && !page ? (
+      <HistoryIndexingProgress
+        indexedBytes={page?.indexedBytes}
+        sourceBytes={page?.sourceBytes}
+        knownRows={page?.knownRows}
+      />
+    ) : null}
     {page && renderRows(page.rows)}
     {page?.hasNewer && <button className="vlx-btn" disabled={loading} onClick={()=>void load("after")}>{t("chat.history.newer")}</button>}
   </div>;

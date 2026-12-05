@@ -383,7 +383,7 @@ export function BindPlanExecuteModal() {
   };
 
   return (
-    <Backdrop onClose={close} center={false}>
+    <Backdrop onClose={close}>
       <section
         className="launch-dialog launch-single"
         role="dialog"

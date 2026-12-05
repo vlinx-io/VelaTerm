@@ -27,8 +27,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -1000,6 +1000,10 @@ pub(crate) fn agent_environment_in_shell(app: &AppCtx, session_id: &str, cmd: &m
         cmd.env("PATH", format!("{}{sep}{existing}", bin.display()));
         cmd.env("VLX_BIN_DIR", bin.as_os_str());
     }
+    // On Windows, point Claude Code at VelaTerm's bundled/full Git Bash (or system Git Bash) when
+    // CLAUDE_CODE_GIT_BASH_PATH is unset so conversation sessions start cleanly without system Git.
+    #[cfg(windows)]
+    crate::agent::gitbash::inject_claude_git_bash(cmd, app.data_dir().ok().as_deref());
     // Per-session values a terminal session injects for its own hooks. They belong to whichever session
     // the backend was started from, not to this one, and the chat engine does not use them.
     for key in [
@@ -1132,6 +1136,12 @@ struct ChatProcess {
     /// The row is drawn twice — once while the summary is being written, once when it is in place — and
     /// both have to land on the same row, so the count only moves when a compaction finishes.
     compactions: AtomicU64,
+    /// Whether a background `try_wait` reaper has already been spawned for a child stuck in kernel exit.
+    reaper_spawned: AtomicBool,
+    #[cfg(test)]
+    simulate_unreapable: AtomicBool,
+    #[cfg(test)]
+    reap_timeout_override: Mutex<Option<Duration>>,
 }
 
 /// Whether a turn is running, and the messages typed while it was.
@@ -1304,13 +1314,36 @@ pub struct PluginRuntimeOverrides {
     pub preamble_sent: bool,
 }
 
+/// Per-session start and engine-transition slot so a stalled launch or reaper in one session cannot
+/// block unrelated conversations.
+#[derive(Default)]
+struct SessionStartSlot {
+    busy: Mutex<bool>,
+    cv: Condvar,
+}
+
+/// RAII guard serializing starts and engine switches for a single session while coordinating with
+/// application-wide shutdown.
+pub struct SessionEngineGuard<'a> {
+    _gate: std::sync::RwLockReadGuard<'a, ()>,
+    slot: Arc<SessionStartSlot>,
+}
+
+impl Drop for SessionEngineGuard<'_> {
+    fn drop(&mut self) {
+        *self.slot.busy.lock().unwrap() = false;
+        self.slot.cv.notify_one();
+    }
+}
+
 /// All chat-engine sessions, keyed by VelaTerm session id.
 #[derive(Default)]
 pub struct ChatManager {
     sessions: Mutex<HashMap<String, Arc<ChatProcess>>>,
     permission_restarts: Mutex<HashSet<String>>,
     auth_change: Mutex<()>,
-    starts: Mutex<()>,
+    starts: RwLock<()>,
+    session_starts: Mutex<HashMap<String, Arc<SessionStartSlot>>>,
     closing: AtomicBool,
     /// The shell command running for each session, at most one per conversation.
     shell_runs: Mutex<HashMap<String, Arc<super::shell::ShellRun>>>,
@@ -1340,7 +1373,7 @@ impl ChatManager {
     /// Application exit stops every agent this backend owns and releases its conversation lease.
     pub fn shutdown(&self, app: &AppCtx) {
         self.closing.store(true,Ordering::Relaxed);
-        let _start=self.starts.lock().unwrap();
+        let _start=self.starts.write().unwrap();
         let runs: Vec<_> = self.shell_runs.lock().unwrap().drain().map(|(_,run)|run).collect();
         for run in runs { run.abandon(); }
         let processes: Vec<_> = self.sessions.lock().unwrap().iter().map(|(s,p)|(s.clone(),p.clone())).collect();
@@ -1350,8 +1383,7 @@ impl ChatManager {
             proc.released.store(true,Ordering::Relaxed);
             proc.alive.store(false,Ordering::Relaxed);
             *proc.stdin.lock().unwrap() = None;
-            let mut child = proc.child.lock().unwrap();
-            terminate_owned(&mut child); let _ = child.wait();
+            let _ = reap_terminated_process(&session, &proc);
             if let Some(owner) = proc.owner.lock().unwrap().take() { owner.retire(app,&session); }
         }
     }
@@ -1360,8 +1392,9 @@ impl ChatManager {
     /// remote windows, so the next main window must be able to start conversations again from scratch.
     pub fn stop_all(&self, app: &AppCtx) {
         self.shutdown(app);
-        let _start = self.starts.lock().unwrap();
+        let _start = self.starts.write().unwrap();
         self.sessions.lock().unwrap().clear();
+        self.session_starts.lock().unwrap().clear();
         self.permission_restarts.lock().unwrap().clear();
         self.closing.store(false, Ordering::Relaxed);
     }
@@ -1380,6 +1413,20 @@ impl ChatManager {
             .unwrap()
             .get(session_id)
             .is_some_and(|proc| proc.alive.load(Ordering::Relaxed))
+    }
+
+    /// Whether any process is running behind this conversation right now, including an unattached
+    /// previous agent or orphaned process group that still holds conversation ownership.
+    pub fn has_process(&self, app: &AppCtx, session_id: &str) -> bool {
+        let in_memory = self.sessions.lock().unwrap().get(session_id).cloned();
+        if let Some(proc) = in_memory {
+            if proc.alive.load(Ordering::Relaxed)
+                || proc.owner.lock().unwrap().as_ref().is_some_and(|o| o.has_live_child())
+            {
+                return true;
+            }
+        }
+        super::ownership::has_live_previous_process(app, session_id)
     }
 
     pub fn turn_in_progress(&self, session_id: &str) -> bool {
@@ -1662,6 +1709,27 @@ impl ChatManager {
         effort: Option<&str>,
         permission_mode: Option<&str>,
         collaboration_mode: Option<&str>,
+        extra_args: &[String],
+        fast_mode: bool,
+    ) -> Result<(), String> {
+        let _start = self.engine_guard(session_id);
+        self.start_inner_locked(app, session_id, kind, cwd, bin, resume, model, effort,
+            permission_mode, collaboration_mode, extra_args, fast_mode)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_inner_locked(
+        &self,
+        app: &AppCtx,
+        session_id: &str,
+        kind: SessionKind,
+        cwd: Option<&str>,
+        bin: &str,
+        resume: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+        permission_mode: Option<&str>,
+        collaboration_mode: Option<&str>,
         // The session's own launch arguments, as typed in its settings. Appended last, so a flag written
         // there overrides the one this engine would otherwise pass.
         extra_args: &[String],
@@ -1670,7 +1738,6 @@ impl ChatManager {
     ) -> Result<(), String> {
         let antigravity_auth_settings = (kind == SessionKind::Antigravity)
             .then(|| auth::antigravity::settings_args(extra_args));
-        let _start = self.starts.lock().unwrap();
         if self.closing.load(Ordering::Relaxed) { return Err("The application is shutting down.".into()); }
         {
             let session=crate::db::repo::get_session(&app.db().conn.lock().unwrap(),session_id)?
@@ -1690,12 +1757,28 @@ impl ChatManager {
         }
 
         let previous = self.sessions.lock().unwrap().get(session_id).cloned();
-        let _old_callbacks = previous.as_ref().map(|p|p.callbacks.write().unwrap());
+        let old_callbacks = previous.as_ref().map(|p|p.callbacks.write().unwrap());
         if let Some(previous) = &previous {
-            let mut child = previous.child.lock().unwrap();
-            if child.try_wait().map_err(|e|e.to_string())?.is_none() { terminate_owned(&mut child); }
-            child.wait().map_err(|e|e.to_string())?;
-            if let Some(owner) = previous.owner.lock().unwrap().take() { owner.retire(app,session_id); }
+            let reaped = reap_terminated_process(session_id, previous).map_err(|e|e.to_string())?;
+            let drained = previous.owner.lock().unwrap().take().is_none_or(|owner| owner.retire(app,session_id));
+            if reaped.is_none() {
+                let mut sessions = self.sessions.lock().unwrap();
+                if sessions.get(session_id).is_some_and(|cur| Arc::ptr_eq(cur, previous)) {
+                    sessions.remove(session_id);
+                }
+                drop(sessions);
+                let mut turn = previous.turn.lock().unwrap();
+                turn.running = false;
+                turn.started_at = None;
+                drop(turn);
+                crate::session_state::set_stopped(app, session_id);
+                crate::session_state::set_alive(app, session_id, true);
+                drop(old_callbacks);
+                return Err("The previous agent process did not exit after termination. Wait for it to finish exiting before continuing this conversation.".into());
+            }
+            if !drained {
+                crate::session_state::restore_lingering_chat(app, session_id, kind.as_str());
+            }
         }
 
         // Native 1M models such as Opus 5 have no second selectable `[1m]` entry in Paseo, so old saved
@@ -1869,8 +1952,17 @@ impl ChatManager {
         // Read with the environment the agent gets, which decides where its account is kept.
         let zcode_account = (kind == SessionKind::Zcode).then(|| crate::agent::zcode_account::Account::for_command(&cmd)).flatten();
         let version = crate::agent::version::installed(bin);
-        let mut owner = super::ownership::Owner::acquire(app, session_id,
-            resume.filter(|_| !fork).map(|id|format!("{}:{id}",kind.as_str())))?;
+        let mut owner = match super::ownership::Owner::acquire(app, session_id,
+            resume.filter(|_| !fork).map(|id|format!("{}:{id}",kind.as_str())))
+        {
+            Ok(owner) => owner,
+            Err(error) => {
+                if !self.is_alive(session_id) && super::ownership::has_live_previous_process(app, session_id) {
+                    crate::session_state::restore_lingering_chat(app, session_id, kind.as_str());
+                }
+                return Err(error);
+            }
+        };
         // Read again under the writer lease: another client may have completed a view switch.
         let session=crate::db::repo::get_session(&app.db().conn.lock().unwrap(),session_id)?
             .ok_or("Session not found")?;
@@ -1898,7 +1990,7 @@ impl ChatManager {
         let started_at=now_ms();
         let pid = child.id();
         if let Err(error) = owner.launched(app,session_id,pid) {
-            terminate_owned(&mut child); let _ = child.wait(); owner.retire(app,session_id); return Err(error);
+            terminate_and_reap_raw_child(child, CHILD_REAP_TIMEOUT); owner.retire(app,session_id); return Err(error);
         }
         let stdin = child.stdin.take().ok_or("The agent has no input stream")?;
         let stdout = child.stdout.take().ok_or("The agent has no output stream")?;
@@ -2000,6 +2092,11 @@ impl ChatManager {
             pid,
             started_at,
             compactions: AtomicU64::new(0),
+            reaper_spawned: AtomicBool::new(false),
+            #[cfg(test)]
+            simulate_unreapable: AtomicBool::new(false),
+            #[cfg(test)]
+            reap_timeout_override: Mutex::new(None),
         });
 
         if let Some(native) = resume.filter(|_| acp_protocol::supported(kind)) {
@@ -2352,6 +2449,43 @@ impl ChatManager {
         self.get(session_id)
     }
 
+    fn should_restart_released_antigravity(&self, session_id: &str, proc: &Arc<ChatProcess>) -> bool {
+        proc.kind == SessionKind::Antigravity
+            && !self.closing.load(Ordering::Relaxed)
+            && proc.released.load(Ordering::Relaxed)
+            && !proc.alive.load(Ordering::Relaxed)
+            && !auth::active(proc)
+            && !auth::blocks_queue(proc)
+            && self.owns_process(session_id, proc)
+            && proc.acp.lock().unwrap().needs_error_rotate
+    }
+
+    fn try_restart_released_antigravity(
+        &self,
+        app: &AppCtx,
+        session_id: &str,
+        proc: &Arc<ChatProcess>,
+    ) -> Result<Arc<ChatProcess>, String> {
+        let (model, effort) = {
+            let _action = proc.action.lock().unwrap();
+            let _callbacks = proc.callbacks.read().unwrap();
+            if !self.should_restart_released_antigravity(session_id, proc) {
+                return self.get(session_id);
+            }
+            (
+                proc.model.lock().unwrap().clone(),
+                proc.effort.lock().unwrap().clone(),
+            )
+        };
+        crate::diagnostics::record(
+            "INFO",
+            "agent_chat",
+            json!({"sessionId": session_id, "event": "antigravity_released_process_resumed"}),
+        );
+        crate::command_core::chat_start(app, session_id, model.as_deref(), effort.as_deref(), false)?;
+        self.get(session_id)
+    }
+
     /// Whether a running ACP session switches model and reasoning level itself. When it cannot, the choice
     /// is a launch setting that takes effect when the process next starts.
     pub fn acp_switchable(&self, session_id: &str) -> (bool, bool) {
@@ -2417,6 +2551,10 @@ impl ChatManager {
             if self.should_rotate_idle_antigravity(&proc) {
                 proc = self
                     .try_rotate_idle_antigravity(app, session_id, &proc)
+                    .map_err(SubmissionFailure::Rejected)?;
+            } else if self.should_restart_released_antigravity(session_id, &proc) {
+                proc = self
+                    .try_restart_released_antigravity(app, session_id, &proc)
                     .map_err(SubmissionFailure::Rejected)?;
             }
         }
@@ -3994,9 +4132,23 @@ impl ChatManager {
         }))
     }
 
-    /// Serialize a view switch with both Chat starts and terminal launches.
-    pub fn engine_guard(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.starts.lock().unwrap()
+    /// Serialize a view switch with both Chat starts and terminal launches for this session.
+    pub fn engine_guard(&self, session_id: &str) -> SessionEngineGuard<'_> {
+        let gate = self.starts.read().unwrap();
+        let slot = self
+            .session_starts
+            .lock()
+            .unwrap()
+            .entry(session_id.to_string())
+            .or_default()
+            .clone();
+        let mut busy = slot.busy.lock().unwrap();
+        while *busy {
+            busy = slot.cv.wait(busy).unwrap();
+        }
+        *busy = true;
+        drop(busy);
+        SessionEngineGuard { _gate: gate, slot }
     }
 
     /// Hold the returned lease until the new engine is committed; descendants must be drained too.
@@ -4004,7 +4156,7 @@ impl ChatManager {
         let proc = self.sessions.lock().unwrap().get(session_id).cloned();
         self.stop(app, session_id)?;
         if let Some(proc) = proc {
-            proc.child.lock().unwrap().wait().map_err(|e| format!("Failed to stop the conversation engine: {e}"))?;
+            let _ = reap_terminated_process(session_id, &proc).map_err(|e| format!("Failed to stop the conversation engine: {e}"))?;
             if let Some(owner) = proc.owner.lock().unwrap().take() { owner.retire(app,session_id); }
         }
         super::ownership::handoff_guard(app,session_id)
@@ -4021,6 +4173,39 @@ impl ChatManager {
             if let Some(run) = self.shell_runs.lock().unwrap().remove(session_id) { run.abandon(); }
             return Ok(());
         };
+        self.stop_attached_process(app, session_id, proc)
+    }
+
+    /// Explicitly terminate any attached or lingering previous process behind this conversation.
+    pub fn kill_process(&self, app: &AppCtx, session_id: &str) -> Result<(), String> {
+        self.check_permission_restart(session_id)?;
+        self.cancel_antigravity_401_recovery(session_id);
+        self.clear_antigravity_401_recovery(session_id);
+        let proc = self.sessions.lock().unwrap().get(session_id).cloned();
+        let had_attached = proc.is_some();
+        if let Some(proc) = proc {
+            self.stop_attached_process(app, session_id, proc)?;
+        } else if let Some(run) = self.shell_runs.lock().unwrap().remove(session_id) {
+            run.abandon();
+        }
+        let stopped_orphan = match super::ownership::stop_previous(app, session_id, CHILD_REAP_TIMEOUT) {
+            Ok(stopped) => stopped,
+            Err(error) => {
+                if super::ownership::has_live_previous_process(app, session_id) {
+                    crate::session_state::set_alive(app, session_id, true);
+                }
+                return Err(error);
+            }
+        };
+        crate::session_state::set_stopped(app, session_id);
+        if !had_attached && stopped_orphan {
+            emit(app, session_id, json!({"type":"exited","code":-1,"stderr":"","released":true}));
+            emit_state_with(app, session_id, AgentState::Waiting, true);
+        }
+        Ok(())
+    }
+
+    fn stop_attached_process(&self, app: &AppCtx, session_id: &str, proc: Arc<ChatProcess>) -> Result<(), String> {
         let _action = proc.action.lock().unwrap();
         let _callbacks = proc.callbacks.write().unwrap();
         // Keep removal and its terminal notifications ordered before a replacement can be installed.
@@ -4049,14 +4234,14 @@ impl ChatManager {
         emit_queue(app, session_id, &proc);
         end_background_tasks(&mut proc.extras.lock().unwrap());
         emit_extras(app, session_id, &proc);
-        // Closing stdin asks the agent to finish; killing is the fallback for one that does not.
+        // Signal the owned process tree before dropping stdin so a fast EOF exit cannot reap the
+        // leader ahead of `terminate_owned` and leave descendants running in the process group.
+        let reaped = reap_terminated_process(session_id, &proc).map_err(|e|e.to_string())?;
         *proc.stdin.lock().unwrap() = None;
-        {
-            let mut child = proc.child.lock().unwrap();
-            terminate_owned(&mut child);
-            child.wait().map_err(|e|e.to_string())?;
+        let drained = proc.owner.lock().unwrap().take().is_none_or(|owner| owner.retire(app,session_id));
+        if reaped.is_none() || !drained {
+            crate::session_state::set_alive(app, session_id, true);
         }
-        if let Some(owner) = proc.owner.lock().unwrap().take() { owner.retire(app,session_id); }
         // The stdout reader skips removed processes, so explicit stop owns these notifications.
         emit(app, session_id, json!({"type":"exited","code":-1,"stderr":"","released":true}));
         emit_state_with(app, session_id, AgentState::Waiting, true);
@@ -4102,7 +4287,10 @@ fn release_if_idle(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
     let mut turn = proc.turn.lock().unwrap();
     let now = std::time::Instant::now();
     turn.settling.retain(|_, deadline| *deadline > now);
-    if proc.release_when_idle.load(Ordering::Relaxed)
+    let error_rotate_antigravity = proc.kind == SessionKind::Antigravity
+        && app.chat().owns_process(session_id, proc)
+        && proc.acp.lock().unwrap().can_idle_error_rotate();
+    if (proc.release_when_idle.load(Ordering::Relaxed) || error_rotate_antigravity)
         && proc.alive.load(Ordering::Relaxed)
         && !turn.running
         && !proc.shell_running.load(Ordering::Relaxed)
@@ -4412,8 +4600,8 @@ fn release_process(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
         auth::antigravity::abort_login(proc);
     }
     crate::session_state::set_alive(app, session_id, false);
-    *proc.stdin.lock().unwrap() = None;
     terminate_owned(&mut proc.child.lock().unwrap());
+    *proc.stdin.lock().unwrap() = None;
 }
 
 /// A large tool input sent without its bulk. Short string fields (paths, commands, descriptions) survive, so
@@ -4817,13 +5005,14 @@ fn announce_paged_history(app:&AppCtx,session:&str,proc:&Arc<ChatProcess>) {
     let positions=wire.iter().enumerate().filter_map(|(offset,row)|row["id"].as_str()
         .map(|id|(id.to_owned(),json!(start+first+offset)))).collect::<serde_json::Map<_,_>>();
     let complete=start+first==0;
-    let protocol=1;
-    match crate::agent::history_store::live_view::compose(&head,wire,positions,complete,protocol) {
+    let row_protocol=1;
+    let window_protocol=proc.protocol_version();
+    match crate::agent::history_store::live_view::compose(&head,wire,positions,complete,row_protocol) {
         Ok(value)=>emit(app,session,json!({"type":"reset","epoch":proc.started_at,"revision":timeline.revision,
             // Messages recorded before the launch come first on the rail.
             "userMessages":head["userMessages"].as_array().cloned().unwrap_or_default().into_iter()
                 .chain(super::user_messages::outline(&timeline.rows).into_iter().filter_map(|message|serde_json::to_value(message).ok())).collect::<Vec<_>>(),
-            "rows":value["rows"],"protocolVersion":protocol,
+            "rows":value["rows"],"protocolVersion":window_protocol,
             "positions":value["positions"],"hasMore":value["hasMore"]})),
         Err(message)=>emit(app,session,json!({"type":"historyReadError","message":message})),
     }
@@ -4890,15 +5079,8 @@ fn spawn_stdout_reader(
             turn.started_at = None;
             if !proc.auth_restart.load(Ordering::Relaxed) { turn.waiting.clear(); }
         }
-        let code = proc
-            .child
-            .lock()
-            .unwrap()
-            .wait()
-            .ok()
-            .and_then(|s| s.code())
-            .unwrap_or(-1);
-        if let Some(owner) = proc.owner.lock().unwrap().take() { owner.retire(&app,&session_id); }
+        let code = wait_exited_process(&session_id, &proc).unwrap_or(-1);
+        let drained = proc.owner.lock().unwrap().take().is_none_or(|owner| owner.retire(&app,&session_id));
         // A process that was released or stopped can be replaced before its pipe closes — the pane sends
         // again, and `start` puts a new process in its place. What this one has to say about itself must
         // not then be read as being about the new one: its exit would mark the fresh conversation dead.
@@ -4912,7 +5094,7 @@ fn spawn_stdout_reader(
         if superseded || app.chat().permission_restarts.lock().unwrap().contains(&session_id) {
             return;
         }
-        crate::session_state::set_alive(&app, &session_id, false);
+        crate::session_state::set_alive(&app, &session_id, !drained);
         end_background_tasks(&mut proc.extras.lock().unwrap());
         emit_extras(&app, &session_id, &proc);
         emit_queue(&app, &session_id, &proc);
@@ -4925,6 +5107,7 @@ fn spawn_stdout_reader(
         );
         // An intentional release settles lifecycle state without announcing another reply.
         emit_state_with(&app, &session_id, AgentState::Waiting, released);
+        crate::search::reindex_session_quiet(&app, &session_id);
         drop(_exit_callback);
     });
 }
@@ -5011,16 +5194,20 @@ fn reset_event(proc: &ChatProcess) -> Value {
     let rows = &timeline.rows[start..];
     let mut positions: HashMap<_, _> = rows.iter().enumerate()
         .map(|(index, row)| (row.id(), start + index)).collect();
-    let wire=timeline.wire_window(rows);positions.retain(|id,_|wire.iter().any(|row|row["id"].as_str()==Some(id)));
+    let mut wire=timeline.wire_window(rows);positions.retain(|id,_|wire.iter().any(|row|row["id"].as_str()==Some(id)));
+    let protocol=proc.protocol_version();
+    if protocol==2 {
+        for row in &mut wire {if row.get("detailProtocol").is_none() {row["detailProtocol"]=json!(1);}}
+    }
     json!({"type":"reset", "epoch":proc.started_at, "revision":timeline.revision,
         "userMessages":super::user_messages::outline(&timeline.rows),
-        "rows":wire,"protocolVersion":1,
+        "rows":wire,"protocolVersion":protocol,
         "positions":positions, "hasMore":start > 0 || proc.paged_history_exists()})
 }
 
 /// Emit any pending timeline replacement or dirty rows immediately instead of waiting for the 60 ms tick.
 fn flush_timeline_now(app: &AppCtx, session_id: &str, proc: &ChatProcess) {
-    let (flush, revision, positions, wire_rows, has_more) = {
+    let (flush, revision, positions, mut wire_rows, has_more) = {
         let mut timeline = proc.timeline.lock().unwrap();
         let flush = timeline.take_flush();
         if matches!(flush, TimelineFlush::None) {
@@ -5039,13 +5226,17 @@ fn flush_timeline_now(app: &AppCtx, session_id: &str, proc: &ChatProcess) {
         positions.retain(|id, _| wire_rows.iter().any(|row| row["id"].as_str() == Some(id)));
         (flush, timeline.revision, positions, wire_rows, has_more)
     };
+    let protocol=proc.protocol_version();
+    if protocol==2 {
+        for row in &mut wire_rows {if row.get("detailProtocol").is_none() {row["detailProtocol"]=json!(1);}}
+    }
     match flush {
         TimelineFlush::None => {}
         TimelineFlush::Rows(_) => {
-            emit(app, session_id, json!({"type":"rows","positions":positions,"rows":wire_rows,"protocolVersion":1,"revision":revision,"epoch":proc.started_at}));
+            emit(app, session_id, json!({"type":"rows","positions":positions,"rows":wire_rows,"protocolVersion":protocol,"revision":revision,"epoch":proc.started_at}));
         }
         TimelineFlush::Replace(rows) => {
-            emit(app, session_id, json!({"type":"replaceRows","userMessages":super::user_messages::outline(&rows),"positions":positions,"rows":wire_rows,"hasMore":has_more,"protocolVersion":1,"revision":revision,"epoch":proc.started_at}));
+            emit(app, session_id, json!({"type":"replaceRows","userMessages":super::user_messages::outline(&rows),"positions":positions,"rows":wire_rows,"hasMore":has_more,"protocolVersion":protocol,"revision":revision,"epoch":proc.started_at}));
         }
     }
 }
@@ -5721,8 +5912,8 @@ fn fail_codex_start(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
         turn.waiting.clear();
     }
     emit_queue(app, session_id, &proc);
-    *proc.stdin.lock().unwrap() = None;
     terminate_owned(&mut proc.child.lock().unwrap());
+    *proc.stdin.lock().unwrap() = None;
     emit_state(app, session_id, AgentState::Waiting);
 }
 
@@ -6784,6 +6975,7 @@ fn finish_turn_end(
             emit_state(app, session_id, AgentState::Waiting);
         }
         emit(app, session_id, json!({"type":"turnCompleted"}));
+        crate::search::reindex_session_quiet(app, session_id);
         // Notify any external plugin watching this session so it can run post-turn memory guards,
         // quiet-reply checks, or IM thread replies without polling.
         {
@@ -7014,9 +7206,101 @@ pub(super) fn user_row(id: String, text: &str, images: Vec<ChatImage>, at: Optio
     ChatRow::User { id, text: text.to_string(), images, at }
 }
 
+const CHILD_REAP_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Probe under the Child mutex before signalling: an unreaped child cannot have its PID recycled.
 fn terminate_owned(child: &mut std::process::Child) {
     if child.try_wait().is_ok_and(|status|status.is_none()) { crate::host::kill_process_tree(child); }
+}
+
+fn proc_reap_timeout(proc: &ChatProcess) -> Duration {
+    #[cfg(test)]
+    if let Some(custom) = *proc.reap_timeout_override.lock().unwrap() {
+        return custom;
+    }
+    let _ = proc;
+    CHILD_REAP_TIMEOUT
+}
+
+fn spawn_background_reaper(proc: &Arc<ChatProcess>) {
+    if proc.reaper_spawned.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let proc = proc.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            #[cfg(test)]
+            if proc.simulate_unreapable.load(Ordering::Relaxed) {
+                continue;
+            }
+            match proc.child.lock().unwrap().try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) => {}
+            }
+        }
+    });
+}
+
+fn poll_child_exit(session_id: &str, proc: &Arc<ChatProcess>, timeout: Duration) -> std::io::Result<Option<std::process::ExitStatus>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let simulated_stuck = {
+            #[cfg(test)]
+            { proc.simulate_unreapable.load(Ordering::Relaxed) }
+            #[cfg(not(test))]
+            { false }
+        };
+        if !simulated_stuck {
+            if let Some(status) = proc.child.lock().unwrap().try_wait()? {
+                return Ok(Some(status));
+            }
+        }
+        if Instant::now() >= deadline {
+            crate::diagnostics::record("WARN", "agent_chat", json!({
+                "sessionId": session_id,
+                "pid": proc.pid,
+                "event": "child_reap_timeout",
+                "timeoutMs": timeout.as_millis() as u64,
+            }));
+            spawn_background_reaper(proc);
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Signal the owned process tree and wait up to a bounded deadline without holding the child mutex
+/// across kernel sleeps, so a process wedged in uninterruptible kernel exit (`?E` / `U`) never blocks
+/// starts, stops, or callbacks indefinitely.
+fn reap_terminated_process(session_id: &str, proc: &Arc<ChatProcess>) -> std::io::Result<Option<std::process::ExitStatus>> {
+    {
+        let mut child = proc.child.lock().unwrap();
+        terminate_owned(&mut child);
+    }
+    poll_child_exit(session_id, proc, proc_reap_timeout(proc))
+}
+
+fn wait_exited_process(session_id: &str, proc: &Arc<ChatProcess>) -> Option<i32> {
+    poll_child_exit(session_id, proc, proc_reap_timeout(proc))
+        .ok()
+        .flatten()
+        .and_then(|s| s.code())
+}
+
+fn terminate_and_reap_raw_child(mut child: std::process::Child, timeout: Duration) {
+    terminate_owned(&mut child);
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) if Instant::now() >= deadline => {
+                std::thread::spawn(move || { let _ = child.wait(); });
+                return;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
 }
 
 fn verify_native_identity(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: &str) -> bool {
@@ -7101,6 +7385,7 @@ fn dispatch_steer(
         SessionKind::Antigravity => {
             acp::steer(proc, text, images)?;
             antigravity_tasks::ensure_poller(app, session_id, proc);
+            acp::start_prompt_watchdog(app, session_id, proc);
         }
         SessionKind::Claude => write_claude_user_message(app,session_id,proc,&row_id,text,images)?,
         _ => proc.write_source(|writer|outgoing_wire::claude(writer,text,images,None))?,
@@ -7959,6 +8244,11 @@ mod tests {
             pid: 0,
             started_at: 0,
             compactions: AtomicU64::new(0),
+            reaper_spawned: AtomicBool::new(false),
+            #[cfg(test)]
+            simulate_unreapable: AtomicBool::new(false),
+            #[cfg(test)]
+            reap_timeout_override: Mutex::new(None),
         })
     }
 
@@ -9572,6 +9862,11 @@ mod tests {
             pid: 0,
             started_at: 0,
             compactions: AtomicU64::new(0),
+            reaper_spawned: AtomicBool::new(false),
+            #[cfg(test)]
+            simulate_unreapable: AtomicBool::new(false),
+            #[cfg(test)]
+            reap_timeout_override: Mutex::new(None),
         });
         (proc, stdout)
     }
@@ -11225,7 +11520,7 @@ mod tests {
     fn engine_switch_serializes_a_delayed_chat_start() {
         let app=ctx("handoff-delayed-start");
         app.db().conn.lock().unwrap().execute_batch("INSERT INTO projects(id,name,root_path,created_at) VALUES ('p','Recovery','/tmp',0); INSERT INTO sessions(id,project_id,name,kind,engine,created_at) VALUES ('s','p','Recovery','claude','chat',0);").unwrap();
-        let guard=app.chat().engine_guard();
+        let guard=app.chat().engine_guard("s");
         let other=app.clone();
         let (ready_tx,ready_rx)=mpsc::channel();
         let (result_tx,result_rx)=mpsc::channel();
@@ -11359,6 +11654,116 @@ mod tests {
             rusqlite::params![std::process::id(),unrelated.id()]).unwrap();
         assert!(super::super::ownership::Owner::acquire(&app,"s",None).is_ok());
         unrelated.kill().unwrap(); unrelated.wait().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lingering_previous_process_reports_alive_and_chat_stop_terminates_it_across_agents() {
+        use std::os::unix::process::CommandExt;
+        struct Group(u32);
+        impl Drop for Group { fn drop(&mut self) { unsafe { libc::kill(-(self.0 as i32),libc::SIGKILL); } } }
+
+        let _state_guard = crate::session_state::test_lock();
+        for (kind, mode) in [
+            (SessionKind::Claude, "orphan_group"),
+            (SessionKind::Codex, "live_leader"),
+            (SessionKind::Antigravity, "orphan_group"),
+        ] {
+            let tag = format!("lingering-{}-{mode}", kind.as_str());
+            let sid = format!("sid-{tag}");
+            let native_id = format!("native-{tag}-{}", uuid::Uuid::new_v4());
+            let app = ctx(&tag);
+            #[allow(irrefutable_let_patterns)]
+            if let AppCtx::Headless(host) = &app {
+                host.set_hooks(crate::agent::server::HookServer { port: 0, token: "fixture".into() });
+            }
+            {
+                let conn = app.db().conn.lock().unwrap();
+                conn.execute_batch("INSERT INTO projects(id,name,root_path,created_at) VALUES ('p','Recovery','/tmp',0);").unwrap();
+                conn.execute(
+                    "INSERT INTO sessions(id,project_id,name,kind,engine,agent_session_id,created_at) VALUES (?1,'p','Recovery',?2,'chat',?3,0)",
+                    rusqlite::params![sid, kind.as_str(), native_id],
+                ).unwrap();
+            }
+            let native_key = format!("{}:{native_id}", kind.as_str());
+            let mut owner = super::super::ownership::Owner::acquire(&app, &sid, Some(native_key.clone())).unwrap();
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "sleep 30 & echo ready; read finish"])
+                .process_group(0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped());
+            let mut child = command.spawn().unwrap();
+            let group_id = child.id();
+            let _cleanup = Group(group_id);
+            owner.launched(&app, &sid, group_id).unwrap();
+            let mut ready = String::new();
+            BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+            assert_eq!(ready.trim(), "ready");
+
+            if mode == "orphan_group" {
+                child.stdin.take().unwrap().write_all(b"finish\n").unwrap();
+                child.wait().unwrap();
+            }
+            assert!(!owner.retire(&app, &sid), "unretired process group must keep ownership active");
+            drop(owner);
+
+            // Reconnect/startup state discovery reports `alive = true` so `Kill Process` is offered.
+            let initial_states = crate::command_core::session_states(&app).unwrap();
+            assert!(initial_states[&sid].alive, "lingering {} ({mode}) must report alive", kind.as_str());
+
+            // Starting a new agent while the previous process/group is still running fails and keeps `alive = true`.
+            crate::session_state::set_alive(&app, &sid, false);
+            let err = app.chat().start(&app, &sid, kind, None, "true", Some(&native_id), None, None, None, None, &[], false)
+                .expect_err("lingering previous process must block starting a second writer");
+            assert!(err.contains("The previous agent"), "unexpected error: {err}");
+            assert!(crate::session_state::snapshot()[&sid].alive, "failed start must restore alive=true");
+
+            // Explicit `chat_stop` (`Kill Process`) terminates the verified process/group and retires ownership.
+            // Keep stdin open across `child.wait()` in `live_leader` mode so the leader remains alive until
+            // `chat_stop` actually kills it instead of exiting immediately on EOF.
+            let _keep_stdin = if mode == "live_leader" { child.stdin.take() } else { None };
+            let stop_thread = if mode == "live_leader" {
+                Some(std::thread::spawn(move || { let _ = child.wait(); }))
+            } else {
+                None
+            };
+            crate::command_core::chat_stop(&app, &sid).unwrap();
+            drop(_keep_stdin);
+            if let Some(handle) = stop_thread { handle.join().unwrap(); }
+
+            assert!(!crate::session_state::snapshot()[&sid].alive, "chat_stop must clear alive");
+            assert!(!app.chat().has_process(&app, &sid));
+            let reacquired = super::super::ownership::Owner::acquire(&app, &sid, Some(native_key)).unwrap();
+            assert!(reacquired.retire(&app, &sid));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chat_stop_never_kills_an_unrelated_process_that_reused_a_stale_pid() {
+        use std::os::unix::process::CommandExt;
+        struct Group(u32);
+        impl Drop for Group { fn drop(&mut self) { unsafe { libc::kill(-(self.0 as i32),libc::SIGKILL); } } }
+
+        let _state_guard = crate::session_state::test_lock();
+        let sid = "sid-reused-pid-safe-stop";
+        let app = ctx("reused-pid-safe-stop");
+        app.db().conn.lock().unwrap().execute_batch(
+            "INSERT INTO projects(id,name,root_path,created_at) VALUES ('p','Recovery','/tmp',0);
+             INSERT INTO sessions(id,project_id,name,kind,engine,created_at) VALUES ('sid-reused-pid-safe-stop','p','Recovery','antigravity','chat',0);"
+        ).unwrap();
+        let mut unrelated = std::process::Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+        let _cleanup = Group(unrelated.id());
+        app.db().conn.lock().unwrap().execute(
+            "INSERT INTO chat_process_owners(session_id,token,host_pid,host_birth,child_pid,child_birth) VALUES (?1,'stale',?2,1,?3,1)",
+            rusqlite::params![sid, std::process::id(), unrelated.id()],
+        ).unwrap();
+
+        assert!(!app.chat().has_process(&app, sid));
+        crate::command_core::chat_stop(&app, sid).unwrap();
+        assert!(unrelated.try_wait().unwrap().is_none(), "unrelated process with reused PID must not be killed");
+        unrelated.kill().unwrap();
+        unrelated.wait().unwrap();
     }
 
     #[test]
@@ -13221,5 +13626,82 @@ mod tests {
         assert!(!timeline.trim_from_user("missing"));
         assert_eq!(timeline.rows.len(), 1);
         assert!(matches!(timeline.take_flush(), TimelineFlush::None));
+    }
+
+    #[test]
+    fn session_engine_guard_never_blocks_unrelated_sessions() {
+        let app = ctx("per-session-engine-guard");
+        app.db().conn.lock().unwrap().execute_batch(
+            "INSERT INTO projects(id,name,root_path,created_at) VALUES ('p','Recovery','/tmp',0);
+             INSERT INTO sessions(id,project_id,name,kind,engine,created_at) VALUES ('s1','p','One','antigravity','chat',0);
+             INSERT INTO sessions(id,project_id,name,kind,engine,created_at) VALUES ('s2','p','Two','codex','chat',0);"
+        ).unwrap();
+
+        let guard_s1 = app.chat().engine_guard("s1");
+        let other = app.clone();
+        let (s1_tx, s1_rx) = mpsc::channel();
+        let s1_worker = std::thread::spawn(move || {
+            let res = other.chat().start(&other, "s1", SessionKind::Antigravity, None, "missing-fixture", None, None, None, None, None, &[], false);
+            s1_tx.send(res).unwrap();
+        });
+        assert!(s1_rx.recv_timeout(Duration::from_millis(50)).is_err(), "same session must wait on its guard");
+
+        // Unrelated session acquires its guard and runs start without waiting on s1.
+        let other_s2 = app.clone();
+        let (s2_tx, s2_rx) = mpsc::channel();
+        let s2_worker = std::thread::spawn(move || {
+            let res = other_s2.chat().start(&other_s2, "s2", SessionKind::Claude, None, "missing-fixture", None, None, None, None, None, &[], false);
+            s2_tx.send(res).unwrap();
+        });
+        assert!(
+            s2_rx.recv_timeout(Duration::from_secs(2)).expect("unrelated session must not be blocked by s1").is_err(),
+            "s2 should reach spawn failure without waiting on s1"
+        );
+        s2_worker.join().unwrap();
+
+        crate::db::repo::set_session_engine(&app.db().conn.lock().unwrap(), "s1", "tui").unwrap();
+        drop(guard_s1);
+        assert!(s1_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err().contains("chat view"));
+        s1_worker.join().unwrap();
+    }
+
+    #[test]
+    fn unreapable_previous_process_times_out_cleanly_without_wedging_starts_or_stops() {
+        let app = ctx("unreapable-prev-child");
+        app.db().conn.lock().unwrap().execute_batch(
+            "INSERT INTO projects(id,name,root_path,created_at) VALUES ('p','Recovery','/tmp',0);
+             INSERT INTO sessions(id,project_id,name,kind,engine,created_at) VALUES ('s1','p','Stuck','antigravity','chat',0);
+             INSERT INTO sessions(id,project_id,name,kind,engine,created_at) VALUES ('s2','p','Healthy','claude','chat',0);"
+        ).unwrap();
+
+        let stuck = inert_process(SessionKind::Antigravity);
+        stuck.alive.store(false, Ordering::Relaxed);
+        stuck.turn.lock().unwrap().running = true;
+        stuck.simulate_unreapable.store(true, Ordering::Relaxed);
+        *stuck.reap_timeout_override.lock().unwrap() = Some(Duration::from_millis(30));
+        app.chat().sessions.lock().unwrap().insert("s1".into(), stuck.clone());
+
+        let err = app
+            .chat()
+            .start(&app, "s1", SessionKind::Antigravity, None, "missing-fixture", None, None, None, None, None, &[], false)
+            .expect_err("unreapable previous child should return bounded error");
+        assert!(err.contains("did not exit after termination"), "unexpected error: {err}");
+        assert!(!stuck.turn.lock().unwrap().running);
+        assert!(stuck.reaper_spawned.load(Ordering::Relaxed));
+        assert!(!app.chat().sessions.lock().unwrap().contains_key("s1"));
+
+        // Interrupting s1 returns cleanly instead of hanging on callbacks.
+        assert!(app.chat().interrupt(&app, "s1").is_err());
+
+        // Stopping another session whose child refuses to reap also returns in bounded time.
+        let stuck_stop = inert_process(SessionKind::Claude);
+        stuck_stop.simulate_unreapable.store(true, Ordering::Relaxed);
+        *stuck_stop.reap_timeout_override.lock().unwrap() = Some(Duration::from_millis(30));
+        app.chat().sessions.lock().unwrap().insert("s2".into(), stuck_stop.clone());
+        app.chat().stop(&app, "s2").expect("stop should finish even when child reap times out");
+        assert!(!app.chat().is_alive("s2"));
+
+        stuck.simulate_unreapable.store(false, Ordering::Relaxed);
+        stuck_stop.simulate_unreapable.store(false, Ordering::Relaxed);
     }
 }

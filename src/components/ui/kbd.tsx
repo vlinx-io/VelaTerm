@@ -8,7 +8,7 @@ function Kbd({ className, ...props }: React.HTMLAttributes<HTMLElement>) {
     <kbd
       data-slot="kbd"
       className={cn(
-        "inline-flex h-5 min-w-5 items-center justify-center rounded-sm border border-border bg-muted px-1.5 font-[family-name:var(--font-mono)] text-[10.5px] font-medium leading-none text-muted-foreground select-none whitespace-nowrap",
+        "inline-flex min-h-[22px] min-w-[22px] items-center justify-center rounded-sm border border-border bg-muted px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-ui-xs font-medium leading-none text-muted-foreground select-none whitespace-nowrap",
         className,
       )}
       {...props}

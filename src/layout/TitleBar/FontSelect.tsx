@@ -123,7 +123,7 @@ export function FontSelect({ value, onChange, label, fonts, defaultFont }: {
         }}
         ariaLabel={label}
       />
-      {message && <div role="status" style={{ fontSize: 10.5, color: "var(--text-muted)", lineHeight: 1.5 }}>{message}</div>}
+      {message && <div role="status" style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", lineHeight: 1.5 }}>{message}</div>}
     </div>
   );
 }

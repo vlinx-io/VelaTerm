@@ -11,6 +11,8 @@ export interface FileNodeT {
   open?: boolean;
   loaded?: boolean;
   loading?: boolean;
+  /** True when an attached extra root directory no longer exists or cannot be listed. */
+  missing?: boolean;
   children?: FileNodeT[];
 }
 
@@ -299,4 +301,62 @@ export function shouldRefreshSearch(dirs: string[] | null, git: boolean, showHid
     const segments = dir.split("/").filter(Boolean);
     return !segments.some((seg) => IGNORED_WATCH_SEGMENTS.has(seg) || (!showHidden && seg.startsWith(".")));
   });
+}
+
+/**
+ * Compute short distinguishing parent hints for root directories that share the same display name
+ * (for example `/work/app-a/src` and `/work/app-b/src` yield `app-a` and `app-b`). Unique names
+ * receive no hint so single- or distinct-name workspaces stay uncluttered.
+ */
+export function rootDisambiguationHints(
+  roots: ReadonlyArray<{ path: string; name: string }>,
+): Map<string, string> {
+  const hints = new Map<string, string>();
+  const byName = new Map<string, Array<{ path: string; segments: string[] }>>();
+  for (const r of roots) {
+    const key = r.name.trim().toLowerCase();
+    const segments = r.path.replace(/\\/g, "/").split("/").filter(Boolean);
+    const list = byName.get(key) ?? [];
+    list.push({ path: r.path, segments });
+    byName.set(key, list);
+  }
+  for (const group of byName.values()) {
+    if (group.length < 2) continue;
+    // Grow trailing parent segment count until every root in the colliding group gets a unique label.
+    const parents = group.map((g) => ({
+      path: g.path,
+      ancestors: g.segments.length > 1 ? g.segments.slice(0, -1) : [],
+    }));
+    const maxLen = Math.max(0, ...parents.map((p) => p.ancestors.length));
+    let depth = 1;
+    while (depth < maxLen) {
+      const labels = new Set(
+        parents.map((p) => p.ancestors.slice(-depth).join("/").toLowerCase()),
+      );
+      if (labels.size === parents.length) break;
+      depth++;
+    }
+    for (const p of parents) {
+      const label = p.ancestors.slice(-depth).join("/") || p.path;
+      hints.set(p.path, label);
+    }
+  }
+  return hints;
+}
+
+/**
+ * Select which roots to display during an active file filter. Single-root trees always stay visible
+ * (matching existing empty-filter behavior), while multi-root trees hide roots with zero matches
+ * unless none matched anywhere, in which case the primary root remains visible.
+ */
+export function filterSearchRoots(
+  roots: readonly FileNodeT[],
+  showHidden: boolean,
+  query: string,
+): FileNodeT[] {
+  if (!query || roots.length <= 1) return [...roots];
+  const matched = roots.filter(
+    (root) => visibleChildren(root, root.path, showHidden, query).length > 0,
+  );
+  return matched.length > 0 ? matched : [roots[0]];
 }

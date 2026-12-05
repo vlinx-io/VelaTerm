@@ -1,0 +1,1330 @@
+/* Full-screen first-run onboarding wizard (Open Design Option 1a: Centered Studio Card x Ambient Showcase).
+ *
+ * Elevates the container typography scale (--ui-fs: 15px + full --ui-fs-* ladder per typography spec §3.2)
+ * so welcome copy, theme cards, and action buttons feel generous and inviting rather than workbench-dense.
+ * The live miniature workbench preview (.onb-mini-window) restores the user's real workbench --ui-fs so
+ * typography and density adjustments in Step 2 remain faithfully observable in real time. */
+
+.onb-root {
+  --ui-fs: 15px;
+  --ui-fs-2xs: max(11px, calc(var(--ui-fs) - 3px));
+  --ui-fs-xs: max(12.5px, calc(var(--ui-fs) - 2px));
+  --ui-fs-sm: max(13.5px, calc(var(--ui-fs) - 1px));
+  --ui-fs-md: calc(var(--ui-fs) + 1.5px);
+  --ui-fs-lg: calc(var(--ui-fs) + 4px);
+  --ui-fs-xl: calc(var(--ui-fs) + 10px);
+  --ui-fs-2xl: calc(var(--ui-fs) + 14px);
+  --sh-ctrl-h: 42px;
+  --sh-ctrl-h-sm: 36px;
+
+  --onb-outer-bg: color-mix(in oklch, var(--bg-0) 93%, var(--text) 4%);
+  --onb-dot-grid: color-mix(in oklch, var(--text) 9%, transparent);
+  --onb-accent-glow: color-mix(in oklch, var(--accent) 18%, transparent);
+
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--onb-outer-bg);
+  background-image: radial-gradient(circle at 50% 0%, var(--onb-accent-glow), transparent 52%);
+  color: var(--text);
+  font-family: var(--font-ui);
+  overflow-y: auto;
+}
+
+[data-theme="dark"] .onb-root {
+  --onb-outer-bg: color-mix(in oklch, var(--bg-0) 84%, black);
+  --onb-dot-grid: color-mix(in oklch, var(--text) 8%, transparent);
+  --onb-accent-glow: color-mix(in oklch, var(--accent) 20%, transparent);
+}
+
+.onb-canvas {
+  flex: 1;
+  width: 100%;
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 18px 28px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+}
+
+/* Clean single top utility bar above the studio shell (no duplicate VelaTerm logo) */
+.onb-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.onb-stepper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.onb-step-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.onb-step-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.onb-step-pill.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Straight-line bottom indicator inset strictly past border-radius (8px). */
+.onb-step-pill.is-active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 0;
+  background: var(--accent);
+}
+
+.onb-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  display: inline-grid;
+  place-items: center;
+  font-size: var(--ui-fs-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border: 1.5px solid var(--border-strong);
+  color: var(--text-dim);
+  flex: none;
+}
+
+.onb-step-pill.is-active .onb-step-num,
+.onb-step-pill.is-done .onb-step-num {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.onb-header-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex: none;
+}
+
+/* Centered elevated studio card — fixed stable height so Dark (7 themes), Light (3 themes),
+ * and Steps 1-4 keep identical outer geometry with zero layout jump and a permanently visible footer. */
+.onb-studio-shell {
+  width: 100%;
+  height: clamp(600px, calc(100vh - 136px), 730px);
+  max-height: calc(100vh - 128px);
+  border-radius: 16px;
+  border: 1px solid var(--border-card);
+  background: var(--bg-0);
+  box-shadow: var(--sh-shadow-md);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(480px, 1.06fr) minmax(420px, 0.94fr);
+}
+
+.onb-left {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--bg-0);
+}
+
+.onb-left-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 26px 34px 20px;
+}
+
+.onb-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.onb-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onb-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.onb-title {
+  font-size: var(--ui-fs-2xl);
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+.onb-subtitle {
+  font-size: var(--ui-fs);
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+
+.onb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.onb-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+
+.onb-section-title {
+  font-size: var(--ui-fs);
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+  flex: 1;
+}
+
+.onb-section-hint {
+  font-size: var(--ui-fs-sm);
+  line-height: 1.55;
+  color: var(--text-dim);
+}
+
+/* Color mode / density cards */
+.onb-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.onb-choice-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-card);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--ui-fs);
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
+}
+
+.onb-choice-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.onb-choice-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.onb-choice-card-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 14px 16px;
+}
+
+.onb-choice-card-desc {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+  line-height: 1.45;
+  font-weight: 400;
+}
+
+/* Visual theme swatch grid (mini-window cards) */
+.onb-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* 4-column dense-balanced layout when showing >3 themes (e.g. 7 dark themes fit in 2 tidy rows). */
+.onb-theme-grid.is-many {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.onb-theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border-card);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
+}
+
+.onb-theme-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.onb-theme-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.onb-theme-swatch {
+  height: 58px;
+  border-radius: 7px;
+  border: 1px solid;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 30% 70%;
+}
+
+.onb-theme-grid.is-many .onb-theme-swatch {
+  height: 46px;
+}
+
+.onb-theme-grid.is-many .onb-theme-card-name {
+  font-size: var(--ui-fs-xs);
+}
+
+.onb-theme-swatch-side {
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-right: 1px solid color-mix(in oklch, currentColor 18%, transparent);
+}
+
+.onb-theme-swatch-main {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.onb-theme-swatch-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.onb-theme-swatch-line {
+  height: 5px;
+  border-radius: 2px;
+}
+
+.onb-theme-swatch-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.onb-theme-swatch-dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+}
+
+.onb-theme-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.onb-theme-card-name {
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Generous accent chips */
+.onb-accent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.onb-accent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-card);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.onb-accent-chip:hover {
+  border-color: var(--border-strong);
+}
+
+.onb-accent-chip.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.onb-accent-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+/* Typography & info cards */
+.onb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--border-card);
+  background: var(--bg-2);
+}
+
+.onb-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: nowrap;
+}
+
+.onb-field-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.onb-field-label {
+  font-size: var(--ui-fs);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.onb-field-hint {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.onb-stepper-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.onb-stepper-val {
+  min-width: 82px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Projects import step */
+.onb-projects-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onb-projects-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.onb-projects-search {
+  position: relative;
+  flex: 1;
+  min-width: 200px;
+}
+
+.onb-projects-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+.onb-import-options-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  border: 1px solid var(--border-card);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.onb-import-option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 15px;
+  flex-wrap: wrap;
+}
+
+.onb-import-option-row + .onb-import-option-row {
+  border-top: 1px solid var(--border);
+}
+
+.onb-session-option-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.onb-project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onb-project-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  border: 1.5px solid var(--border-card);
+  background: var(--bg-2);
+  overflow: hidden;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.onb-project-card:hover {
+  border-color: var(--border-strong);
+}
+
+.onb-project-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.onb-project-card.is-imported {
+  opacity: 0.78;
+}
+
+.onb-project-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 12px 14px;
+}
+
+.onb-project-name-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font-family: var(--font-ui);
+  font-size: var(--ui-fs);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.onb-project-name-btn:disabled {
+  cursor: default;
+}
+
+.onb-project-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.onb-project-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+.onb-project-name {
+  font-size: var(--ui-fs);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.onb-project-time {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+.onb-project-path {
+  font-family: var(--font-mono);
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.onb-project-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.onb-project-agents {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.onb-agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-1);
+  font-size: var(--ui-fs-xs);
+  font-weight: 500;
+  color: var(--text-mid);
+  line-height: 1.35;
+}
+
+.onb-project-latest {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.onb-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 28px 20px;
+  border-radius: 11px;
+  border: 1.5px dashed var(--border-strong);
+  background: var(--bg-1);
+  color: var(--text-dim);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.55;
+}
+
+.onb-empty-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.onb-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 10px;
+  border: 1px solid var(--border-card);
+  background: var(--bg-1);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+  color: var(--text-mid);
+}
+
+.onb-banner.is-error {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.onb-banner.is-success {
+  border-color: var(--green);
+  background: color-mix(in oklch, var(--green) 12%, var(--bg-2));
+  color: var(--text);
+}
+
+/* Ready step */
+.onb-agents-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.onb-installed-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  border-radius: 8px;
+  border: 1px solid var(--border-card);
+  background: var(--bg-1);
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.onb-launchpad {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.onb-launch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 15px 18px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-card);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
+}
+
+.onb-launch-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  transform: translateY(-1px);
+}
+
+.onb-launch-card.is-primary {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.onb-launch-card-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1;
+}
+
+.onb-launch-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  flex: none;
+}
+
+.onb-launch-card.is-primary .onb-launch-icon {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.onb-launch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.onb-launch-title {
+  font-size: var(--ui-fs);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.onb-launch-desc {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Anchored footer right inside the studio card */
+.onb-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 36px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-1);
+}
+
+.onb-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.onb-step-counter {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.onb-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.onb-cta-btn {
+  min-height: 44px;
+  padding: 0 22px;
+  border-radius: 10px;
+  font-size: var(--ui-fs);
+  font-weight: 600;
+  box-shadow: 0 2px 12px var(--onb-accent-glow);
+}
+
+.onb-secondary-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: var(--ui-fs-sm);
+}
+
+/* Right column: ambient dot-grid showcase stage */
+.onb-right {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 28px 32px;
+  background-color: var(--bg-1);
+  background-image:
+    radial-gradient(circle at 72% 24%, var(--onb-accent-glow), transparent 58%),
+    radial-gradient(var(--onb-dot-grid) 1px, transparent 1px);
+  background-size: 100% 100%, 20px 20px;
+  overflow-y: auto;
+}
+
+.onb-preview-shell {
+  width: 100%;
+  max-width: 590px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.onb-preview-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--ui-fs-xs);
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+.onb-preview-caption-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.onb-preview-caption-right {
+  font-variant-numeric: tabular-nums;
+}
+
+.onb-preview-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--status-working);
+}
+
+/* Restore standard workbench --ui-fs-* ladder inside the miniature workbench preview so
+ * Step 2 UI font-size changes visually track the user's real workbench scale. */
+.onb-mini-window {
+  --ui-fs-2xs: max(9px, calc(var(--ui-fs) - 2.5px));
+  --ui-fs-xs: max(10px, calc(var(--ui-fs) - 1.5px));
+  --ui-fs-sm: max(11px, calc(var(--ui-fs) - 0.5px));
+  --ui-fs-md: calc(var(--ui-fs) + 1px);
+  --ui-fs-lg: calc(var(--ui-fs) + 2px);
+
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-0);
+  overflow: hidden;
+  box-shadow: var(--sh-shadow-md);
+}
+
+.onb-mini-titlebar {
+  display: grid;
+  grid-template-columns: 54px 1fr 54px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-2);
+}
+
+.onb-mini-lights {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.onb-mini-lights span {
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  background: var(--border-strong);
+}
+
+.onb-mini-search {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-0);
+  color: var(--text-dim);
+  font-size: var(--ui-fs-xs);
+  line-height: 1.3;
+}
+
+.onb-mini-body {
+  display: grid;
+  grid-template-columns: 186px minmax(0, 1fr);
+  min-height: 390px;
+}
+
+.onb-mini-sidebar {
+  border-right: 1px solid var(--border);
+  background: var(--bg-1);
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.onb-mini-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 7px;
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.onb-mini-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.onb-mini-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.onb-mini-project-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.onb-mini-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: var(--row-h);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: var(--ui-fs-sm);
+  color: var(--text-mid);
+}
+
+.onb-mini-row.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.onb-mini-row.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2.5px;
+  border-radius: 0;
+  background: var(--accent);
+}
+
+.onb-mini-row-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.onb-mini-row-count {
+  font-size: var(--ui-fs-2xs);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.onb-mini-children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 12px;
+}
+
+.onb-mini-session {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+}
+
+.onb-mini-session.is-working {
+  background: var(--bg-hover);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.onb-mini-agent-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.onb-mini-status {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex: none;
+}
+
+.onb-mini-status.working {
+  background: var(--status-working);
+}
+
+.onb-mini-status.waiting {
+  background: var(--status-waiting);
+}
+
+.onb-mini-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-0);
+}
+
+.onb-mini-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-2);
+}
+
+.onb-mini-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+  line-height: 1.3;
+}
+
+.onb-mini-tab.is-active {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.onb-mini-tab.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  border-radius: 0;
+  background: var(--accent);
+}
+
+.onb-mini-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px;
+  background: var(--bg-term);
+}
+
+.onb-mini-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.onb-mini-bubble {
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: var(--chat-font);
+  font-size: var(--chat-fs);
+  line-height: var(--chat-line-height);
+  letter-spacing: var(--chat-tracking);
+}
+
+.onb-mini-bubble.user {
+  align-self: flex-end;
+  max-width: 86%;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--text);
+}
+
+.onb-mini-bubble.assistant {
+  background: var(--bg-2);
+  border: 1px solid var(--border-card);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onb-mini-chat-text {
+  color: var(--text);
+}
+
+.onb-mini-code {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  font-family: var(--chat-code-font);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.45;
+  color: var(--text-mid);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.onb-mini-terminal {
+  margin-top: auto;
+  padding: 11px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-0);
+  font-family: var(--font-mono);
+  font-size: var(--term-fs);
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.onb-mini-term-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.onb-ansi-green { color: var(--green); }
+.onb-ansi-cyan { color: var(--cyan); }
+.onb-ansi-blue { color: var(--blue); }
+.onb-ansi-yellow { color: var(--yellow); }
+.onb-ansi-fg { color: var(--text); }
+.onb-ansi-dim { color: var(--text-dim); }
+
+.onb-mini-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  background: var(--accent);
+}
+
+.onb-mini-statusbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-2);
+  font-size: var(--ui-fs-2xs);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.onb-mini-sb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.onb-mini-sb-spacer {
+  flex: 1;
+}
+
+.onb-mini-sb-branch {
+  font-family: var(--font-mono);
+}
+
+.onb-preview-footnote {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+  text-align: center;
+  line-height: 1.5;
+}
+
+@media (max-width: 1020px) {
+  .onb-canvas {
+    padding: 16px;
+    justify-content: flex-start;
+  }
+  .onb-studio-shell {
+    grid-template-columns: 1fr;
+    height: auto;
+    max-height: none;
+  }
+  .onb-theme-grid.is-many {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .onb-left {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .onb-left-scroll {
+    padding: 24px 20px;
+  }
+  .onb-footer {
+    padding: 14px 20px;
+  }
+  .onb-right {
+    padding: 22px 18px;
+  }
+}

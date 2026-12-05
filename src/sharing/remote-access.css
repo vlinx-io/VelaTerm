@@ -6,13 +6,13 @@
 .remote-device button:hover { border-color:var(--accent); }
 .remote-full-notice { margin:0; padding:10px 12px; border:1px solid var(--border); border-radius:var(--r-md,8px); background:var(--bg-1); color:var(--text); overflow-wrap:anywhere; }
 .remote-full-notice p { margin:0 0 8px; }
-.remote-full-notice code { display:block; user-select:all; font-family:var(--font-mono, monospace); font-size:12px; color:var(--text); }
+.remote-full-notice code { display:block; user-select:all; font-family: var(--font-mono); font-size:var(--ui-fs-sm); color:var(--text); }
 .remote-window { height: 100dvh; display: flex; flex-direction: column; background: var(--bg-0, #101518); color: var(--text, #ddd); }
 .remote-window > header { flex: none; display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--border, #444); }
 .remote-window > header small { margin-left: auto; }
 .remote-workspace { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 20px; padding: 20px; min-height: 0; flex: 1; }
 .remote-workspace > aside { display: flex; flex-direction: column; gap: 16px; padding: 14px; overflow: auto; border: 1px solid var(--border, #444); border-radius: 8px; }
-.remote-workspace h2, .remote-workspace h3 { font-size: 13px; margin: 0 0 10px; }
+.remote-workspace h2, .remote-workspace h3 { font-size: var(--ui-fs-md); margin: 0 0 10px; }
 .remote-workspace aside section { display: flex; flex-direction: column; gap: 6px; }
 .remote-workspace aside a { padding: 8px; color: inherit; text-decoration: none; border-radius: 5px; overflow-wrap: anywhere; }
 .remote-workspace aside a[aria-current], .remote-workspace aside a:hover { background: var(--accent-soft, #294051); }

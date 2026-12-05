@@ -120,6 +120,47 @@ const LIVENESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(75)
 /// client that floods requests is slowed by TCP backpressure instead of holding unbounded replies in memory.
 const MAX_PENDING_REPLIES: usize = 32;
 
+/// Dedicated permits for interactive conversation and workspace sync commands so bursts of background
+/// polling (such as process_stats, git checks, or hidden-tab metadata) cannot starve foreground sync.
+const MAX_PRIORITY_REPLIES: usize = 16;
+
+/// Commands whose latency is directly visible during conversation sync or active interaction.
+fn is_priority_invoke(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "chat_snapshot"
+            | "chat_send"
+            | "chat_interrupt"
+            | "chat_permission"
+            | "chat_start"
+            | "chat_stop"
+            | "chat_attach"
+            | "chat_row"
+            | "chat_detail_read"
+            | "list_tree"
+            | "mirror_get"
+            | "mirror_push"
+            | "session_states"
+    )
+}
+
+/// Frames handled synchronously in the read loop (heartbeats, typing, detach) never spawn a blocking
+/// reply task and must not wait behind saturated background RPC permits.
+fn frame_permit_lane(msg: &Value) -> Option<bool> {
+    match msg.get("t").and_then(Value::as_str).unwrap_or("") {
+        "invoke" => {
+            let cmd = msg.get("cmd").and_then(Value::as_str).unwrap_or("");
+            if matches!(cmd, "pty_write" | "pty_resize") {
+                None
+            } else {
+                Some(is_priority_invoke(cmd))
+            }
+        }
+        "pty-spawn" => Some(true),
+        _ => None,
+    }
+}
+
 /// How long a reply may wait for earlier output to drain before the connection counts as stuck. It stays
 /// below the client's 30-second snapshot timeout so a stuck connection closes before the request gives up.
 const REPLY_PATIENCE: Duration = Duration::from_secs(20);
@@ -158,9 +199,12 @@ async fn handle_socket(
     diagnostic.step("handshake");
     let (mut ws_tx, mut ws_rx) = socket.split();
 
-    // ---- E2EE negotiation prelude: inspect the first frame ----
-    // An e2ee_hello first frame starts E2EE device-token and password authentication. Otherwise treat the
-    // client as plaintext, require a validated `?token=`, and retain the frame as its first application message.
+    // ---- E2EE negotiation prelude: inspect the first frame when not already token-authenticated ----
+    // Plaintext modes (`LoopbackHttp` / `LanHttp`) with a validated `?token=` are already authenticated at
+    // HTTP upgrade time, so they proceed directly to sending `hello`, registering global events, and running
+    // heartbeats — avoiding a deadlock when the client awaits `hello` before issuing history reads.
+    // All other connections (`LanTls`, `ShareTunnel`, or unauthenticated plaintext upgrades that may start
+    // an `e2ee_hello` pairing handshake) inspect the first client text frame here.
     let mut cipher: Option<Cipher> = None;
     // Self-reported device ID available only from E2EE; heartbeats use it to detect mid-connection revocation.
     let mut device_id: Option<String> = None;
@@ -170,57 +214,59 @@ async fn handle_socket(
     // Set when a share connection was upgraded to full access: `(grant ID, account ID, device key)`, re-checked
     // on every heartbeat so revoking the device or disabling full access ends the session.
     let mut full_access: Option<(String, String, String)> = None;
-    match ws_rx.next().await {
-        Some(Ok(Message::Text(first))) => {
-            if let Some(client_pub) = e2ee::parse_hello(&first) {
-                let device = e2ee::parse_hello_device(&first);
-                match handshake(&ctx, &mut ws_tx, &mut ws_rx, &client_pub, ip, share.as_ref(), device.as_ref()).await {
-                    Some((c, did, dname, full)) => {
-                        cipher = Some(c);
-                        device_id = did;
-                        device_name = dname;
-                        if full {
-                            // From here on the connection is served like a paired LAN client: the regular
-                            // remote dispatch, terminals and the full event set, still without management commands.
-                            let authority = share.take().and_then(|scope| scope.push_authority);
-                            let (Some((grant, account)), Some((key, _))) = (authority, device) else { return };
-                            crate::diagnostics::record("INFO", "share_full_access", json!({"status":"granted"}));
-                            full_access = Some((grant, account, key));
+    if !(token_authed && ctx.mode != ServeMode::LanTls && share.is_none()) {
+        match ws_rx.next().await {
+            Some(Ok(Message::Text(first))) => {
+                if let Some(client_pub) = e2ee::parse_hello(&first) {
+                    let device = e2ee::parse_hello_device(&first);
+                    match handshake(&ctx, &mut ws_tx, &mut ws_rx, &client_pub, ip, share.as_ref(), device.as_ref()).await {
+                        Some((c, did, dname, full)) => {
+                            cipher = Some(c);
+                            device_id = did;
+                            device_name = dname;
+                            if full {
+                                // From here on the connection is served like a paired LAN client: the regular
+                                // remote dispatch, terminals and the full event set, still without management commands.
+                                let authority = share.take().and_then(|scope| scope.push_authority);
+                                let (Some((grant, account)), Some((key, _))) = (authority, device) else { return };
+                                crate::diagnostics::record("INFO", "share_full_access", json!({"status":"granted"}));
+                                full_access = Some((grant, account, key));
+                            }
                         }
+                        None => return, // End the connection after handshake/authentication failure or revocation.
                     }
-                    None => return, // End the connection after handshake/authentication failure or revocation.
+                } else {
+                    // LanTls exposes remote browser access and therefore requires paired encryption. Reject any
+                    // first frame other than e2ee_hello, with no plaintext-token fallback that could enable a
+                    // downgrade. Loopback and plaintext LAN modes retain the `?token=` path.
+                    //
+                    // Make rejection explicit: send a {"t":"error",...} reason, log it, then close. A silent return
+                    // previously left clients with an unexplained disconnect and made initial tree-load failures
+                    // difficult to diagnose (see the closed SSH reconnect issue under docs/issues).
+                    if ctx.mode == ServeMode::LanTls {
+                        crate::diagnostic_warn!("[ws] rejected: pairing (E2EE) required in LanTls mode, got plaintext first frame");
+                        let _ = ws_tx
+                            .send(Message::Text(
+                                json!({"t":"error","code":"pairing_required","message":"WebSocket rejected: this server requires pairing (E2EE); plaintext connections are not accepted"}).to_string(),
+                            ))
+                            .await;
+                        return;
+                    }
+                    // Plaintext mode requires a valid `?token=`; otherwise send an error, log, and close.
+                    if !token_authed {
+                        crate::diagnostic_warn!("[ws] rejected: unauthenticated connection ({auth_fp})");
+                        let _ = ws_tx
+                            .send(Message::Text(
+                                json!({"t":"error","code":"unauthorized","message":format!("WebSocket rejected: not authenticated ({auth_fp})")}).to_string(),
+                            ))
+                            .await;
+                        return;
+                    }
+                    pending_first = Some(first);
                 }
-            } else {
-                // LanTls exposes remote browser access and therefore requires paired encryption. Reject any
-                // first frame other than e2ee_hello, with no plaintext-token fallback that could enable a
-                // downgrade. Loopback and plaintext LAN modes retain the `?token=` path.
-                //
-                // Make rejection explicit: send a {"t":"error",...} reason, log it, then close. A silent return
-                // previously left clients with an unexplained disconnect and made initial tree-load failures
-                // difficult to diagnose (see the closed SSH reconnect issue under docs/issues).
-                if ctx.mode == ServeMode::LanTls {
-                    crate::diagnostic_warn!("[ws] rejected: pairing (E2EE) required in LanTls mode, got plaintext first frame");
-                    let _ = ws_tx
-                        .send(Message::Text(
-                            json!({"t":"error","code":"pairing_required","message":"WebSocket rejected: this server requires pairing (E2EE); plaintext connections are not accepted"}).to_string(),
-                        ))
-                        .await;
-                    return;
-                }
-                // Plaintext mode requires a valid `?token=`; otherwise send an error, log, and close.
-                if !token_authed {
-                    crate::diagnostic_warn!("[ws] rejected: unauthenticated connection ({auth_fp})");
-                    let _ = ws_tx
-                        .send(Message::Text(
-                            json!({"t":"error","code":"unauthorized","message":format!("WebSocket rejected: not authenticated ({auth_fp})")}).to_string(),
-                        ))
-                        .await;
-                    return;
-                }
-                pending_first = Some(first);
             }
+            _ => return, // End on close, a binary first frame, or an error.
         }
-        _ => return, // End on close, a binary first frame, or an error.
     }
 
     let (out_tx, mut out_rx) = outbound::channel();
@@ -342,21 +388,34 @@ async fn handle_socket(
     }
 
     let pending_replies = Arc::new(Semaphore::new(MAX_PENDING_REPLIES));
+    let priority_replies = Arc::new(Semaphore::new(MAX_PRIORITY_REPLIES));
     // Process the plaintext application frame retained during first-frame inspection.
     if let Some(first) = pending_first.take() {
-        let Ok(permit) = pending_replies.clone().acquire_owned().await else { return };
-        handle_text(
-            &ctx,
-            &first,
-            &conn_source,
-            &out_tx,
-            permit,
-            &pty_state,
-            &mut listened,
-            &mut chat_listened,
-            &mut event_ids,
-            share.clone(),
-        );
+        if let Ok(msg) = serde_json::from_str::<Value>(&first) {
+            let permit = match frame_permit_lane(&msg) {
+                Some(true) => match priority_replies.clone().acquire_owned().await {
+                    Ok(p) => Some(p),
+                    Err(_) => return,
+                },
+                Some(false) => match pending_replies.clone().acquire_owned().await {
+                    Ok(p) => Some(p),
+                    Err(_) => return,
+                },
+                None => None,
+            };
+            handle_text(
+                &ctx,
+                msg,
+                &conn_source,
+                &out_tx,
+                permit,
+                &pty_state,
+                &mut listened,
+                &mut chat_listened,
+                &mut event_ids,
+                share.clone(),
+            );
+        }
     }
 
     // Read loop and heartbeat timer. Any inbound message, including pong, refreshes liveness. Send a ping each
@@ -383,10 +442,21 @@ async fn handle_socket(
                             },
                             None => text,
                         };
-                        let Ok(permit) = pending_replies.clone().acquire_owned().await else { break };
+                        let Ok(parsed) = serde_json::from_str::<Value>(&plain) else { continue };
+                        let permit = match frame_permit_lane(&parsed) {
+                            Some(true) => match priority_replies.clone().acquire_owned().await {
+                                Ok(p) => Some(p),
+                                Err(_) => break,
+                            },
+                            Some(false) => match pending_replies.clone().acquire_owned().await {
+                                Ok(p) => Some(p),
+                                Err(_) => break,
+                            },
+                            None => None,
+                        };
                         handle_text(
                             &ctx,
-                            &plain,
+                            parsed,
                             &conn_source,
                             &out_tx,
                             permit,
@@ -551,11 +621,11 @@ async fn handshake(
 #[allow(clippy::too_many_arguments)]
 fn handle_text(
     ctx: &Ctx,
-    text: &str,
+    msg: Value,
     conn_source: &str,
     out_tx: &outbound::Sender,
-    // Held until this frame's reply is queued; see MAX_PENDING_REPLIES.
-    permit: OwnedSemaphorePermit,
+    // Held until this frame's reply is queued; see MAX_PENDING_REPLIES / MAX_PRIORITY_REPLIES.
+    permit: Option<OwnedSemaphorePermit>,
     pty_state: &SharedPtyState,
     listened: &mut HashSet<String>,
     // Sessions whose chat channel this connection forwards. Separate from `listened`: a session can have
@@ -565,10 +635,6 @@ fn handle_text(
     // Present on share-tunnel connections; all commands are filtered through the grant's scope.
     share: Option<super::share_policy::ShareScope>,
 ) {
-    let msg: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        Err(_) => return,
-    };
     match msg.get("t").and_then(Value::as_str).unwrap_or("") {
         "invoke" => {
             let id = msg.get("id").cloned().unwrap_or(Value::Null);
@@ -1011,13 +1077,13 @@ mod tests {
         let mut listened = HashSet::new();
         let mut chat_listened = HashSet::new();
         let mut event_ids = Vec::new();
-        let frame = json!({"t": "invoke", "id": 1, "cmd": cmd, "args": {}}).to_string();
+        let frame = json!({"t": "invoke", "id": 1, "cmd": cmd, "args": {}});
         handle_text(
             ctx,
-            &frame,
+            frame,
             "ws-test",
             &out_tx,
-            Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
+            Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),
             &pty_state,
             &mut listened,
             &mut chat_listened,
@@ -1065,8 +1131,8 @@ mod tests {
             let session=crate::db::repo::create_session(&conn,&project.id,None,"Translation",SessionKind::Codex,None,None,None,None,None).unwrap();
             crate::db::repo::set_session_engine(&conn,&session.id,"chat").unwrap();session.id};
         for id in [1,2] {
-            let frame=json!({"t":"invoke","id":id,"cmd":"translation_session","args":{"sessionId":sid}}).to_string();
-            handle_text(&ctx,&frame,"translation-test",&out_tx,Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),&pty_state,&mut listened,&mut chat_listened,&mut event_ids,None);
+            let frame=json!({"t":"invoke","id":id,"cmd":"translation_session","args":{"sessionId":sid}});
+            handle_text(&ctx,frame,"translation-test",&out_tx,Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),&pty_state,&mut listened,&mut chat_listened,&mut event_ids,None);
             let message=tokio::time::timeout(std::time::Duration::from_secs(5),out_rx.recv()).await.unwrap().unwrap().message;
             let Message::Text(text)=message else {panic!("expected snapshot reply")};
             let value:Value=serde_json::from_str(&text).unwrap();assert_eq!(value["ok"],true);
@@ -1092,8 +1158,8 @@ mod tests {
         let (out_tx,mut out_rx)=outbound::channel();
         let pty_state=SharedPtyState::default();let mut listened=HashSet::new();let mut chat_listened=HashSet::new();let mut event_ids=Vec::new();
         pty_state.lock().unwrap().spawning.insert("spawning-session".into(),Vec::new());
-        let frame=json!({"t":"invoke","id":7,"cmd":"pty_write","args":{"sessionId":"spawning-session","data":"ls\r"}}).to_string();
-        handle_text(&ctx,&frame,"ws-test",&out_tx,Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),&pty_state,&mut listened,&mut chat_listened,&mut event_ids,None);
+        let frame=json!({"t":"invoke","id":7,"cmd":"pty_write","args":{"sessionId":"spawning-session","data":"ls\r"}});
+        handle_text(&ctx,frame,"ws-test",&out_tx,None,&pty_state,&mut listened,&mut chat_listened,&mut event_ids,None);
         assert!(tokio::time::timeout(std::time::Duration::from_millis(100),out_rx.recv()).await.is_err(),"no reply before the spawn returns");
         let state=pty_state.lock().unwrap();
         let deferred=&state.spawning["spawning-session"];
@@ -1114,7 +1180,7 @@ mod tests {
             json!({"t":"invoke","id":2,"cmd":"pty_write","args":{"sessionId":"deleted-session","data":"x"}}),
         ];
         for frame in frames {
-            handle_text(&ctx,&frame.to_string(),"ws-test",&out_tx,Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),&pty_state,&mut listened,&mut chat_listened,&mut event_ids,None);
+            handle_text(&ctx,frame,"ws-test",&out_tx,Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),&pty_state,&mut listened,&mut chat_listened,&mut event_ids,None);
         }
         let spawn=next_reply(&mut out_rx).await;
         assert_eq!(spawn["id"],1);
@@ -1124,6 +1190,92 @@ mod tests {
         assert!(state.spawning.is_empty() && state.subs.is_empty());
         drop(state);
         for id in event_ids {ctx.app.unlisten(id);}
+    }
+
+    #[test]
+    fn frame_permit_lane_prioritizes_sync_and_bypasses_heartbeats() {
+        assert_eq!(frame_permit_lane(&json!({"t":"pong"})), None);
+        assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"pty_write"})), None);
+        assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"pty_resize"})), None);
+        assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"chat_snapshot"})), Some(true));
+        assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"mirror_get"})), Some(true));
+        assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"process_stats"})), Some(false));
+        assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"agent_turn_stats"})), Some(false));
+    }
+
+    /// Token-authenticated plaintext connections (Electron sidecar, SSH tunnel, WSL, dev:web) must emit
+    /// `hello` with `historyProtocol: 2` and register global events immediately on upgrade without waiting
+    /// for a client frame first — otherwise a client waiting on `hello` before `chat_snapshot` deadlocks.
+    #[tokio::test]
+    async fn token_authenticated_plaintext_socket_sends_hello_before_any_client_frame() {
+        use tokio_tungstenite::tungstenite::Message as ClientMsg;
+        let ctx = test_ctx(ServeMode::LoopbackHttp);
+        let token = ctx.auth.mint_for_test();
+        let sid = {
+            let conn = ctx.app.db().conn.lock().unwrap();
+            let project = crate::db::repo::create_virtual_project(&conn, "Antigravity history fixture").unwrap();
+            let session = crate::db::repo::create_session(
+                &conn, &project.id, None, "Antigravity chat", SessionKind::Antigravity, None, None, None, None, None,
+            ).unwrap();
+            crate::db::repo::set_session_engine(&conn, &session.id, "chat").unwrap();
+            session.id
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = axum::Router::new().route("/ws", axum::routing::get(ws_handler)).with_state(ctx.clone());
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?token={token}"))
+            .await
+            .expect("loopback WebSocket upgrade should succeed");
+        let first = tokio::time::timeout(Duration::from_secs(2), ws.next())
+            .await
+            .expect("hello must arrive without sending a client frame first")
+            .unwrap()
+            .unwrap();
+        let ClientMsg::Text(hello_raw) = first else { panic!("expected text hello frame, got {first:?}") };
+        let hello: Value = serde_json::from_str(&hello_raw).unwrap();
+        assert_eq!(hello["t"], json!("hello"));
+        assert_eq!(hello["historyProtocol"], json!(2));
+
+        let snap_req = json!({"t": "invoke", "id": 1, "cmd": "chat_snapshot", "args": {"sessionId": sid, "preferBounded": true}}).to_string();
+        ws.send(ClientMsg::Text(snap_req.into())).await.unwrap();
+        let reply = loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap();
+            if let ClientMsg::Text(text) = frame {
+                let parsed: Value = serde_json::from_str(&text).unwrap();
+                if parsed["t"] == "reply" && parsed["id"] == 1 { break parsed; }
+            }
+        };
+        assert_eq!(reply["ok"], json!(true));
+        server.abort();
+    }
+
+    /// LanTls must still require an `e2ee_hello` first frame and reject plaintext even if `?token=` is present.
+    #[tokio::test]
+    async fn lan_tls_mode_still_rejects_plaintext_even_with_valid_query_token() {
+        use tokio_tungstenite::tungstenite::Message as ClientMsg;
+        let ctx = test_ctx(ServeMode::LanTls);
+        let token = ctx.auth.mint_for_test();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = axum::Router::new().route("/ws", axum::routing::get(ws_handler)).with_state(ctx);
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?token={token}"))
+            .await
+            .unwrap();
+        ws.send(ClientMsg::Text(json!({"t": "pong"}).to_string().into())).await.unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(2), ws.next()).await.unwrap().unwrap().unwrap();
+        let ClientMsg::Text(text) = frame else { panic!("expected pairing_required error frame") };
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["t"], json!("error"));
+        assert_eq!(parsed["code"], json!("pairing_required"));
+        server.abort();
     }
 
 }

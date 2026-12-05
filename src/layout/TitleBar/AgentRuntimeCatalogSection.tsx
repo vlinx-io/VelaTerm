@@ -381,7 +381,7 @@ export function AgentRuntimeCatalogSection({
                       e.currentTarget.blur();
                     }
                   }}
-                  className="min-w-0 flex-1 font-[family-name:var(--font-mono)] text-[12px]"
+                  className="min-w-0 flex-1 font-[family-name:var(--font-mono)] text-ui-sm"
                 />
                 {nativeFilePicker && (
                   <Button type="button" variant="outline" size="sm" onClick={browsePath} className="flex-none">
@@ -411,7 +411,7 @@ export function AgentRuntimeCatalogSection({
                     clearDraftField(kind, "args");
                   }
                 }}
-                className="font-[family-name:var(--font-mono)] text-[12px] leading-relaxed"
+                className="font-[family-name:var(--font-mono)] text-ui-sm leading-relaxed"
               />
             </div>
 
@@ -427,7 +427,7 @@ export function AgentRuntimeCatalogSection({
                   gap: 12,
                 }}
               >
-                <div style={{ flex: "1 1 140px", minWidth: 0, color: "var(--text-dim)", fontSize: 11.5, lineHeight: 1.5 }}>
+                <div style={{ flex: "1 1 140px", minWidth: 0, color: "var(--text-dim)", fontSize: "var(--ui-fs-sm)", lineHeight: 1.5 }}>
                   {t("permission.defaultHint")}
                 </div>
                 <div style={{ flex: "none", maxWidth: "100%" }}>
@@ -450,7 +450,7 @@ export function AgentRuntimeCatalogSection({
                     <span
                       style={{
                         display: "block",
-                        fontSize: 11,
+                        fontSize: "var(--ui-fs-xs)",
                         lineHeight: 1.45,
                         color: "var(--text-dim)",
                         maxWidth: 240,

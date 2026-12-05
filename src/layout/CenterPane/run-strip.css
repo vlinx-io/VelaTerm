@@ -8,7 +8,7 @@
   border-bottom: 1px solid var(--border);
   /* No background of its own: the pane already paints --bg-term, and an opaque fill here would cover
      the focused pane's left accent line (flush mode draws it as an inset shadow on .pane). */
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   flex-shrink: 0;
 }
 
@@ -54,7 +54,7 @@
   border-radius: 5px;
   background: transparent;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   cursor: pointer;
 }
 
@@ -96,7 +96,7 @@
 .run-log-status {
   flex: 1;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
 }
 
 .run-log-text {
@@ -107,7 +107,7 @@
   background: var(--bg-term);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;

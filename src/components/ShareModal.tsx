@@ -220,7 +220,7 @@ export function ShareModal({ onClose }: { onClose: () => void }) {
                     className="flex flex-col items-center gap-1.5 rounded-lg border border-border bg-muted/60 px-1 pb-2 pt-3 text-foreground transition-colors hover:border-primary/60 hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/45"
                   >
                     <BrandGlyph hex={s.hex} path={s.path} />
-                    <span className="whitespace-nowrap text-[10.5px] text-muted-foreground">
+                    <span className="whitespace-nowrap text-ui-xs text-muted-foreground">
                       {label}
                     </span>
                   </button>
@@ -229,13 +229,13 @@ export function ShareModal({ onClose }: { onClose: () => void }) {
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2.5 py-1">
-              <strong className="text-[13px] font-semibold text-foreground">
+              <strong className="text-ui-md font-semibold text-foreground">
                 {t("share.wechatQrTitle")}
               </strong>
               <div className="grid place-items-center rounded-lg border border-border bg-white p-2">
                 <QRCodeSVG value={SHARE_URL} size={176} level="M" marginSize={1} />
               </div>
-              <p className="m-0 max-w-[300px] text-center text-[11.5px] leading-relaxed text-muted-foreground">
+              <p className="m-0 max-w-[300px] text-center text-ui-sm leading-relaxed text-muted-foreground">
                 {t("share.wechatQrHint")}
               </p>
               <Button type="button" variant="outline" size="sm" onClick={() => setView("targets")}>

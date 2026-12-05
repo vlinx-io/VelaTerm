@@ -17,6 +17,7 @@ import Icons from "../../components/Icons";
 import { dateLocale, useT } from "../../i18n";
 import type { TranscriptMessage } from "../../ipc/commands";
 import type { Session } from "../../types";
+import { hideCodexMemoryCitation } from "../CenterPane/session/codexMemoryCitation";
 import { messageSenderName } from "../CenterPane/session/MessageSender";
 import { MessageBubble } from "../CenterPane/session/rows";
 import { UserMessageRail } from "../CenterPane/session/UserMessageRail";
@@ -71,8 +72,13 @@ export function TranscriptViewer({
     if (isLocate) return all;
     const ql = browseQuery.trim().toLowerCase();
     if (!ql) return all;
-    return all.filter(({ m }) => m.text.toLowerCase().includes(ql));
-  }, [messages, browseQuery, isLocate]);
+    return all.filter(({ m }) => {
+      const display = session.kind === "codex" && m.role !== "user"
+        ? hideCodexMemoryCitation(m.text)
+        : m.text;
+      return display.toLowerCase().includes(ql);
+    });
+  }, [messages, browseQuery, isLocate, session.kind]);
   const messageOrder = useMemo(() => messages.map((_, idx) => `transcript-${idx}`), [messages]);
   const railItems = useMemo(() => {
     const indices = new Map(messageOrder.map((id, index) => [id, index]));
@@ -133,6 +139,7 @@ export function TranscriptViewer({
                 who={who}
                 icon={isUser ? (origin ? kindIconEl(origin.agent, 14) : undefined) : kindIconEl(session.kind, 14)}
                 isUser={isUser}
+                hideMemoryCitation={session.kind === "codex"}
                 at={m.timestamp ?? undefined}
                 text={m.text ?? ""}
                 renderText={(text) => (

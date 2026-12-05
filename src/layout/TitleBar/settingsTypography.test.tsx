@@ -43,7 +43,7 @@ it("migrates older preferences to independent conversation defaults", () => {
   expect(settings.termFontSize).toBe(18);
   expect(settings.termLineHeight).toBe(1.2);
   expect(settings.chatFontFamily).toBeNull();
-  expect(settings.chatFontSize).toBe(13.5);
+  expect(settings.chatFontSize).toBeNull();
   expect(settings.chatLineHeight).toBe(1.2);
 });
 
@@ -62,7 +62,7 @@ it("saves and restores conversation typography without changing terminal typogra
   const saved = loadSettings();
   expect(saved).toMatchObject({ chatFontFamily: "Menlo", chatFontSize: 12.5, chatLineHeight: 1.5, termFontFamily: null, termFontSize: 13, termLineHeight: 1.2 });
   expect(pushSetting).toHaveBeenLastCalledWith(SETTINGS_KEY, expect.stringContaining('"chatFontSize":12.5'));
-  expect(document.documentElement.style.getPropertyValue("--chat-font")).toBe(fontStack("Menlo"));
+  expect(document.documentElement.style.getPropertyValue("--chat-font")).toBe(uiFontStack("Menlo"));
   expect(document.documentElement.style.getPropertyValue("--chat-fs")).toBe("12.5px");
   expect(document.documentElement.style.getPropertyValue("--chat-line-height")).toBe("25px");
   useTermStore.setState({ chatFontSize: 20, chatLineHeight: 2 });
@@ -80,12 +80,12 @@ it("saves and restores conversation typography without changing terminal typogra
 it("provides separate controls and resets only the selected conversation value", async () => {
   await act(async () => render(<SettingsModal onClose={() => {}} />));
   useTermStore.getState().setUiFontSize(null);
-  document.documentElement.style.setProperty("--ui-fs", "12.5px");
+  document.documentElement.style.setProperty("--ui-fs", "13px");
   const interfaceSize = within(screen.getByRole("group", { name: "Interface size" }));
   fireEvent.click(interfaceSize.getByTitle("Larger"));
-  expect(useTermStore.getState().uiFontSize).toBe(13);
+  expect(useTermStore.getState().uiFontSize).toBe(13.5);
   fireEvent.click(interfaceSize.getByTitle("Smaller"));
-  expect(useTermStore.getState().uiFontSize).toBe(12.5);
+  expect(useTermStore.getState().uiFontSize).toBe(13);
   fireEvent.click(interfaceSize.getByTitle("Reset"));
   expect(useTermStore.getState().uiFontSize).toBeNull();
   fireEvent.click(screen.getByRole("link", { name: "Terminal" }));
@@ -103,7 +103,7 @@ it("provides separate controls and resets only the selected conversation value",
   expect(useTermStore.getState().chatLineHeight).toBe(1.3);
   expect(useTermStore.getState().termLineHeight).toBe(1.2);
   fireEvent.click(conversationSize.getByTitle("Reset"));
-  expect(useTermStore.getState().chatFontSize).toBe(13.5);
+  expect(useTermStore.getState().chatFontSize).toBeNull();
   expect(useTermStore.getState().chatLineHeight).toBe(1.3);
 });
 
@@ -144,7 +144,7 @@ it("applies the conversation code font and letter spacing, and resets every conv
   store.setChatLetterSpacing(null);
   expect(root.getPropertyValue("--chat-tracking")).toBe("");
   store.resetChatTypography();
-  expect(loadSettings()).toMatchObject({ chatFontFamily: null, chatCodeFontFamily: null, chatFontSize: 13.5, chatLineHeight: 1.2, chatLetterSpacing: null });
+  expect(loadSettings()).toMatchObject({ chatFontFamily: null, chatCodeFontFamily: null, chatFontSize: null, chatLineHeight: 1.2, chatLetterSpacing: null });
   expect(root.getPropertyValue("--chat-code-font")).toBe("");
 });
 
@@ -154,12 +154,16 @@ it("steps letter spacing from the automatic value and offers group resets in the
   expect(screen.getByRole("combobox", { name: "Interface font" }).textContent).toBe("Inter (default)");
   expect(screen.getByRole("combobox", { name: "Monospace font" }).textContent).toBe("JetBrains Mono (default)");
   const interfaceSize = within(screen.getByRole("group", { name: "Interface size" }));
-  expect(interfaceSize.getByTitle("Reset").textContent).toBe("12.5px (auto)");
+  expect(interfaceSize.getByTitle("Reset").textContent).toBe("13px");
+  expect(document.documentElement.style.getPropertyValue("--chat-fs")).toBe("13.5px");
   act(() => useTermStore.getState().setDensity("compact"));
-  expect(interfaceSize.getByTitle("Reset").textContent).toBe("12px (auto)");
+  expect(interfaceSize.getByTitle("Reset").textContent).toBe("12.5px");
+  expect(document.documentElement.style.getPropertyValue("--chat-fs")).toBe("13.5px");
   act(() => useTermStore.getState().setDensity("comfy"));
-  expect(interfaceSize.getByTitle("Reset").textContent).toBe("13px (auto)");
+  expect(interfaceSize.getByTitle("Reset").textContent).toBe("13.5px");
+  expect(document.documentElement.style.getPropertyValue("--chat-fs")).toBe("13.5px");
   act(() => useTermStore.getState().setDensity("regular"));
+  expect(document.documentElement.style.getPropertyValue("--chat-fs")).toBe("13.5px");
   fireEvent.click(screen.getByRole("link", { name: "Terminal" }));
   expect(screen.getByRole("combobox", { name: "Terminal font" }).textContent).toBe("JetBrains Mono (default)");
   fireEvent.click(screen.getByRole("link", { name: "Conversation view" }));
@@ -167,22 +171,41 @@ it("steps letter spacing from the automatic value and offers group resets in the
   expect(screen.getByRole("combobox", { name: "Conversation code font" }).textContent).toBe("JetBrains Mono (default)");
   document.documentElement.style.setProperty("--chat-tracking", "0.2px");
   const spacing = within(screen.getByRole("group", { name: "Conversation letter spacing" }));
-  expect(spacing.getByTitle("Reset").textContent).toBe("0.2px (auto)");
+  expect(spacing.getByTitle("Reset").textContent).toBe("0.2px");
   act(() => {
     useTermStore.getState().setUiFontFamily("Avenir Next");
     useTermStore.getState().setUiMonoFontFamily("Menlo");
   });
   expect(screen.getByRole("combobox", { name: "Conversation font" }).textContent).toBe("Avenir Next (default)");
   expect(screen.getByRole("combobox", { name: "Conversation code font" }).textContent).toBe("Menlo (default)");
-  expect(spacing.getByTitle("Reset").textContent).toBe("0px (auto)");
+  expect(spacing.getByTitle("Reset").textContent).toBe("0px");
   act(() => useTermStore.getState().resetUiTypography());
   document.documentElement.style.setProperty("--chat-tracking", "0.2px");
   fireEvent.click(spacing.getByTitle("Larger"));
   expect(useTermStore.getState().chatLetterSpacing).toBe(0.3);
   useTermStore.getState().setChatFontSize(18);
   fireEvent.click(screen.getByRole("button", { name: "Restore default fonts" }));
-  expect(useTermStore.getState()).toMatchObject({ chatLetterSpacing: null, chatFontSize: 13.5 });
+  expect(useTermStore.getState()).toMatchObject({ chatLetterSpacing: null, chatFontSize: null });
   expect(screen.getAllByRole("group", { name: "Preview" })).toHaveLength(1);
+});
+
+it("preserves explicit UI, conversation, and terminal font sizes when switching density", () => {
+  const store = useTermStore.getState();
+  store.setUiFontSize(12.5);
+  store.setChatFontSize(14);
+  store.setTermFontSize(18);
+  expect(document.documentElement.style.getPropertyValue("--ui-fs")).toBe("12.5px");
+  expect(document.documentElement.style.getPropertyValue("--chat-fs")).toBe("14px");
+  expect(useTermStore.getState().termFontSize).toBe(18);
+
+  store.setDensity("comfy");
+  expect(useTermStore.getState()).toMatchObject({ density: "comfy", uiFontSize: 12.5, chatFontSize: 14, termFontSize: 18 });
+  expect(document.documentElement.style.getPropertyValue("--ui-fs")).toBe("12.5px");
+  expect(document.documentElement.style.getPropertyValue("--chat-fs")).toBe("14px");
+  expect(loadSettings()).toMatchObject({ density: "comfy", uiFontSize: 12.5, chatFontSize: 14, termFontSize: 18 });
+
+  store.setDensity("compact");
+  expect(useTermStore.getState()).toMatchObject({ density: "compact", uiFontSize: 12.5, chatFontSize: 14, termFontSize: 18 });
 });
 
 it("shows the resolved default shell and auto language instead of bare default labels", async () => {

@@ -45,7 +45,7 @@ const DialogContent = React.forwardRef<
         ref={ref}
         data-slot="dialog-content"
         className={cn(
-          "fixed left-1/2 top-1/2 z-[1001] grid w-full max-w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-border bg-card p-5 text-card-foreground shadow-[var(--sh-shadow-md)] outline-none",
+          "fixed left-1/2 top-1/2 z-[1001] grid w-full max-w-[min(560px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-border bg-card p-5 text-card-foreground shadow-[var(--sh-shadow-md)] outline-none",
           className,
         )}
         {...props}
@@ -54,9 +54,9 @@ const DialogContent = React.forwardRef<
         {showCloseButton && (
           <DialogPrimitive.Close
             aria-label={closeLabel}
-            className="absolute right-3 top-3 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/45"
+            className="absolute right-3 top-3 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/45"
           >
-            <X className="size-4" />
+            <X className="size-[18px]" />
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>
@@ -92,7 +92,7 @@ const DialogTitle = React.forwardRef<
   <DialogPrimitive.Title
     ref={ref}
     data-slot="dialog-title"
-    className={cn("text-[14px] font-semibold leading-snug tracking-tight text-foreground", className)}
+    className={cn("text-ui-lg font-semibold leading-snug tracking-tight text-foreground", className)}
     {...props}
   />
 ));
@@ -105,7 +105,7 @@ const DialogDescription = React.forwardRef<
   <DialogPrimitive.Description
     ref={ref}
     data-slot="dialog-description"
-    className={cn("text-[12px] leading-relaxed text-muted-foreground", className)}
+    className={cn("text-ui-sm leading-relaxed text-muted-foreground", className)}
     {...props}
   />
 ));

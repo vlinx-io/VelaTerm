@@ -1,10 +1,10 @@
-//! Review one child-session request without taking focus away from the current session.
+//! Centered modal for reviewing a child-session spawn request or creating an orchestration workflow.
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { isMobileView } from "../mobile/detect";
 import { mobileSessionUrl } from "../mobile/sessionNavigation";
-import { useSuspendNativeViews } from "../hooks/nativeViewSuspend";
+import { Backdrop } from "./Backdrop";
 import { applyLaunchArgs, createPlanExecute, preparePlanExecute, type PlanExecutePreparation } from "../ipc/launch";
 import { prepareSpawn } from "../ipc/commands";
 import type { SpawnRequest, WorktreeMode } from "../ipc/events";
@@ -138,7 +138,6 @@ export function SpawnConfirmModal() {
     // Only a new request or user-selected agent resets the draft, not background session updates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, kind, revision]);
-  useSuspendNativeViews(Boolean(req));
   if (!req) return null;
   const spec = catalog.options.find((option) => option.id === kind);
   const cwd =
@@ -218,17 +217,24 @@ export function SpawnConfirmModal() {
     window.history.pushState(window.history.state, "", url); setRouteId(null);
   };
   return (
-    <section
-      className="launch-dialog launch-single"
-      role="dialog"
-      aria-labelledby={titleId}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          void launch();
-        }
-      }}
-    >
+    <Backdrop onClose={close}>
+      <section
+        className="launch-dialog launch-single"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "Escape") {
+            e.preventDefault();
+            close();
+          } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            void launch();
+          }
+        }}
+      >
       <header className="launch-header">
         <div>
           <h2 id={titleId}>{t(menu ? "tree.newPlanExecuteSession" : "spawn.title")}</h2>
@@ -375,6 +381,7 @@ export function SpawnConfirmModal() {
           </Button>
         </div>
       </footer>
-    </section>
+      </section>
+    </Backdrop>
   );
 }

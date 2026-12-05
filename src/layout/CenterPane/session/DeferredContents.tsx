@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import Select from "../../../components/Select";
 import { useT } from "../../../i18n";
+import { formatSubmissionError } from "../../../ipc/backendError";
 import { canCopyCompleteChatDetail, copyCompleteChatDetail, downloadCompleteChatDetail, chatDetailImage, chatDetailLocate, chatDetailRead, chatManifest, chatHistorySessionId, chatHistoryChildPath, hasBoundedChatDetails, type ChatDetailChunk, type ChatDetailField, type ChatManifest, type ChatRow } from "../../../ipc/chat";
 import { platform } from "../../../platform";
 import { copyAttributes } from "./selectionCopy";
@@ -137,7 +138,7 @@ export function DeferredContents({ row }: { row: ChatRow }) {
   };
   return <div className="sv-deferred">
     {!manifest && !error && <div role="status">{t("common.loading")}</div>}
-    {error && <div role="alert">{error} <button className="vlx-btn" onClick={() => setRetry(value => value + 1)}>{t("common.retry")}</button></div>}
+    {error && <div role="alert">{formatSubmissionError(error)} <button className="vlx-btn" onClick={() => setRetry(value => value + 1)}>{t("common.retry")}</button></div>}
     {manifest && <>
       <div className="sv-deferred-toolbar">
         <Select value={route.reference} ariaLabel={t("chat.history.selectDetail")} placeholder={t("chat.history.selectDetail")} options={fields.map(field => ({

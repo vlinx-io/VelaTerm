@@ -134,12 +134,114 @@ async function fitJpeg(
   return null;
 }
 
+/** Maximum header slice inspected to detect intrinsic dimensions without full image decoding. */
+const HEADER_SNIFF_BYTES = 65536;
+
+/**
+ * Parse intrinsic `(width, height)` from a PNG, JPEG, GIF, or WebP header without decoding pixel data.
+ *
+ * Returns `null` when the format is unrecognized or truncated so callers fall back to `createImageBitmap`.
+ * For EXIF-rotated JPEGs, `fitInside` only depends on `Math.max(width, height)`, which is invariant under
+ * 90/270-degree rotation.
+ */
+export function parseImageDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+  const len = bytes.length;
+  // PNG: 8-byte signature + length(4) + "IHDR"(4) + width(4 BE) + height(4 BE).
+  if (
+    len >= 24 &&
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a &&
+    bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52
+  ) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, len);
+    const width = view.getUint32(16, false);
+    const height = view.getUint32(20, false);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  // GIF87a / GIF89a: width(2 LE) at 6, height(2 LE) at 8.
+  if (
+    len >= 10 &&
+    bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
+  ) {
+    const width = bytes[6] | (bytes[7] << 8);
+    const height = bytes[8] | (bytes[9] << 8);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  // WebP: RIFF....WEBP followed by VP8X, VP8L, or VP8 chunk.
+  if (
+    len >= 30 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    // VP8X (extended): 24-bit LE width-1 at 24, height-1 at 27.
+    if (bytes[12] === 0x56 && bytes[13] === 0x50 && bytes[14] === 0x38 && bytes[15] === 0x58) {
+      const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    // VP8L (lossless): signature byte 0x2f at 20, 14-bit width-1 & height-1 packed at 21..24.
+    if (bytes[12] === 0x56 && bytes[13] === 0x50 && bytes[14] === 0x38 && bytes[15] === 0x4c && bytes[20] === 0x2f) {
+      const b0 = bytes[21], b1 = bytes[22], b2 = bytes[23], b3 = bytes[24];
+      const width = 1 + (b0 | ((b1 & 0x3f) << 8));
+      const height = 1 + (((b1 & 0xc0) >> 6) | (b2 << 2) | ((b3 & 0x0f) << 10));
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    // VP8 (lossy): start code 0x9d 0x01 0x2a at 23..25, 14-bit LE width at 26, height at 28.
+    if (
+      bytes[12] === 0x56 && bytes[13] === 0x50 && bytes[14] === 0x38 && bytes[15] === 0x20 &&
+      bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a
+    ) {
+      const width = (bytes[26] | (bytes[27] << 8)) & 0x3fff;
+      const height = (bytes[28] | (bytes[29] << 8)) & 0x3fff;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+  }
+  // JPEG: SOI (0xFF 0xD8) followed by marker segments until SOF0..SOF15 (excluding DHT/DAC/JPG).
+  if (len >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 4 <= len) {
+      if (bytes[offset] !== 0xff) break;
+      while (offset < len && bytes[offset] === 0xff) offset += 1;
+      if (offset >= len) break;
+      const marker = bytes[offset++];
+      // Standalone markers without length field (RST0..RST7, TEM, SOI, EOI).
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) continue;
+      if (marker === 0xda) break; // SOS: compressed image data follows.
+      if (offset + 2 > len) break;
+      const segLen = (bytes[offset] << 8) | bytes[offset + 1];
+      if (segLen < 2 || offset + segLen > len) break;
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf);
+      if (isSof && offset + 7 <= len) {
+        const height = (bytes[offset + 3] << 8) | bytes[offset + 4];
+        const width = (bytes[offset + 5] << 8) | bytes[offset + 6];
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      offset += segLen;
+    }
+  }
+  return null;
+}
+
 /**
  * Resize and compress an oversized image to fit inside `MAX_IMAGE_EDGE` and `maxBytes`, or return
  * `null` when the original already fits or the browser cannot decode/draw it (SVG, damaged file).
  */
 async function shrink(file: File, maxBytes: number): Promise<ChatImage | null> {
   if (typeof createImageBitmap !== "function") return null;
+  if (file.size <= maxBytes && typeof file.slice === "function") {
+    try {
+      const head = new Uint8Array(await file.slice(0, HEADER_SNIFF_BYTES).arrayBuffer());
+      const dims = parseImageDimensions(head);
+      if (dims && !fitInside(dims.width, dims.height)) return null;
+    } catch {
+      /* Fall back to createImageBitmap when header sniffing fails. */
+    }
+  }
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);

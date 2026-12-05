@@ -1,17 +1,17 @@
 .shared-projects-surface { width: min(860px, 94vw); height: min(850px, 90vh); display: flex; flex-direction: column; overflow: hidden; background: var(--bg-1); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 24px 80px #0006; outline: none; }
 .shared-projects-surface > header { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 14px 10px 20px; border-bottom: 1px solid var(--border); }
-.shared-projects-surface h2 { margin: 0; flex: 1; font-size: 14px; font-weight: 650; }
-.shared-projects-badge { margin-left: 8px; vertical-align: 2px; white-space: nowrap; border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; font-size: 10px; line-height: 14px; font-weight: 500; color: var(--text-muted); }
+.shared-projects-surface h2 { margin: 0; flex: 1; font-size: var(--ui-fs-lg); font-weight: 650; }
+.shared-projects-badge { margin-left: 8px; vertical-align: 2px; white-space: nowrap; border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; font-size: var(--ui-fs-2xs); line-height: 14px; font-weight: 500; color: var(--text-muted); }
 .shared-projects-surface a { color: var(--accent); }
-.shared-projects-account { display: inline-flex; align-items: center; gap: 6px; max-width: min(240px, 34vw); min-height: 30px; padding: 5px 9px; border-radius: 7px; color: var(--text-dim) !important; font-size: 10.5px; text-decoration: none; }
+.shared-projects-account { display: inline-flex; align-items: center; gap: 6px; max-width: min(240px, 34vw); min-height: 30px; padding: 5px 9px; border-radius: 7px; color: var(--text-dim) !important; font-size: var(--ui-fs-xs); text-decoration: none; }
 .shared-projects-account:hover { color: var(--text) !important; background: var(--bg-hover); }
 .shared-projects-close { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 7px; color: var(--text-dim) !important; text-decoration: none; }
 .shared-projects-close:hover { color: var(--text) !important; background: var(--bg-hover); }
 .shared-projects-account:focus-visible,.shared-projects-close:focus-visible { outline: 2px solid var(--accent-line, var(--accent)); outline-offset: 2px; }
 .shared-projects-content { overflow: auto; flex: 1; padding: 24px 28px 28px; }
 .shared-projects-content .public-sharing { max-width: 720px; margin: auto; }
-.shared-conversation { font-size: 13px; line-height: 1.65; }
-.shared-conversation h1 { margin: 0; font-size: 22px; }
+.shared-conversation { font-size: var(--ui-fs); line-height: 1.65; }
+.shared-conversation h1 { margin: 0; font-size: var(--ui-fs-2xl); }
 .shared-conversation > p { color: var(--text-dim); }
 .shared-conversation [role=alert] { color: var(--red, #d64c4c); }
 .shared-conversation .account-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }

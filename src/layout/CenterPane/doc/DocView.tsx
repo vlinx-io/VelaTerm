@@ -676,7 +676,9 @@ function TextDocView({ tab, hidden, artifact }: { tab: DocTab; hidden: boolean; 
     <div
       ref={rootRef}
       className="docview"
-      style={hidden ? { display: "none" } : undefined}
+      // Keep the Markdown scrollers laid out so hiding the tab preserves their offsets.
+      style={hidden ? (useMarkdownEditor ? { visibility: "hidden" } : { display: "none" }) : undefined}
+      inert={hidden && useMarkdownEditor}
       onKeyDownCapture={(e) => {
         if (!useMarkdownEditor || e.nativeEvent.isComposing || e.altKey || e.shiftKey) return;
         if (!(e.metaKey || e.ctrlKey) || (e.key !== "/" && e.code !== "Slash")) return;
@@ -747,7 +749,7 @@ function TextDocView({ tab, hidden, artifact }: { tab: DocTab; hidden: boolean; 
           <div className="docview-seg">
             {ARTIFACT_MODES.map(({ mode, label, Icon }) => (
               <button key={mode} className={artMode === mode ? "on" : ""} aria-pressed={artMode === mode} onClick={() => switchMode(mode)}>
-                <Icon size={12} />
+                <Icon size={14} />
                 {t(label)}
               </button>
             ))}
@@ -780,7 +782,7 @@ function TextDocView({ tab, hidden, artifact }: { tab: DocTab; hidden: boolean; 
             title={t("doc.exportPdf")}
             onClick={() => void exportPdf()}
           >
-            <Icons.print size={13} />
+            <Icons.print size={15} />
             {t("doc.exportPdf")}
           </button>
         )}
@@ -1026,7 +1028,7 @@ function ConfirmModal({
       >
         <div
           style={{
-            fontSize: 14,
+            fontSize: "var(--ui-fs-lg)",
             fontWeight: 600,
             color: "var(--text-primary)",
             marginBottom: 10,
@@ -1036,7 +1038,7 @@ function ConfirmModal({
         </div>
         <div
           style={{
-            fontSize: 13,
+            fontSize: "var(--ui-fs)",
             color: "var(--text-secondary)",
             lineHeight: 1.6,
             marginBottom: 18,

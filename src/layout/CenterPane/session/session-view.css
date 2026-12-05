@@ -2,7 +2,7 @@
  *
  * The view follows the global background, text hierarchy, accent, density, and light/dark scheme. */
 
-.sv-agent-version { display: inline-flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; font-size: 10.5px; color: var(--text-faint); }
+.sv-agent-version { display: inline-flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; font-size: var(--ui-fs-xs); color: var(--text-faint); }
 .sv-agent-version-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-agent-version-update { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--accent); white-space: nowrap; text-decoration: none; }
 button.sv-agent-version-update { padding: 0; border: none; background: none; font: inherit; cursor: pointer; }
@@ -10,19 +10,19 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .agent-update { display: flex; flex-direction: column; width: min(620px, 92vw); max-height: min(560px, 86vh); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4); overflow: hidden; }
 .agent-update-head { display: flex; align-items: center; gap: 8px; padding: 14px 18px 0; }
 .agent-update-icon { display: grid; color: var(--text-secondary); }
-.agent-update-title { font-size: 14px; font-weight: 600; color: var(--text); }
-.agent-update-versions { margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.agent-update-title { font-size: var(--ui-fs-lg); font-weight: 600; color: var(--text); }
+.agent-update-versions { margin-left: auto; font-family: var(--font-mono); font-size: var(--ui-fs-sm); color: var(--text-dim); white-space: nowrap; }
 .agent-update-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 14px 18px; }
-.agent-update-hint { font-size: 12px; line-height: 1.55; color: var(--text-dim); }
+.agent-update-hint { font-size: var(--ui-fs-sm); line-height: 1.55; color: var(--text-dim); }
 .agent-update-command { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-term); }
-.agent-update-command code { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12px; color: var(--text); overflow-wrap: anywhere; user-select: text; }
-.agent-update-log { flex: 1 1 auto; min-height: 120px; max-height: 280px; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-term); color: var(--text); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-.agent-update-status { font-size: 12px; line-height: 1.55; color: var(--text-secondary); }
+.agent-update-command code { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--ui-fs-sm); color: var(--text); overflow-wrap: anywhere; user-select: text; }
+.agent-update-log { flex: 1 1 auto; min-height: 120px; max-height: 280px; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-term); color: var(--text); font-family: var(--font-mono); font-size: var(--ui-fs-sm); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.agent-update-status { font-size: var(--ui-fs-sm); line-height: 1.55; color: var(--text-secondary); }
 .agent-update-status.is-done { color: var(--green); }
 .agent-update-status.is-failed { color: var(--red); }
 .agent-update-foot { display: flex; align-items: center; gap: 8px; padding: 0 18px 16px; }
 .agent-update-spacer { flex: 1; }
-.agent-update-link { padding: 0; border: none; background: none; color: var(--text-dim); font-size: 11.5px; text-decoration: underline; cursor: pointer; }
+.agent-update-link { padding: 0; border: none; background: none; color: var(--text-dim); font-size: var(--ui-fs-sm); text-decoration: underline; cursor: pointer; }
 .agent-update-link:hover { color: var(--text-secondary); }
 
 .sv {
@@ -40,8 +40,8 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
      hung off the left edge, and given as a share of the pane so a wider pane gives it more room. */
   --sv-col: 80%;
   /* The gutter beside every message, holding the agent's mark or the rule down the person's own turn. */
-  --sv-gutter: 18px;
-  --sv-gutter-gap: 8px;
+  --sv-gutter: 22px;
+  --sv-gutter-gap: 9px;
   /* The inset of a message drawn on its own surface. It is also how far that surface reaches back into the
      gutter, which is what keeps the words inside it on the conversation's left edge. */
   --sv-pad: 12px;
@@ -118,8 +118,8 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   bottom: 10px;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
@@ -159,13 +159,13 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 }
 .sv-blank-line {
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) + 1px);
+  font-size: var(--ui-fs-md);
 }
 
 .sv-empty-detail {
   margin-top: 6px;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   font-family: var(--chat-font);
   word-break: break-word;
 }
@@ -199,8 +199,8 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 }
 .sv-user-sail {
   display: inline-flex;
-  width: 14px;
-  height: 14px;
+  width: 17px;
+  height: 17px;
   color: oklch(0.62 0.17 256);
 }
 :root[data-theme="dark"] .sv-user-sail {
@@ -226,7 +226,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   align-items: center;
 }
 .sv-msg-who {
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs);
   font-weight: 600;
   color: var(--text-mid);
 }
@@ -244,13 +244,13 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 /* Monospace and tabular so a column of times keeps its digits in line down the conversation. */
 .sv-msg-time {
   font-family: var(--chat-font);
-  font-size: calc(var(--ui-fs) - 2.5px);
+  font-size: var(--ui-fs-sm);
   font-variant-numeric: tabular-nums;
   color: var(--text-faint);
 }
 .sv-msg-duration {
   font-family: var(--chat-font);
-  font-size: calc(var(--ui-fs) - 2.5px);
+  font-size: var(--ui-fs-sm);
   font-variant-numeric: tabular-nums;
   color: var(--text-faint);
 }
@@ -303,14 +303,14 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .sv-turn-fold {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   margin-left: 2px;
-  padding: 1px 6px 1px 4px;
+  padding: 2px 7px 2px 5px;
   background: none;
   border: none;
   border-radius: var(--r-sm);
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 2.5px);
+  font-size: var(--ui-fs-sm);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -333,8 +333,8 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .sv-rewind-button {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: var(--r-sm);
@@ -377,7 +377,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   background: transparent;
   color: var(--text);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -398,7 +398,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   border: none;
   padding: 2px 8px 2px 8px;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   font-style: italic;
   cursor: pointer;
 }
@@ -439,7 +439,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   border-radius: var(--r-md);
   color: var(--text-dim);
   font-family: var(--chat-font);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -485,7 +485,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   border-radius: var(--r-md);
   color: var(--text-dim);
   font-family: var(--chat-code-font);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -528,13 +528,13 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .sv-tool-pending {
   flex: none;
   color: var(--yellow);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
 }
 /* How many steps a subagent took, on the collapsed card: the work is visible without opening it. */
 .sv-tool-steps {
   flex: none;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
   white-space: nowrap;
 }
 .sv-tool-body {
@@ -567,7 +567,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   gap: 6px;
   margin-bottom: 6px;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
 }
 .sv-qa-item + .sv-qa-item {
   margin-top: 8px;
@@ -626,7 +626,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   font-family: var(--chat-font);
   letter-spacing: var(--chat-tracking);
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
 }
 .sv-tool-section + .sv-tool-section {
   margin-top: 6px;
@@ -651,7 +651,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   background: var(--bg-1);
   border-radius: var(--r-sm);
   font-family: var(--chat-code-font);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.55;
   color: var(--term-out);
   white-space: pre-wrap;
@@ -665,7 +665,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .sv-out-label {
   margin-bottom: 3px;
   color: var(--red);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
 }
 .sv-more {
   margin-top: 4px;
@@ -674,7 +674,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
   cursor: pointer;
 }
 .sv-more:hover {
@@ -688,7 +688,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   display: flex;
   gap: 8px;
   align-items: baseline;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   color: var(--text-mid);
 }
 .sv-todo-mark {
@@ -715,7 +715,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   overflow: auto;
   max-height: 420px;
   font-family: var(--chat-code-font);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.55;
 }
 .sv-diff-line {
@@ -819,7 +819,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   background: var(--bg-hover);
   border-radius: 4px;
   font-family: var(--chat-code-font);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: 0.92em;
   word-break: break-word;
 }
 .sv-code {
@@ -837,7 +837,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   background: var(--bg-2);
   border-bottom: 1px solid var(--border);
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 2.5px);
+  font-size: var(--ui-fs-2xs);
 }
 .sv-code-lang {
   min-width: 0;
@@ -879,7 +879,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   padding: 8px 10px;
   background: var(--bg-1);
   font-family: var(--chat-code-font);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -932,7 +932,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   gap: 8px;
   padding: 8px 0 12px calc(var(--sv-gutter) + var(--sv-gutter-gap));
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
 }
 .sv-working-time {
   font-family: var(--chat-font);
@@ -1015,7 +1015,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   border-bottom: 1px solid var(--border);
   border-radius: var(--r-md) var(--r-md) 0 0;
   color: var(--text-mid);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   font-weight: 600;
 }
 .sv-queue-count {
@@ -1055,7 +1055,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   min-width: 0;
   gap: 6px;
   color: var(--text-mid);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   font-weight: 600;
 }
 .sv-message-sender-icon {
@@ -1138,7 +1138,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   background: transparent;
   color: var(--text-mid);
   font: inherit;
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   cursor: pointer;
 }
 .sv-queue-steer:hover:not(:disabled) {
@@ -1194,6 +1194,18 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   overflow: hidden;
   background: var(--bg-1);
 }
+.sv-attach-pending {
+  width: 56px;
+  height: 56px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  animation: sv-attach-pulse 1.1s ease-in-out infinite;
+}
+@keyframes sv-attach-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+}
 .sv-attach-thumb {
   width: 100%;
   height: 100%;
@@ -1222,7 +1234,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .sv-attach-note {
   margin-bottom: 6px;
   color: var(--yellow);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
 }
 /* Thumbnails on a queued message, smaller: the row is a reminder of what is waiting, not the picture itself. */
 .sv-queue-images {
@@ -1517,7 +1529,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   border-radius: var(--r-sm);
   background: var(--bg-2);
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
   white-space: nowrap;
 }
 
@@ -1537,9 +1549,9 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   display: flex;
   align-items: center;
   gap: 6px;
-  height: var(--sh-ctrl-h, 30px);
+  height: var(--sh-ctrl-h, 34px);
   max-width: 100%;
-  padding: 0 10px;
+  padding: 0 11px;
   background: transparent;
   border: none;
   border-radius: 999px;
@@ -1589,7 +1601,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   outline: none;
 }
 .sv-chip-filter::placeholder {
@@ -1600,8 +1612,8 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   flex: none;
   display: grid;
   place-items: center;
-  width: var(--sh-ctrl-h, 30px);
-  height: var(--sh-ctrl-h, 30px);
+  width: var(--sh-ctrl-h, 34px);
+  height: var(--sh-ctrl-h, 34px);
   background: var(--accent);
   border: none;
   border-radius: 999px;
@@ -1618,14 +1630,14 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 /* A small control in the pane header: permission mode, model. */
 .sv-pill {
   flex: none;
-  max-width: 12ch;
-  padding: 1px 6px;
+  max-width: 14ch;
+  padding: 2px 7px;
   background: var(--bg-hover);
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--text-mid);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 2.5px);
+  font-size: var(--ui-fs-xs);
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1647,7 +1659,7 @@ select.sv-pill {
   border-left: 3px solid var(--red);
   background: color-mix(in oklch, var(--red) 8%, transparent);
   color: var(--red);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   word-break: break-word;
 }
 
@@ -1661,7 +1673,7 @@ select.sv-pill {
   border-left: 3px solid var(--border-strong);
   background: var(--bg-hover);
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   border-radius: 0 4px 4px 0;
   word-break: break-word;
 }
@@ -1695,7 +1707,7 @@ select.sv-pill {
   padding: 0 5px;
   border: 1px solid var(--border-strong);
   border-radius: 3px;
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
 }
 .sv-finding-summary {
   margin-top: 2px;
@@ -1714,7 +1726,7 @@ select.sv-pill {
   background: var(--bg-hover);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   overflow: hidden;
 }
 .sv-row-shell-running {
@@ -1785,7 +1797,7 @@ select.sv-pill {
   padding: 4px 0;
   border-bottom: 1px dashed var(--border);
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   text-align: center;
   word-break: break-word;
 }
@@ -1810,7 +1822,7 @@ select.sv-pill {
   align-items: center;
   gap: 6px;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1.5px);
+  font-size: var(--ui-fs-xs);
 }
 .sv-compaction-detail {
   color: var(--text-faint);
@@ -1926,17 +1938,17 @@ select.sv-pill {
   color: var(--text);
 }
 .sv-agent-missing.is-hero .sv-agent-missing-title {
-  font-size: calc(var(--ui-fs) + 1.5px);
+  font-size: var(--ui-fs-lg);
 }
 .sv-agent-missing-desc {
   margin: 0;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
 }
 .sv-agent-missing-error {
   color: var(--red);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
 }
 .sv-agent-missing-progress {
@@ -1953,7 +1965,7 @@ select.sv-pill {
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   color: var(--text-faint);
 }
 .sv-agent-missing.is-hero .sv-agent-missing-phases {
@@ -2012,7 +2024,7 @@ select.sv-pill {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
@@ -2058,7 +2070,7 @@ select.sv-pill {
   flex: 1 1 200px;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
 }
 .sv-agent-missing-actions {
   display: flex;
@@ -2085,7 +2097,7 @@ select.sv-pill {
   background: var(--bg-panel);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   /* Some recipes are short scripts; keep their lines and scroll a long one rather than growing the card. */
   white-space: pre;
   max-height: 12em;
@@ -2100,7 +2112,7 @@ select.sv-pill {
   padding: 0;
   color: var(--text-faint);
   font: inherit;
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   cursor: pointer;
   text-decoration: underline;
 }
@@ -2150,7 +2162,7 @@ select.sv-pill {
 .sv-rewind-confirm-detail {
   margin-top: 5px;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
 }
 .sv-rewind-files {
@@ -2162,7 +2174,7 @@ select.sv-pill {
   background: var(--bg-0);
   color: var(--text-mid);
   font-family: var(--chat-code-font);
-  font-size: calc(var(--ui-fs) - 1.5px);
+  font-size: var(--ui-fs-xs);
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
@@ -2180,7 +2192,7 @@ select.sv-pill {
   background: var(--red);
   color: var(--bg-0);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   cursor: pointer;
 }
 .sv-rewind-actions button:disabled {
@@ -2218,7 +2230,7 @@ select.sv-pill {
 .sv-permission-reason {
   margin-bottom: 6px;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs);
   overflow-wrap: anywhere;
 }
 .sv-permission-actions {
@@ -2229,10 +2241,10 @@ select.sv-pill {
 }
 .sv-allow,
 .sv-deny {
-  padding: 3px 12px;
+  padding: 5px 14px;
   border-radius: var(--r-sm);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs);
   cursor: pointer;
 }
 .sv-allow {
@@ -2273,7 +2285,7 @@ select.sv-pill {
   background: none;
   color: var(--text-mid);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
@@ -2301,7 +2313,7 @@ select.sv-pill {
   background: none;
   color: var(--text-mid);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   cursor: pointer;
 }
 .sv-question-tab:hover {
@@ -2365,8 +2377,8 @@ select.sv-pill {
   display: grid;
   flex: none;
   place-items: center;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   margin-top: 2px;
   border: 1px solid var(--border-strong);
   color: var(--bg-0);
@@ -2401,7 +2413,7 @@ select.sv-pill {
 }
 .sv-question-option-desc {
   color: var(--text-mid);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.4;
 }
 .sv-question-other {
@@ -2454,7 +2466,7 @@ select.sv-pill {
   border: none;
   color: var(--text-mid);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -2496,11 +2508,11 @@ select.sv-pill {
 .sv-usage {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 6px;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 1.5px);
+  font-size: var(--ui-fs-sm);
   cursor: default;
   white-space: nowrap;
 }
@@ -2521,7 +2533,7 @@ select.sv-pill {
   border-radius: 999px;
   background: var(--bg-hover);
   color: var(--text);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
   line-height: 16px;
   text-align: center;
 }
@@ -2558,13 +2570,13 @@ select.sv-pill {
 .sv-popover-title {
   overflow: hidden;
   color: var(--text);
-  font-size: calc(var(--ui-fs) + 0.5px);
+  font-size: var(--ui-fs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sv-popover-sub {
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
 }
 /* A task still running reads in the same color as the chip, so it stands out from the finished ones kept
    below it until the next turn. */
@@ -2580,7 +2592,7 @@ select.sv-pill {
   background: none;
   color: var(--text-mid);
   font-family: inherit;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -2634,14 +2646,14 @@ select.sv-pill {
 }
 .sv-deepseek-api-title {
   color: var(--text);
-  font-size: calc(var(--ui-fs) + 0.5px);
+  font-size: var(--ui-fs);
   font-weight: 600;
 }
 .sv-deepseek-api-desc,
 .sv-deepseek-api-hint {
   margin: 0;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
 }
 .sv-deepseek-api-hint {
@@ -2652,7 +2664,7 @@ select.sv-pill {
   flex-direction: column;
   gap: 4px;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
 }
 .sv-deepseek-api-field .vlx-input {
   box-sizing: border-box;
@@ -2668,7 +2680,7 @@ select.sv-pill {
 .sv-deepseek-api-msg {
   margin: 0;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
   white-space: pre-wrap;
 }
@@ -2700,7 +2712,7 @@ select.sv-pill {
   gap: 6px;
   margin-block: 2px 6px;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   word-break: break-word;
 }
 
@@ -2726,7 +2738,7 @@ select.sv-pill {
   border-radius: var(--r-md);
   background: var(--bg-1, var(--bg-hover));
   color: var(--text);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
 }
 .sv-notify-high,
 .sv-notify-immediate {
@@ -2754,7 +2766,7 @@ select.sv-pill {
 .sv-elicit-server {
   margin-left: auto;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
 }
 .sv-elicit-message {
   margin-bottom: 6px;
@@ -2765,14 +2777,14 @@ select.sv-pill {
   gap: 4px;
   margin: 4px 0;
   color: var(--accent);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   word-break: break-all;
 }
 .sv-elicit-field {
   display: flex;
   flex-direction: column;
   margin-top: 6px;
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
 }
 .sv-elicit-check {
   flex-direction: row;
@@ -2792,7 +2804,7 @@ select.sv-pill {
 }
 .sv-elicit-hint {
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
 }
 .sv-elicit-field textarea.sv-question-other {
   resize: vertical;
@@ -2803,7 +2815,7 @@ select.sv-pill {
   gap: 4px 12px;
   padding: 4px 10px;
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   /* Always one line of fixed height: exactly the 22px the text box gives up; see COMPOSER_FEEDBACK_HEIGHT. */
   line-height: 14px;
   white-space: nowrap;
@@ -2852,8 +2864,8 @@ select.sv-pill {
   box-shadow: 0 3px 12px rgb(0 0 0 / 12%);
 }
 .sv-search-controls { display: flex; align-items: center; gap: 4px; }
-.sv-search-controls input.vlx-input { flex: 1; min-width: 0; width: 0; height: 28px; padding: 3px 7px; font-size: 12px; }
-.sv-search-controls [role="status"] { flex: none; max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 3px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.sv-search-controls input.vlx-input { flex: 1; min-width: 0; width: 0; height: 28px; padding: 3px 7px; font-size: var(--ui-fs-sm); }
+.sv-search-controls [role="status"] { flex: none; max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 3px; font-size: var(--ui-fs-xs); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .sv-search-controls button.vlx-btn { flex: none; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; background: transparent; box-shadow: none; border-radius: 4px; color: var(--text-secondary); }
 .sv-search-controls button.vlx-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 .sv-search-controls button.vlx-btn:disabled { opacity: 0.35; }
@@ -2865,12 +2877,69 @@ select.sv-pill {
   gap: 8px;
   margin-top: 4px;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
 }
 
-.sv-sync-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 10px; color: var(--text-dim); font-size: 11px; }
-.sv-sync-notice .vlx-btn { padding: 2px 8px; font-size: 11px; }
-.sv-sync-state { display: flex; align-items: center; gap: 8px; color: var(--text-muted); padding: 8px 0; font-size: 12px; }
+.sv-sync-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 10px; color: var(--text-dim); font-size: var(--ui-fs-xs); }
+.sv-sync-notice .vlx-btn { padding: 2px 8px; font-size: var(--ui-fs-xs); }
+.sv-sync-state { display: flex; align-items: center; gap: 8px; color: var(--text-muted); padding: 8px 0; font-size: var(--ui-fs-sm); }
+.sv-sync-progress {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 380px;
+}
+.sv-sync-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.sv-sync-spinner {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+.sv-sync-label { color: var(--text-muted); }
+.sv-sync-meta {
+  color: var(--text-dim);
+  font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.sv-sync-failed {
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.sv-sync-bar {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+  overflow: hidden;
+}
+.sv-sync-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.sv-sync-bar-indeterminate .sv-sync-bar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 38%;
+  animation: sv-sync-indeterminate 1.4s ease-in-out infinite;
+}
+@keyframes sv-sync-indeterminate {
+  0% { left: -38%; }
+  100% { left: 100%; }
+}
 /* Reading a long conversation in the background: a quiet centered spinner that appears only when the
    wait is long enough to notice, so a quick load never flashes it. */
 .sv-loading-hint { justify-content: center; opacity: 0; animation: sv-loading-hint-in 0.2s ease 0.4s forwards; }
@@ -2879,6 +2948,8 @@ select.sv-pill {
 @media (prefers-reduced-motion: reduce) {
   .sv-loading-hint { animation: none; opacity: 1; }
   .sv-loading-hint::before { animation: none; }
+  .sv-sync-spinner { animation: none; }
+  .sv-sync-bar-indeterminate .sv-sync-bar-fill { animation: none; left: 0; width: 100%; opacity: 0.45; }
 }
 .sv-history {
   display: flex;
@@ -2902,7 +2973,7 @@ select.sv-pill {
   background: transparent;
   color: var(--text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ui-fs-sm);
   line-height: 1.4;
   text-decoration: none;
   cursor: pointer;
@@ -2930,7 +3001,7 @@ select.sv-pill {
 @media (prefers-reduced-motion: reduce) {
   .sv-history[aria-busy="true"] .sv-history-more::before { animation: none; }
 }
-.sv-history-error { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.sv-history-error { color: var(--text-muted); font-size: var(--ui-fs-sm); overflow-wrap: anywhere; }
 
 .sv-message-editor {
   display: flex;
@@ -3028,8 +3099,8 @@ select.sv-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 28px;
+  width: 28px;
+  height: 30px;
   padding: 0;
   border: 0;
   border-radius: 6px;
@@ -3068,7 +3139,7 @@ select.sv-pill {
 .sv-rewind-guide-body {
   margin-top: 5px;
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
 }
 .sv-rewind-guide-actions {
@@ -3109,7 +3180,7 @@ select.sv-pill {
   border-radius: var(--sh-radius, 6px);
   background: var(--bg-hover);
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
 }
 .sv-model-catalog-status > div { flex: 1; min-width: 0; }
@@ -3123,7 +3194,7 @@ select.sv-pill {
   border-radius: var(--sh-radius, 6px);
   background: var(--bg-hover);
   color: var(--text-dim);
-  font-size: calc(var(--ui-fs) - 0.5px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.5;
 }
 
@@ -3133,7 +3204,7 @@ select.sv-pill {
   flex-direction: column;
   gap: var(--sv-pad);
   margin-block: var(--sv-pad);
-  font-size: 13px;
+  font-size: var(--ui-fs);
 }
 .sv-auth-panel {
   padding: var(--sv-pad);
@@ -3141,9 +3212,9 @@ select.sv-pill {
   border-radius: 8px;
 }
 .sv-auth p { margin: 0; overflow-wrap: anywhere; }
-.sv-auth-hint { color: var(--text-mid); font-size: 12px; }
+.sv-auth-hint { color: var(--text-mid); font-size: var(--ui-fs-sm); }
 .sv-auth-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sv-pad); }
-.sv-auth-code { font-size: 18px; font-weight: 600; letter-spacing: 0.08em; }
+.sv-auth-code { font-size: var(--ui-fs-xl); font-weight: 600; letter-spacing: 0.08em; }
 .sv-auth button { padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px; }
 .sv-auth a { color: var(--accent); text-decoration: underline; }
 .sv-auth button:disabled { opacity: 0.5; cursor: default; }
@@ -3183,7 +3254,7 @@ select.sv-pill {
 }
 .sv-task-title {
   overflow: hidden;
-  font-size: calc(var(--ui-fs) + 2px);
+  font-size: var(--ui-fs-lg);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3195,14 +3266,14 @@ select.sv-pill {
   gap: 8px;
   margin-top: 3px;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
 }
 .sv-task-badge {
   padding: 1px 7px;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   color: var(--text-mid);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
 }
 .sv-task-badge-running {
   border-color: var(--yellow);
@@ -3237,7 +3308,7 @@ select.sv-pill {
 }
 .sv-task-stat dt {
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -3251,7 +3322,7 @@ select.sv-pill {
 .sv-task-section h3 {
   margin: 0 0 8px;
   color: var(--text-mid);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -3288,7 +3359,7 @@ select.sv-pill {
 .sv-task-agent-meta,
 .sv-task-agent-state {
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
   white-space: nowrap;
 }
 .sv-task-agent-start .sv-task-agent-state {
@@ -3306,7 +3377,7 @@ select.sv-pill {
   flex: none;
   min-width: 48px;
   color: var(--text-faint);
-  font-size: calc(var(--ui-fs) - 2px);
+  font-size: var(--ui-fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -3316,7 +3387,7 @@ select.sv-pill {
   background: var(--bg-1);
   border-radius: var(--r-sm);
   font-family: var(--chat-code-font);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   line-height: 1.55;
   color: var(--term-out);
   white-space: pre-wrap;
@@ -3333,7 +3404,7 @@ select.sv-pill {
 .sv-task-preview {
   overflow-wrap: anywhere;
   color: var(--text-mid);
-  font-size: calc(var(--ui-fs) - 1px);
+  font-size: var(--ui-fs-sm);
   white-space: pre-wrap;
 }
 /* A subagent's own conversation, drawn with the conversation's rows. The task tab sits outside `.sv`, so

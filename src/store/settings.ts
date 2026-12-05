@@ -168,11 +168,13 @@ export interface PersistedSettings {
   termFontSize: number;
   /** Line-height multiplier, independent of conversation typography. */
   termLineHeight: number;
+  leftOptionAsMeta: boolean;
+  rightOptionAsMeta: boolean;
   /** Conversation typography is saved independently of terminal preferences. */
   chatFontFamily: string | null;
   /** Conversation code and tool-output font; null follows uiMonoFontFamily. */
   chatCodeFontFamily: string | null;
-  chatFontSize: number;
+  chatFontSize: number | null;
   chatLineHeight: number;
   /** Conversation letter spacing in pixels; null is automatic. */
   chatLetterSpacing: number | null;
@@ -186,6 +188,9 @@ export interface PersistedSettings {
   /** Whether to confirm derived sessions before launch. Enabled lets users review/edit vspawn prompts;
    * disabled immediately creates and starts the session. */
   spawnConfirm: boolean;
+  /** Whether Auto Create PR opens a preview confirmation dialog before creating the pull/merge request.
+   * Enabled by default; disabling submits AI-drafted PR details directly without a dialog. */
+  prConfirmBeforeCreate: boolean;
   /** Default state of the quit dialog's "save workspace" checkbox, remembered from the last exit.
    * Checked by default: losing the layout costs more than an unwanted snapshot. */
   saveWorkspaceOnQuit: boolean;
@@ -258,6 +263,10 @@ export interface PersistedSettings {
   /** Sidebar order: on keeps the most recently active projects and sessions at the top, off renders the
    * manual order. Off by default; the manual order is never changed by the mode. */
   sortByActivity: boolean;
+  newSessionsAtTop: boolean;
+  limitSidebarSessions: boolean;
+  /** Whether hidden files and directories (dotfiles and OS-hidden entries) are shown in the project tree's file mode. Off by default. */
+  showHiddenProjectFiles: boolean;
 }
 
 /** Every composer chip the toolbar can show, in the order the toolbar used before the list became
@@ -330,15 +339,18 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   termFontFamily: null,
   termFontSize: DEFAULT_TERMINAL_FONT_SIZE,
   termLineHeight: DEFAULT_TERMINAL_LINE_HEIGHT,
+  leftOptionAsMeta: false,
+  rightOptionAsMeta: false,
   chatFontFamily: null,
   chatCodeFontFamily: null,
-  chatFontSize: DEFAULT_CONVERSATION_FONT_SIZE,
+  chatFontSize: null,
   chatLineHeight: DEFAULT_TERMINAL_LINE_HEIGHT,
   chatLetterSpacing: null,
   chatImageMaxMb: DEFAULT_CHAT_IMAGE_MAX_MB,
   shortcutOverrides: {},
   agentDefaults: {},
   spawnConfirm: true,
+  prConfirmBeforeCreate: true,
   saveWorkspaceOnQuit: true,
   usageAutoRefresh: true,
   usageRefreshSec: 300,
@@ -365,6 +377,9 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   sidebarRailLayout: null,
   showMobileRail: true,
   sortByActivity: false,
+  newSessionsAtTop: false,
+  limitSidebarSessions: false,
+  showHiddenProjectFiles: false,
 };
 
 /** Keeps only known chip ids, once each and in the saved order. A missing or malformed value falls back
@@ -458,10 +473,13 @@ export function loadSettings(): PersistedSettings {
     merged.uiFontFamily = normalizeFontFamily(merged.uiFontFamily);
     merged.uiMonoFontFamily = normalizeFontFamily(merged.uiMonoFontFamily);
     merged.chatLetterSpacing = normalizeLetterSpacing(merged.chatLetterSpacing);
-    merged.chatFontSize = normalizeTextSize(merged.chatFontSize, DEFAULT_CONVERSATION_FONT_SIZE);
+    merged.chatFontSize =
+      merged.chatFontSize == null ? null : normalizeTextSize(merged.chatFontSize, DEFAULT_CONVERSATION_FONT_SIZE);
     merged.chatLineHeight = normalizeTextLineHeight(merged.chatLineHeight);
     merged.chatImageMaxMb = normalizeChatImageMaxMb(parsed.chatImageMaxMb);
     merged.termLineHeight = normalizeTextLineHeight(merged.termLineHeight);
+    merged.leftOptionAsMeta = merged.leftOptionAsMeta === true;
+    merged.rightOptionAsMeta = merged.rightOptionAsMeta === true;
     // A section that no longer exists would open Settings on an empty panel.
     if (!SETTINGS_TABS.includes(merged.settingsTab)) merged.settingsTab = "appearance";
     if (
@@ -505,6 +523,10 @@ export function loadSettings(): PersistedSettings {
     merged.showMobileRail = parsed.showMobileRail !== false;
     // Only an explicit boolean true switches the activity order on; anything else keeps the manual order.
     merged.sortByActivity = parsed.sortByActivity === true;
+    merged.newSessionsAtTop = parsed.newSessionsAtTop === true;
+    merged.limitSidebarSessions = parsed.limitSidebarSessions === true;
+    merged.showHiddenProjectFiles = parsed.showHiddenProjectFiles === true;
+    merged.prConfirmBeforeCreate = parsed.prConfirmBeforeCreate !== false;
     // Migrate boolean gpuRender to termRenderer only when the new key is absent, preserving WebGL for
     // existing users. Future saves write only the new structure and naturally discard the old field.
     if (parsed.termRenderer === undefined && typeof parsed.gpuRender === "boolean") {

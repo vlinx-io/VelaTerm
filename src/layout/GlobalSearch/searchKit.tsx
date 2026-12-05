@@ -462,6 +462,7 @@ export function SearchConsole({
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
+      if (e.isComposing || e.keyCode === 229) return;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (target?.getAttribute("role") === "combobox" || target?.closest('[role="listbox"]')) return;
       // Let a focused button handle Enter to avoid combining its click with two-hit navigation.
@@ -535,7 +536,7 @@ export function SearchConsole({
                     toggleCollapse(hit.sessionId);
                   }}
                 >
-                  {isCollapsed ? <Icons.chevR size={13} /> : <Icons.chevD size={13} />}
+                  {isCollapsed ? <Icons.chevR size={15} /> : <Icons.chevD size={15} />}
                 </button>
                 <button type="button" className="gs-group-btn" onClick={selectSession}>
                   <span className="gs-row-icon">
@@ -609,7 +610,7 @@ export function SearchConsole({
               title={t("search.openSession")}
               onClick={() => onOpenSession(active.hit)}
             >
-              <Icons.terminal size={13} />
+              <Icons.terminal size={15} />
               <span>{t("search.openSession")}</span>
             </Button>
           )}

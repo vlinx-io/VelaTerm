@@ -18,7 +18,7 @@ const TooltipContent = React.forwardRef<
       sideOffset={sideOffset}
       data-slot="tooltip-content"
       className={cn(
-        "z-[1100] max-w-[280px] rounded-md border border-border bg-popover px-2.5 py-1.5 text-[11.5px] leading-snug text-popover-foreground shadow-[var(--sh-shadow-md)]",
+        "z-[1100] max-w-[280px] rounded-md border border-border bg-popover px-2.5 py-1.5 text-ui-sm leading-snug text-popover-foreground shadow-[var(--sh-shadow-md)]",
         className,
       )}
       {...props}

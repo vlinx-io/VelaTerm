@@ -180,6 +180,7 @@ export function translatePluginKey(
 
 const ALLOWED_HOST_COMMANDS = new Set([
   "git_draft_message",
+  "git_draft_pull_request",
   "git_session_changes",
   "git_branch_list",
   "git_merge_preview",

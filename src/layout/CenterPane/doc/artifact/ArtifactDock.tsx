@@ -79,13 +79,13 @@ export function ArtifactDock({ path, onClose, style }: { path: string; onClose: 
         </span>
         <div className="artifact-dock-actions">
           <button className="artifact-icon-btn" title={t("artifact.source")} aria-label={t("artifact.source")} onClick={() => openTab("source")}>
-            <Icons.code size={14} />
+            <Icons.code size={16} />
           </button>
           <button className="artifact-icon-btn" title={t("artifact.openAsTab")} aria-label={t("artifact.openAsTab")} onClick={() => openTab()}>
-            <Icons.external size={14} />
+            <Icons.external size={16} />
           </button>
           <button className="artifact-icon-btn" title={t("artifact.closePanel")} aria-label={t("artifact.closePanel")} onClick={onClose}>
-            <Icons.close size={14} />
+            <Icons.close size={16} />
           </button>
         </div>
       </div>
@@ -126,7 +126,7 @@ export function ArtifactDock({ path, onClose, style }: { path: string; onClose: 
           ) : (
             <>
               <button onClick={() => setConfirmRestore(true)}>
-                <Icons.undo size={12} /> {t("artifact.restoreVersion")}
+                <Icons.undo size={14} /> {t("artifact.restoreVersion")}
               </button>
               <button onClick={() => setVersion(null)}>{t("artifact.backToLatest")}</button>
             </>

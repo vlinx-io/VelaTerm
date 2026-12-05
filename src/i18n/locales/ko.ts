@@ -437,7 +437,10 @@ const ko: typeof en = {
   "common.selectAll": "모두 선택", // Select All
   "common.copied": "복사됨", // Copied
   "common.copyFailed": "복사하지 못했습니다. 다시 시도해 주세요.",
+  "chat.sync.connecting": "호스트에 연결 중…",
   "chat.sync.loading": "대화 동기화 중…",
+  "chat.sync.slow": "호스트 응답 대기 중",
+  "chat.sync.retryingIn": (seconds: number) => `${seconds}초 후 다시 시도…`,
   "chat.sync.failed": "동기화하지 못했습니다. 이미 불러온 메시지는 계속 볼 수 있습니다.",
   "chat.sync.history": "이전 메시지 불러오기",
   "chat.rail.title": "내 메시지",
@@ -639,8 +642,11 @@ const ko: typeof en = {
   "settings.maxLiveTabs": "Background limit", // Background limit
   "settings.maxLiveTabsHint": "단일 탭 모드에서 백그라운드로 계속 실행할 세션 수입니다. 한도를 넘으면 가장 오래된 유휴 세션이 닫히며, 작업 중이거나 응답을 기다리거나 읽지 않은 알림이 있는 세션은 유지됩니다.", // How many sessions keep running in the background in single-tab mode. Beyond the limit the oldest idle session is closed; ones that are working, waiting for you, or holding an unread notification are kept.
   "settings.defaultShell": "기본 셸", // Default shell
+  "settings.gitbashMinimalHint": "기본 내장된 경량 Git Bash에는 git, ssh, curl이 포함되어 있지 않습니다. 전체 패키지를 다운로드하면 사용할 수 있습니다.",
   "settings.spawnConfirm": "Confirm before spawn", // Confirm before spawn
   "settings.spawnConfirmHint": "직접 여는 탭이 아니라 에이전트가 vspawn으로 파생시키는 세션에 적용됩니다. 켜면 세션이 시작되기 전에 프롬프트를 검토하고 편집할 수 있습니다.", // Applies to sessions an agent derives with vspawn, not to tabs you open yourself. When on, you can review and edit the prompt before the session starts.
+  "settings.prConfirmBeforeCreate": "PR 생성 전 확인",
+  "settings.prConfirmBeforeCreateHint": "켜면 자동 PR 생성 시 AI가 작성한 제목과 설명을 미리 보기 대화 상자에서 검토한 뒤 제출합니다. 끄면 확인 없이 바로 생성합니다.",
   "settings.usageAuto": "Usage auto-refresh", // Usage auto-refresh
   "settings.usageRefresh": "Usage refresh", // Usage refresh
   "settings.autoContinue": "한도 초기화 후 자동으로 계속", // Continue after limit resets
@@ -858,6 +864,28 @@ const ko: typeof en = {
   "git.pr.cleanupForce": "커밋되지 않은 변경 사항 강제 삭제",
   "git.pr.cleanupSubmit": "정리",
   "git.pr.cleanupSubmitting": "정리 중…",
+  "git.pr.baseField": "대상 브랜치",
+  "git.pr.generateAi": "AI로 작성",
+  "git.pr.generating": "작성 중…",
+  "git.pr.autoCreate": "PR 생성",
+  "git.pr.autoCreateMr": "MR 생성",
+  "git.pr.autoCreateTitle": "스테이징, 커밋, 푸시 후 AI로 내용을 작성하고 확인한 뒤 풀 리퀘스트를 생성합니다",
+  "git.pr.autoCreateMrTitle": "스테이징, 커밋, 푸시 후 AI로 내용을 작성하고 확인한 뒤 병합 요청을 생성합니다",
+  "git.pr.autoCreateDirectTitle": "스테이징, 커밋, 푸시 후 AI로 내용을 작성하고 풀 리퀘스트를 바로 생성합니다",
+  "git.pr.autoCreateDirectMrTitle": "스테이징, 커밋, 푸시 후 AI로 내용을 작성하고 병합 요청을 바로 생성합니다",
+  "git.pr.step.pull": "브랜치 업데이트 중…",
+  "git.pr.step.stage": "변경 사항 스테이징 중…",
+  "git.pr.step.commitMessage": "커밋 메시지 작성 중…",
+  "git.pr.step.commit": "변경 사항 커밋 중…",
+  "git.pr.step.push": "브랜치 푸시 중…",
+  "git.pr.step.draftPr": "PR 내용 작성 중…",
+  "git.pr.step.creating": "PR 생성 중…",
+  "git.pr.autoBranchChanged": "준비하는 동안 현재 브랜치가 변경되었습니다. 다시 시도해 주세요.",
+  "git.pr.autoOperationInProgress": "진행 중인 Git 작업을 완료하거나 중단한 뒤 PR을 생성해 주세요.",
+  "git.pr.autoConflicts": "병합 충돌을 해결한 뒤 PR을 생성해 주세요.",
+  "git.pr.autoDiverged": "브랜치가 업스트림과 분기되었습니다. 풀 또는 리베이스한 뒤 PR을 생성해 주세요.",
+  "git.pr.autoEmptyCommitMessage": "커밋 메시지를 생성하지 못했습니다. 직접 입력한 뒤 다시 시도해 주세요.",
+  "git.pr.autoNoCommits": "대상 브랜치 대비 새로 추가된 커밋이 없습니다.",
   "git.push": "푸시",
   "git.pushTitle": (u: string) => `${u}(으)로 푸시`,
   "git.publish": "브랜치 게시",
@@ -908,6 +936,10 @@ const ko: typeof en = {
   "git.ask.commitPrompt": "스테이징된 변경 사항(git diff --cached)을 검토하고, 이 저장소의 관례를 따르는 명확하고 간결한 커밋 메시지로 커밋해 주세요. 스테이징된 내용만 커밋하고 파일을 스테이징, 스테이징 해제, 수정하지 마세요.",
   "git.ask.explain": (agent: string) => `${agent}에게 설명 요청`,
   "git.ask.explainPrompt": (hash: string, subject: string) => `git show ${hash}를 사용해 커밋 ${hash}("${subject}")가 무엇을 왜 변경했는지 설명해 주세요. 아무것도 수정하지 마세요.`,
+  "git.ask.session.resolve": "충돌 해결",
+  "git.ask.session.fix": "Git 오류 수정",
+  "git.ask.session.commit": "변경 사항 커밋",
+  "git.ask.session.explain": (hash: string) => `커밋 ${hash} 설명`,
   "tree.merge": "Merge…", // TODO translate
   "tree.copyWorktreePath": "Copy worktree path",
   "tree.openWorktreeDir": "Open worktree folder",
@@ -980,6 +1012,10 @@ const ko: typeof en = {
   "settings.termFont": "터미널 글꼴",
   "settings.termFontSize": "터미널 글꼴 크기",
   "settings.termLineHeight": "터미널 줄 높이",
+  "settings.optionKeyHint": "Claude Code에서는 +Esc 모드를 ‘Option as Meta’라고 합니다. Option 키를 일반 모드로 두면 해당 키로 특수 문자를 입력할 수 있습니다.",
+  "settings.leftOptionKey": "왼쪽 Option 키",
+  "settings.rightOptionKey": "오른쪽 Option 키",
+  "settings.optionKeyNormal": "일반",
   "settings.chatTypography": "대화 보기",
   "settings.chatTypographyHint": "이 설정은 터미널과 별도로 저장되며 변경 사항은 즉시 적용됩니다. 기본적으로 본문에는 인터페이스 글꼴이, 코드에는 인터페이스 고정폭 글꼴이 사용됩니다.",
   "settings.chatFont": "대화 글꼴",
@@ -1368,6 +1404,9 @@ const ko: typeof en = {
   "tree.filterMarkSection": "표시", // Mark
   "tree.sortSection": "정렬", // Order
   "tree.sortByActivity": "활동순으로 정렬", // Sort by activity
+  "tree.newSessionsAtTop": "새 세션을 맨 위에 추가",
+  "tree.limitSidebarSessions": "세션을 5개로 제한",
+  "tree.showMoreSessions": "더 보기",
   "tree.sortByActivityHint": "최근에 활동한 프로젝트와 세션을 상단에 유지합니다. 끄면 수동 정렬 순서로 복원됩니다.", // Keeps the most recently active projects and sessions at the top; off restores the manual order.
   "tree.viewMainName": "기본",
   "tree.viewUntitled": "이름 없는 보기",
@@ -1628,6 +1667,9 @@ const ko: typeof en = {
   "center.startHint": "사이드바에서 세션을 선택하거나 새로 시작하세요.", // Pick one from the sidebar, or start something new.
   "tab.unsavedDot": "저장되지 않은 변경", // Unsaved changes
   "tab.newTerminal": "새 터미널", // New terminal
+  "tab.listTabs": "열린 탭 목록",
+  "tab.filterPlaceholder": "열린 탭 필터링…",
+  "tab.noMatchingTabs": "일치하는 탭이 없습니다",
   "tab.newDocument": "새 문서", // New document
   "tab.bgTitle": (n) => `백그라운드 유지 탭: ${n}개 (프로세스 실행 중)`, // Background keep-alive tabs: {n}…
   "tab.bgLabel": (n) => `백그라운드 ${n}`, // Background {n}
@@ -1882,6 +1924,11 @@ const ko: typeof en = {
   // ── File-tree actions (Files context menu and header add button) ──
   "files.newFile": "새 파일", // New File
   "files.newFolder": "새 폴더", // New Folder
+  "files.addFolder": "작업 공간에 폴더 추가", // Add Folder to Workspace
+  "files.addFolderConfirm": "폴더 추가", // Add Folder
+  "files.removeFolder": "작업 공간에서 폴더 제거", // Remove Folder from Workspace
+  "files.folderAlreadyAdded": "이 폴더는 이미 파일 트리에 열려 있습니다.", // This folder is already open in the file tree.
+  "files.folderMissing": "없음", // Missing
   "files.nameLabel": "이름", // Name
   "files.newTooltip": "새 파일 또는 폴더", // New file or folder
   "files.openInTerminal": "Open in Terminal",
@@ -3261,6 +3308,99 @@ const ko: typeof en = {
   "explorer.search.remove": "저장된 검색 삭제",
   "explorer.search.matchCount": (n: number) => `${n.toLocaleString()}건 일치`,
   "explorer.search.moreFiles": (n: number) => `파일 ${n.toLocaleString()}개가 더 있지만 표시되지 않았습니다.`,
+
+  "settings.setupWizard": "초기 설정 마법사",
+  "settings.setupWizardHint": "테마, 글꼴 및 에이전트 프로젝트 가져오기를 위한 초기 설정 안내를 다시 엽니다.",
+  "settings.setupWizardOpen": "설정 마법사 열기",
+
+  "onboarding.ariaLabel": "VelaTerm 초기 설정 마법사",
+  "onboarding.stepsAria": "설정 단계",
+  "onboarding.skip": "건너뛰기",
+  "onboarding.stepTheme": "테마",
+  "onboarding.stepTypography": "글꼴",
+  "onboarding.stepProjects": "프로젝트",
+  "onboarding.stepReady": "준비 완료",
+  "onboarding.themeTitle": "VelaTerm에 오신 것을 환영합니다",
+  "onboarding.themeSubtitle": "터미널과 여러 AI 코딩 에이전트를 하나의 집중된 워크스페이스에서 관리하세요. 장시간 작업에도 편안한 테마를 먼저 선택해 보세요.",
+  "onboarding.colorMode": "색상 모드",
+  "onboarding.modeSystem": "시스템 설정",
+  "onboarding.modeLight": "라이트",
+  "onboarding.modeDark": "다크",
+  "onboarding.themePalette": "테마 팔레트",
+  "onboarding.accentColor": "강조 색상",
+  "onboarding.typographyTitle": "글꼴 및 크기 조정",
+  "onboarding.typographySubtitle": "인터페이스, 터미널, 대화 보기의 글꼴과 글자 크기를 취향에 맞게 설정합니다.",
+  "onboarding.densityCompactDesc": "텍스트와 아이콘, 도구 모음을 작게 표시해 한 화면에 더 많은 내용 표시",
+  "onboarding.densityRegularDesc": "일반 데스크톱 화면에 균형 잡힌 기본 크기",
+  "onboarding.densityComfyDesc": "더 큰 텍스트와 아이콘, 컨트롤로 편안한 가독성",
+  "onboarding.fontsHeading": "글꼴 및 크기",
+  "onboarding.uiFontHint": "메뉴, 사이드바, 탭 및 대화 상자에 적용",
+  "onboarding.monoFont": "터미널 및 코드 글꼴",
+  "onboarding.monoFontHint": "터미널 출력, Diff 및 코드 블록에 적용",
+  "onboarding.typographyFootnote": "인터페이스, 터미널, 대화 보기의 글꼴은 언제든지 설정에서 개별적으로 세밀하게 조정할 수 있습니다.",
+  "onboarding.projectsTitle": "에이전트 프로젝트 가져오기",
+  "onboarding.projectsSubtitle": "다른 AI 코딩 에이전트에서 작업하던 로컬 프로젝트와 기존 대화를 불러와 빈 화면 없이 바로 시작하세요.",
+  "onboarding.importSessionsToggle": "기본 에이전트 대화 기록도 함께 가져오기",
+  "onboarding.importSessionsHint": "기존 맥락을 유지한 채 VelaTerm에서 대화를 바로 이어갈 수 있습니다.",
+  "onboarding.sessionsScopeAria": "프로젝트당 가져올 대화 수",
+  "onboarding.sessionsRecent10": "프로젝트당 최근 10개",
+  "onboarding.sessionsRecent5": "프로젝트당 최근 5개",
+  "onboarding.sessionsAll": "모든 대화",
+  "onboarding.discoveredCount": ({ count }: { count: number }) => `프로젝트 ${count}개 발견`,
+  "onboarding.addLocalFolder": "로컬 폴더 추가…",
+  "onboarding.searchProjects": "이름, 경로 또는 에이전트로 프로젝트 검색",
+  "onboarding.scanningProjects": "로컬 에이전트 기록을 스캔하는 중…",
+  "onboarding.noMatchingProjects": "필터와 일치하는 프로젝트가 없습니다.",
+  "onboarding.noDiscoveredProjects": "이 기기에서 기존 에이전트 프로젝트 기록을 찾지 못했습니다. 로컬 폴더를 직접 추가해 시작해 보세요.",
+  "onboarding.alreadyImported": "가져옴",
+  "onboarding.projectSessionsBadge": ({ count }: { count: number }) => `세션 ${count}개`,
+  "onboarding.latestSessionPreview": (title: string) => `최근: ${title}`,
+  "onboarding.discoveryBoundaryNote": "자동 검색은 Claude Code, Codex, OpenCode, Kiro, Pi, OMP, ZCode, DeepSeek의 기본 기록을 스캔합니다. 로컬 워크스페이스 인덱스를 제공하지 않는 에이전트(Antigravity, Cursor, Copilot 등)도 폴더를 추가하면 바로 사용할 수 있습니다.",
+  "onboarding.readyTitle": "워크스페이스가 준비되었습니다",
+  "onboarding.readySubtitle": "설정이 모두 저장되었습니다. 첫 번째 작업을 시작할 방법을 선택하세요.",
+  "onboarding.importSummaryWithSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `사이드바에 프로젝트 ${projects}개와 대화 ${sessions}개를 가져왔습니다.`,
+  "onboarding.importSummaryProjectsOnly": ({ projects }: { projects: number }) =>
+    `사이드바에 프로젝트 ${projects}개를 추가했습니다.`,
+  "onboarding.detectedAgentsTitle": "감지된 AI 에이전트",
+  "onboarding.detectedAgentsCount": ({ count }: { count: number }) => `${count}개 준비됨`,
+  "onboarding.noAgentsDetected": "아직 설치된 로컬 에이전트 CLI가 감지되지 않았습니다.",
+  "onboarding.agentsInstallHint": "언제든지 설정 → 에이전트에서 Antigravity, Claude Code, Codex 등의 에이전트를 설치하거나 업데이트할 수 있습니다.",
+  "onboarding.launchpadTitle": "시작 방법 선택",
+  "onboarding.actionResumeLatest": "최근 가져온 대화 이어가기",
+  "onboarding.actionNewSession": "새 AI 세션 시작",
+  "onboarding.actionNewSessionDesc": "에이전트와 모델을 선택하고 첫 작업을 바로 시작합니다",
+  "onboarding.actionEnterWorkspace": "워크스페이스로 이동",
+  "onboarding.actionEnterWorkspaceDesc": "사이드바, 터미널, 패널을 자유롭게 둘러봅니다",
+  "onboarding.back": "이전",
+  "onboarding.stepProgress": ({ current, total }: { current: number; total: number }) =>
+    `${current} / ${total}단계`,
+  "onboarding.nextTypography": "다음: 글꼴",
+  "onboarding.nextProjects": "다음: 프로젝트 가져오기",
+  "onboarding.importing": "가져오는 중…",
+  "onboarding.importAndContinue": ({ count }: { count: number }) => `프로젝트 ${count}개 가져오고 계속`,
+  "onboarding.importProjectsAndSessions": ({ projects, sessions }: { projects: number; sessions: number }) =>
+    `프로젝트 ${projects}개 · 세션 ${sessions}개 가져오기`,
+  "onboarding.agentFilterLabel": "에이전트 유형별 선택",
+  "onboarding.agentFilterAll": "전체",
+  "onboarding.sessionsSelectedBadge": ({ selected, total }: { selected: number; total: number }) =>
+    `세션 ${selected} / ${total}개 선택`,
+  "onboarding.sessionsDrawerTitle": ({ selected, total }: { selected: number; total: number }) =>
+    `가져올 세션 (${selected} / ${total})`,
+  "onboarding.selectAllSessions": "전체 선택",
+  "onboarding.clearSessions": "해제",
+  "onboarding.noAgentsSelected": "위에서 에이전트를 하나 이상 선택하면 해당 프로젝트와 세션이 표시됩니다.",
+  "onboarding.continueWithoutImport": "계속",
+  "onboarding.finish": "VelaTerm 시작하기",
+  "onboarding.previewAria": "실시간 워크스페이스 미리보기",
+  "onboarding.previewLabel": "실시간 미리보기",
+  "onboarding.previewSearch": "세션 및 명령 검색…",
+  "onboarding.previewProjectsHeading": "프로젝트",
+  "onboarding.previewSessionOne": "인증 미들웨어 수정",
+  "onboarding.previewSessionTwo": "API 스키마 검토",
+  "onboarding.previewUserPrompt": "실패한 테스트를 요약하고 깔끔한 수정 방안을 제안해 주세요.",
+  "onboarding.previewAssistantReply": "토큰 갱신 로직에서 원인을 찾았습니다. 패치 후 모든 테스트가 통과합니다:",
+  "onboarding.previewFootnote": "변경 사항은 즉시 적용되며 모든 창에서 자동으로 동기화됩니다.",
 };
 
 export default ko;

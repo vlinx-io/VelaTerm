@@ -26,6 +26,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+/// Environment variable Claude Code reads on Windows to locate a POSIX `bash.exe`.
+pub const CLAUDE_GIT_BASH_ENV: &str = "CLAUDE_CODE_GIT_BASH_PATH";
+
 /// Resource filename recording the trimmed source version, used to align on-demand full downloads.
 const VERSION_FILE: &str = "VLX_GITBASH_VERSION.txt";
 
@@ -41,6 +44,20 @@ pub fn set_bundled_dir(dir: PathBuf) {
 /// Return the registered bundled tree, or None in headless/before setup.
 pub fn bundled_dir() -> Option<&'static Path> {
     BUNDLED_DIR.get().map(PathBuf::as_path)
+}
+
+/// Application data directory registered at startup (GUI and `--serve`) so callers without an
+/// `AppContext` (such as `executable::prepare_command`) still find `<data_dir>/gitbash-full`.
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Register the application data directory once at startup.
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = DATA_DIR.set(dir);
+}
+
+/// Return the registered application data directory, or None before startup / in isolated tests.
+pub fn registered_data_dir() -> Option<&'static Path> {
+    DATA_DIR.get().map(PathBuf::as_path)
 }
 
 /// On-demand full extraction directory and the only Git Bash directory written to data_dir.
@@ -67,6 +84,77 @@ fn pick_bash(full: &Path, bundled: Option<&Path>) -> Option<PathBuf> {
     }
     let bash = bash_in(bundled?);
     bash.is_file().then_some(bash)
+}
+
+/// Resolve a usable `bash.exe` for Claude Code's `CLAUDE_CODE_GIT_BASH_PATH` on Windows:
+/// prefer VelaTerm's full or bundled Git Bash, then standard system Git for Windows locations.
+pub fn claude_git_bash(data_dir: Option<&Path>) -> Option<PathBuf> {
+    let full = data_dir.or_else(|| registered_data_dir()).map(full_dir);
+    let mut system_candidates = Vec::new();
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(root) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            let git = PathBuf::from(root).join("Git");
+            system_candidates.push(git.join("bin").join("bash.exe"));
+            system_candidates.push(git.join("usr").join("bin").join("bash.exe"));
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        let git = PathBuf::from(local).join("Programs").join("Git");
+        system_candidates.push(git.join("bin").join("bash.exe"));
+        system_candidates.push(git.join("usr").join("bin").join("bash.exe"));
+    }
+    resolve_claude_git_bash(full.as_deref(), bundled_dir(), &system_candidates)
+}
+
+/// Check whether `CLAUDE_CODE_GIT_BASH_PATH` is already configured with a non-empty value on `cmd`
+/// or in the inherited environment, matching variable names case-insensitively for Windows.
+pub fn env_has_claude_git_bash<'a>(
+    cmd_envs: impl IntoIterator<Item = (&'a std::ffi::OsStr, Option<&'a std::ffi::OsStr>)>,
+    parent_envs: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> bool {
+    let mut cmd_override: Option<Option<&'a std::ffi::OsStr>> = None;
+    for (k, v) in cmd_envs {
+        if k.eq_ignore_ascii_case(CLAUDE_GIT_BASH_ENV) {
+            cmd_override = Some(v);
+        }
+    }
+    match cmd_override {
+        Some(Some(val)) => !val.is_empty(),
+        Some(None) => false,
+        None => parent_envs
+            .into_iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case(CLAUDE_GIT_BASH_ENV) && !v.is_empty()),
+    }
+}
+
+/// Populate `CLAUDE_CODE_GIT_BASH_PATH` on `cmd` when unset so non-PTY Claude Code launches
+/// (chat engine, headless probes, readiness checks, title helpers) work without system Git.
+pub fn inject_claude_git_bash(cmd: &mut std::process::Command, data_dir: Option<&Path>) {
+    if env_has_claude_git_bash(cmd.get_envs(), std::env::vars_os()) {
+        return;
+    }
+    if let Some(bash) = claude_git_bash(data_dir) {
+        cmd.env(CLAUDE_GIT_BASH_ENV, bash);
+    }
+}
+
+/// Pure `claude_git_bash` selection for cross-platform unit tests.
+fn resolve_claude_git_bash(
+    full: Option<&Path>,
+    bundled: Option<&Path>,
+    system_candidates: &[PathBuf],
+) -> Option<PathBuf> {
+    if let Some(full_root) = full {
+        if let Some(bash) = pick_bash(full_root, bundled) {
+            return Some(bash);
+        }
+    } else if let Some(b) = bundled {
+        let bash = bash_in(b);
+        if bash.is_file() {
+            return Some(bash);
+        }
+    }
+    system_candidates.iter().find(|p| p.is_file()).cloned()
 }
 
 /// Locate an existing `usr/bin` executable, preferring full over bundled.
@@ -184,9 +272,11 @@ pub fn download_full(data_dir: &Path, progress: &dyn Fn(FullProgress)) -> Result
     let version = installed_min_version();
     let url = portable_git_url(version.as_deref())?;
 
-    // 1. Stream into a temporary self-extracting executable while reporting progress.
+    // 1. Stream into a staging file under data_dir (rather than %TEMP%, which triggers AV heuristics
+    //    on self-extracting executables) while reporting progress.
     let client = reqwest::blocking::Client::builder()
         .user_agent("vlx-term")
+        .connect_timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| format!("failed to create download client: {e}"))?;
     let mut resp = client
@@ -197,9 +287,12 @@ pub fn download_full(data_dir: &Path, progress: &dyn Fn(FullProgress)) -> Result
         .map_err(|e| format!("download response error: {e}"))?;
     let total = resp.content_length().unwrap_or(0);
 
+    let staging_dir = data_dir.join("gitbash-download");
+    std::fs::create_dir_all(&staging_dir)
+        .map_err(|e| format!("failed to create download dir: {e}"))?;
     let tmp_sfx =
-        std::env::temp_dir().join(format!("vlx-PortableGit-{}.7z.exe", uuid::Uuid::new_v4()));
-    {
+        staging_dir.join(format!("vlx-PortableGit-{}.7z.exe", uuid::Uuid::new_v4()));
+    let write_result: Result<(), String> = (|| {
         let mut file = std::fs::File::create(&tmp_sfx)
             .map_err(|e| format!("failed to create temp file: {e}"))?;
         let mut buf = [0u8; 64 * 1024];
@@ -216,6 +309,11 @@ pub fn download_full(data_dir: &Path, progress: &dyn Fn(FullProgress)) -> Result
             received += n as u64;
             progress(FullProgress::Downloading { received, total });
         }
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = std::fs::remove_file(&tmp_sfx);
+        return Err(err);
     }
 
     // 2. Extract to `.partial` so default_bash cannot select incomplete contents.
@@ -224,12 +322,22 @@ pub fn download_full(data_dir: &Path, progress: &dyn Fn(FullProgress)) -> Result
     if partial.exists() {
         let _ = std::fs::remove_dir_all(&partial);
     }
-    std::fs::create_dir_all(&partial).map_err(|e| format!("failed to create extract dir: {e}"))?;
-    let status = std::process::Command::new(&tmp_sfx)
+    if let Err(e) = std::fs::create_dir_all(&partial) {
+        let _ = std::fs::remove_file(&tmp_sfx);
+        return Err(format!("failed to create extract dir: {e}"));
+    }
+    let status = match std::process::Command::new(&tmp_sfx)
         .arg("-y")
         .arg(format!("-o{}", partial.display()))
         .status()
-        .map_err(|e| format!("failed to start self-extractor: {e}"))?;
+    {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_sfx);
+            let _ = std::fs::remove_dir_all(&partial);
+            return Err(format!("failed to start self-extractor: {e}"));
+        }
+    };
     let _ = std::fs::remove_file(&tmp_sfx);
     if !status.success() {
         let _ = std::fs::remove_dir_all(&partial);
@@ -271,6 +379,7 @@ fn portable_git_url(version: Option<&str>) -> Result<String, String> {
     // Fall back to assets from the latest release.
     let client = reqwest::blocking::Client::builder()
         .user_agent("vlx-term")
+        .connect_timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| format!("failed to create client: {e}"))?;
     let json: serde_json::Value = client
@@ -439,5 +548,71 @@ mod tests {
         assert!(is_full_tree(&arm));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_claude_git_bash_prefers_full_then_bundled_then_system() {
+        let base = tmp("claude-bash");
+        let full = base.join("full");
+        let bundled = base.join("bundled");
+        let sys_bash = base.join("sys/Git/bin/bash.exe");
+
+        assert!(resolve_claude_git_bash(Some(&full), Some(&bundled), &[sys_bash.clone()]).is_none());
+
+        // Falls back to system Git for Windows when neither full nor bundled exists.
+        std::fs::create_dir_all(sys_bash.parent().unwrap()).unwrap();
+        std::fs::write(&sys_bash, b"sys").unwrap();
+        assert_eq!(
+            resolve_claude_git_bash(Some(&full), Some(&bundled), &[sys_bash.clone()]).unwrap(),
+            sys_bash
+        );
+
+        // Bundled Git Bash beats system candidates.
+        put_bash(&bundled);
+        assert_eq!(
+            resolve_claude_git_bash(Some(&full), Some(&bundled), &[sys_bash.clone()]).unwrap(),
+            bash_in(&bundled)
+        );
+        // Works even when data_dir (full) is unavailable.
+        assert_eq!(
+            resolve_claude_git_bash(None, Some(&bundled), &[sys_bash.clone()]).unwrap(),
+            bash_in(&bundled)
+        );
+
+        // Downloaded full Git Bash beats bundled.
+        put_bash(&full);
+        assert_eq!(
+            resolve_claude_git_bash(Some(&full), Some(&bundled), &[sys_bash.clone()]).unwrap(),
+            bash_in(&full)
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn env_has_claude_git_bash_is_case_insensitive_and_respects_command_overrides() {
+        use std::ffi::{OsStr, OsString};
+
+        let parent = vec![(
+            OsString::from("claude_code_git_bash_path"),
+            OsString::from(r"C:\Custom\Git\bin\bash.exe"),
+        )];
+        // Inherited parent env with lowercase name is recognized as already set.
+        assert!(env_has_claude_git_bash(std::iter::empty(), parent.clone()));
+
+        // Explicit removal on the Command overrides the inherited parent variable.
+        let removed = [(OsStr::new(CLAUDE_GIT_BASH_ENV), None)];
+        assert!(!env_has_claude_git_bash(removed, parent.clone()));
+
+        // Empty value on the Command counts as unset.
+        let empty = [(OsStr::new(CLAUDE_GIT_BASH_ENV), Some(OsStr::new("")))];
+        assert!(!env_has_claude_git_bash(empty, parent));
+
+        // Mixed-case non-empty value on the Command counts as set even with empty parent env.
+        let custom = [(
+            OsStr::new("Claude_Code_Git_Bash_Path"),
+            Some(OsStr::new(r"D:\Git\usr\bin\bash.exe")),
+        )];
+        assert!(env_has_claude_git_bash(custom, std::iter::empty()));
     }
 }

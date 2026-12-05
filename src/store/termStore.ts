@@ -32,7 +32,7 @@ import {
   type SessionStateBatch,
 } from "../ipc/sessionState";
 import type { BackgroundRun } from "../ipc/runs";
-import { pushSetting } from "../ipc/settingsSync";
+import { flushNow, pushSetting } from "../ipc/settingsSync";
 import { isShareSurface } from "../ipc/shareBase";
 import { isTauri } from "../ipc/transport";
 import { env } from "../platform";
@@ -1230,10 +1230,13 @@ interface TermStore {
   /** Terminal font size in pixels, applied live to all terminals. */
   termFontSize: number;
   termLineHeight: number;
+  leftOptionAsMeta: boolean;
+  rightOptionAsMeta: boolean;
   chatFontFamily: string | null;
   /** Conversation code font, or `null` to follow `uiMonoFontFamily`. */
   chatCodeFontFamily: string | null;
-  chatFontSize: number;
+  /** Conversation font size in pixels, or `null` to follow the active display-size preset. */
+  chatFontSize: number | null;
   chatLineHeight: number;
   /** Conversation letter spacing in pixels, or `null` for automatic. */
   chatLetterSpacing: number | null;
@@ -1245,6 +1248,8 @@ interface TermStore {
   agentDefaults: Record<string, AgentDefaultConfig>;
   /** Whether spawning a child requires confirmation. */
   spawnConfirm: boolean;
+  /** Whether Auto Create PR opens a preview confirmation dialog before creating the PR/MR. */
+  prConfirmBeforeCreate: boolean;
   /** Default state of the quit dialog's "save workspace" checkbox, remembered from the last exit. */
   saveWorkspaceOnQuit: boolean;
   /** Whether the backend keeps the shared account-usage snapshot fresh on its own. */
@@ -1303,6 +1308,10 @@ interface TermStore {
   showMobileRail: boolean;
   /** Sidebar order: on keeps the most recently active projects and sessions at the top, off is the manual order. */
   sortByActivity: boolean;
+  newSessionsAtTop: boolean;
+  limitSidebarSessions: boolean;
+  /** Whether hidden files and directories are shown when the project tree displays files. */
+  showHiddenProjectFiles: boolean;
   /**
    * Live copy of each persistent session's last activity in milliseconds, keyed by session id. Seeded from the
    * tree snapshot's `lastActiveAt` and advanced immediately by `noteSessionActivity`, so the sidebar reorders
@@ -1326,6 +1335,10 @@ interface TermStore {
   addVirtualProject: (name: string, collectionId?: string | null, workingDir?: string | null) => Promise<void>;
   /** Binds or clears a user collection's working directory and reloads the tree. */
   setCollectionWorkingDir: (projectId: string, workingDir: string | null) => Promise<void>;
+  /** Attaches an additional folder root to a project or standalone session. */
+  addExtraRoot: (kind: "project" | "session", id: string, path: string) => Promise<void>;
+  /** Detaches an additional folder root from a project or standalone session. */
+  removeExtraRoot: (kind: "project" | "session", id: string, path: string) => Promise<void>;
   /**
    * Expands, selects, and reveals a just-created or just-imported project, clearing sidebar filters. With
    * `keepFilters` the filters stay on; the tree keeps a node that appears under unchanged conditions visible.
@@ -1711,6 +1724,7 @@ interface TermStore {
   setSingleTabMode: (v: boolean) => void;
   /** Toggles confirmation before spawning child sessions. */
   setSpawnConfirm: (v: boolean) => void;
+  setPrConfirmBeforeCreate: (v: boolean) => void;
   /** Remembers the quit dialog's "save workspace" choice as the default for the next exit. */
   setSaveWorkspaceOnQuit: (v: boolean) => void;
   /** Sets persisted image-paste mode for subsequent local desktop pastes. */
@@ -1745,6 +1759,10 @@ interface TermStore {
   setComposerInlineChips: (ids: ComposerChipId[]) => void;
   /** Switches the sidebar between the activity order and the manual order, persisted like the other preferences. */
   setSortByActivity: (v: boolean) => void;
+  setNewSessionsAtTop: (v: boolean) => void;
+  setLimitSidebarSessions: (v: boolean) => void;
+  /** Toggles visibility of hidden files and directories in the project tree's file mode. */
+  setShowHiddenProjectFiles: (v: boolean) => void;
   /**
    * Records activity on a persistent session: advances the live copy and asks the backend to persist the stamp.
    * Called by the two input paths (terminal input, chat submission) and by the agent-state observer. Reading is
@@ -1792,8 +1810,9 @@ interface TermStore {
   /** Terminal font size in pixels, clamped to 10–24. */
   setTermFontSize: (v: number) => void;
   setTermLineHeight: (v: number) => void;
+  setOptionAsMeta: (side: "left" | "right", enabled: boolean) => void;
   setChatFontFamily: (v: string | null) => void;
-  setChatFontSize: (v: number) => void;
+  setChatFontSize: (v: number | null) => void;
   setChatLineHeight: (v: number) => void;
   /** Conversation code font family; empty or `null` follows the interface monospace font. */
   setChatCodeFontFamily: (v: string | null) => void;
@@ -1971,6 +1990,8 @@ function persistAndApplyVisual(getState: () => TermStore) {
     termFontFamily: s.termFontFamily,
     termFontSize: s.termFontSize,
     termLineHeight: s.termLineHeight,
+    leftOptionAsMeta: s.leftOptionAsMeta,
+    rightOptionAsMeta: s.rightOptionAsMeta,
     chatFontFamily: s.chatFontFamily,
     chatCodeFontFamily: s.chatCodeFontFamily,
     chatFontSize: s.chatFontSize,
@@ -1980,6 +2001,7 @@ function persistAndApplyVisual(getState: () => TermStore) {
     shortcutOverrides: s.shortcutOverrides,
     agentDefaults: s.agentDefaults,
     spawnConfirm: s.spawnConfirm,
+    prConfirmBeforeCreate: s.prConfirmBeforeCreate,
     saveWorkspaceOnQuit: s.saveWorkspaceOnQuit,
     usageAutoRefresh: s.usageAutoRefresh,
     usageRefreshSec: s.usageRefreshSec,
@@ -2006,6 +2028,9 @@ function persistAndApplyVisual(getState: () => TermStore) {
     sidebarRailLayout: s.sidebarRailLayout,
     showMobileRail: s.showMobileRail,
     sortByActivity: s.sortByActivity,
+    newSessionsAtTop: s.newSessionsAtTop,
+    limitSidebarSessions: s.limitSidebarSessions,
+    showHiddenProjectFiles: s.showHiddenProjectFiles,
   };
   saveSettings(ps);
   applyVisual(visualOf(ps));
@@ -2303,8 +2328,8 @@ export const useTermStore = create<TermStore>((set, get) => ({
   errorLogOpen: false,
   cloneModalOpen: false,
   saveAsRequest: null,
-  leftWidth: 240,
-  rightWidth: 280,
+  leftWidth: 260,
+  rightWidth: 304,
   bottomExpanded: false,
   theme: loadTheme(),
   sidebarTreeViews: initialSidebarViews.views,
@@ -2521,6 +2546,24 @@ export const useTermStore = create<TermStore>((set, get) => ({
     await get().loadTree();
   },
 
+  addExtraRoot: async (kind, id, path) => {
+    const roots = await tree.addExtraRoot(kind, id, path);
+    set((state) =>
+      kind === "project"
+        ? { projects: state.projects.map((p) => (p.id === id ? { ...p, extraRoots: roots } : p)) }
+        : { sessions: state.sessions.map((s) => (s.id === id ? { ...s, extraRoots: roots } : s)) },
+    );
+  },
+
+  removeExtraRoot: async (kind, id, path) => {
+    const roots = await tree.removeExtraRoot(kind, id, path);
+    set((state) =>
+      kind === "project"
+        ? { projects: state.projects.map((p) => (p.id === id ? { ...p, extraRoots: roots } : p)) }
+        : { sessions: state.sessions.map((s) => (s.id === id ? { ...s, extraRoots: roots } : s)) },
+    );
+  },
+
   revealFreshProject: async (projectId, opts) => {
     await tree.setCollapsed("project", projectId, false).catch(() => {});
     await get().loadTree();
@@ -2650,7 +2693,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       return {
         projects,
         groups,
-        sessions: [...sessions, session],
+        sessions: [...sessions, session].sort((a, b) => a.sortOrder - b.sortOrder),
         runtimes,
         revealSuppressId: session.id,
         ...keepInStatusFilters(state, session.id),
@@ -3954,11 +3997,15 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
 
   closePane: () => {
-    const { activeTabId, focusedPaneId, paneTrees } = get();
-    if (!activeTabId || !focusedPaneId) return;
+    const { activeTabId, activeSessionId, focusedPaneId, paneTrees } = get();
+    if (!activeTabId) return;
     const t = paneTrees[activeTabId];
     if (!t) return;
-    const removed = removeLeaf(t, focusedPaneId);
+    const targetPaneId =
+      (focusedPaneId && findLeaf(t, focusedPaneId)?.paneId) ||
+      (activeSessionId && findBySession(t, activeSessionId)?.paneId) ||
+      firstLeaf(t).paneId;
+    const removed = removeLeaf(t, targetPaneId);
     if (removed === null) {
       // Closing the last pane closes the entire tab.
       get().closeTab(activeTabId);
@@ -4065,7 +4112,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       delete ephemeralSessions[id];
       return {
         ephemeralSessions,
-        sessions: [...state.sessions, created],
+        sessions: [...state.sessions, created].sort((a, b) => a.sortOrder - b.sortOrder),
         pinnedTabs: state.pinnedTabs.filter((t) => t !== id),
       };
     });
@@ -5225,6 +5272,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
     set({ spawnConfirm: v });
     persistAndApplyVisual(get);
   },
+  setPrConfirmBeforeCreate: (v) => {
+    set({ prConfirmBeforeCreate: v });
+    persistAndApplyVisual(get);
+  },
   setSaveWorkspaceOnQuit: (v) => {
     set({ saveWorkspaceOnQuit: v });
     persistAndApplyVisual(get);
@@ -5304,6 +5355,19 @@ export const useTermStore = create<TermStore>((set, get) => ({
   setComposerInlineChips: (ids) => {
     set({ composerInlineChips: sanitizeComposerInlineChips(ids) });
     persistAndApplyVisual(get);
+  },
+  setLimitSidebarSessions: (v) => {
+    set({ limitSidebarSessions: v });
+    persistAndApplyVisual(get);
+  },
+  setShowHiddenProjectFiles: (v) => {
+    set({ showHiddenProjectFiles: v });
+    persistAndApplyVisual(get);
+  },
+  setNewSessionsAtTop: (v) => {
+    set({ newSessionsAtTop: v });
+    persistAndApplyVisual(get);
+    void flushNow();
   },
   setSortByActivity: (v) => {
     set({ sortByActivity: v });
@@ -5416,12 +5480,16 @@ export const useTermStore = create<TermStore>((set, get) => ({
     set({ termLineHeight: normalizeTextLineHeight(v) });
     persistAndApplyVisual(get);
   },
+  setOptionAsMeta: (side, enabled) => {
+    set(side === "left" ? { leftOptionAsMeta: enabled } : { rightOptionAsMeta: enabled });
+    persistAndApplyVisual(get);
+  },
   setChatFontFamily: (v) => {
     set({ chatFontFamily: v?.trim() || null });
     persistAndApplyVisual(get);
   },
   setChatFontSize: (v) => {
-    set({ chatFontSize: normalizeTextSize(v, DEFAULT_CONVERSATION_FONT_SIZE) });
+    set({ chatFontSize: v == null ? null : normalizeTextSize(v, DEFAULT_CONVERSATION_FONT_SIZE) });
     persistAndApplyVisual(get);
   },
   setChatLineHeight: (v) => {

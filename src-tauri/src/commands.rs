@@ -541,27 +541,151 @@ pub async fn read_recording(
     .map_err(|e| format!("Failed to read recording: {e}"))?
 }
 
-// ─────────────────────────── Image persistence (direct frontend number[] bytes) ────────────────
+// ─────────────────────────── Image persistence & clipboard image (raw binary IPC) ──────────────
+
+fn percent_decode_utf8(input: &str) -> Result<String, String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err("Invalid percent-encoded header".to_string());
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            let (Some(hi), Some(lo)) = (hi, lo) else {
+                return Err("Invalid percent-encoded header".to_string());
+            };
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "Header value is not valid UTF-8".to_string())
+}
+
+fn header_decoded(request: &tauri::ipc::Request<'_>, name: &str) -> Result<Option<String>, String> {
+    let Some(value) = request.headers().get(name) else {
+        return Ok(None);
+    };
+    let raw = value
+        .to_str()
+        .map_err(|_| format!("Header `{name}` is not valid ASCII"))?;
+    percent_decode_utf8(raw).map(Some)
+}
+
+fn encode_rgba_png_fast(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::{ExtendedColorType, ImageEncoder};
+    let mut out = Vec::with_capacity((rgba.len() / 4).max(1024));
+    let encoder = PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub);
+    encoder
+        .write_image(rgba, width, height, ExtendedColorType::Rgba8)
+        .map_err(|e| format!("Failed to encode clipboard image: {e}"))?;
+    Ok(out)
+}
+
+/// Read an encoded image (PNG/JPEG/GIF/WebP) from the native clipboard and return raw binary bytes.
+///
+/// On macOS this reads already-encoded pasteboard representations (`public.png`, `public.jpeg`, etc.)
+/// directly, avoiding a full-resolution RGBA decode, multi-megabyte IPC copy, and main-thread canvas
+/// PNG re-encode. Returns an empty binary response when the clipboard contains no image.
+#[tauri::command]
+pub async fn clipboard_read_image(app: AppHandle) -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(native) = crate::file_clipboard::read_native_image() {
+                match native {
+                    crate::file_clipboard::NativeClipboardImage::Encoded(bytes) => {
+                        return Ok(bytes);
+                    }
+                    crate::file_clipboard::NativeClipboardImage::Tiff(tiff_bytes) => {
+                        if let Ok(img) = image::load_from_memory_with_format(
+                            &tiff_bytes,
+                            image::ImageFormat::Tiff,
+                        ) {
+                            let rgba = img.to_rgba8();
+                            return encode_rgba_png_fast(
+                                rgba.as_raw(),
+                                rgba.width(),
+                                rgba.height(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        match app.clipboard().read_image() {
+            Ok(img) => encode_rgba_png_fast(img.rgba(), img.width(), img.height()),
+            Err(_) => Ok(Vec::new()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Failed to read clipboard image: {e}"))??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegacySavePastedImageArgs {
+    bytes: Vec<u8>,
+    ext: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegacySaveDocImageArgs {
+    doc_path: String,
+    bytes: Vec<u8>,
+    ext: String,
+}
 
 /// Save a pasted/dropped image to a temporary file and return its absolute path for an agent. Desktop
-/// calls this directly; browser/remote invokes the same files implementation over WebSocket.
-/// Runs on the blocking pool: a pasted screenshot is easily several megabytes, and writing it from the
-/// main thread stalls the window right at the moment the user is typing into the prompt.
+/// calls this directly with a raw binary body (`x-vlx-ext` header) to avoid serializing multi-megabyte
+/// JSON number arrays; legacy JSON callers remain supported. Browser/remote invokes the same files
+/// implementation over WebSocket.
 #[tauri::command]
-pub async fn save_pasted_image(bytes: Vec<u8>, ext: String) -> Result<String, String> {
+pub async fn save_pasted_image(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let (bytes, ext) = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            let ext = header_decoded(&request, "x-vlx-ext")?.unwrap_or_else(|| "png".to_string());
+            (raw.clone(), ext)
+        }
+        tauri::ipc::InvokeBody::Json(val) => {
+            let args: LegacySavePastedImageArgs = serde_json::from_value(val.clone())
+                .map_err(|e| format!("Invalid image payload: {e}"))?;
+            (args.bytes, args.ext)
+        }
+    };
     tauri::async_runtime::spawn_blocking(move || files::save_pasted_image(&bytes, &ext))
         .await
         .map_err(|e| format!("Failed to save image: {e}"))?
 }
 
 /// Persist a Markdown image under a sibling `assets/` directory and return its document-relative path,
-/// unlike temporary absolute-path agent images.
+/// unlike temporary absolute-path agent images. Accepts either a raw binary body (`x-vlx-doc-path` and
+/// `x-vlx-ext` headers) or the legacy JSON payload.
 #[tauri::command]
-pub async fn save_doc_image(
-    doc_path: String,
-    bytes: Vec<u8>,
-    ext: String,
-) -> Result<String, String> {
+pub async fn save_doc_image(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let (doc_path, bytes, ext) = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            let doc_path = header_decoded(&request, "x-vlx-doc-path")?
+                .filter(|p| !p.is_empty())
+                .ok_or_else(|| "Missing document path header".to_string())?;
+            let ext = header_decoded(&request, "x-vlx-ext")?.unwrap_or_else(|| "png".to_string());
+            (doc_path, raw.clone(), ext)
+        }
+        tauri::ipc::InvokeBody::Json(val) => {
+            let args: LegacySaveDocImageArgs = serde_json::from_value(val.clone())
+                .map_err(|e| format!("Invalid document image payload: {e}"))?;
+            (args.doc_path, args.bytes, args.ext)
+        }
+    };
     tauri::async_runtime::spawn_blocking(move || files::save_doc_image(&doc_path, &bytes, &ext))
         .await
         .map_err(|e| format!("Failed to save image: {e}"))?
@@ -1546,5 +1670,35 @@ mod tests {
         assert!(toggle_max_request(&remote, &loopback).is_ok());
         assert!(toggle_max_request(&remote, &external).is_err());
         assert!(toggle_max_request(&other, &loopback).is_err());
+    }
+}
+
+#[cfg(test)]
+mod image_ipc_tests {
+    use super::{encode_rgba_png_fast, percent_decode_utf8};
+
+    #[test]
+    fn percent_decode_utf8_handles_unicode_paths_and_rejects_malformed() {
+        assert_eq!(
+            percent_decode_utf8("/Users/me/%E6%96%87%E6%A1%A3/a%20b.md").unwrap(),
+            "/Users/me/文档/a b.md"
+        );
+        assert_eq!(
+            percent_decode_utf8("C%3A%5Cwork%5Cnote.md").unwrap(),
+            r"C:\work\note.md"
+        );
+        assert!(percent_decode_utf8("bad%2").is_err());
+        assert!(percent_decode_utf8("bad%ZZ").is_err());
+    }
+
+    #[test]
+    fn encode_rgba_png_fast_produces_valid_png_with_expected_dimensions() {
+        let rgba = [255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255];
+        let png = encode_rgba_png_fast(&rgba, 2, 2).expect("encoding should succeed");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .expect("encoded PNG should decode");
+        assert_eq!((decoded.width(), decoded.height()), (2, 2));
+        assert_eq!(decoded.to_rgba8().as_raw().as_slice(), &rgba);
     }
 }

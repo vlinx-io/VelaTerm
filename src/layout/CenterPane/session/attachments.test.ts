@@ -5,6 +5,7 @@ import {
   attachmentRejectionNote,
   dataUrl,
   fitInside,
+  parseImageDimensions,
   restoreAttachment,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_EDGE,
@@ -176,6 +177,45 @@ describe("attachImages", () => {
       { reason: "tooLarge", name: "stubborn.png" },
       { reason: "tooLarge", name: "gigantic.png" },
     ]);
+  });
+
+  it("skips full bitmap decoding when a real PNG header already fits within MAX_IMAGE_EDGE and maxBytes", async () => {
+    const header = new Uint8Array(24);
+    header.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    header.set([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 8);
+    const view = new DataView(header.buffer);
+    view.setUint32(16, 800, false);
+    view.setUint32(20, 600, false);
+    const decodeSpy = vi.fn(async () => ({ width: 800, height: 600, close: () => {} }));
+    vi.stubGlobal("createImageBitmap", decodeSpy);
+    const file = new File([header], "small-real.png", { type: "image/png" });
+    const { attachments, rejected } = await attachImages([], [file]);
+    expect(rejected).toEqual([]);
+    expect(attachments).toHaveLength(1);
+    expect(decodeSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("parseImageDimensions", () => {
+  it("parses PNG, GIF, and JPEG headers without decoding pixels", () => {
+    const pngBytes = new Uint8Array(24);
+    pngBytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 0);
+    new DataView(pngBytes.buffer).setUint32(16, 1280, false);
+    new DataView(pngBytes.buffer).setUint32(20, 720, false);
+    expect(parseImageDimensions(pngBytes)).toEqual({ width: 1280, height: 720 });
+
+    const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x40, 0x01, 0xf0, 0x00]);
+    expect(parseImageDimensions(gifBytes)).toEqual({ width: 320, height: 240 });
+
+    // SOI + APP0 (length 4: 2 bytes len + 2 bytes payload) + SOF0 (length 11, height=480, width=640)
+    const jpegBytes = new Uint8Array([
+      0xff, 0xd8,
+      0xff, 0xe0, 0x00, 0x04, 0x00, 0x00,
+      0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03, 0x01, 0x11, 0x00,
+    ]);
+    expect(parseImageDimensions(jpegBytes)).toEqual({ width: 640, height: 480 });
+
+    expect(parseImageDimensions(new Uint8Array([1, 2, 3]))).toBeNull();
   });
 });
 

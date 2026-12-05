@@ -102,7 +102,7 @@ export function DeepSeekApiChip() {
             }
             ariaLabel={t("settings.deepseekApiKey")}
             disabled={busy || !editable}
-            inputStyle={{ padding: "5px 8px", fontSize: "calc(var(--ui-fs) - 1px)" }}
+            inputStyle={{ padding: "5px 8px", fontSize: "var(--ui-fs-sm)" }}
           />
         </div>
         <p className="sv-deepseek-api-hint">{t("settings.deepseekEndpointHint")}</p>

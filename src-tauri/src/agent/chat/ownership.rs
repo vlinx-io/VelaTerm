@@ -15,9 +15,33 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS chat_process_owners (
 
 fn birth(pid: u32) -> Option<u64> {
     let mut system = System::new();
-    let pid = Pid::from_u32(pid);
-    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
-    system.process(pid).map(|p|p.start_time())
+    let sys_pid = Pid::from_u32(pid);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[sys_pid]), true, ProcessRefreshKind::nothing());
+    if let Some(start) = system.process(sys_pid).map(|p| p.start_time()) {
+        return Some(start);
+    }
+    // On macOS, sysinfo drops zombie/exiting processes when `proc_pidpath` fails, even though
+    // `PROC_PIDTBSDINFO` still reports the exact `pbi_start_tvsec` birth timestamp.
+    #[cfg(target_os = "macos")]
+    {
+        if pid > 0 && pid <= i32::MAX as u32 {
+            let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
+            let expected = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+            let got = unsafe {
+                libc::proc_pidinfo(
+                    pid as libc::c_int,
+                    libc::PROC_PIDTBSDINFO,
+                    0,
+                    &mut info as *mut _ as *mut libc::c_void,
+                    expected,
+                )
+            };
+            if got == expected {
+                return Some(info.pbi_start_tvsec);
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn process_may_exist(pid: u32) -> bool {
@@ -73,13 +97,19 @@ fn previous_child_may_write(pid: u32, stamp: u64) -> bool {
     }
 }
 
-fn lock(app: &AppCtx, key: &str, drain_grace: bool) -> Result<File, String> {
-    let dir = if key.starts_with("native:") {
-        crate::host::home_dir().ok_or("Cannot locate the agent ownership directory")?.join(".config/velaterm/chat-owners")
-    } else { app.data_dir()?.join("chat-owners") };
-    std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
-    let path = dir.join(format!("{:x}.lock",Sha256::digest(key.as_bytes())));
-    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(|e|e.to_string())?;
+fn lock_dir(app: &AppCtx, key: &str) -> Result<std::path::PathBuf, String> {
+    if key.starts_with("native:") {
+        Ok(crate::host::home_dir().ok_or("Cannot locate the agent ownership directory")?.join(".config/velaterm/chat-owners"))
+    } else {
+        Ok(app.data_dir()?.join("chat-owners"))
+    }
+}
+
+fn lock_path(app: &AppCtx, key: &str) -> Result<std::path::PathBuf, String> {
+    Ok(lock_dir(app, key)?.join(format!("{:x}.lock", Sha256::digest(key.as_bytes()))))
+}
+
+fn lock_file(file: File, drain_grace: bool) -> Result<File, String> {
     let mut attempts=if drain_grace { 20 } else { 0 };
     loop {
         if file.try_lock().is_ok() { break; }
@@ -88,6 +118,250 @@ fn lock(app: &AppCtx, key: &str, drain_grace: bool) -> Result<File, String> {
         attempts-=1; std::thread::sleep(std::time::Duration::from_millis(10));
     }
     Ok(file)
+}
+
+fn lock(app: &AppCtx, key: &str, drain_grace: bool) -> Result<File, String> {
+    let dir = lock_dir(app, key)?;
+    std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+    let path = dir.join(format!("{:x}.lock",Sha256::digest(key.as_bytes())));
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(|e|e.to_string())?;
+    lock_file(file, drain_grace)
+}
+
+fn lock_existing(app: &AppCtx, key: &str, drain_grace: bool) -> Result<Option<File>, String> {
+    let path = lock_path(app, key)?;
+    let file = match OpenOptions::new().read(true).write(true).open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    lock_file(file, drain_grace).map(Some)
+}
+
+fn terminate_previous_child(pid: u32, stamp: u64, timeout: std::time::Duration) -> bool {
+    if !previous_child_may_write(pid, stamp) { return true; }
+    if stamp == 0 || pid == std::process::id() { return false; }
+    let deadline = std::time::Instant::now() + timeout;
+    #[cfg(unix)] {
+        if pid <= 1 || pid > i32::MAX as u32 { return false; }
+        loop {
+            match birth(pid) {
+                Some(actual) if actual != stamp => return true,
+                Some(_) => {
+                    unsafe {
+                        let _ = libc::kill(-(pid as i32), libc::SIGKILL);
+                        let _ = libc::kill(pid as i32, libc::SIGKILL);
+                    }
+                    break;
+                }
+                None => {
+                    // Signal an orphaned process group only when the leader PID is absent (ESRCH) and our
+                    // UID can signal the group; an EPERM leader could belong to an unrelated user process.
+                    let leader_err = if unsafe { libc::kill(pid as i32, 0) } == 0 {
+                        None
+                    } else {
+                        std::io::Error::last_os_error().raw_os_error()
+                    };
+                    if leader_err == Some(libc::ESRCH) {
+                        if unsafe { libc::kill(-(pid as i32), 0) } == 0 {
+                            unsafe { let _ = libc::kill(-(pid as i32), libc::SIGKILL); }
+                        }
+                        break;
+                    }
+                    if leader_err == Some(libc::EPERM) || std::time::Instant::now() >= deadline {
+                        return !previous_child_may_write(pid, stamp);
+                    }
+                    // The leader is briefly transitioning out of the process table under our UID;
+                    // retry until it either yields a birth timestamp or is reaped (ESRCH).
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        }
+    }
+    #[cfg(windows)] {
+        if pid <= 4 { return false; }
+        match birth(pid) {
+            Some(actual) if actual != stamp => return true,
+            Some(_) => {
+                use std::process::Stdio;
+                let pid_str = pid.to_string();
+                if let Ok(mut killer) = crate::host::command("taskkill")
+                    .args(["/PID", pid_str.as_str(), "/T", "/F"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                {
+                    let kill_deadline = std::time::Instant::now() + timeout;
+                    loop {
+                        match killer.try_wait() {
+                            Ok(Some(_)) | Err(_) => break,
+                            Ok(None) if std::time::Instant::now() < kill_deadline =>
+                                std::thread::sleep(std::time::Duration::from_millis(20)),
+                            Ok(None) => { let _ = killer.kill(); let _ = killer.wait(); break; }
+                        }
+                    }
+                }
+            }
+            None => return !previous_child_may_write(pid, stamp),
+        }
+    }
+    while previous_child_may_write(pid, stamp) {
+        if std::time::Instant::now() >= deadline { return false; }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    true
+}
+
+/// Cheap filesystem existence check for any persisted session or native lock file.
+/// Used by bulk `session_states` scans to avoid acquiring SQLite or creating empty lock files
+/// for dormant sessions that have neither a `chat_process_owners` row nor a lock file on disk.
+pub fn has_any_lock_file(app: &AppCtx, session: &str, kind: &str, native_id: Option<&str>) -> bool {
+    if lock_path(app, &format!("session:{session}")).is_ok_and(|p| p.exists()) {
+        return true;
+    }
+    native_id
+        .and_then(|id| lock_path(app, &format!("native:{kind}:{id}")).ok())
+        .is_some_and(|p| p.exists())
+}
+
+/// Probe whether a lingering previous agent or orphaned process group still blocks this session
+/// without another live host instance owning it. Retires stale records once proven gone.
+pub fn has_live_previous_process(app: &AppCtx, session: &str) -> bool {
+    let (has_row, native) = {
+        let conn = app.db().conn.lock().unwrap();
+        let has_row = conn.query_row(
+            "SELECT 1 FROM chat_process_owners WHERE session_id=?1",
+            [session],
+            |_| Ok(()),
+        ).optional().ok().flatten().is_some();
+        let native: Option<(String, Option<String>)> = conn.query_row(
+            "SELECT kind,agent_session_id FROM sessions WHERE id=?1",
+            [session],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional().ok().flatten();
+        (has_row, native)
+    };
+    let native_key = native.and_then(|(kind, id)| id.map(|id| format!("native:{kind}:{id}")));
+    let has_native_file = native_key.as_deref()
+        .and_then(|key| lock_path(app, key).ok())
+        .is_some_and(|p| p.exists());
+    if !has_row && !has_native_file { return false; }
+
+    let session_key = format!("session:{session}");
+    let _session_lock = if has_row {
+        match lock(app, &session_key, false) {
+            Ok(file) => Some(file),
+            Err(_) => return false,
+        }
+    } else {
+        match lock_existing(app, &session_key, false) {
+            Ok(file) => file,
+            Err(_) => return false,
+        }
+    };
+
+    let row: Option<(String, u32, u64, Option<u32>, Option<u64>)> = app.db().conn.lock().unwrap().query_row(
+        "SELECT token,host_pid,host_birth,child_pid,child_birth FROM chat_process_owners WHERE session_id=?1",
+        [session],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    ).optional().ok().flatten();
+    if let Some((token, host, host_birth, child, child_birth)) = row {
+        if may_be_same_process(host, host_birth) && host != std::process::id() { return false; }
+        if child.zip(child_birth).is_some_and(|(pid, stamp)| previous_child_may_write(pid, stamp)) {
+            return true;
+        }
+        if !(child.is_none() && cfg!(not(unix))) {
+            let _ = app.db().conn.lock().unwrap().execute(
+                "DELETE FROM chat_process_owners WHERE session_id=?1 AND token=?2",
+                params![session, token],
+            );
+        }
+    }
+
+    if let Some(native_key) = native_key {
+        let Ok(Some(native_file)) = lock_existing(app, &native_key, false) else { return false; };
+        if let Ok(Some(mut previous)) = native_evidence(&native_file) {
+            if !previous.retired {
+                if may_be_same_process(previous.host, previous.host_birth) && previous.host != std::process::id() {
+                    return false;
+                }
+                if previous.child.is_some_and(|(pid, stamp)| previous_child_may_write(pid, stamp)) {
+                    return true;
+                }
+                if !previous_native_may_write(&previous) {
+                    previous.retired = true;
+                    let _ = record_native(&native_file, &previous);
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Explicitly terminate any verified lingering previous agent process or orphaned process group for
+/// `session` and retire its ownership records once confirmed gone.
+pub fn stop_previous(app: &AppCtx, session: &str, timeout: std::time::Duration) -> Result<bool, String> {
+    let _file = lock(app, &format!("session:{session}"), true)?;
+    let mut stopped_any = false;
+    let previous: Option<(String, u32, u64, Option<u32>, Option<u64>)> = app.db().conn.lock().unwrap().query_row(
+        "SELECT token,host_pid,host_birth,child_pid,child_birth FROM chat_process_owners WHERE session_id=?1",
+        [session],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    ).optional().map_err(|e| e.to_string())?;
+    if let Some((token, host, host_birth, child, child_birth)) = previous {
+        if may_be_same_process(host, host_birth) && host != std::process::id() {
+            return Err("Another application instance owns this conversation.".into());
+        }
+        if let Some((pid, stamp)) = child.zip(child_birth) {
+            if previous_child_may_write(pid, stamp) {
+                stopped_any = true;
+                if !terminate_previous_child(pid, stamp, timeout) {
+                    return Err("The previous agent process did not exit after termination. Wait for it to finish exiting before continuing this conversation.".into());
+                }
+            }
+        } else if cfg!(not(unix)) {
+            return Err("The previous agent's startup could not be verified. Process ownership requires inspection before this conversation can continue.".into());
+        }
+        if app.db().conn.lock().unwrap().execute(
+            "DELETE FROM chat_process_owners WHERE session_id=?1 AND token=?2",
+            params![session, token],
+        ).is_err() {
+            crate::diagnostic_warn!("chat ownership: could not clear stopped process evidence");
+        }
+    }
+
+    let native: Option<(String, Option<String>)> = app.db().conn.lock().unwrap().query_row(
+        "SELECT kind,agent_session_id FROM sessions WHERE id=?1",
+        [session],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ).optional().map_err(|e| e.to_string())?;
+    if let Some((kind, Some(id))) = native {
+        if let Some(native_file) = lock_existing(app, &format!("native:{kind}:{id}"), true)? {
+            if let Some(mut previous) = native_evidence(&native_file)? {
+                if !previous.retired {
+                    if may_be_same_process(previous.host, previous.host_birth) && previous.host != std::process::id() {
+                        return Err("Another application instance owns this conversation.".into());
+                    }
+                    if let Some((pid, stamp)) = previous.child {
+                        if previous_child_may_write(pid, stamp) {
+                            stopped_any = true;
+                            if !terminate_previous_child(pid, stamp, timeout) {
+                                return Err("The previous agent process did not exit after termination. Wait for it to finish exiting before continuing this conversation.".into());
+                            }
+                        }
+                    } else if cfg!(not(unix)) {
+                        return Err("The previous agent's startup could not be verified. Process ownership requires inspection before this conversation can continue.".into());
+                    }
+                    previous.retired = true;
+                    if record_native(&native_file, &previous).is_err() {
+                        crate::diagnostic_warn!("chat ownership: could not retire stopped native process evidence");
+                    }
+                }
+            }
+        }
+    }
+    Ok(stopped_any)
 }
 
 /// Hold this guard while editing a dormant queue, so another host cannot start using stale contents.
@@ -217,8 +491,12 @@ impl Owner {
         Ok(())
     }
 
-    pub fn retire(&self, app: &AppCtx, session: &str) {
-        let drained=!self.child.is_some_and(|(pid,stamp)|previous_child_may_write(pid,stamp));
+    pub fn has_live_child(&self) -> bool {
+        self.child.is_some_and(|(pid,stamp)|previous_child_may_write(pid,stamp))
+    }
+
+    pub fn retire(&self, app: &AppCtx, session: &str) -> bool {
+        let drained=!self.has_live_child();
         for file in self.files.iter().skip(1) {
             if native_evidence(file).is_ok_and(|v|v.is_some_and(|v|v.token==self.token)) {
                 if self.evidence(drained).and_then(|v|record_native(file,&v)).is_err() { crate::diagnostic_warn!("chat ownership: could not retire native process evidence"); }
@@ -227,5 +505,6 @@ impl Owner {
         if drained && app.db().conn.lock().unwrap().execute("DELETE FROM chat_process_owners WHERE session_id=?1 AND token=?2",params![session,self.token]).is_err() {
             crate::diagnostic_warn!("chat ownership: could not retire process evidence");
         }
+        drained
     }
 }

@@ -7,6 +7,7 @@ vi.hoisted(() => {
   (window as unknown as Record<string, unknown>).__VLX_ELECTRON__ = true;
 });
 
+import { setLang } from "../../i18n";
 import { ZoomSeg } from "./StatusBar";
 import { getUiZoom, setUiZoom } from "../../platform/uiZoom";
 
@@ -23,8 +24,10 @@ function openEditor(): HTMLInputElement {
 
 beforeEach(() => {
   window.localStorage.clear();
+  setLang("en");
   setUiZoom(1);
 });
+
 afterEach(cleanup);
 
 describe("status-bar zoom input", () => {

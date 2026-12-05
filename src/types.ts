@@ -137,6 +137,8 @@ export interface Project {
   collectionId?: string | null;
   /** Optional working directory bound to a collection. Child collections without one inherit from the nearest ancestor collection with one. */
   workingDir?: string | null;
+  /** Additional root directories attached to this project for multi-root file browsing. */
+  extraRoots?: string[];
   createdAt: number;
 }
 
@@ -309,6 +311,8 @@ export interface Session {
    *  sidebar filter. The stored value is the emoji itself, so markers unknown to this build still round-trip.
    *  Empty or absent means unmarked. */
   mark?: string | null;
+  /** Additional root directories attached to this session when it lives in a collection rather than a folder project. */
+  extraRoots?: string[];
   sortOrder: number;
   createdAt: number;
 }

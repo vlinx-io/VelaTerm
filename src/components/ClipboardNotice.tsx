@@ -30,7 +30,7 @@ export function ClipboardNotice() {
     <Alert
       role="status"
       variant="destructive"
-      className="pointer-events-none fixed left-1/2 top-11 z-[9999] w-auto max-w-[80%] -translate-x-1/2 border-transparent bg-destructive px-3.5 py-1.5 text-[12px] text-destructive-foreground shadow-[var(--sh-shadow-md)]"
+      className="pointer-events-none fixed left-1/2 top-11 z-[9999] w-auto max-w-[80%] -translate-x-1/2 border-transparent bg-destructive px-3.5 py-1.5 text-ui-sm text-destructive-foreground shadow-[var(--sh-shadow-md)]"
     >
       {tt("clipboard.unresponsive")}
     </Alert>

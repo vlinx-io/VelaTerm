@@ -49,25 +49,76 @@ mod platform {
     /// text in turn reports one failure instead of waiting twice.
     const FAILURE_MEMORY: Duration = Duration::from_secs(2);
     const POLL_INTERVAL: Duration = Duration::from_millis(5);
-    /// The representations WebKit and the paste handlers read. Other types are left alone because resolving
-    /// them can trigger expensive conversions or downloads that this paste would never use.
+    /// Non-image representations WebKit and the paste handlers read. Other types are left alone because
+    /// resolving them can trigger expensive conversions or downloads that this paste would never use.
     const PASTE_TYPES: &[&str] = &[
         "public.utf8-plain-text",
         "public.utf16-external-plain-text",
         "public.utf16-plain-text",
         "public.html",
         "public.rtf",
-        "public.png",
-        "public.tiff",
-        "public.jpeg",
-        "com.compuserve.gif",
         "public.url",
         "public.file-url",
         "com.apple.webarchive",
         "com.apple.WebKit.custom-pasteboard-data",
     ];
+    /// Image representations in preference order. Probing only the first offered image representation per
+    /// pasteboard item avoids forcing ImageIO to lazily synthesize a multi-megabyte uncompressed TIFF when
+    /// PNG (or JPEG/GIF/WebP) is already present.
+    const IMAGE_PASTE_TYPES: &[&str] = &[
+        "public.png",
+        "public.jpeg",
+        "com.compuserve.gif",
+        "org.webmproject.webp",
+        "public.tiff",
+    ];
 
-    static LAST_TIMEOUT: Mutex<Option<Instant>> = Mutex::new(None);
+    #[derive(Default)]
+    pub(super) struct ProbeCache {
+        /// Last pasteboard `changeCount` confirmed ready by the helper.
+        last_ready: Option<isize>,
+        /// Pasteboard `changeCount` and timestamp of the last probe timeout.
+        last_timeout: Option<(Option<isize>, Instant)>,
+    }
+
+    impl ProbeCache {
+        pub(super) fn check(&self, change_count: Option<isize>, now: Instant) -> Option<bool> {
+            if change_count.is_some() && self.last_ready == change_count {
+                return Some(true);
+            }
+            if let Some((timed_out_count, at)) = self.last_timeout {
+                if now.saturating_duration_since(at) < FAILURE_MEMORY
+                    && (timed_out_count.is_none() || timed_out_count == change_count)
+                {
+                    return Some(false);
+                }
+            }
+            None
+        }
+
+        pub(super) fn record_ready(&mut self, before: Option<isize>, after: Option<isize>) {
+            // Only cache when the clipboard did not change mid-probe.
+            if before.is_some() && before == after {
+                self.last_ready = before;
+            }
+            self.last_timeout = None;
+        }
+
+        pub(super) fn record_timeout(&mut self, change_count: Option<isize>, now: Instant) {
+            if self.last_ready == change_count {
+                self.last_ready = None;
+            }
+            self.last_timeout = Some((change_count, now));
+        }
+    }
+
+    static PROBE_CACHE: Mutex<ProbeCache> = Mutex::new(ProbeCache {
+        last_ready: None,
+        last_timeout: None,
+    });
+    /// Serializes helper spawns so concurrent callers for the same clipboard generation coalesce onto the
+    /// cached result instead of launching duplicate probe processes.
+    static PROBE_LOCK: Mutex<()> = Mutex::new(());
 
     #[derive(Default)]
     struct PendingPaste {
@@ -82,6 +133,18 @@ mod platform {
         running: false,
         window: None,
     });
+
+    /// Reads the pasteboard generation counter without requesting any item data from the source app.
+    fn current_change_count() -> Option<isize> {
+        autoreleasepool(|_| unsafe {
+            let pasteboard: *mut AnyObject =
+                msg_send![objc2::class!(NSPasteboard), generalPasteboard];
+            if pasteboard.is_null() {
+                return None;
+            }
+            Some(msg_send![pasteboard, changeCount])
+        })
+    }
 
     /// Entry point of the helper process. Blocks for as long as the clipboard source takes to answer.
     pub fn run_probe() {
@@ -109,19 +172,39 @@ mod platform {
                         let _: *mut AnyObject = msg_send![item, dataForType: &*name];
                     }
                 }
+                for name in IMAGE_PASTE_TYPES {
+                    let name = NSString::from_str(name);
+                    let offered: bool = msg_send![types, containsObject: &*name];
+                    if offered {
+                        let _: *mut AnyObject = msg_send![item, dataForType: &*name];
+                        break;
+                    }
+                }
             }
         })
     }
 
-    /// Runs the helper under the timeout. Only a timeout counts as not ready: if the helper cannot be run
-    /// at all, paste proceeds as it would without this gate rather than losing the feature.
+    /// Runs the helper under the timeout, caching the verified pasteboard `changeCount` so the multiple
+    /// readiness checks during a single paste (menu, file check, native image read) spawn at most one helper.
+    /// Only a timeout counts as not ready: if the helper cannot be run at all, paste proceeds rather than
+    /// losing the feature.
     pub fn probe_is_ready() -> bool {
-        if LAST_TIMEOUT
+        let change_count = current_change_count();
+        if let Some(cached) = PROBE_CACHE
             .lock()
             .unwrap()
-            .is_some_and(|at| at.elapsed() < FAILURE_MEMORY)
+            .check(change_count, Instant::now())
         {
-            return false;
+            return cached;
+        }
+        let _guard = PROBE_LOCK.lock().unwrap();
+        let change_count = current_change_count();
+        if let Some(cached) = PROBE_CACHE
+            .lock()
+            .unwrap()
+            .check(change_count, Instant::now())
+        {
+            return cached;
         }
         let Ok(exe) = std::env::current_exe() else {
             return true;
@@ -144,7 +227,10 @@ mod platform {
                 Ok(None) => {
                     let _ = helper.kill();
                     let _ = helper.wait();
-                    *LAST_TIMEOUT.lock().unwrap() = Some(Instant::now());
+                    PROBE_CACHE
+                        .lock()
+                        .unwrap()
+                        .record_timeout(change_count, Instant::now());
                     crate::diagnostics::record(
                         "WARN",
                         "clipboard_source_unresponsive",
@@ -152,7 +238,13 @@ mod platform {
                     );
                     return false;
                 }
-                _ => return true,
+                _ => {
+                    PROBE_CACHE
+                        .lock()
+                        .unwrap()
+                        .record_ready(change_count, current_change_count());
+                    return true;
+                }
             }
         }
     }
@@ -206,5 +298,44 @@ mod platform {
             let nil: *mut AnyObject = std::ptr::null_mut();
             let _: bool = msg_send![app, sendAction: objc2::sel!(paste:), to: nil, from: nil];
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::platform::ProbeCache;
+
+    #[test]
+    fn probe_cache_reuses_ready_generation_until_clipboard_changes() {
+        let mut cache = ProbeCache::default();
+        let now = Instant::now();
+        assert_eq!(cache.check(Some(10), now), None);
+
+        cache.record_ready(Some(10), Some(10));
+        assert_eq!(cache.check(Some(10), now), Some(true));
+        assert_eq!(cache.check(Some(11), now), None);
+        assert_eq!(cache.check(None, now), None);
+    }
+
+    #[test]
+    fn probe_cache_does_not_cache_when_generation_changed_mid_probe() {
+        let mut cache = ProbeCache::default();
+        let now = Instant::now();
+        cache.record_ready(Some(10), Some(11));
+        assert_eq!(cache.check(Some(10), now), None);
+        assert_eq!(cache.check(Some(11), now), None);
+    }
+
+    #[test]
+    fn probe_cache_remembers_timeout_only_for_same_generation_within_window() {
+        let mut cache = ProbeCache::default();
+        let start = Instant::now();
+        cache.record_timeout(Some(42), start);
+
+        assert_eq!(cache.check(Some(42), start + Duration::from_millis(500)), Some(false));
+        assert_eq!(cache.check(Some(43), start + Duration::from_millis(500)), None);
+        assert_eq!(cache.check(Some(42), start + Duration::from_secs(3)), None);
     }
 }

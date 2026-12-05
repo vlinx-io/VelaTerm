@@ -21,15 +21,15 @@ const SelectTrigger = React.forwardRef<
     data-slot="select-trigger"
     data-size={size}
     className={cn(
-      "flex w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-2.5 py-1 text-[length:var(--ui-fs,12.5px)] text-foreground shadow-xs outline-none transition-[border-color,box-shadow,background-color] hover:bg-accent/60 focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
-      size === "sm" ? "h-[var(--sh-ctrl-h-sm,26px)] px-2 text-[calc(var(--ui-fs,12.5px)-1px)]" : "h-[var(--sh-ctrl-h,30px)]",
+      "flex w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 py-1 text-ui text-foreground shadow-xs outline-none transition-[border-color,box-shadow,background-color] hover:bg-accent/60 focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
+      size === "sm" ? "min-h-[var(--sh-ctrl-h-sm,30px)] px-2.5 text-ui-sm" : "min-h-[var(--sh-ctrl-h,34px)]",
       className,
     )}
     {...props}
   >
     {children}
     <SelectPrimitive.Icon asChild>
-      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+      <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
     </SelectPrimitive.Icon>
   </SelectPrimitive.Trigger>
 ));
@@ -44,7 +44,7 @@ const SelectScrollUpButton = React.forwardRef<
     className={cn("flex cursor-default items-center justify-center py-1 text-muted-foreground", className)}
     {...props}
   >
-    <ChevronUp className="size-3.5" />
+    <ChevronUp className="size-4" />
   </SelectPrimitive.ScrollUpButton>
 ));
 SelectScrollUpButton.displayName = "SelectScrollUpButton";
@@ -58,7 +58,7 @@ const SelectScrollDownButton = React.forwardRef<
     className={cn("flex cursor-default items-center justify-center py-1 text-muted-foreground", className)}
     {...props}
   >
-    <ChevronDown className="size-3.5" />
+    <ChevronDown className="size-4" />
   </SelectPrimitive.ScrollDownButton>
 ));
 SelectScrollDownButton.displayName = "SelectScrollDownButton";
@@ -103,7 +103,7 @@ const SelectLabel = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <SelectPrimitive.Label
     ref={ref}
-    className={cn("px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground", className)}
+    className={cn("px-2 py-1 text-ui-xs font-semibold uppercase tracking-wider text-muted-foreground", className)}
     {...props}
   />
 ));
@@ -117,7 +117,7 @@ const SelectItem = React.forwardRef<
     ref={ref}
     data-slot="select-item"
     className={cn(
-      "relative flex w-full cursor-pointer select-none items-center gap-2 rounded-sm py-1.5 pl-2 pr-7 text-[length:var(--ui-fs,12.5px)] outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+      "relative flex w-full cursor-pointer select-none items-center gap-2 rounded-sm py-1.5 pl-2 pr-7 text-ui outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
       className,
     )}
     {...props}

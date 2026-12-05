@@ -8,7 +8,7 @@ function Table({ className, ...props }: React.TableHTMLAttributes<HTMLTableEleme
     <div data-slot="table-container" className="relative w-full overflow-x-auto">
       <table
         data-slot="table"
-        className={cn("w-full caption-bottom text-[length:var(--ui-fs,12.5px)] border-collapse", className)}
+        className={cn("w-full caption-bottom text-ui border-collapse", className)}
         {...props}
       />
     </div>
@@ -53,7 +53,7 @@ function TableHead({ className, ...props }: React.ThHTMLAttributes<HTMLTableCell
     <th
       data-slot="table-head"
       className={cn(
-        "h-8 px-2.5 text-left align-middle text-[11px] font-medium text-muted-foreground whitespace-nowrap",
+        "min-h-8 px-2.5 py-1.5 text-left align-middle text-ui-xs font-medium text-muted-foreground whitespace-nowrap",
         className,
       )}
       {...props}

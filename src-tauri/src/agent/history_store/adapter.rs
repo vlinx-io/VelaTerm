@@ -17,15 +17,30 @@ pub type Refs=HashMap<String,(String,FieldMeta)>;
 
 /// A record being scanned: its source, the checkpoints of its long strings, and the source bytes when
 /// they are held in memory. Reads during a scan come from the bytes just parsed.
-pub(super) struct Scanned<'a> {pub source:&'a RegisteredSource,pub checkpoints:&'a [Checkpoint],pub bytes:Option<&'a Arc<Vec<u8>>>}
+pub(super) struct Scanned<'a> {
+    pub source:&'a RegisteredSource,
+    pub checkpoints:&'a [Checkpoint],
+    pub bytes:Option<&'a Arc<Vec<u8>>>,
+    /// Reusable read handle for file-backed scans, avoiding repeated `File::open` syscalls per chunk.
+    pub file:Option<&'a std::cell::RefCell<std::fs::File>>,
+    /// Pre-extracted visible Antigravity user request computed before acquiring the index write lock.
+    pub agy_user:Option<Option<(String,String,u64,FieldMeta)>>,
+}
 
 impl Scanned<'_> {
     fn raw(&self,start:u64,end:u64) -> Result<Vec<u8>,String> {
         if let Some(bytes)=self.bytes {return bytes.get(start as usize..end as usize).map(<[u8]>::to_vec).ok_or_else(||"source_changed: history record was truncated".into());}
         use std::io::{Seek,SeekFrom};
+        let mut bytes=vec![0;(end-start) as usize];
+        if let Some(handle)=self.file {
+            let mut file=handle.borrow_mut();
+            file.seek(SeekFrom::Start(start)).map_err(|e|e.to_string())?;
+            file.read_exact(&mut bytes).map_err(|_|"source_changed: history record was truncated")?;
+            return Ok(bytes);
+        }
         let mut file=std::fs::File::open(&self.source.segment.path).map_err(|_|"detail_unavailable: history source is unavailable")?;
         file.seek(SeekFrom::Start(start)).map_err(|e|e.to_string())?;
-        let mut bytes=vec![0;(end-start) as usize];file.read_exact(&mut bytes).map_err(|_|"source_changed: history source was truncated")?;Ok(bytes)
+        file.read_exact(&mut bytes).map_err(|_|"source_changed: history source was truncated")?;Ok(bytes)
     }
 
     /// The decoded text of a string field of the record being scanned, read piece by piece.

@@ -409,6 +409,22 @@ pub(crate) fn open_pull_request_with(
         return Err(unavailable_message(provider, &detected.reason));
     }
 
+struct TempBodyFile(PathBuf);
+
+impl TempBodyFile {
+    fn write(body: &str) -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!("vlx-pr-body-{}.md", Uuid::new_v4()));
+        std::fs::write(&path, body).map_err(|e| format!("Failed to prepare pull request body: {e}"))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TempBodyFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
     let base_name = crate::gitea::pr_base_name(base_ref);
     let effective_title = if title.trim().is_empty() { head_branch } else { title.trim() };
 
@@ -418,6 +434,8 @@ pub(crate) fn open_pull_request_with(
         "github" => {
             let bin = resolve_cli("gh", overrides.gh)
                 .ok_or_else(|| unavailable_message("github", "no_cli"))?;
+            let body_file = TempBodyFile::write(body)?;
+            let body_path = body_file.0.to_string_lossy().into_owned();
             let mut args = vec![
                 "pr",
                 "create",
@@ -427,8 +445,8 @@ pub(crate) fn open_pull_request_with(
                 &base_name,
                 "--title",
                 effective_title,
-                "--body",
-                body,
+                "--body-file",
+                &body_path,
             ];
             if draft {
                 args.push("--draft");
@@ -896,6 +914,7 @@ exit 1"#,
         assert_eq!(created.url, "https://github.com/acme/demo/pull/99");
         let logged = std::fs::read_to_string(&args_log).unwrap();
         assert!(logged.contains("--base\nmain\n"), "logged={logged}");
+        assert!(logged.contains("--body-file\n"), "logged={logged}");
         assert!(logged.contains("--draft"), "logged={logged}");
 
         let status = current_pr_status_with(&db, "test", &wt_info.path, overrides)

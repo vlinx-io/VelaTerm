@@ -120,7 +120,7 @@ describe("ending a session process", () => {
     expect(engine === "chat" ? ptyKill : chatStop).not.toHaveBeenCalled();
     expect(testState.state.closeSession).not.toHaveBeenCalled();
     await act(async () => { finish(); });
-    expect(testState.state.setRuntime).toHaveBeenCalledWith(node.id, { status: "exited", pid: undefined });
+    expect(testState.state.setRuntime).toHaveBeenCalledWith(node.id, { status: "exited", alive: false, pid: undefined });
     expect(testState.state.closeSession).toHaveBeenCalledWith(node.id);
     view.rerender(result.current.dialogs);
     expect(view.queryByRole("alertdialog")).toBeNull();
@@ -138,6 +138,28 @@ describe("ending a session process", () => {
     const labels = result.current.buildSessionItems(node).map(item => item.label);
     expect(labels.includes("tree.killProcess")).toBe(offered);
   });
+
+  it.each(["claude", "codex", "antigravity"] as const)(
+    "stops a lingering unattached %s chat process and clears alive",
+    async (kind) => {
+      testState.state.sessions = [{ ...node, kind, engine: "chat" } as unknown as Session];
+      testState.state.runtimes = { [node.id]: { status: "idle", alive: true } };
+      testState.state.setRuntime.mockImplementation((id: string, patch: Partial<SessionRuntime>) => {
+        testState.state.runtimes[id] = { ...testState.state.runtimes[id], ...patch };
+      });
+      const { result } = renderHook(() => useSessionMenu());
+      const kill = result.current.buildSessionItems(node).find(item => item.label === "tree.killProcess");
+      expect(kill).toBeDefined();
+      act(() => { kill!.onClick?.({} as React.MouseEvent); });
+      const view = render(result.current.dialogs);
+      await act(async () => { fireEvent.click(view.getByRole("button", { name: "tree.killProcess" })); });
+      expect(chatStop).toHaveBeenCalledWith(node.id);
+      expect(testState.state.runtimes[node.id].alive).toBe(false);
+      expect(result.current.buildSessionItems(node).some(item => item.label === "tree.killProcess")).toBe(false);
+      testState.state.setRuntime.mockReset();
+      view.unmount();
+    },
+  );
 
   it.each(["cancel", "escape"])("does not stop the process after %s", (method) => {
     const { result } = renderHook(() => useSessionMenu());
@@ -217,8 +239,8 @@ describe("ending a session process", () => {
     expect(ptyKill).toHaveBeenCalledTimes(1);
     expect(ptyKill).toHaveBeenCalledWith("tui-term");
     expect(testState.state.setRuntime).toHaveBeenCalledTimes(2);
-    expect(testState.state.setRuntime).toHaveBeenCalledWith("chat-agy", { status: "exited", pid: undefined });
-    expect(testState.state.setRuntime).toHaveBeenCalledWith("tui-term", { status: "exited", pid: undefined });
+    expect(testState.state.setRuntime).toHaveBeenCalledWith("chat-agy", { status: "exited", alive: false, pid: undefined });
+    expect(testState.state.setRuntime).toHaveBeenCalledWith("tui-term", { status: "exited", alive: false, pid: undefined });
     expect(testState.state.closeSession).toHaveBeenCalledTimes(2);
     expect(testState.state.closeSession).toHaveBeenCalledWith("chat-agy");
     expect(testState.state.closeSession).toHaveBeenCalledWith("tui-term");

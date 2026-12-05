@@ -6,6 +6,7 @@ export type PluginSource = "installed" | "dev";
 export type PluginRuntimeStatus = "disabled" | "starting" | "running" | "stopped" | "error";
 
 export type PluginSidebarMode = "custom" | "projects" | "project-files";
+export type PluginFileOpenMode = "single-click" | "double-click";
 
 export interface PluginUiRailManifest {
   labelKey: string;
@@ -13,6 +14,7 @@ export interface PluginUiRailManifest {
   iconSvg?: string | null;
   separatorBefore: boolean;
   sidebarMode?: PluginSidebarMode | null;
+  fileOpenMode?: PluginFileOpenMode | null;
 }
 
 export interface PluginUiCenterPageManifest {

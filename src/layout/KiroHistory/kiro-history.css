@@ -17,9 +17,9 @@
 }
 .kiro-history-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--kiro-history-gap); flex-shrink: 0; }
 .kiro-history-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; min-width: 0; }
-.kiro-history-heading h2 { font-size: calc(var(--ui-fs, 13px) + 2px); margin: 0; overflow-wrap: anywhere; }
-.kiro-history-mode { color: var(--text-secondary); font-size: var(--ui-fs, 13px); }
-.kiro-history-name { flex-basis: 100%; margin: 0; font-size: var(--ui-fs, 13px); overflow-wrap: anywhere; }
+.kiro-history-heading h2 { font-size: var(--ui-fs-lg); margin: 0; overflow-wrap: anywhere; }
+.kiro-history-mode { color: var(--text-secondary); font-size: var(--ui-fs); }
+.kiro-history-name { flex-basis: 100%; margin: 0; font-size: var(--ui-fs); overflow-wrap: anywhere; }
 .kiro-history-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
 .kiro-history-content { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-md, 8px); }
 .kiro-history-notice { margin: 0; padding: var(--kiro-history-gap); overflow: auto; max-height: 100%; overflow-wrap: anywhere; }

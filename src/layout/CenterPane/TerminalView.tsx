@@ -317,7 +317,7 @@ export const TerminalView = memo(function TerminalView({
           {session.kind === "terminal" && <CompletionTipLabel sessionId={session.id} />}
           {branch && (
             <span className="branch">
-              <Icons.branch size={11} />
+              <Icons.branch size={13} />
               {branch}
             </span>
           )}
@@ -334,7 +334,7 @@ export const TerminalView = memo(function TerminalView({
                   switchTo("chat");
                 }}
               >
-                <Icons.bot size={14} />
+                <Icons.bot size={16} />
               </button>
             )}
             <button
@@ -346,7 +346,7 @@ export const TerminalView = memo(function TerminalView({
                 focusTerminal(session.id);
               }}
             >
-              <Icons.restart size={14} />
+              <Icons.restart size={16} />
             </button>
             <button
               title={labelWithCombo(t("term.splitRight"), "splitRight", shortcutOverrides)}
@@ -356,7 +356,7 @@ export const TerminalView = memo(function TerminalView({
                 if (paneId) onSplit(paneId, session.id, "horizontal");
               }}
             >
-              <Icons.splitV size={14} />
+              <Icons.splitV size={16} />
             </button>
             <button
               title={labelWithCombo(t("term.splitDown"), "splitDown", shortcutOverrides)}
@@ -366,7 +366,7 @@ export const TerminalView = memo(function TerminalView({
                 if (paneId) onSplit(paneId, session.id, "vertical");
               }}
             >
-              <Icons.splitH size={14} />
+              <Icons.splitH size={16} />
             </button>
             <button
               title={t("term.closePane")}
@@ -377,7 +377,7 @@ export const TerminalView = memo(function TerminalView({
                 if (multi && paneId) onClose(paneId, session.id);
               }}
             >
-              <Icons.close size={14} />
+              <Icons.close size={16} />
             </button>
           </span>
         </div>
@@ -538,7 +538,7 @@ export const TerminalView = memo(function TerminalView({
                 border: "1px solid var(--text-faint)",
                 background: "var(--bg-term)",
                 color: "var(--text-dim)",
-                fontSize: 12,
+                fontSize: "var(--ui-fs-sm)",
                 opacity: 0.9,
                 cursor: "pointer",
               }}
@@ -559,7 +559,7 @@ export const TerminalView = memo(function TerminalView({
                 borderRadius: 6,
                 background: "var(--red, #c0392b)",
                 color: "var(--bg-0)",
-                fontSize: 12,
+                fontSize: "var(--ui-fs-sm)",
                 pointerEvents: "none",
                 maxWidth: "80%",
                 whiteSpace: "nowrap",
@@ -582,7 +582,7 @@ export const TerminalView = memo(function TerminalView({
                 pointerEvents: "none",
                 background: "var(--bg-term)",
                 color: "var(--text-dim)",
-                fontSize: 13,
+                fontSize: "var(--ui-fs)",
                 letterSpacing: 0.5,
               }}
             >
@@ -677,9 +677,9 @@ function ShellPicker({ session }: { session: Session }) {
           setMenu({ x: r.left, y: r.bottom + 2 });
         }}
       >
-        <Icons.terminal size={11} />
+        <Icons.terminal size={13} />
         <span className="shell-pick-name">{current}</span>
-        <Icons.chevD size={9} />
+        <Icons.chevD size={11} />
       </button>
       {/* This must be portalled to body. The pill lives in the pane header, and `.pane` carries
           `contain: layout`, which makes it the containing block for position:fixed descendants and clips
@@ -998,7 +998,7 @@ function AgentInstallCard({ session }: { session: Session }) {
     border: "1px solid var(--accent-line)",
     background: "var(--accent)",
     color: "var(--bg-0)",
-    fontSize: 12,
+    fontSize: "var(--ui-fs-sm)",
     fontWeight: 600,
     cursor: "pointer",
   };
@@ -1008,7 +1008,7 @@ function AgentInstallCard({ session }: { session: Session }) {
     border: "1px solid var(--border-strong)",
     background: "transparent",
     color: "var(--text-secondary)",
-    fontSize: 12,
+    fontSize: "var(--ui-fs-sm)",
     cursor: "pointer",
   };
   const linkBtn: React.CSSProperties = {
@@ -1016,7 +1016,7 @@ function AgentInstallCard({ session }: { session: Session }) {
     border: "none",
     background: "transparent",
     color: "var(--text-dim)",
-    fontSize: 11.5,
+    fontSize: "var(--ui-fs-sm)",
     cursor: "pointer",
     textDecoration: "underline",
   };
@@ -1055,17 +1055,17 @@ function AgentInstallCard({ session }: { session: Session }) {
             <span style={{ color: "var(--text-secondary)", display: "grid" }}>
               {kindIconEl(session.kind, 16)}
             </span>
-            <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text)" }}>
+            <span style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text)" }}>
               {t("agentInstall.doneTitle", label)}
             </span>
           </div>
           {pathSaved === MANAGED_RUNTIME_SENTINEL ? (
-            <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--text-dim)" }}>
+            <div style={{ fontSize: "var(--ui-fs-sm)", lineHeight: 1.55, color: "var(--text-dim)" }}>
               {t("agentInstall.managedReadyDesc", label)}
             </div>
           ) : (
             <>
-              <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--text-dim)" }}>
+              <div style={{ fontSize: "var(--ui-fs-sm)", lineHeight: 1.55, color: "var(--text-dim)" }}>
                 {t("agentInstall.pathSaved", label)}{" "}
                 <span
                   style={{
@@ -1077,7 +1077,7 @@ function AgentInstallCard({ session }: { session: Session }) {
                   {pathSaved}
                 </span>
               </div>
-              <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--text-dim)" }}>
+              <div style={{ fontSize: "var(--ui-fs-sm)", lineHeight: 1.55, color: "var(--text-dim)" }}>
                 {t("agentInstall.doneDesc")}
               </div>
             </>
@@ -1131,7 +1131,7 @@ function AgentInstallCard({ session }: { session: Session }) {
           <span style={{ color: "var(--text-secondary)", display: "grid" }}>
             {kindIconEl(session.kind, 16)}
           </span>
-          <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text)" }}>
+          <span style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text)" }}>
             {t("agentInstall.title", label)}
           </span>
           <span style={{ flex: 1 }} />
@@ -1142,7 +1142,7 @@ function AgentInstallCard({ session }: { session: Session }) {
             style={{
               ...ghostBtn,
               padding: "2px 8px",
-              fontSize: 14,
+              fontSize: "var(--ui-fs-lg)",
               lineHeight: 1,
               flex: "none",
             }}
@@ -1153,7 +1153,7 @@ function AgentInstallCard({ session }: { session: Session }) {
           </button>
         </div>
 
-        <div style={{ fontSize: 12.5, color: "var(--text-dim)", lineHeight: 1.5 }}>
+        <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-dim)", lineHeight: 1.5 }}>
           {t("agentInstall.desc", label)}
         </div>
 
@@ -1175,7 +1175,7 @@ function AgentInstallCard({ session }: { session: Session }) {
                 flex: 1,
                 minWidth: 0,
                 fontFamily: "var(--font-mono, ui-monospace, monospace)",
-                fontSize: 12,
+                fontSize: "var(--ui-fs-sm)",
                 color: "var(--text)",
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-all",
@@ -1200,7 +1200,7 @@ function AgentInstallCard({ session }: { session: Session }) {
         )}
 
         {rtStatus?.method !== "managed" && recipe?.needsNode && (
-          <div style={{ fontSize: 11.5, color: "var(--yellow)" }}>
+          <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--yellow)" }}>
             {t("agentInstall.needsNode")}
           </div>
         )}
@@ -1221,7 +1221,7 @@ function AgentInstallCard({ session }: { session: Session }) {
                   : 45;
           return (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11.5, color: "var(--text-dim)" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "var(--ui-fs-sm)", color: "var(--text-dim)" }}>
                 <span>
                   {t(
                     op.phase === "verifying"
@@ -1251,7 +1251,7 @@ function AgentInstallCard({ session }: { session: Session }) {
         })()}
 
         {managedError && (
-          <div style={{ fontSize: 11.5, color: "var(--red)", lineHeight: 1.5 }} role="alert">
+          <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--red)", lineHeight: 1.5 }} role="alert">
             {managedError}
           </div>
         )}
@@ -1284,7 +1284,7 @@ function AgentInstallCard({ session }: { session: Session }) {
 
         {/* Authentication note: installing the binary only solves half the problem. */}
         {recipe?.authHint && (
-          <div style={{ fontSize: 11.5, color: "var(--text-dim)", lineHeight: 1.5 }}>
+          <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-dim)", lineHeight: 1.5 }}>
             <span style={{ color: "var(--text-secondary)" }}>
               {t("agentInstall.afterInstall")}
             </span>{" "}
@@ -1303,7 +1303,7 @@ function AgentInstallCard({ session }: { session: Session }) {
             borderTop: "1px solid var(--border)",
           }}
         >
-          <div style={{ fontSize: 11.5, color: "var(--text-dim)" }}>
+          <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-dim)" }}>
             {t("agentInstall.pathLabel")}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
@@ -1319,7 +1319,7 @@ function AgentInstallCard({ session }: { session: Session }) {
               onKeyDown={(e) => {
                 if (e.key === "Enter") savePath();
               }}
-              style={{ flex: 1, minWidth: 0, fontSize: 12, padding: "6px 8px" }}
+              style={{ flex: 1, minWidth: 0, fontSize: "var(--ui-fs-sm)", padding: "6px 8px" }}
             />
             {nativeFilePicker && (
               <button
@@ -1343,7 +1343,7 @@ function AgentInstallCard({ session }: { session: Session }) {
               {t("agentInstall.pathSave")}
             </button>
           </div>
-          <div style={{ fontSize: 11, color: "var(--text-dim)", lineHeight: 1.5 }}>
+          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-dim)", lineHeight: 1.5 }}>
             {t("agentInstall.pathHint")}
           </div>
         </div>

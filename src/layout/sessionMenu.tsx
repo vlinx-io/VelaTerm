@@ -313,7 +313,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
           if (session?.engine === "chat") await chatStop(target.id);
           else await ptyKill(target.id);
           const latest = useTermStore.getState();
-          latest.setRuntime(target.id, { status: "exited", pid: undefined });
+          latest.setRuntime(target.id, { status: "exited", alive: false, pid: undefined });
           latest.closeSession(target.id);
         } catch (error) {
           failed.push({ target, message: String(error) });

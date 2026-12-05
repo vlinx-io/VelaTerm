@@ -487,6 +487,20 @@ pub fn restore_stopped_chat(ctx: &AppCtx, session_id: &str, kind: &str) {
     });
 }
 
+/// Declare that an unattached previous chat agent or orphaned process group is still running behind
+/// `session_id`, keeping `alive` true so clients offer `Kill Process` until it exits or is stopped.
+pub fn restore_lingering_chat(ctx: &AppCtx, session_id: &str, kind: &str) {
+    update_hub(ctx, session_id, false, |hub, record| {
+        hub.draining_workflow_turns.remove(session_id);
+        hub.workflow_user_turns.remove(session_id);
+        record.alive = true;
+        record.agent = Some(kind.to_string());
+        record.agent_state = Some("waiting".into());
+        record.state_source = Some("chat".into());
+        record.authoritative = true;
+    });
+}
+
 /// Agent states that mean "a human should look at this". `background` counts: its turn has a reply to
 /// read even though the work that turn started is still running.
 const NOTIFY_STATES: [&str; 3] = ["asking", "waiting", "background"];

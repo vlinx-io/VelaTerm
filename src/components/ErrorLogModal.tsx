@@ -92,11 +92,11 @@ export function ErrorLogModal() {
 
         <div className="overflow-auto">
           {!hasEntries ? (
-            <div className="px-4 py-11 text-center text-[12.5px] text-muted-foreground">
+            <div className="px-4 py-11 text-center text-ui text-muted-foreground">
               {t("errlog.empty")}
             </div>
           ) : (
-            <Table className="font-[family-name:var(--font-mono)] text-[12px]">
+            <Table className="font-[family-name:var(--font-mono)] text-ui-sm">
               <TableBody>
                 {entries.map((e, i) => (
                   <TableRow key={`${e.ts}-${i}`}>

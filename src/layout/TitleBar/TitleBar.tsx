@@ -569,7 +569,7 @@ export function TitleBar() {
               onClick={() => setGlobalSearchOpen(true)}
             >
               <span className="tb-cmd-icon" aria-hidden="true">
-                <Icons.search size={14} />
+                <Icons.search size={16} />
               </span>
               <span className="tb-cmd-text">{t("titlebar.searchPlaceholder")}</span>
               <Kbd className="tb-cmd-kbd">{searchShortcut}</Kbd>
@@ -593,7 +593,7 @@ export function TitleBar() {
                 }
                 onClick={() => setRemoteOpen((o) => !o)}
               >
-                <Icons.globe size={15} />
+                <Icons.globe size={17} />
               </button>
             )}
 
@@ -616,7 +616,7 @@ export function TitleBar() {
                   setConnectOpen((o) => !o);
                 }}
               >
-                <Icons.connect size={15} />
+                <Icons.connect size={17} />
               </a>
             )}
 
@@ -630,7 +630,7 @@ export function TitleBar() {
                   void invoke("open_devtools").catch(() => {});
                 }}
               >
-                <Icons.code size={15} />
+                <Icons.code size={17} />
               </button>
             )}
 
@@ -648,7 +648,7 @@ export function TitleBar() {
                   void screenshotStart().catch((error) => recordRequestError("screenshot_start", error));
                 }}
               >
-                <Icons.scissors size={15} />
+                <Icons.scissors size={17} />
               </button>
             )}
 
@@ -665,7 +665,7 @@ export function TitleBar() {
                 )}
                 onClick={() => runAfterInitialSettings(() => setTheme("system"))}
               >
-                <Icons.monitor size={14} />
+                <Icons.monitor size={16} />
               </button>
               <button
                 type="button"
@@ -675,7 +675,7 @@ export function TitleBar() {
                 aria-label={darkThemeLabel}
                 onClick={() => runAfterInitialSettings(() => setTheme("dark"))}
               >
-                <Icons.moon size={14} fill />
+                <Icons.moon size={16} fill />
               </button>
               <button
                 type="button"
@@ -684,7 +684,7 @@ export function TitleBar() {
                 title={t("titlebar.themeLight")}
                 onClick={() => runAfterInitialSettings(() => setTheme("light"))}
               >
-                <Icons.sun size={14} />
+                <Icons.sun size={16} />
               </button>
             </div>
 
@@ -697,7 +697,7 @@ export function TitleBar() {
                 disabled={mobileAppOpen}
                 onClick={toggleLeft}
               >
-                {leftCollapsed ? <Icons.panelLeft size={15} /> : <Icons.panelLeftFill size={15} />}
+                {leftCollapsed ? <Icons.panelLeft size={17} /> : <Icons.panelLeftFill size={17} />}
               </button>
 
               <button
@@ -707,7 +707,7 @@ export function TitleBar() {
                 disabled={noRightPanel}
                 onClick={toggleRight}
               >
-                {rightCollapsed || noRightPanel ? <Icons.panel size={15} /> : <Icons.panelFill size={15} />}
+                {rightCollapsed || noRightPanel ? <Icons.panel size={17} /> : <Icons.panelFill size={17} />}
               </button>
             </div>
           </div>

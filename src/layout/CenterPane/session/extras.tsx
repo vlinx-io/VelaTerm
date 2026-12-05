@@ -149,6 +149,8 @@ export function ChipPopover({
   fitViewport = true,
   disabled = false,
   maxHeight = 440,
+  open: controlledOpen,
+  onOpenChange,
   children,
   onOpen,
 }: {
@@ -163,15 +165,25 @@ export function ChipPopover({
   disabled?: boolean;
   /** Cap for the panel's height; content taller than this scrolls. */
   maxHeight?: number;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
   onOpen?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next);
+    onOpenChangeRef.current?.(next);
+  };
   const triggerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (disabled) setOpen(false);
-  }, [disabled]);
+    if (disabled && open) setOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled, open]);
   useEffect(() => {
     if (!open) return;
     onOpen?.();
@@ -198,7 +210,7 @@ export function ChipPopover({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   return (
-    <Popover open={open} onOpenChange={(next) => !disabled && setOpen(next)}>
+    <Popover open={open} onOpenChange={(next) => (!disabled || !next) && setOpen(next)}>
       <div className="sv-chip-box" ref={triggerRef}>
         <PopoverTrigger asChild>
           <button
@@ -376,6 +388,7 @@ export function TasksChip({
   onBackgroundAll?: () => void;
 }) {
   const t = useT();
+  const [open, setOpen] = useState(false);
   const running = disabled ? 0 : tasks.filter((task) => !isTaskFinished(task)).length;
   return (
     <ChipPopover
@@ -386,6 +399,8 @@ export function TasksChip({
       className={running > 0 ? "sv-tasks-running" : undefined}
       width={400}
       disabled={disabled}
+      open={open}
+      onOpenChange={setOpen}
     >
       {busy && onBackgroundAll ? (
         <button className="sv-popover-wide" onClick={onBackgroundAll}>
@@ -405,6 +420,7 @@ export function TasksChip({
               <a className="sv-popover-open" title={t("chat.tasks.open")} href={taskUrl(sessionId, task.task_id)} onClick={(event) => {
                 if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
+                setOpen(false);
                 onOpen(task);
               }}>
                 <span className="sv-popover-main">

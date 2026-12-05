@@ -389,8 +389,8 @@ class WsClient {
   /** Ensure the socket is connected; concurrent callers share one connection promise. */
   private ensure(): Promise<void> {
     if(this.shareRevoked)return Promise.reject(new TransportError(t("transport.wsDisconnected")));
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve();
     if (this.connectPromise) return this.connectPromise;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve();
     // Pairing mode must wait for its second-factor password. An empty-password handshake would be
     // rejected, causing endless reconnects and a false "wrong password" message before the user
     // can type one. Public share visits have no password at all, so they bypass this gate.
@@ -423,10 +423,11 @@ class WsClient {
       // The token is the sole credential, appended as `?token=` because browser WebSockets cannot
       // set custom headers. The gate above guarantees it exists here, except in pairing mode,
       // which authenticates through the E2EE handshake instead.
-      const url = this.sessionToken
-        ? `${this.url}?token=${encodeURIComponent(this.sessionToken)}`
+      const useToken = !this.pairing && this.sessionToken !== null;
+      const url = useToken
+        ? `${this.url}?token=${encodeURIComponent(this.sessionToken!)}`
         : this.url;
-      this.lastConnectHadToken = this.sessionToken !== null;
+      this.lastConnectHadToken = useToken;
       const ws = new WebSocket(url);
       ws.binaryType = "arraybuffer";
       // Claim ownership at construction, not at onopen. `close()` only starts the closing handshake,
@@ -458,6 +459,9 @@ class WsClient {
           );
         } else {
           // Token flow: `?token=` was validated during the upgrade, so go online immediately.
+          // Send a harmless pong frame as well so older plaintext servers that inspect a first
+          // client frame before emitting `hello` reply immediately instead of deadlocking.
+          ws.send(JSON.stringify({ t: "pong" }));
           this.goOnline(ws);
         }
       };
@@ -791,7 +795,9 @@ class WsClient {
         this.historyHelloWaiters.add(wake);
         timer = setTimeout(wake, 5000);
       });
-      if (socket !== this.ws || !socket || socket.readyState !== WebSocket.OPEN) throw new TransportError(t("transport.wsDisconnected"));
+      if (socket !== this.ws || !socket || socket.readyState !== WebSocket.OPEN || this.historyProtocol === null) {
+        throw new TransportError(t("transport.wsDisconnected"));
+      }
       if (!acceptsHistoryProtocol(this.historyProtocol)) throw historyProtocolError();
     }
     const id = this.nextId++;
@@ -936,6 +942,15 @@ class WsClient {
   /** Source identifier supplied by the hello frame; null before connection. */
   getSource(): string | null {
     return this.source;
+  }
+
+  /** Whether the WebSocket is currently connecting/reconnecting or disconnected after having connected. */
+  getConnState(): ConnState {
+    if (this.ws?.readyState === WebSocket.CONNECTING) return "offline";
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.pairing && !this.e2eeReady) return "offline";
+    if (this.reconnectTimer) return "offline";
+    if (this.everConnected && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) return "offline";
+    return "online";
   }
 
   /** Register a callback for reconnect + attach replay completion with the latest respawn result. */

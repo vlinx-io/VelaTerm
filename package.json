@@ -1,7 +1,7 @@
 {
   "name": "velaterm",
   "private": true,
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "VelaTerm — a terminal multiplexer GUI that manages terminals and AI agent sessions in one project/group/session tree",
   "author": "VLINX Software",
   "type": "module",
@@ -20,6 +20,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "lint": "eslint .",
+    "check:typography": "node scripts/check-typography.mjs",
     "test": "vitest run",
     "electron": "electron electron/main.cjs",
     "electron:dev": "vite build && cargo build --manifest-path src-tauri/Cargo.toml && electron electron/main.cjs",

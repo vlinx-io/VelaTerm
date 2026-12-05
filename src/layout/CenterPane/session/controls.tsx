@@ -196,7 +196,7 @@ export function ControlChip<T extends string>({
                 autoFocus
                 value={query}
                 placeholder={filterPlaceholder}
-                className="h-8 pl-8 pr-2.5 text-[length:var(--ui-fs,12.5px)] shadow-none"
+                className="min-h-8 pl-8 pr-2.5 text-ui shadow-none"
                 onChange={(e) => setQuery(e.target.value)}
                 onMouseDown={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {
@@ -221,7 +221,7 @@ export function ControlChip<T extends string>({
                 data-slot="select-item"
                 aria-selected={selected}
                 className={cn(
-                  "flex cursor-pointer select-none flex-col items-stretch gap-1 rounded-md px-2.5 py-2 text-[length:calc(var(--ui-fs,12.5px)+0.5px)] leading-snug transition-colors",
+                  "flex cursor-pointer select-none flex-col items-stretch gap-1 rounded-md px-2.5 py-2 text-ui leading-snug transition-colors",
                   selected
                     ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
                     : "text-popover-foreground hover:bg-accent hover:text-accent-foreground",
@@ -242,12 +242,12 @@ export function ControlChip<T extends string>({
                   {(option.tag || option.value === defaultValue || selected) && (
                     <span className="ml-auto flex shrink-0 items-center gap-1.5">
                       {option.tag ? (
-                        <Badge variant="outline" className="px-1.5 py-0.5 text-[11px] font-normal">
+                        <Badge variant="outline" className="px-1.5 py-0.5 text-ui-xs font-normal">
                           {option.tag}
                         </Badge>
                       ) : null}
                       {option.value === defaultValue ? (
-                        <Badge variant="outline" className="px-1.5 py-0.5 text-[11px] font-normal">
+                        <Badge variant="outline" className="px-1.5 py-0.5 text-ui-xs font-normal">
                           {defaultLabel}
                         </Badge>
                       ) : null}
@@ -257,7 +257,7 @@ export function ControlChip<T extends string>({
                 </span>
                 {option.hint ? (
                   <span
-                    className="break-words text-[length:calc(var(--ui-fs,12.5px)-0.5px)] font-normal leading-relaxed text-muted-foreground"
+                    className="break-words text-ui-sm font-normal leading-relaxed text-muted-foreground"
                     style={{ paddingLeft: option.glyph ? 30 : 0 }}
                   >
                     {option.hint}
@@ -276,7 +276,7 @@ export function ControlChip<T extends string>({
                 <div
                   key={action.id}
                   role="menuitem"
-                  className="sv-chip-action flex cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-2 text-[length:calc(var(--ui-fs,12.5px)+0.5px)] text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                  className="sv-chip-action flex cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-2 text-ui text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                   onMouseDown={(e) => {
                     e.preventDefault();
                     setOpen(false);
@@ -302,7 +302,7 @@ export function ControlChip<T extends string>({
           <>
             <Separator className="my-1.5" />
             <label
-              className="flex cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-2 text-[length:var(--ui-fs,12.5px)] text-muted-foreground transition-colors hover:bg-accent/50 hover:text-popover-foreground"
+              className="flex cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-2 text-ui text-muted-foreground transition-colors hover:bg-accent/50 hover:text-popover-foreground"
               onMouseDown={(e) => e.stopPropagation()}
             >
               <Checkbox

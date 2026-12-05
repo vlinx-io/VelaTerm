@@ -12,7 +12,23 @@ use crate::models::SessionKind;
 type Result<T> = std::result::Result<T, String>;
 
 const MAX_PATCH: usize = 100 * 1024;
+const MAX_PR_TEMPLATE: usize = 16 * 1024;
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(90);
+
+const PR_TEMPLATE_CANDIDATES: &[&str] = &[
+    ".github/pull_request_template.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    ".gitlab/merge_request_templates/Default.md",
+    ".gitlab/merge_request_templates/default.md",
+    ".gitlab/merge_request_template.md",
+    ".gitlab/MERGE_REQUEST_TEMPLATE.md",
+    ".gitea/pull_request_template.md",
+    ".gitea/PULL_REQUEST_TEMPLATE.md",
+    "pull_request_template.md",
+    "PULL_REQUEST_TEMPLATE.md",
+    "docs/pull_request_template.md",
+    "docs/PULL_REQUEST_TEMPLATE.md",
+];
 
 fn git_text(cwd: &str, args: &[&str]) -> Result<String> {
     let out = crate::host::command("git")
@@ -72,7 +88,12 @@ fn clean_message(text: &str) -> String {
 }
 
 /// Draft a commit message for the staged changes of the repository containing `cwd`.
-pub fn draft_message(app: &AppCtx, cwd: &str, guard: impl Fn(&str) -> Result<()>) -> Result<Value> {
+pub fn draft_message(
+    app: &AppCtx,
+    cwd: &str,
+    caller: Option<SessionKind>,
+    guard: impl Fn(&str) -> Result<()>,
+) -> Result<Value> {
     let root = toplevel(cwd)?;
     guard(&root)?;
     let stat = git_text(&root, &["diff", "--cached", "--stat", "--no-color"])?;
@@ -81,24 +102,180 @@ pub fn draft_message(app: &AppCtx, cwd: &str, guard: impl Fn(&str) -> Result<()>
     if truncate(&mut patch, MAX_PATCH) { patch.push_str("\n[The diff was truncated here because it is too large.]\n"); }
     let subjects = git_text(&root, &["log", "-n", "10", "--format=%s"]).unwrap_or_default();
     let prompt = draft_prompt(&stat, &patch, &subjects);
-    let picked = crate::agent::headless::pick(app, None, None, prompt.len())
+    let picked = crate::agent::headless::pick(app, None, caller, prompt.len())
         .ok_or("No coding agent CLI is available to draft a message")?;
-    let answer = run_agent(&picked, &prompt, Path::new(&root))?;
+    let answer = run_agent(&picked, "git_draft_message", "git-draft-message-v1", "commit_message_text", &prompt, Path::new(&root))?;
     let text = clean_message(&answer);
     if text.is_empty() { return Err("The coding agent returned an empty message".into()); }
     Ok(json!({"text":text}))
 }
 
+/// Read the first repository pull/merge request template found in conventional paths.
+fn read_pr_template(root: &str) -> String {
+    let base = Path::new(root);
+    for rel in PR_TEMPLATE_CANDIDATES {
+        let Ok(mut text) = std::fs::read_to_string(base.join(rel)) else { continue };
+        let trimmed = text.trim();
+        if trimmed.is_empty() { continue; }
+        text = trimmed.to_string();
+        truncate(&mut text, MAX_PR_TEMPLATE);
+        return text;
+    }
+    String::new()
+}
+
+fn pr_draft_prompt(
+    branch: &str,
+    base: &str,
+    commits: &str,
+    files: &str,
+    patch: &str,
+    template: &str,
+) -> String {
+    let template_section = if template.is_empty() {
+        "(none)".to_string()
+    } else {
+        template.to_string()
+    };
+    format!(
+        "You are generating pull request details from a Git branch diff.\n\
+        Return ONLY a compact JSON object with this exact shape:\n\
+        {{\"title\":\"concise title\",\"body\":\"markdown description\",\"draft\":false}}\n\n\
+        Rules:\n\
+        - Use the commits and diff below as the source of truth; never invent changes.\n\
+        - Match the language and tone of the commit messages (English if mixed or unclear).\n\
+        - title: concise, specific, no trailing period.\n\
+        - body: clear Markdown summary starting with `## Summary` (or preserving the repository template headings and checklists when a template is provided).\n\
+        - draft: true only when changes clearly look unfinished, WIP, or unsafe to review; otherwise false.\n\
+        - Output raw JSON only, with no prose, explanation, or code fences.\n\n\
+        Head branch: {branch}\n\
+        Base branch: {base}\n\n\
+        Repository PR template:\n{template_section}\n\n\
+        Commits:\n{}\n\n\
+        Changed files:\n{}\n\n\
+        Diff:\n```diff\n{}\n```\n",
+        if commits.trim().is_empty() { "(none)" } else { commits.trim_end() },
+        if files.trim().is_empty() { "(none)" } else { files.trim_end() },
+        patch.trim_end(),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedPrDraft {
+    title: String,
+    body: String,
+    draft: bool,
+}
+
+/// Extract a JSON object from an agent reply that may wrap it in code fences or brief prose.
+fn extract_json_object(raw: &str) -> &str {
+    let mut text = raw.trim();
+    if let Some(rest) = text.strip_prefix("```") {
+        text = rest.split_once('\n').map(|(_, body)| body).unwrap_or(rest);
+        text = text.trim_end().strip_suffix("```").unwrap_or(text).trim();
+    }
+    if let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) {
+        if end > start {
+            return &text[start..=end];
+        }
+    }
+    text
+}
+
+fn parse_pr_draft_json(raw: &str, fallback_title: &str, fallback_body: &str) -> Result<ParsedPrDraft> {
+    let json_text = extract_json_object(raw);
+    let value: Value = serde_json::from_str(json_text)
+        .map_err(|_| "The coding agent returned an unreadable pull request draft".to_string())?;
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "The coding agent returned an unreadable pull request draft".to_string())?;
+    let title = obj
+        .get("title")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().trim_end_matches('.').trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback_title.trim().to_string());
+    let body = obj
+        .get("body")
+        .and_then(Value::as_str)
+        .map(|s| s.trim_end().to_string())
+        .unwrap_or_else(|| fallback_body.trim_end().to_string());
+    let draft = obj.get("draft").and_then(Value::as_bool).unwrap_or(false);
+    if title.is_empty() {
+        return Err("The coding agent returned an empty pull request title".into());
+    }
+    Ok(ParsedPrDraft { title, body, draft })
+}
+
+/// Draft a pull/merge request title, description, and draft flag for the current branch relative to `base`.
+pub fn draft_pull_request(
+    app: &AppCtx,
+    cwd: &str,
+    base: Option<&str>,
+    caller: Option<SessionKind>,
+    guard: impl Fn(&str) -> Result<()>,
+) -> Result<Value> {
+    let root = toplevel(cwd)?;
+    guard(&root)?;
+    let cmp = super::compare::compare(&root, base)?
+        .ok_or("No base branch is available to compare against")?;
+    if cmp.ahead == 0 {
+        return Err("No new commits on this branch to open a pull request".into());
+    }
+    let branch = git_text(&root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let range = format!("{}..{}", cmp.merge_base, cmp.head);
+    let commits = git_text(&root, &[
+        "log", "--no-show-signature", "--no-color", "--pretty=format:- %s", "--max-count=50", &range,
+    ]).unwrap_or_default();
+    let files = git_text(&root, &[
+        "-c", "core.quotePath=false", "diff", "--name-status", "--no-color", &range,
+    ]).unwrap_or_default();
+    let mut patch = git_text(&root, &[
+        "-c", "core.quotePath=false", "diff", "--patch", "--minimal", "--no-color", "--no-ext-diff", "--no-textconv", &range,
+    ]).unwrap_or_default();
+    if truncate(&mut patch, MAX_PATCH) {
+        patch.push_str("\n[The diff was truncated here because it is too large.]\n");
+    }
+    let template = read_pr_template(&root);
+    let prompt = pr_draft_prompt(&branch, &cmp.base, &commits, &files, &patch, &template);
+    let picked = crate::agent::headless::pick(app, None, caller, prompt.len())
+        .ok_or("No coding agent CLI is available to draft pull request details")?;
+    let answer = run_agent(
+        &picked,
+        "git_draft_pull_request",
+        "git-draft-pr-v1",
+        "pull_request_draft",
+        &prompt,
+        Path::new(&root),
+    )?;
+    let fallback_title = if cmp.suggested_title.is_empty() { branch.as_str() } else { cmp.suggested_title.as_str() };
+    let parsed = parse_pr_draft_json(&answer, fallback_title, &cmp.suggested_body)?;
+    Ok(json!({
+        "base": cmp.base,
+        "title": parsed.title,
+        "body": parsed.body,
+        "draft": parsed.draft,
+    }))
+}
+
 /// Run the headless agent with audit records that carry a hash, never the diff itself.
-fn run_agent(picked: &crate::agent::headless::Summarizer, prompt: &str, cwd: &Path) -> Result<String> {
+fn run_agent(
+    picked: &crate::agent::headless::Summarizer,
+    goal: &str,
+    schema: &str,
+    entity_type: &str,
+    prompt: &str,
+    cwd: &Path,
+) -> Result<String> {
     use sha2::{Digest, Sha256};
-    let goal = "git_draft_message";
     let agent = picked.kind.as_str();
     crate::diagnostics::record("INFO", "ai_request", json!({
         "event":"ai_request","step":goal,"method":"AI","agent":agent,"model":"configured_default","effort":"configured_default",
         "interface":format!("{agent} CLI"),"goal":goal,"inputType":"text","originalChars":prompt.chars().count(),
-        "sentChars":prompt.chars().count(),"truncated":false,"imageCount":0,"schema":"git-draft-message-v1",
-        "preview":"[staged diff redacted]","sha256":format!("{:x}",Sha256::digest(prompt.as_bytes())),
+        "sentChars":prompt.chars().count(),"truncated":false,"imageCount":0,"schema":schema,
+        "preview":"[git diff redacted]","sha256":format!("{:x}",Sha256::digest(prompt.as_bytes())),
         "inputCount":1,"outputCount":0,"status":"started","durationMs":0
     }));
     let started = std::time::Instant::now();
@@ -108,7 +285,7 @@ fn run_agent(picked: &crate::agent::headless::Summarizer, prompt: &str, cwd: &Pa
                 "event":"ai_response","step":goal,"method":"AI","agent":agent,"model":"configured_default","effort":"configured_default",
                 "responseBytes":answer.len(),"sha256":format!("{:x}",Sha256::digest(answer.as_bytes())),
                 "tokenUsage":Value::Null,"tokenUsageAvailable":false,"inputCount":1,"outputCount":1,
-                "entityType":"commit_message_text","status":"completed","durationMs":started.elapsed().as_millis() as u64
+                "entityType":entity_type,"status":"completed","durationMs":started.elapsed().as_millis() as u64
             }));
             Ok(answer)
         }
@@ -211,6 +388,32 @@ mod tests {
         assert_eq!(relative(&top, &dir.join("src/new/file.rs")).as_deref(), Some("src/new/file.rs"));
         assert_eq!(relative(&top, &dir.join(".git/config")), None);
         assert_eq!(relative(&top, &std::env::temp_dir().join("elsewhere.txt")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_pr_draft_json_plain_and_fenced() {
+        let plain = r###"{"title":"Add auto PR flow.","body":"## Summary\n- Wire pipeline\n","draft":true}"###;
+        let parsed = parse_pr_draft_json(plain, "Fallback", "").unwrap();
+        assert_eq!(parsed.title, "Add auto PR flow");
+        assert_eq!(parsed.body, "## Summary\n- Wire pipeline");
+        assert!(parsed.draft);
+
+        let fenced = "Here is the JSON:\n```json\n{\"title\":\"\",\"body\":\"Details\",\"draft\":false}\n```\n";
+        let fallback = parse_pr_draft_json(fenced, "Fallback title", "Fallback body").unwrap();
+        assert_eq!(fallback.title, "Fallback title");
+        assert_eq!(fallback.body, "Details");
+        assert!(!fallback.draft);
+
+        assert!(parse_pr_draft_json("not json", "Fallback", "").is_err());
+    }
+
+    #[test]
+    fn reads_repository_pr_template_when_present() {
+        let dir = std::env::temp_dir().join(format!("vlx-pr-tpl-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".github")).unwrap();
+        std::fs::write(dir.join(".github/pull_request_template.md"), "## Summary\n- [ ] Tested\n").unwrap();
+        assert_eq!(read_pr_template(dir.to_str().unwrap()), "## Summary\n- [ ] Tested");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

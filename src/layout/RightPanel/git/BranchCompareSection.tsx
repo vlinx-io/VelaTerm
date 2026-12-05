@@ -9,13 +9,11 @@ import { useCallback, useEffect, useState } from "react";
 import { FormModal, type FieldDef } from "../../../components/FormModal";
 import Icons from "../../../components/Icons";
 import Select from "../../../components/Select";
-import { Textarea } from "@/components/ui/textarea";
 import { invalidateGitBranch } from "../../../hooks/useGitBranch";
 import { useT } from "../../../i18n";
 import {
   deleteBranch,
   gitBranchCompare,
-  gitOpenPullRequest,
   gitPrProvider,
   gitPrStatus,
   removeWorktree,
@@ -30,24 +28,8 @@ import type { Session } from "../../../types";
 import { normalizeRepoPath } from "../../../components/diff/diffReviewStore";
 import { GitFileRow } from "./GitFileRow";
 import { GitSection } from "./GitSection";
-
-const BASE_KEY = "vlx.git.compareBase:";
-
-function readBase(root: string): string | null {
-  try {
-    return localStorage.getItem(BASE_KEY + root);
-  } catch {
-    return null;
-  }
-}
-
-function writeBase(root: string, base: string): void {
-  try {
-    localStorage.setItem(BASE_KEY + root, base);
-  } catch {
-    // The choice then lasts until the tab closes.
-  }
-}
+import { PullRequestModal } from "./PullRequestModal";
+import { readCompareBase, writeCompareBase } from "./useAutoCreatePr";
 
 export function BranchCompareSection({
   cwd,
@@ -58,6 +40,9 @@ export function BranchCompareSection({
   open,
   onToggle,
   session,
+  sharedProvider,
+  sharedPrStatus,
+  onPrStatusChange,
 }: {
   cwd: string;
   /** Checked-out branch, the head of a pull request; null when detached. */
@@ -70,59 +55,70 @@ export function BranchCompareSection({
   open: boolean;
   onToggle: () => void;
   session?: Session;
+  /** Optional provider/status hoisted by GitTab so the panel avoids duplicate CLI probes. */
+  sharedProvider?: GitPrProvider | null;
+  sharedPrStatus?: GitPrStatus | null;
+  onPrStatusChange?: () => void;
 }) {
   const t = useT();
   const openChanges = useTermStore((s) => s.openChanges);
   const archiveSession = useTermStore((s) => (s as Partial<typeof s>)?.archiveSession);
   const clearNodeWorktree = useTermStore((s) => (s as Partial<typeof s>)?.clearNodeWorktree);
+  const usesSharedPr = onPrStatusChange !== undefined;
 
-  const [base, setBase] = useState<string | null>(() => readBase(root));
+  const [base, setBase] = useState<string | null>(() => readCompareBase(root));
   const [data, setData] = useState<BranchCompare | null>(null);
   const [err, setErr] = useState("");
-  const [provider, setProvider] = useState<GitPrProvider | null>(null);
-  const [prStatus, setPrStatus] = useState<GitPrStatus | null>(null);
+  const [localProvider, setLocalProvider] = useState<GitPrProvider | null>(null);
+  const [localPrStatus, setLocalPrStatus] = useState<GitPrStatus | null>(null);
   const [statusTick, setStatusTick] = useState(0);
   const [prForm, setPrForm] = useState(false);
   const [cleanupForm, setCleanupForm] = useState(false);
   const [opened, setOpened] = useState<PrOutcome | null>(null);
 
-  useEffect(() => setBase(readBase(root)), [root]);
+  const provider = usesSharedPr ? (sharedProvider ?? null) : localProvider;
+  const prStatus = usesSharedPr ? (sharedPrStatus ?? null) : localPrStatus;
 
-  // Asked once per repository: it may probe Gitea over the network or check gh/glab auth status.
+  useEffect(() => setBase(readCompareBase(root)), [root]);
+
+  // Asked once per repository when mounted standalone; GitTab shares one probe when mounted there.
   useEffect(() => {
-    let alive = true;
-    setProvider(null);
-    setPrStatus(null);
     setOpened(null);
+    if (usesSharedPr) return;
+    let alive = true;
+    setLocalProvider(null);
+    setLocalPrStatus(null);
     void gitPrProvider(cwd)
       .then((p) => {
-        if (alive) setProvider(p);
+        if (alive) setLocalProvider(p);
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [cwd]);
+  }, [cwd, usesSharedPr]);
 
   const reloadPrStatus = useCallback(() => {
-    setStatusTick((n) => n + 1);
-  }, []);
+    if (onPrStatusChange) onPrStatusChange();
+    else setStatusTick((n) => n + 1);
+  }, [onPrStatusChange]);
 
   useEffect(() => {
-    if (!provider?.available || !branch || typeof gitPrStatus !== "function") {
-      setPrStatus(null);
+    if (usesSharedPr) return;
+    if (!localProvider?.available || !branch || typeof gitPrStatus !== "function") {
+      setLocalPrStatus(null);
       return;
     }
     let alive = true;
     void gitPrStatus(cwd)
       .then((s) => {
-        if (alive) setPrStatus(s);
+        if (alive) setLocalPrStatus(s);
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [cwd, provider, branch, head, refreshToken, statusTick]);
+  }, [cwd, localProvider, branch, head, refreshToken, statusTick, usesSharedPr]);
 
   useEffect(() => {
     if (!head) {
@@ -157,7 +153,7 @@ export function BranchCompareSection({
     openChanges(cwd, { path, commit: data.head, base: { from: data.mergeBase, label: data.base } });
   };
   const choose = (next: string) => {
-    writeBase(root, next);
+    writeCompareBase(root, next);
     setBase(next);
   };
 
@@ -270,7 +266,7 @@ export function BranchCompareSection({
                   title={t("git.pr.refreshStatus")}
                   onClick={reloadPrStatus}
                 >
-                  <Icons.restart size={12} aria-hidden="true" />
+                  <Icons.restart size={14} aria-hidden="true" />
                 </button>
               </div>
               {(prStatus.checks !== "none" || (prStatus.state === "merged" && prStatus.worktree)) && (
@@ -278,11 +274,11 @@ export function BranchCompareSection({
                   {prStatus.checks !== "none" && (
                     <span className={`git-pr-checks is-${prStatus.checks}`}>
                       {prStatus.checks === "passing" ? (
-                        <Icons.check size={11} aria-hidden="true" />
+                        <Icons.check size={13} aria-hidden="true" />
                       ) : prStatus.checks === "failing" ? (
-                        <Icons.x size={11} aria-hidden="true" />
+                        <Icons.x size={13} aria-hidden="true" />
                       ) : (
-                        <Icons.clock size={11} aria-hidden="true" />
+                        <Icons.clock size={13} aria-hidden="true" />
                       )}
                       <span>{t(`git.pr.checks.${prStatus.checks}`)}</span>
                     </span>
@@ -340,47 +336,16 @@ export function BranchCompareSection({
         </>
       )}
 
-      {prForm && data && branch && (
-        <FormModal
-          title={
-            provider?.provider === "gitea"
-              ? t("git.pr.formTitle")
-              : t("git.pr.formTitleProvider", provider?.provider ?? "github")
-          }
-          description={
-            isGitLab
-              ? t("git.pr.formDescriptionMr", branch, data.base)
-              : t("git.pr.formDescription", branch, data.base)
-          }
-          fields={[
-            { key: "title", label: t("git.pr.titleField"), autoFocus: true, placeholder: branch },
-            {
-              key: "body",
-              label: t("git.pr.bodyField"),
-              render: (value, onChange, context) => (
-                <Textarea className="git-pr-body" rows={5} value={value} disabled={context.disabled}
-                  onChange={(e) => onChange(e.target.value)} />
-              ),
-            },
-            {
-              key: "draft",
-              type: "checkbox",
-              label: t("git.pr.draftField"),
-            },
-          ]}
-          initial={{
-            title: data.suggestedTitle ?? "",
-            body: data.suggestedBody ?? "",
-            draft: "",
-          }}
-          submitLabel={openLabel}
-          submittingLabel={t("git.pr.opening")}
-          width={460}
-          onSubmit={async (values) => {
-            const draft = values.draft === "1";
-            const outcome = draft
-              ? await gitOpenPullRequest(cwd, data.base, values.title ?? "", values.body ?? "", true)
-              : await gitOpenPullRequest(cwd, data.base, values.title ?? "", values.body ?? "");
+      {prForm && data && branch && provider?.provider && (
+        <PullRequestModal
+          cwd={cwd}
+          provider={provider.provider}
+          branch={branch}
+          base={data.base}
+          initialTitle={data.suggestedTitle ?? ""}
+          initialBody={data.suggestedBody ?? ""}
+          caller={session?.kind ?? null}
+          onSubmitted={(outcome) => {
             setOpened(outcome);
             setPrForm(false);
             reloadPrStatus();

@@ -108,8 +108,8 @@ body {
 
 /* ─── Context-menu items shared through ContextMenu. ─── */
 .menu-item {
-  padding: 6px 10px;
-  font-size: 12px;
+  padding: 7px 11px;
+  font-size: var(--ui-fs);
   cursor: pointer;
   border-radius: 4px;
   white-space: nowrap;
@@ -148,8 +148,8 @@ body {
   border-radius: 5px;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: 13px;
-  padding: 7px 9px;
+  font-size: var(--ui-fs);
+  padding: 8px 10px;
   outline: none;
 }
 .vlx-input:focus {
@@ -161,8 +161,8 @@ body {
   border-radius: 5px;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: 12px;
-  padding: 6px 14px;
+  font-size: var(--ui-fs);
+  padding: 7px 15px;
   cursor: pointer;
 }
 .vlx-btn:hover {

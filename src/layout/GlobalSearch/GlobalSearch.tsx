@@ -310,11 +310,11 @@ export function GlobalSearch() {
         value: project.id,
         label: projectDisplayName(t, project),
         icon: section ? (
-          <SystemCollectionIcon section={section} size={13} />
+          <SystemCollectionIcon section={section} size={15} />
         ) : isCollection ? (
-          <Icons.collection size={13} />
+          <Icons.collection size={15} />
         ) : (
-          <Icons.project size={13} />
+          <Icons.project size={15} />
         ),
         hint: !section && isCollection ? t("newSession.collectionOption") : undefined,
         indent,
@@ -572,6 +572,7 @@ export function GlobalSearch() {
       const tag = target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (target?.getAttribute("role") === "combobox" || target?.closest('[role="listbox"]')) return;
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         e.preventDefault();
         close();
@@ -754,7 +755,7 @@ export function GlobalSearch() {
         title: s.name,
         location: activeItem.match.location,
         actionLabel: activeItem.match.archived ? t("search.openInArchive") : t("search.openSession"),
-        actionIcon: <Icons.terminal size={13} />,
+        actionIcon: <Icons.terminal size={15} />,
       };
     }
     if (activeItem.type === "content") {
@@ -765,7 +766,7 @@ export function GlobalSearch() {
         title: hit.name,
         location: sess ? locationOf(sess, projects, groups, liveSessions) : "",
         actionLabel: hit.archived ? t("search.openInArchive") : t("search.openSession"),
-        actionIcon: <Icons.terminal size={13} />,
+        actionIcon: <Icons.terminal size={15} />,
       };
     }
     if (activeItem.type === "memory") {
@@ -774,7 +775,7 @@ export function GlobalSearch() {
         title: activeItem.entry.title,
         location: activeItem.groupLabel,
         actionLabel: t("search.openEntry"),
-        actionIcon: <Icons.layers size={13} />,
+        actionIcon: <Icons.layers size={15} />,
       };
     }
     const folder = noteFolder(activeItem.note.path);
@@ -783,7 +784,7 @@ export function GlobalSearch() {
       title: noteTitle(activeItem.note.name),
       location: folder ? `${activeItem.note.vaultName} › ${folder}` : activeItem.note.vaultName,
       actionLabel: t("search.openNote"),
-      actionIcon: <Icons.file size={13} />,
+      actionIcon: <Icons.file size={15} />,
     };
   })();
 
@@ -808,6 +809,7 @@ export function GlobalSearch() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Escape") {
                   e.preventDefault();
                   close();
@@ -914,7 +916,7 @@ export function GlobalSearch() {
                 />
               )}
               <label
-                className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[calc(var(--ui-fs,12.5px)-0.5px)] text-muted-foreground"
+                className="inline-flex cursor-pointer select-none items-center gap-1.5 text-ui-sm text-muted-foreground"
                 title={t("search.includeArchivedHint")}
               >
                 <Switch
@@ -957,7 +959,7 @@ export function GlobalSearch() {
                             inputRef.current?.focus();
                           }}
                         >
-                          <Icons.search size={11} />
+                          <Icons.search size={13} />
                           <span>{q}</span>
                         </button>
                       ))}
@@ -1118,7 +1120,7 @@ export function GlobalSearch() {
                                     toggleGroupCollapse(hit.sessionId);
                                   }}
                                 >
-                                  {isCollapsed ? <Icons.chevR size={13} /> : <Icons.chevD size={13} />}
+                                  {isCollapsed ? <Icons.chevR size={15} /> : <Icons.chevD size={15} />}
                                 </button>
                                 <button type="button" className="gs-group-btn" onClick={selectSession}>
                                   <span className="gs-row-icon">

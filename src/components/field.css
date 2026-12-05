@@ -13,7 +13,7 @@
 }
 .vlx-field-label {
   color: var(--sh-foreground);
-  font-size: calc(var(--ui-fs, 12.5px) - 0.5px);
+  font-size: var(--ui-fs-sm);
   font-weight: 500;
   line-height: 1.4;
 }
@@ -22,7 +22,7 @@
 }
 .vlx-field-hint {
   color: var(--sh-muted-foreground);
-  font-size: 11px;
+  font-size: var(--ui-fs-xs);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }

@@ -34,6 +34,8 @@ vi.mock("./ipc/events", () => ({
 vi.mock("./store/settingsWatch", () => ({
   refreshSettingsFromBackend: vi.fn().mockResolvedValue(undefined),
   startSettingsWatch: () => () => {},
+  isInitialSettingsPending: () => false,
+  subscribeInitialSettingsPending: () => () => {},
 }));
 vi.mock("./ipc/transport", () => ({
   diagnosticEvent: vi.fn(),

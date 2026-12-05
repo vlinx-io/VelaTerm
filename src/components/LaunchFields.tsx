@@ -103,7 +103,8 @@ export function useLaunchModels(kind: string | null | undefined, context: Launch
   const key = kind
     ? JSON.stringify([kind, context.parentSessionId || null, context.cwd || null, context.execPath || null, !!context.inheritArgs])
     : "";
-  const [response, setResponse] = useState<{ key: string; catalog?: LaunchModelCatalog; error?: string } | null>(null);
+  const agentKey = kind ? JSON.stringify([kind, context.execPath || null]) : "";
+  const [response, setResponse] = useState<{ key: string; agentKey: string; catalog?: LaunchModelCatalog; error?: string } | null>(null);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (kind !== "antigravity") return;
@@ -122,19 +123,22 @@ export function useLaunchModels(kind: string | null | undefined, context: Launch
   }, [kind]);
   useEffect(() => {
     let live = true;
-    setResponse(null);
+    // Keep the previous catalog when only the launch directory changes for the same agent so
+    // switching between Project, Task, and Chat does not flash raw model IDs or effort state.
+    setResponse((prev) => (key && prev && prev.agentKey === agentKey ? prev : null));
     if (!key) return;
     // Directory editing should not start a discovery process for every keystroke.
     const timer = setTimeout(() => {
       const [kind, parentSessionId, cwd, execPath, inheritArgs] = JSON.parse(key) as [string, string | null, string | null, string | null, boolean];
       void models(kind, { parentSessionId, cwd, ...(execPath ? { execPath } : {}), inheritArgs }).then(catalog => {
-        if (live) setResponse({ key, catalog });
-      }).catch(cause => { if (live) setResponse({ key, error: launchErrorText(cause) }); });
+        if (live) setResponse({ key, agentKey, catalog });
+      }).catch(cause => { if (live) setResponse({ key, agentKey, error: launchErrorText(cause) }); });
     }, 180);
     return () => { live = false; clearTimeout(timer); };
-  }, [key, revision]);
+  }, [key, agentKey, revision]);
   const current = key && response?.key === key ? response : null;
-  return { current, catalog: current?.catalog, retry: () => setRevision(r => r + 1) };
+  const catalog = key && response?.agentKey === agentKey ? response.catalog : undefined;
+  return { current, catalog, retry: () => setRevision(r => r + 1) };
 }
 
 /** Resolve the raw native effort levels offered for a specific model or fallback spec. */
@@ -421,8 +425,8 @@ export function WorktreeChoices({
                 htmlFor={itemId}
                 className={`launch-choice${value === mode ? " is-selected" : ""}`}
               >
-                <RadioGroupItem id={itemId} value={mode} disabled={disabled} className="mt-0.5 shrink-0" />
-                <span>
+                <span className="launch-choice-head">
+                  <RadioGroupItem id={itemId} value={mode} disabled={disabled} className="shrink-0" />
                   <strong>
                     {t(
                       mode === "none"
@@ -434,15 +438,15 @@ export function WorktreeChoices({
                             : "orch.worktreeEach",
                     )}
                   </strong>
-                  <span className="launch-hint">
-                    {t(
-                      mode === "none"
-                        ? "launch.directoryCurrentHint"
-                        : mode === "shared"
-                          ? workflow ? "launch.workflowDirectorySharedHint" : "launch.directorySharedHint"
-                          : workflow ? "launch.workflowDirectoryEachHint" : "launch.directoryEachHint",
-                    )}
-                  </span>
+                </span>
+                <span className="launch-hint">
+                  {t(
+                    mode === "none"
+                      ? "launch.directoryCurrentHint"
+                      : mode === "shared"
+                        ? workflow ? "launch.workflowDirectorySharedHint" : "launch.directorySharedHint"
+                        : workflow ? "launch.workflowDirectoryEachHint" : "launch.directoryEachHint",
+                  )}
                 </span>
               </label>
             );

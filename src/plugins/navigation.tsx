@@ -9,6 +9,7 @@ import { useEffect, useSyncExternalStore, type AnchorHTMLAttributes } from "reac
 import { useTermStore } from "../store/termStore";
 
 export const PLUGIN_NAV_EVENT = "plugin:navigate";
+export const PLUGIN_CLOSE_TAB_EVENT = "plugin:closeTab";
 
 export interface ActivePluginRoute {
   pluginId: string;
@@ -83,6 +84,12 @@ export function clearPluginSearchParams(onlyPluginId?: string): void {
   window.history.replaceState(null, "", url.href);
   window.dispatchEvent(new Event(PLUGIN_NAV_EVENT));
   window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+/** Close an active single-tab plugin page, clearing URL params and unpinning its tab-bar entry. */
+export function requestClosePluginTab(pluginId: string): void {
+  clearPluginSearchParams(pluginId);
+  window.dispatchEvent(new CustomEvent(PLUGIN_CLOSE_TAB_EVENT, { detail: { pluginId } }));
 }
 
 export function readPluginRoute(search: string): ActivePluginRoute | null {

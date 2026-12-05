@@ -37,10 +37,18 @@ import {
   type LangChoice,
 } from "../../i18n";
 import {
+  downloadFullGitbash,
+  gitbashStatus,
   spawnSkillsInstalled,
   listShells,
+  type GitbashStatus,
   type ShellOption,
 } from "../../ipc/commands";
+import {
+  onGitbashDownload,
+  onGitbashDownloadDone,
+  onGitbashDownloadError,
+} from "../../ipc/events";
 import { pushSetting } from "../../ipc/settingsSync";
 import { installVelaSkills } from "../../ipc/velaSkills";
 import { env, platform } from "../../platform";
@@ -93,6 +101,7 @@ import {
 } from "./settingsBehaviorFields";
 import { TranslationSettingsSection } from "../../translation/SettingsSection";
 import { followTranslationLink, navigateTranslation, translationUrl, useTranslationRoute } from "../../translation/navigation";
+import { openOnboardingWizard } from "../Onboarding/navigation";
 
 /** Accent swatch previews matched to each color scheme's rendered palette. */
 const ACCENT_SWATCH: Record<"dark" | "light", Record<AccentName, { bg: string; fg: string }>> = {
@@ -150,19 +159,42 @@ function LangSelect() {
 
 /** Default-shell picker listing the system default plus detected shells. The row hides itself when
  * detection turns up nothing. New terminals without an explicit choice use this value; tree and
- * edit-form entry points may still override it per launch. */
+ * edit-form entry points may still override it per launch. On Windows minimal builds, also surfaces
+ * the one-click full Git Bash upgrade right below the default shell picker. */
 function ShellSelect() {
   const t = useT();
   const defaultShell = useTermStore((s) => s.defaultShell);
   const setDefaultShell = useTermStore((s) => s.setDefaultShell);
   const [shells, setShells] = useState<ShellOption[]>([]);
+  const [gitbash, setGitbash] = useState<GitbashStatus | null>(null);
+  const [downloadingGitbash, setDownloadingGitbash] = useState(false);
   useEffect(() => {
     let alive = true;
-    listShells()
-      .then((s) => alive && setShells(s))
-      .catch(() => {});
+    const refresh = () => {
+      listShells()
+        .then((s) => alive && setShells(s))
+        .catch(() => {});
+      gitbashStatus()
+        .then((s) => alive && setGitbash(s))
+        .catch(() => {});
+    };
+    refresh();
+    const subs = [
+      onGitbashDownload(() => {
+        if (alive) setDownloadingGitbash(true);
+      }),
+      onGitbashDownloadDone(() => {
+        if (!alive) return;
+        setDownloadingGitbash(false);
+        refresh();
+      }),
+      onGitbashDownloadError(() => {
+        if (alive) setDownloadingGitbash(false);
+      }),
+    ];
     return () => {
       alive = false;
+      subs.forEach((s) => void s.then((fn) => fn()));
     };
   }, []);
 
@@ -179,19 +211,39 @@ function ShellSelect() {
     ...shells.map((s) => ({ value: s.path, label: s.label })),
   ];
 
+  const showGitbashUpgrade = !!gitbash?.available && !gitbash.fullInstalled;
+
   return (
-    <Field label={t("settings.defaultShell")}>
-      <Select
-        value={defaultShell}
-        onChange={setDefaultShell}
-        options={options}
-        size="sm"
-        width={220}
-        menuWidth={232}
-        align="right"
-        ariaLabel={t("settings.defaultShell")}
-      />
-    </Field>
+    <>
+      <Field label={t("settings.defaultShell")}>
+        <Select
+          value={defaultShell}
+          onChange={setDefaultShell}
+          options={options}
+          size="sm"
+          width={220}
+          menuWidth={232}
+          align="right"
+          ariaLabel={t("settings.defaultShell")}
+        />
+      </Field>
+      {showGitbashUpgrade && (
+        <Field label={t("gitbash.title")} hint={t("settings.gitbashMinimalHint")}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={downloadingGitbash}
+            onClick={() => {
+              setDownloadingGitbash(true);
+              void downloadFullGitbash().catch(() => setDownloadingGitbash(false));
+            }}
+          >
+            {t("tree.downloadFullGitbash")}
+          </Button>
+        </Field>
+      )}
+    </>
   );
 }
 
@@ -203,7 +255,7 @@ function ChatImagesSection() {
   return (
     <div style={{ marginTop: 20 }}>
       <SectionTitle>{t("settings.chatImages")}</SectionTitle>
-      <p style={{ color: "var(--text-dim)", fontSize: 12, lineHeight: 1.5, margin: "0 0 12px" }}>
+      <p style={{ color: "var(--text-dim)", fontSize: "var(--ui-fs-sm)", lineHeight: 1.5, margin: "0 0 12px" }}>
         {t("settings.chatImageMaxMbHint")}
       </p>
       <Field label={t("settings.chatImageMaxMb")}>
@@ -239,7 +291,7 @@ function ComposerChipsSection() {
   return (
     <div style={{ marginTop: 20 }}>
       <SectionTitle>{t("settings.composerChips")}</SectionTitle>
-      <p style={{ color: "var(--text-dim)", fontSize: 12, lineHeight: 1.5, margin: "0 0 12px" }}>
+      <p style={{ color: "var(--text-dim)", fontSize: "var(--ui-fs-sm)", lineHeight: 1.5, margin: "0 0 12px" }}>
         {t("settings.composerChipsHint")}
       </p>
       {rows.map((id) => {
@@ -301,9 +353,7 @@ function FontSizeStepper({
     return Number.isFinite(computed) ? computed : defaultValue;
   };
   const effectiveDefault = resolveAuto();
-  const display = value == null
-    ? (auto ? t("settings.fontAutoWithValue", `${effectiveDefault}${unit}`) : `${defaultValue}${unit}`)
-    : `${value}${unit}`;
+  const display = `${value ?? effectiveDefault}${unit}`;
   const step = (d: number) => {
     // Stepping out of automatic starts from what is on screen rather than jumping to the fallback.
     const base = value ?? resolveAuto();
@@ -322,7 +372,7 @@ function FontSizeStepper({
         size="sm"
         onClick={reset}
         title={t("settings.fontReset")}
-        className="min-w-[52px] whitespace-nowrap tabular-nums"
+        className="min-w-[60px] whitespace-nowrap tabular-nums"
       >
         {display}
       </Button>
@@ -341,7 +391,7 @@ const PREVIEW_CODE = "const total = items.reduce((sum, x) => sum + x, 0); // 0O 
 function TypographyPreview({ variant }: { variant: "ui" | "chat" }) {
   const t = useT();
   const caption = (
-    <div className="mb-1.5 font-[family-name:var(--font-ui)] text-[10.5px] text-muted-foreground">
+    <div className="mb-1.5 font-[family-name:var(--font-ui)] text-ui-xs text-muted-foreground">
       {t("settings.fontPreview")}
     </div>
   );
@@ -352,7 +402,7 @@ function TypographyPreview({ variant }: { variant: "ui" | "chat" }) {
         <div style={{ fontFamily: "var(--font-ui)", fontSize: "var(--ui-fs)", lineHeight: 1.5 }}>
           {t("settings.fontPreviewText")}
         </div>
-        <div style={{ fontFamily: "var(--font-mono)", fontSize: "calc(var(--ui-fs) - 1px)", lineHeight: 1.5, color: "var(--text-dim)", whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--ui-fs-sm)", lineHeight: 1.5, color: "var(--text-dim)", whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
           {PREVIEW_CODE}
         </div>
       </Card>
@@ -364,7 +414,7 @@ function TypographyPreview({ variant }: { variant: "ui" | "chat" }) {
       <div style={{ fontFamily: "var(--chat-font)", fontSize: "var(--chat-fs)", lineHeight: "var(--chat-line-height)", letterSpacing: "var(--chat-tracking)" }}>
         {t("settings.fontPreviewChat")}
       </div>
-      <pre className="mt-2 rounded-md bg-muted px-2 py-1.5 whitespace-pre-wrap break-words" style={{ fontFamily: "var(--chat-code-font)", fontSize: "calc(var(--ui-fs) - 1px)", lineHeight: "var(--chat-line-height)" }}>
+      <pre className="mt-2 rounded-md bg-muted px-2 py-1.5 whitespace-pre-wrap break-words" style={{ fontFamily: "var(--chat-code-font)", fontSize: "var(--ui-fs-sm)", lineHeight: "var(--chat-line-height)" }}>
         {PREVIEW_CODE}
       </pre>
     </Card>
@@ -469,6 +519,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const setSingleTabMode = useTermStore((s) => s.setSingleTabMode);
   const spawnConfirm = useTermStore((s) => s.spawnConfirm);
   const setSpawnConfirm = useTermStore((s) => s.setSpawnConfirm);
+  const prConfirmBeforeCreate = useTermStore((s) => s.prConfirmBeforeCreate);
+  const setPrConfirmBeforeCreate = useTermStore((s) => s.setPrConfirmBeforeCreate);
   const termRenderer = useTermStore((s) => s.termRenderer);
   const setTermRenderer = useTermStore((s) => s.setTermRenderer);
   const redrawOnReveal = useTermStore((s) => s.redrawOnReveal);
@@ -509,6 +561,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const termFontFamily = useTermStore((s) => s.termFontFamily);
   const termFontSize = useTermStore((s) => s.termFontSize);
   const termLineHeight = useTermStore((s) => s.termLineHeight);
+  const leftOptionAsMeta = useTermStore((s) => s.leftOptionAsMeta);
+  const rightOptionAsMeta = useTermStore((s) => s.rightOptionAsMeta);
+  const setOptionAsMeta = useTermStore((s) => s.setOptionAsMeta);
   const chatFontFamily = useTermStore((s) => s.chatFontFamily);
   const chatFontSize = useTermStore((s) => s.chatFontSize);
   const chatLineHeight = useTermStore((s) => s.chatLineHeight);
@@ -572,11 +627,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         onKeyDown={(e) => {
           if (e.key === "Escape") onClose();
         }}
-        className="flex h-[min(580px,86vh)] w-[min(740px,92vw)] flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-[var(--sh-shadow-md)] outline-none"
+        className="flex h-[min(620px,88vh)] w-[min(800px,92vw)] flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-[var(--sh-shadow-md)] outline-none"
       >
         {/* Header */}
         <div className="flex flex-none items-center justify-between border-b border-border px-4 py-3">
-          <span className="text-[14px] font-semibold tracking-tight text-foreground">
+          <span className="text-ui-lg font-semibold tracking-tight text-foreground">
             {t("settings.title")}
           </span>
           <Button
@@ -593,7 +648,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
         {/* Main area: category navigation and content. */}
         <div className="settings-modal-body flex min-h-0 flex-1">
-          <div className="settings-modal-nav flex w-[160px] flex-none flex-col gap-0.5 overflow-y-auto border-r border-border bg-[var(--bg-1)] p-2">
+          <div className="settings-modal-nav flex w-[188px] flex-none flex-col gap-0.5 overflow-y-auto border-r border-border bg-[var(--bg-1)] p-2">
             {cats.filter(c => (c.key !== "translation" || showTranslation) && (c.key !== "plugins" || showPlugins)).map((c) => {
               const on = c.key === cat;
               return (
@@ -602,7 +657,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                   href={translationUrl({ settings: c.key, settingsSection: null, settingsTranslation: showTranslation ? "1" : null, settingsPlugins: null, translationService: null })}
                   onClick={(event) => { followTranslationLink(event); if (event.defaultPrevented) setCat(c.key); }}
                   className={cn(
-                    "relative flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[12.5px] no-underline transition-colors",
+                    "relative flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-ui no-underline transition-colors",
                     on
                       ? "bg-[var(--accent-soft)] font-semibold text-foreground before:absolute before:bottom-1.5 before:left-0 before:top-1.5 before:w-[2px] before:rounded-none before:bg-[var(--accent)]"
                       : "font-medium text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -699,7 +754,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 </Field>
                 <div style={{ marginTop: 20 }}>
                   <SectionTitle>{t("settings.uiTypography")}</SectionTitle>
-                  <p style={{ color: "var(--text-dim)", fontSize: 12, lineHeight: 1.5, margin: "0 0 12px" }}>
+                  <p style={{ color: "var(--text-dim)", fontSize: "var(--ui-fs-sm)", lineHeight: 1.5, margin: "0 0 12px" }}>
                     {t("settings.uiTypographyHint")}
                   </p>
                   <Field label={t("settings.uiFont")}>
@@ -742,6 +797,26 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <SectionTitle>{t("settings.catTerminal")}</SectionTitle>
                 <ImagePasteModeField />
                 <CompletionModeField />
+                {env.isMac && (["left", "right"] as const).map((side) => {
+                  const label = t(side === "left" ? "settings.leftOptionKey" : "settings.rightOptionKey");
+                  const enabled = side === "left" ? leftOptionAsMeta : rightOptionAsMeta;
+                  return (
+                    <Field key={side} label={label}>
+                      <div role="group" aria-label={label}>
+                        <Seg
+                          value={enabled ? "escape" : "normal"}
+                          options={[["normal", t("settings.optionKeyNormal")], ["escape", "+Esc"]]}
+                          onChange={(mode) => setOptionAsMeta(side, mode === "escape")}
+                        />
+                      </div>
+                    </Field>
+                  );
+                })}
+                {env.isMac && (
+                  <p style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-dim)", margin: "6px 0 12px" }}>
+                    {t("settings.optionKeyHint")}
+                  </p>
+                )}
                 <ShellSelect />
                 <Field label={t("settings.termFont")}>
                   <FontSelect
@@ -775,7 +850,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             {cat === "conversation" && (
               <>
                 <SectionTitle>{t("settings.chatTypography")}</SectionTitle>
-                <p style={{ color: "var(--text-dim)", fontSize: 12, lineHeight: 1.5, margin: "0 0 12px" }}>
+                <p style={{ color: "var(--text-dim)", fontSize: "var(--ui-fs-sm)", lineHeight: 1.5, margin: "0 0 12px" }}>
                   {t("settings.chatTypographyHint")}
                 </p>
                 <Field label={t("settings.chatFont")}>
@@ -797,9 +872,15 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                   />
                 </Field>
                 <Field label={t("settings.chatFontSize")}>
-                  <FontSizeStepper value={chatFontSize} label={t("settings.chatFontSize")}
-                    onChange={(v) => setChatFontSize(v ?? DEFAULT_CONVERSATION_FONT_SIZE)}
-                    min={10} max={24} defaultValue={DEFAULT_CONVERSATION_FONT_SIZE} />
+                  <FontSizeStepper
+                    value={chatFontSize}
+                    label={t("settings.chatFontSize")}
+                    onChange={setChatFontSize}
+                    min={10}
+                    max={24}
+                    defaultValue={DEFAULT_CONVERSATION_FONT_SIZE}
+                    auto
+                  />
                 </Field>
                 <Field label={t("settings.chatLineHeight")}>
                   <FontSizeStepper value={chatLineHeight} label={t("settings.chatLineHeight")}
@@ -872,7 +953,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <div
                   style={{
                     marginTop: 8,
-                    fontSize: 11,
+                    fontSize: "var(--ui-fs-xs)",
                     lineHeight: 1.5,
                     color: "var(--text-dim)",
                   }}
@@ -901,7 +982,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <div
                   style={{
                     marginTop: 8,
-                    fontSize: 11,
+                    fontSize: "var(--ui-fs-xs)",
                     lineHeight: 1.5,
                     color: "var(--text-dim)",
                   }}
@@ -964,6 +1045,16 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                       onChange={(v) => setSpawnConfirm(v === "on")}
                     />
                   </Field>
+                  <Field label={t("settings.prConfirmBeforeCreate")} hint={t("settings.prConfirmBeforeCreateHint")}>
+                    <Seg<"on" | "off">
+                      value={prConfirmBeforeCreate ? "on" : "off"}
+                      options={[
+                        ["on", t("common.on")],
+                        ["off", t("common.off")],
+                      ]}
+                      onChange={(v) => setPrConfirmBeforeCreate(v === "on")}
+                    />
+                  </Field>
                   <Field label={t("settings.usageAuto")}>
                     <Seg<"on" | "off">
                       value={usageAutoRefresh ? "on" : "off"}
@@ -1002,7 +1093,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                     style={{
                       marginTop: 4,
                       marginBottom: 8,
-                      fontSize: 11,
+                      fontSize: "var(--ui-fs-xs)",
                       lineHeight: 1.5,
                       color: "var(--text-dim)",
                     }}
@@ -1026,6 +1117,19 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <SectionTitle>{t("settings.catGeneral")}</SectionTitle>
                 <Field label={t("settings.language")}>
                   <LangSelect />
+                </Field>
+                <Field label={t("settings.setupWizard")} hint={t("settings.setupWizardHint")}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      onClose();
+                      openOnboardingWizard("appearance");
+                    }}
+                  >
+                    {t("settings.setupWizardOpen")}
+                  </Button>
                 </Field>
                 <ServerRegionField />
                 <Field label={t("settings.sound")}>
@@ -1084,7 +1188,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                         style={{
                           maxWidth: 430,
                           color: cliError || cliStatus?.conflict ? "#e5484d" : "var(--text-dim)",
-                          fontSize: 10.5,
+                          fontSize: "var(--ui-fs-xs)",
                           lineHeight: 1.45,
                           textAlign: "right",
                           overflowWrap: "anywhere",
@@ -1130,7 +1234,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                         style={{
                           maxWidth: 430,
                           color: "var(--text-dim)",
-                          fontSize: 10.5,
+                          fontSize: "var(--ui-fs-xs)",
                           lineHeight: 1.45,
                           textAlign: "right",
                         }}

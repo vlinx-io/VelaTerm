@@ -15,7 +15,7 @@ const IMG_MIME: Record<string, string> = {
 };
 function mimeFromPath(p: string): string {
   const ext = p.split(".").pop()?.toLowerCase() ?? "";
-  return IMG_MIME[ext] ?? "application/octet-stream";
+  return Object.prototype.hasOwnProperty.call(IMG_MIME, ext) ? IMG_MIME[ext] : "application/octet-stream";
 }
 
 /** Reuse object URLs by absolute path to avoid repeated local reads and memory leaks. */

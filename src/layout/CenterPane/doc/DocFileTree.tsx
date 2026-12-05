@@ -59,7 +59,7 @@ function Row({
     return (
       <div>
         <div className="file-row" style={{ paddingLeft: pad }} onClick={() => onDir(node)}>
-          <span className="tw">{node.open ? <Icons.chevD size={13} /> : <Icons.chevR size={13} />}</span>
+          <span className="tw">{node.open ? <Icons.chevD size={15} /> : <Icons.chevR size={15} />}</span>
           <span className="ic" style={{ color: "var(--text-dim)" }}>
             {node.open ? <Icons.folderOpen size={14} /> : <Icons.folder size={14} />}
           </span>
@@ -80,7 +80,7 @@ function Row({
     >
       <span className="tw leaf" />
       <span className="ic" style={{ color: "var(--text-faint)" }}>
-        <Icons.file size={13} />
+        <Icons.file size={15} />
       </span>
       <span className="nm">{node.name}</span>
       {node.badge && <span className={"gb gb-" + node.badge}>{node.badge}</span>}
@@ -149,7 +149,7 @@ export function DocFileTree({ docPath }: { docPath: string }) {
           disabled={rootPath === "/"}
           onClick={() => setRootPath(parentOf(rootPath))}
         >
-          <Icons.arrowLeft size={12} />
+          <Icons.arrowLeft size={14} />
         </button>
         <span className="nm" title={rootPath}>
           {rootName}

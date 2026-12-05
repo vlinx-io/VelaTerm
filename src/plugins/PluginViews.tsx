@@ -10,6 +10,7 @@ import { pluginReload, type PluginSummary } from "../ipc/plugins";
 import { pluginHasManagedTabs, translatePluginKey, useLoadedPlugin, usePlugins, usePluginTabs } from "./host";
 import {
   clearPluginSearchParams,
+  PLUGIN_CLOSE_TAB_EVENT,
   pluginNavigate,
   pluginUrl,
   readPluginRoute,
@@ -29,7 +30,13 @@ export function PluginIcon({
     return (
       <span
         className="sys-collection-ic is-plugin"
-        style={{ width: size, height: size, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+        style={{
+          width: `calc(${size}px * var(--icon-scale, 1))`,
+          height: `calc(${size}px * var(--icon-scale, 1))`,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
         dangerouslySetInnerHTML={{ __html: svg }}
       />
     );
@@ -41,13 +48,25 @@ export function PluginIcon({
   );
 }
 
+export interface PluginTabDescriptor {
+  plugin: PluginSummary;
+  label: string;
+  active: boolean;
+  activate: () => void;
+  close: () => void;
+}
+
 /** TabBar entry representing an open plugin page (`?plugin=<id>`), mirroring MemoryTab behavior. */
 export function PluginTab({
   otherTabCount,
   onCloseOthers,
+  onTabChange,
+  tabRef,
 }: {
   otherTabCount: number;
   onCloseOthers: () => void;
+  onTabChange?: (tab: PluginTabDescriptor | null) => void;
+  tabRef?: (el: HTMLDivElement | null) => void;
 }) {
   const t = useT();
   const plugins = usePlugins();
@@ -58,9 +77,22 @@ export function PluginTab({
   const [pinnedPluginId, setPinnedPluginId] = useState<string | null>(
     () => activeRoute?.pluginId ?? null,
   );
+  const pinnedPluginIdRef = useRef(pinnedPluginId);
+  pinnedPluginIdRef.current = pinnedPluginId;
   const lastRouteRef = useRef<Record<string, string>>({});
   const lastExtraRef = useRef<Record<string, Record<string, string>>>({});
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const onCloseRequest = (event: Event) => {
+      const targetId = (event as CustomEvent<{ pluginId?: string }>).detail?.pluginId;
+      if (!targetId || targetId === pinnedPluginIdRef.current) {
+        setPinnedPluginId(null);
+      }
+    };
+    window.addEventListener(PLUGIN_CLOSE_TAB_EVENT, onCloseRequest);
+    return () => window.removeEventListener(PLUGIN_CLOSE_TAB_EVENT, onCloseRequest);
+  }, []);
 
   useEffect(() => {
     if (activeRoute) {
@@ -77,7 +109,7 @@ export function PluginTab({
 
   // Drop pinned tab automatically if the plugin was disabled or uninstalled.
   const plugin = pinnedPluginId
-    ? plugins.find((p) => p.id === pinnedPluginId && p.enabled && p.ui)
+    ? plugins.find((p) => p.id === pinnedPluginId && p.enabled && p.ui) ?? null
     : null;
 
   useEffect(() => {
@@ -86,30 +118,60 @@ export function PluginTab({
     }
   }, [pinnedPluginId, plugin]);
 
-  if (!plugin || pluginHasManagedTabs(plugin.id)) return null;
-
-  const isActive = activeRoute?.pluginId === plugin.id;
-  const titleKey = plugin.ui?.centerPage?.tabTitleKey ?? plugin.ui?.rail?.labelKey ?? "";
-  const label = titleKey ? translatePluginKey(plugin.id, titleKey) : plugin.name;
-  const baseLabel = label === titleKey ? plugin.name : label;
-  const activeGitPath = isActive
-    ? new URLSearchParams(search).get("git")
-    : lastExtraRef.current[plugin.id]?.git;
-  const repoName = activeGitPath ? activeGitPath.split(/[\\/]/).filter(Boolean).pop() || activeGitPath : "";
-  const resolvedLabel = repoName ? `${baseLabel} · ${repoName}` : baseLabel;
-  const defaultRoute = plugin.ui?.rail?.defaultRoute || "overview";
+  const visiblePlugin = plugin && !pluginHasManagedTabs(plugin.id) ? plugin : null;
+  const isActive = !!visiblePlugin && activeRoute?.pluginId === visiblePlugin.id;
+  const resolvedLabel = (() => {
+    if (!visiblePlugin) return "";
+    const titleKey = visiblePlugin.ui?.centerPage?.tabTitleKey ?? visiblePlugin.ui?.rail?.labelKey ?? "";
+    const label = titleKey ? translatePluginKey(visiblePlugin.id, titleKey) : visiblePlugin.name;
+    const baseLabel = label === titleKey ? visiblePlugin.name : label;
+    const activeGitPath = isActive
+      ? new URLSearchParams(search).get("git")
+      : lastExtraRef.current[visiblePlugin.id]?.git;
+    const repoName = activeGitPath ? activeGitPath.split(/[\\/]/).filter(Boolean).pop() || activeGitPath : "";
+    return repoName ? `${baseLabel} · ${repoName}` : baseLabel;
+  })();
+  const defaultRoute = visiblePlugin?.ui?.rail?.defaultRoute || "overview";
 
   const activate = () => {
-    if (isActive) return;
-    const saved = lastRouteRef.current[plugin.id] || defaultRoute;
-    const savedExtra = lastExtraRef.current[plugin.id];
-    pluginNavigate(pluginUrl(plugin.id, saved, savedExtra));
+    if (!visiblePlugin || isActive) return;
+    const saved = lastRouteRef.current[visiblePlugin.id] || defaultRoute;
+    const savedExtra = lastExtraRef.current[visiblePlugin.id];
+    pluginNavigate(pluginUrl(visiblePlugin.id, saved, savedExtra));
   };
 
   const close = () => {
+    if (!visiblePlugin) return;
     setPinnedPluginId(null);
-    if (isActive) clearPluginSearchParams(plugin.id);
+    if (isActive) clearPluginSearchParams(visiblePlugin.id);
   };
+
+  const activateRef = useRef(activate);
+  activateRef.current = activate;
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const onTabChangeRef = useRef(onTabChange);
+  onTabChangeRef.current = onTabChange;
+
+  useEffect(() => {
+    if (!visiblePlugin) {
+      onTabChangeRef.current?.(null);
+      return;
+    }
+    onTabChangeRef.current?.({
+      plugin: visiblePlugin,
+      label: resolvedLabel,
+      active: isActive,
+      activate: () => activateRef.current(),
+      close: () => closeRef.current(),
+    });
+  }, [visiblePlugin, resolvedLabel, isActive]);
+
+  useEffect(() => () => {
+    onTabChangeRef.current?.(null);
+  }, []);
+
+  if (!visiblePlugin) return null;
 
   const items: MenuItem[] = [
     { label: t("common.close"), onClick: close },
@@ -117,7 +179,7 @@ export function PluginTab({
     {
       label: t("plugins.reload"),
       onClick: () => {
-        void pluginReload(plugin.id);
+        void pluginReload(visiblePlugin.id);
       },
     },
   ];
@@ -125,6 +187,7 @@ export function PluginTab({
   return (
     <>
       <div
+        ref={tabRef}
         className={`tab${isActive ? " on" : ""}`}
         title={resolvedLabel}
         onClick={activate}
@@ -133,7 +196,7 @@ export function PluginTab({
           setMenu({ x: e.clientX, y: e.clientY });
         }}
       >
-        <PluginIcon plugin={plugin} size={13} />
+        <PluginIcon plugin={visiblePlugin} size={13} />
         <span className="tnm">{resolvedLabel}</span>
         <button
           type="button"
@@ -213,7 +276,7 @@ export function PluginSidebarHost({ pluginId }: { pluginId: string }) {
 
   if (runtime?.loadError) {
     return (
-      <div style={{ padding: 12, fontSize: 12, color: "var(--red)" }}>
+      <div style={{ padding: 12, fontSize: "var(--ui-fs-sm)", color: "var(--red)" }}>
         {runtime.loadError}
       </div>
     );
@@ -222,7 +285,7 @@ export function PluginSidebarHost({ pluginId }: { pluginId: string }) {
   const Sidebar = runtime?.registration?.Sidebar;
   if (!Sidebar) {
     return (
-      <div style={{ padding: 12, fontSize: 12, color: "var(--text-dim)" }}>
+      <div style={{ padding: 12, fontSize: "var(--ui-fs-sm)", color: "var(--text-dim)" }}>
         {t("common.loading")}
       </div>
     );
@@ -232,7 +295,7 @@ export function PluginSidebarHost({ pluginId }: { pluginId: string }) {
     <ErrorBoundary
       key={`${pluginId}:${runtime.revision}`}
       fallback={(err, retry) => (
-        <div style={{ padding: 12, fontSize: 12, color: "var(--red)", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ padding: 12, fontSize: "var(--ui-fs-sm)", color: "var(--red)", display: "flex", flexDirection: "column", gap: 8 }}>
           <span>{err.message}</span>
           <button type="button" className="vlx-btn" onClick={retry}>
             {t("common.retry")}
@@ -267,7 +330,7 @@ export function PluginRightPanelHost({ pluginId }: { pluginId: string }) {
     <ErrorBoundary
       key={`right:${pluginId}:${runtime.revision}`}
       fallback={(err, retry) => (
-        <div style={{ padding: 12, fontSize: 12, color: "var(--red)", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ padding: 12, fontSize: "var(--ui-fs-sm)", color: "var(--red)", display: "flex", flexDirection: "column", gap: 8 }}>
           <span>{err.message}</span>
           <button type="button" className="vlx-btn" onClick={retry}>
             {t("common.retry")}

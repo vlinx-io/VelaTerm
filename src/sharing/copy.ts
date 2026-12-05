@@ -27,7 +27,7 @@ const loaded = new Map<string, Messages>([["en", en]]);
  * is ready whenever the interface language is. Never rejects: a failed load leaves English in place.
  */
 export function loadSharingText(locale: string): Promise<void> {
-  const load = LOADERS[locale];
+  const load = Object.prototype.hasOwnProperty.call(LOADERS, locale) ? LOADERS[locale] : undefined;
   if (!load || loaded.has(locale)) return Promise.resolve();
   return load().then(mod => { loaded.set(locale, mod.default); }, () => {});
 }
@@ -37,9 +37,14 @@ export function sharingText(message: string, requested?: string): string {
   const saved = typeof document === "undefined" ? undefined : document.cookie.split("; ").find(item => item.startsWith("velaterm-site-locale="))?.split("=")[1];
   const language = requested ?? saved ?? (typeof navigator === "undefined" ? "en" : navigator.language);
   const normalized = language.replace("_", "-");
-  const locale = normalized === "en" || normalized in LOADERS ? normalized : normalized.startsWith("zh")
+  const locale = normalized === "en" || Object.prototype.hasOwnProperty.call(LOADERS, normalized) ? normalized : normalized.startsWith("zh")
     ? (/TW|HK|Hant/i.test(normalized) ? "zh-TW" : "zh-CN")
     : normalized.startsWith("pt") ? "pt-BR" : normalized.split("-")[0];
   const dictionary = loaded.get(locale) ?? en as Messages;
-  return dictionary[message] ?? (en as Messages)[message] ?? message;
+  const fallback = en as Messages;
+  return Object.prototype.hasOwnProperty.call(dictionary, message)
+    ? dictionary[message]
+    : Object.prototype.hasOwnProperty.call(fallback, message)
+      ? fallback[message]
+      : message;
 }

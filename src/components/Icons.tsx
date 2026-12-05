@@ -15,7 +15,7 @@ type IconComponent = (props?: IconProps) => React.ReactElement;
 
 const I =
   (paths: React.ReactNode, vb = "0 0 16 16"): IconComponent =>
-  ({ size = 16, sw = 1.5, fill = false, ...p }: IconProps = {}) =>
+  ({ size = 16, sw = 1.5, fill = false, style, ...p }: IconProps = {}) =>
     React.createElement(
       "svg",
       {
@@ -27,6 +27,11 @@ const I =
         strokeWidth: sw,
         strokeLinecap: "round",
         strokeLinejoin: "round",
+        style: {
+          width: `calc(${size}px * var(--icon-scale, 1))`,
+          height: `calc(${size}px * var(--icon-scale, 1))`,
+          ...style,
+        },
         ...p,
       },
       paths,
@@ -44,8 +49,9 @@ const projectMarker = r("rect", {
   stroke: "var(--project-marker, var(--blue))",
 });
 
-const Icons: Record<string, IconComponent> = {
+const Icons = {
   gamepad: I([r("path", { key: 1, d: "M5 4.5h6a2.5 2.5 0 012.4 1.9l1 4.4a1.5 1.5 0 01-2.5 1.4L9.8 10H6.2l-2.1 2.2a1.5 1.5 0 01-2.5-1.4l1-4.4A2.5 2.5 0 015 4.5z" }), r("path", { key: 2, d: "M5 6v3M3.5 7.5h3M10 7h.01M12 8.5h.01" })]),
+  chevL: I(r("path", { key: 1, d: "M10 4L6 8l4 4" })),
   chevR: I(r("path", { key: 1, d: "M6 4l4 4-4 4" })),
   chevD: I(r("path", { key: 1, d: "M4 6l4 4 4-4" })),
   folder: I(r("path", { key: 1, d: "M2 5.5A1.5 1.5 0 013.5 4h2.8l1.2 1.4h5A1.5 1.5 0 0114 6.9V11A1.5 1.5 0 0112.5 12.5h-9A1.5 1.5 0 012 11z" })),
@@ -78,6 +84,8 @@ const Icons: Record<string, IconComponent> = {
   sun: I([r("circle", { key: 1, cx: 8, cy: 8, r: 3 }), r("path", { key: 2, d: "M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" })]),
   moon: I(r("path", { key: 1, d: "M13 9.5A5.5 5.5 0 016.5 3a5.5 5.5 0 100 11 5.5 5.5 0 006.5-4.5z" })),
   sliders: I([r("path", { key: 1, d: "M3 5h7M3 11h3" }), r("circle", { key: 2, cx: 12, cy: 5, r: 1.6 }), r("circle", { key: 3, cx: 8, cy: 11, r: 1.6 })]),
+  // Sort descending (most recently active first): down arrow beside wide-to-narrow bars.
+  sortActivity: I([r("path", { key: 1, d: "M4.5 3v10M2.4 10.6L4.5 12.8l2.1-2.2" }), r("path", { key: 2, d: "M8.5 4h5M8.5 8h3.5M8.5 12h2" })]),
   gear: I([r("circle", { key: 1, cx: 8, cy: 8, r: 4.3 }), r("circle", { key: 2, cx: 8, cy: 8, r: 1.7 }), r("path", { key: 3, d: "M8 1.6v2.1M8 12.3v2.1M1.6 8h2.1M12.3 8h2.1M3.47 3.47L5 5M11 11l1.53 1.53M12.53 3.47L11 5M5 11l-1.53 1.53" })]),
   share: I([r("circle", { key: 1, cx: 11.5, cy: 4, r: 1.9 }), r("circle", { key: 2, cx: 4.5, cy: 8, r: 1.9 }), r("circle", { key: 3, cx: 11.5, cy: 12, r: 1.9 }), r("path", { key: 4, d: "M6.15 7.05l3.7-2.1M6.15 8.95l3.7 2.1" })]),
   // Feedback: a speech bubble with an exclamation mark, distinct from the plain information icon.
@@ -144,8 +152,8 @@ const Icons: Record<string, IconComponent> = {
   // ── File-type icons, colored by extension in the right-panel Files tab; see RightPanel/fileIcons.tsx. ──
   code: I(r("path", { key: 1, d: "M6 4.5L2.5 8 6 11.5M10 4.5L13.5 8 10 11.5" })),
   braces: I([
-    r("path", { key: 1, d: "M6.5 3C5.3 3 5 3.7 5 4.7c0 1.1 0 1.7-1 2.1 1 .4 1 1 1 2.1C5 12 5.3 13 6.5 13" }),
-    r("path", { key: 2, d: "M9.5 3c1.2 0 1.5.7 1.5 1.7 0 1.1 0 1.7 1 2.1-1 .4-1 1-1 2.1 0 1-.3 2.1-1.5 2.1" }),
+    r("path", { key: 1, d: "M6 3A1.5 1.5 0 0 0 4.5 4.5V6.5A1.5 1.5 0 0 1 3 8A1.5 1.5 0 0 1 4.5 9.5V11.5A1.5 1.5 0 0 0 6 13" }),
+    r("path", { key: 2, d: "M10 3A1.5 1.5 0 0 1 11.5 4.5V6.5A1.5 1.5 0 0 0 13 8A1.5 1.5 0 0 0 11.5 9.5V11.5A1.5 1.5 0 0 1 10 13" }),
   ]),
   hash: I(r("path", { key: 1, d: "M6 3l-1.3 10M11 3l-1.3 10M3.4 6.3h9.2M2.9 9.7h9.2" })),
   lock: I([
@@ -234,13 +242,20 @@ const Icons: Record<string, IconComponent> = {
   arrowDown: I(r("path", { key: 1, d: "M8 3v9.5M4.5 9L8 12.5 11.5 9" })),
   cloud: I(r("path", { key: 1, d: "M4.5 12.5a3 3 0 01-.3-6 4 4 0 017.6 1A2.5 2.5 0 0111.5 12.5z" })),
   diff: I([r("path", { key: 1, d: "M5 2.5v6M2 5.5h6M8 11.5h6" }), r("rect", { key: 2, x: 9.5, y: 2.5, width: 4, height: 6, rx: 1 })]),
-};
+} satisfies Record<string, IconComponent>;
+
+export type IconName = keyof typeof Icons;
+
+/** Resolve an icon by runtime name without falling through to Object.prototype; defaults to `Icons.file`. */
+export function lookupIcon(name: string, fallback: IconComponent = Icons.file): IconComponent {
+  return Object.prototype.hasOwnProperty.call(Icons, name) ? Icons[name as IconName] : fallback;
+}
 
 export default Icons;
 export { Icons };
 
 /** Create the same shared SVG in DOM-owned widgets, such as CodeMirror completion rows. */
-export function iconDOM(name: string, props: IconProps = {}): SVGSVGElement {
+export function iconDOM(name: IconName | string, props: IconProps = {}): SVGSVGElement {
   function create(element: React.ReactElement): SVGElement {
     const node = document.createElementNS("http://www.w3.org/2000/svg", element.type as string);
     const { children, ...attributes } = element.props as Record<string, unknown>;
@@ -252,5 +267,5 @@ export function iconDOM(name: string, props: IconProps = {}): SVGSVGElement {
     React.Children.forEach(children as React.ReactNode, (child) => { if (React.isValidElement(child)) node.appendChild(create(child)); });
     return node;
   }
-  return create(Icons[name](props)) as SVGSVGElement;
+  return create(lookupIcon(name)(props)) as SVGSVGElement;
 }
