@@ -935,6 +935,174 @@ fn agy_scope(group: &str) -> String {
     g.replace(" and ", "/")
 }
 
+// Amp.
+//
+// `amp usage` prints the signed-in account's balance as markdown (no JSON mode exists), and
+// `amp threads usage --details <T-id>` prints one thread's recorded cost. Both are the CLI's own answer, so
+// sign-in and token refresh stay with Amp. The output also names the signed-in account; the parsers below
+// keep only dollar amounts, a tier label and a workspace name, and never the account line.
+
+/// The Amp balance as `amp usage` reports it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AmpUsage {
+    /// The subscription tier's agent-usage pool, when the account has one (`Amp Megawatt Tier`).
+    pub tier: Option<AmpTier>,
+    /// Workspace credit balances the account can draw on, in the CLI's order.
+    pub workspaces: Vec<AmpWorkspace>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AmpTier {
+    /// Tier label such as `Amp Megawatt Tier`.
+    pub name: String,
+    pub remaining_usd: f64,
+    pub total_usd: f64,
+    /// Remaining percentage as the CLI prints it, 0-100.
+    pub remaining_percent: Option<f64>,
+    /// `YYYY-MM-DD` the current period ends, which is when the pool renews.
+    pub period_end: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AmpWorkspace {
+    pub name: String,
+    pub remaining_usd: f64,
+}
+
+/// One Amp thread's recorded cost, from `amp threads usage --details`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AmpThreadUsage {
+    /// Dollars Amp billed for the thread. Inference routed through a linked subscription or API key is not
+    /// Amp's charge, so this is often zero while tokens are not.
+    pub cost_usd: f64,
+    pub total_tokens: u64,
+    pub requests: u64,
+}
+
+const AMP_USAGE_TIMEOUT: Duration = Duration::from_secs(30);
+const AMP_SIGN_IN: &str = "Sign in to Amp (amp login) to see its usage";
+
+/// `$1,234.50` -> 1234.5.
+fn amp_money(text: &str) -> Option<f64> {
+    text.trim().trim_start_matches('$').replace(',', "").parse().ok()
+}
+
+/// The leading dollar amount in `text`, if it starts with one.
+fn amp_leading_money(text: &str) -> Option<(f64, &str)> {
+    let text = text.trim_start();
+    let rest = text.strip_prefix('$')?;
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).unwrap_or(rest.len());
+    let value = rest[..end].replace(',', "").parse().ok()?;
+    Some((value, &rest[end..]))
+}
+
+/// Parse `amp usage`. Recognised lines are `**<Tier>:** agent usage $R of $T remaining (P%) ... period
+/// YYYY-MM-DD to YYYY-MM-DD` and `**Workspace <name>:** $R remaining`. Anything else is ignored, and output
+/// with neither is an error, so a reworded CLI shows "unavailable" instead of wrong numbers.
+pub fn parse_amp_usage(out: &str) -> Result<AmpUsage, String> {
+    let mut tier = None;
+    let mut workspaces = Vec::new();
+    for line in out.lines() {
+        let Some(rest) = line.trim().strip_prefix("**") else { continue };
+        let Some((label, body)) = rest.split_once(":**") else { continue };
+        let label = label.trim();
+        let body = body.trim();
+        if let Some(name) = label.strip_prefix("Workspace ") {
+            if let Some((remaining_usd, tail)) = amp_leading_money(body) {
+                if tail.trim_start().starts_with("remaining") {
+                    workspaces.push(AmpWorkspace { name: name.trim().to_string(), remaining_usd });
+                }
+            }
+            continue;
+        }
+        let Some(pool) = body.strip_prefix("agent usage ") else { continue };
+        let Some((remaining_usd, tail)) = amp_leading_money(pool) else { continue };
+        let Some(tail) = tail.trim_start().strip_prefix("of ") else { continue };
+        let Some((total_usd, tail)) = amp_leading_money(tail) else { continue };
+        let tail = tail.trim_start().strip_prefix("remaining").unwrap_or(tail);
+        let remaining_percent = tail
+            .split_once('(')
+            .and_then(|(_, t)| t.split_once("%)"))
+            .and_then(|(p, _)| p.trim().parse::<f64>().ok());
+        let period_end = body.split_once("period ").and_then(|(_, t)| t.split_once(" to ")).map(|(_, t)| {
+            t.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect::<String>()
+        });
+        tier = Some(AmpTier {
+            name: label.to_string(),
+            remaining_usd,
+            total_usd,
+            remaining_percent,
+            period_end: period_end.filter(|d| d.len() == 10),
+        });
+    }
+    if tier.is_none() && workspaces.is_empty() {
+        return Err("Amp usage format not recognised".to_string());
+    }
+    Ok(AmpUsage { tier, workspaces })
+}
+
+/// Parse `amp threads usage --details`: the `Cost:`, `Total tokens:` and `Requests:` lines.
+pub fn parse_amp_thread_usage(out: &str) -> Result<AmpThreadUsage, String> {
+    let field = |name: &str| out.lines().find_map(|l| l.trim().strip_prefix(name)).map(str::trim);
+    let cost_usd = field("Cost:").and_then(amp_money).ok_or("Amp thread cost not available")?;
+    let count = |name: &str| field(name).and_then(|v| v.split_whitespace().next()).and_then(|v| v.replace(',', "").parse::<u64>().ok());
+    Ok(AmpThreadUsage {
+        cost_usd,
+        total_tokens: count("Total tokens:").unwrap_or(0),
+        requests: count("Requests:").unwrap_or(0),
+    })
+}
+
+/// A prepared `amp` command that stays out of VelaTerm's spawn and hook plumbing, like the other quota queries.
+fn amp_query(bin: &str, cwd: &std::path::Path, args: &[&str]) -> std::process::Command {
+    let mut command = crate::host::command(bin);
+    command.args(args).current_dir(cwd).env("NO_COLOR", "1");
+    crate::login_env::refresh_command(&mut command);
+    crate::agent::executable::prepare_command(&mut command, bin);
+    for var in ["VLX_SPAWN_URL", "VLX_SESSION_ID", "VLX_TOKEN", "VLX_AUTH"] {
+        command.env_remove(var);
+    }
+    command.env_remove(crate::agent::hook_bridge::CHAT_ENGINE_ENV);
+    command
+}
+
+fn amp_run(command: std::process::Command) -> Result<String, FetchError> {
+    use crate::agent::headless::HeadlessError;
+    crate::agent::headless::run_command(command, None, AMP_USAGE_TIMEOUT).map_err(|e| {
+        FetchError::from(match e {
+            HeadlessError::Start(e) => format!("Amp could not be started: {e}"),
+            HeadlessError::Timeout(d) => format!("Amp did not answer within {}s", d.as_secs()),
+            HeadlessError::Failed { stderr, .. } if !stderr.trim().is_empty() => format!("Amp query failed: {}", stderr.trim()),
+            HeadlessError::Empty | HeadlessError::Failed { .. } => AMP_SIGN_IN.to_string(),
+            other => format!("Amp query failed: {other}"),
+        })
+    })
+}
+
+/// Ask the installed `amp` for the account balance.
+pub fn amp_usage(bin: &str, cwd: &std::path::Path) -> Result<AmpUsage, FetchError> {
+    let out = amp_run(amp_query(bin, cwd, &["usage"]))?;
+    parse_amp_usage(&out).map_err(|e| FetchError::from(if out.contains("Signed in") { e } else { AMP_SIGN_IN.to_string() }))
+}
+
+/// Whether `id` has the shape of an Amp thread id (`T-` and a UUID), so it is safe as a command argument.
+pub fn is_amp_thread_id(id: &str) -> bool {
+    id.strip_prefix("T-").is_some_and(|rest| !rest.is_empty() && rest.len() <= 64 && rest.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+}
+
+/// Ask the installed `amp` what one thread has cost.
+pub fn amp_thread_usage(bin: &str, cwd: &std::path::Path, thread_id: &str) -> Result<AmpThreadUsage, FetchError> {
+    if !is_amp_thread_id(thread_id) {
+        return Err(FetchError::from("Not an Amp thread id".to_string()));
+    }
+    let out = amp_run(amp_query(bin, cwd, &["threads", "usage", "--details", thread_id]))?;
+    parse_amp_thread_usage(&out).map_err(FetchError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1122,5 +1290,48 @@ mod tests {
         assert_eq!((u.windows[2].used_percent, u.windows[2].resets_at), (40.0, None));
         let refused = serde_json::json!({"code":500,"msg":"no coding plan","success":false});
         assert!(parse_zcode_quota("zai", &refused).unwrap_err().contains("no coding plan"));
+    }
+
+    #[test]
+    fn amp_usage_reads_the_tier_pool_and_workspace_credit() {
+        let out = "Signed in as someone@example.com (handle)\n**Amp Megawatt Tier:** agent usage $10.00 of $10.00 remaining (100%), orb usage 750h of 750h a1.small orb hours remaining (100%) - period 2026-12-01 to 2027-01-01, resets upon renewal in 1 month\n**Workspace team-a:** $0.00 remaining - https://ampcode.com/workspaces/team-a\n\n## How Usage Is Charged\n";
+        let usage = parse_amp_usage(out).unwrap();
+        let tier = usage.tier.clone().unwrap();
+        assert_eq!(tier.name, "Amp Megawatt Tier");
+        assert_eq!((tier.remaining_usd, tier.total_usd, tier.remaining_percent), (10.0, 10.0, Some(100.0)));
+        assert_eq!(tier.period_end.as_deref(), Some("2027-01-01"));
+        assert_eq!(usage.workspaces, vec![AmpWorkspace { name: "team-a".into(), remaining_usd: 0.0 }]);
+        // The account line is never kept.
+        assert!(!format!("{usage:?}").contains("example.com"));
+    }
+
+    #[test]
+    fn amp_usage_handles_partial_balances_and_unknown_output() {
+        let partial = "**Amp Tier:** agent usage $1,234.50 of $2,000.00 remaining (62%) - period 2026-01-01 to 2026-02-01\n";
+        let tier = parse_amp_usage(partial).unwrap().tier.unwrap();
+        assert_eq!((tier.remaining_usd, tier.total_usd), (1234.5, 2000.0));
+        let only_workspace = parse_amp_usage("**Workspace w:** $5.25 remaining\n").unwrap();
+        assert!(only_workspace.tier.is_none());
+        assert_eq!(only_workspace.workspaces[0].remaining_usd, 5.25);
+        assert!(parse_amp_usage("Not signed in\n").is_err());
+        assert!(parse_amp_usage("").is_err());
+    }
+
+    #[test]
+    fn amp_thread_usage_reads_cost_tokens_and_requests() {
+        let out = "# Thread Usage\n## Title\nScope: Entire lifetime of this thread.\nCost: $0.42\nTotal tokens: 56,099\nInput tokens: 56,073 (1,409 cache reads)\nRequests: 3\n";
+        assert_eq!(
+            parse_amp_thread_usage(out).unwrap(),
+            AmpThreadUsage { cost_usd: 0.42, total_tokens: 56099, requests: 3 }
+        );
+        assert!(parse_amp_thread_usage("Usage information is currently unavailable for this thread.").is_err());
+    }
+
+    #[test]
+    fn amp_thread_ids_are_checked_before_reaching_a_command() {
+        assert!(is_amp_thread_id("T-01a230ce-3d53-75ad-b31f-15ae4976d4ac"));
+        assert!(!is_amp_thread_id("T-; rm -rf /"));
+        assert!(!is_amp_thread_id("S-abc"));
+        assert!(!is_amp_thread_id("T-"));
     }
 }

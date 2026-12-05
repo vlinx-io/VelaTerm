@@ -647,8 +647,39 @@ export interface AntigravityUsage {
   windows: AntigravityWindow[];
 }
 
+/** The Amp balance as `amp usage` reports it. The signed-in account is never part of it. */
+export interface AmpUsage {
+  /** The subscription tier's agent-usage pool, when the account has one. */
+  tier: AmpTier | null;
+  /** Workspace credit balances the account can draw on. */
+  workspaces: AmpWorkspace[];
+}
+
+export interface AmpTier {
+  /** Tier label such as `Amp Megawatt Tier`. */
+  name: string;
+  remainingUsd: number;
+  totalUsd: number;
+  /** Remaining percentage as the CLI prints it, 0-100. */
+  remainingPercent: number | null;
+  /** `YYYY-MM-DD` on which the current period ends and the pool renews. */
+  periodEnd: string | null;
+}
+
+export interface AmpWorkspace {
+  name: string;
+  remainingUsd: number;
+}
+
+/** What Amp recorded for one conversation's thread. Cost is only what Amp itself billed. */
+export interface AmpThreadUsage {
+  costUsd: number;
+  totalTokens: number;
+  requests: number;
+}
+
 /** Which account a usage row comes from; matches the session kinds that publish a quota. */
-export type UsageProvider = "claude" | "codex" | "grok" | "zcode" | "antigravity";
+export type UsageProvider = "claude" | "codex" | "grok" | "zcode" | "antigravity" | "amp";
 
 /** One provider's stored reading, kept with the reason the last attempt failed. */
 export interface UsageEntry<T> {
@@ -676,6 +707,8 @@ export interface UsageSnapshot {
   zcode?: UsageEntry<ZcodeUsage>;
   /** Absent in snapshots from a backend that predates the Antigravity quota. */
   antigravity?: UsageEntry<AntigravityUsage>;
+  /** Absent in snapshots from a backend that predates the Amp balance. */
+  amp?: UsageEntry<AmpUsage>;
   /** Whether automatic polling is on; the panel hides its countdown when it is off. */
   auto: boolean;
   /** Effective poll interval in seconds, used for the countdown to the next refresh. */

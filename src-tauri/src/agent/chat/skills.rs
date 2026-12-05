@@ -201,6 +201,9 @@ pub fn skill_roots(kind: SessionKind, cwd: Option<&Path>, home: Option<&Path>) -
                 push(cwd, ".factory/skills");
                 push(cwd, ".agents/skills");
             }
+            SessionKind::Amp => {
+                push(cwd, ".agents/skills");
+            }
             SessionKind::Cline => {
                 push(cwd, ".cline/skills");
                 push(cwd, ".agents/skills");
@@ -258,6 +261,10 @@ pub fn skill_roots(kind: SessionKind, cwd: Option<&Path>, home: Option<&Path>) -
             SessionKind::Droid => {
                 push(home, ".factory/skills");
                 push(home, ".agents/skills");
+            }
+            SessionKind::Amp => {
+                push(home, ".config/amp/skills");
+                push(home, ".config/agents/skills");
             }
             SessionKind::Cline => {
                 push(home, ".cline/skills");

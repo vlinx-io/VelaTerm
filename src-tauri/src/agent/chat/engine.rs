@@ -902,6 +902,17 @@ pub struct ClaudeExtras {
     /// Running total for this process, in US dollars, as the agent itself accounts it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_cost_usd: Option<f64>,
+    /// What Amp has recorded for this conversation's thread (cost, tokens, requests). Amp's ACP adapter
+    /// reports no cost, so it is read with `amp threads usage` after each turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amp_billing: Option<crate::agent::usage::AmpThreadUsage>,
+    /// A billing lookup is running, so a quick second turn does not start another.
+    #[serde(skip)]
+    amp_billing_busy: bool,
+    /// When the last billing poll for this conversation started, successful or not, so a turn only starts
+    /// another once `AMP_BILLING_MIN_INTERVAL` has passed. A failing poll therefore backs off like a good one.
+    #[serde(skip)]
+    amp_billing_polled_at: Option<std::time::Instant>,
     /// The `get_context_usage` answer after the last turn: categories and the compaction-aware maximum.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_usage: Option<Value>,
@@ -10497,6 +10508,7 @@ mod tests {
                 ("kimi", "kimi", "chat"),
                 ("grok", "grok", "chat"),
                 ("droid", "droid", "chat"),
+                ("amp", "amp", "chat"),
                 ("kiro", "kiro", "chat"),
             ] {
                 conn.execute(
@@ -10562,6 +10574,7 @@ mod tests {
             ("kimi", SessionKind::Kimi),
             ("grok", SessionKind::Grok),
             ("droid", SessionKind::Droid),
+            ("amp", SessionKind::Amp),
         ] {
             let proc = inert_process(kind);
             proc.ready.store(false, Ordering::Relaxed);

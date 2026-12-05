@@ -56,6 +56,7 @@ pub fn label(kind: SessionKind) -> &'static str {
         SessionKind::Kimi => "Kimi",
         SessionKind::Grok => "Grok",
         SessionKind::Droid => "Droid",
+        SessionKind::Amp => "Amp",
         _ => "Agent",
     }
 }
@@ -80,6 +81,8 @@ pub fn launch_args(kind: SessionKind, model: Option<&str>, effort: Option<&str>,
         // Droid serves ACP from its non-interactive entry point. The terminal's own flags (`--auto`, `-r`)
         // belong to the TUI; the conversation sets mode and model over the protocol.
         SessionKind::Droid => vec!["exec".into(), "--output-format".into(), "acp".into()],
+        // The `amp-acp` adapter is itself the ACP server: it takes no subcommand, and its arguments belong to Amp.
+        SessionKind::Amp => Vec::new(),
         other => return Err(format!("The chat engine does not support {} sessions", other.as_str())),
     };
     if kind == SessionKind::Copilot {
@@ -220,6 +223,12 @@ pub fn cancel(session: &str) -> Value {
 
 pub fn set_mode(id: &str, session: &str, mode: &str) -> Value {
     request(id, "session/set_mode", json!({"sessionId": session, "modeId": mode}))
+}
+
+/// The `amp-acp` adapter's own extension: the Amp thread (`T-...`) behind an ACP session, which is what
+/// `amp threads usage` is keyed by. The adapter advertises it in its `initialize` capabilities.
+pub fn amp_native_metadata(id: &str, session: &str) -> Value {
+    request(id, "amp-acp/session/native-metadata", json!({"sessionId": session}))
 }
 
 pub fn set_model(id: &str, session: &str, model: &str) -> Value {
@@ -3544,6 +3553,10 @@ mod tests {
         assert_eq!(launch_args(SessionKind::Droid, None, None, &["--auto".into(), "high".into()]).unwrap(), ["exec", "--output-format", "acp"]);
         assert_eq!(label(SessionKind::Droid), "Droid");
         assert!(supported(SessionKind::Droid));
+        // The `amp-acp` adapter is the server itself; terminal-era arguments never reach it.
+        assert!(launch_args(SessionKind::Amp, None, None, &["--dangerously-allow-all".into()]).unwrap().is_empty());
+        assert_eq!(label(SessionKind::Amp), "Amp");
+        assert!(supported(SessionKind::Amp));
         assert_eq!(launch_args(SessionKind::Copilot, Some("gpt-5"), Some("high"), &["--allow-all-paths".into()]).unwrap(),
             ["--acp", "--model", "gpt-5", "--effort", "high", "--allow-all-paths"]);
         assert!(launch_args(SessionKind::Copilot, None, None, &["--resume=abc".into()]).is_err());

@@ -96,6 +96,7 @@ export type StatusSignal =
         | "grok"
         | "zoo"
         | "droid"
+        | "amp"
         | "zcode"
         | null;
       stateSource?: "hooks" | "legacy" | "chat";

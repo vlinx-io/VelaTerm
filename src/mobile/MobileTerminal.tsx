@@ -32,6 +32,7 @@ const AGENT_DISPLAY_NAMES: Record<SessionKind, string> = {
   kiro: "Kiro",
   grok: "Grok Build",
   droid: "Droid",
+  amp: "Amp",
   zoo: "Zoo Code",
   zcode: "ZCode",
   crush: "Crush",

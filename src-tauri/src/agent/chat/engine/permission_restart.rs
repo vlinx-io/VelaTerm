@@ -84,7 +84,7 @@ impl ChatManager {
         if resume.is_none() && !previous.timeline.lock().unwrap().rows.is_empty() {
             return Err("CHAT_PERMISSION_RESTART_NO_HISTORY".into());
         }
-        let bin = crate::agent::executable::for_session(app, &session);
+        let bin = crate::agent::executable::chat_for_session(app, &session);
         let cwd = previous.cwd.clone().or(root);
         let model = previous.model.lock().unwrap().clone();
         let effort = previous.effort.lock().unwrap().clone();

@@ -244,6 +244,22 @@ export function droidMarkEl(size = 14) {
   return <DroidMark size={size} />;
 }
 
+/** Amp's brand colour. */
+export const AMP_BRAND_COLOR = "#F34E3F";
+
+/** Amp lightning-bolt mark, drawn in the caller's currentColor. */
+function AmpMark({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Amp">
+      <path d="M13.6 2 4.5 13.6h6l-1.9 8.4 9.1-11.7h-6Z" />
+    </svg>
+  );
+}
+
+export function ampMarkEl(size = 14) {
+  return <AmpMark size={size} />;
+}
+
 /** Kimi Code crescent-and-star mark reflecting the Kimi/Moonshot identity. */
 function KimiMark({ size = 14 }: { size?: number }) {
   return (

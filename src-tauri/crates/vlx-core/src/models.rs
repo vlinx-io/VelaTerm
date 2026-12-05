@@ -46,6 +46,9 @@ pub enum SessionKind {
     /// view runs `droid exec --output-format acp`. Status comes from Droid's lifecycle hooks, injected per
     /// launch through `--settings`.
     Droid,
+    /// Sourcegraph Amp (`amp`). The terminal runs `amp`; the conversation view speaks ACP through the
+    /// separate `amp-acp` adapter (npm `amp-acp`), which the agent module resolves as its own executable.
+    Amp,
     /// Z.ai ZCode (`zcode`). Its agent ships inside the ZCode desktop release rather than as a terminal CLI
     /// users can install, so it runs only in the conversation view, driven by `zcode app-server --stdio`.
     Zcode,
@@ -73,7 +76,7 @@ impl SessionKind {
     pub fn uses_acp(self) -> bool {
         matches!(
             self,
-            Self::Antigravity | Self::Copilot | Self::Cursor | Self::Cline | Self::Kimi | Self::Grok | Self::Droid
+            Self::Antigravity | Self::Copilot | Self::Cursor | Self::Cline | Self::Kimi | Self::Grok | Self::Droid | Self::Amp
         )
     }
 
@@ -118,6 +121,7 @@ impl SessionKind {
             SessionKind::Grok => "grok",
             SessionKind::Droid => "droid",
             SessionKind::Zoo => "zoo",
+            SessionKind::Amp => "amp",
             SessionKind::Zcode => "zcode",
             SessionKind::Crush => "crush",
             SessionKind::Deepseek => "deepseek",
@@ -142,6 +146,7 @@ impl SessionKind {
             "grok" => SessionKind::Grok,
             "droid" => SessionKind::Droid,
             "zoo" => SessionKind::Zoo,
+            "amp" => SessionKind::Amp,
             "zcode" => SessionKind::Zcode,
             "crush" => SessionKind::Crush,
             "deepseek" => SessionKind::Deepseek,
