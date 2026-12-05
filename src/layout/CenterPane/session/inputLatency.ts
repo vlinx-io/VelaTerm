@@ -1,7 +1,7 @@
 //! Optional composer input latency logging (Settings > Advanced > Input latency log).
 //!
 //! A keystroke is timed from its keydown to the first animation frame after its text reaches the
-//! textarea (`input` or `compositionupdate`). Only keystrokes slower than the configured threshold are
+//! editor (`input` or `compositionupdate`). Only keystrokes slower than the configured threshold are
 //! written to the diagnostic log, as timings plus a key category; the typed text is never recorded.
 //!
 //! WebKit input methods complicate the pairing of keys and text:
@@ -42,9 +42,9 @@ function keyKind(e: KeyboardEvent): KeyKind {
 
 /**
  * Listens at the document so the composer can mount and remount freely; only events whose target is the
- * textarea returned by `getInput` are measured. Returns a cleanup that removes the listeners.
+ * editable element returned by `getInput` are measured. Returns a cleanup that removes the listeners.
  */
-export function attachInputLatencyLog(getInput: () => HTMLTextAreaElement | null, sessionId: string): () => void {
+export function attachInputLatencyLog(getInput: () => HTMLElement | null, sessionId: string): () => void {
   let lastTextAt = Number.NEGATIVE_INFINITY;
   let pending: Pending | null = null;
 

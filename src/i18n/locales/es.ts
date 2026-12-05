@@ -424,6 +424,8 @@ const es: typeof en = {
   "common.save": "Guardar", // Save
   "common.create": "Crear", // Create
   "common.close": "Cerrar", // Close
+  "chat.composerText": "Texto",
+  "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Copiar como Markdown",
   "chat.copyEntireMessage": "Copiar todo el mensaje",
   "chat.quoteSelection": "Citar en la respuesta",

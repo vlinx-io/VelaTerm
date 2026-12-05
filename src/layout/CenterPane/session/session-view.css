@@ -1277,7 +1277,8 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   cursor: row-resize;
   z-index: 1;
 }
-.sv-composer textarea {
+.sv-composer textarea,
+.sv-composer .sv-markdown-composer {
   overflow-x: hidden;
   /* Includes the height of the running-turn hint, so the box does not change size when the hint appears. */
   min-height: 83px;
@@ -1294,15 +1295,128 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   outline: none;
 }
 /* The running-turn hint takes its height from the text box. 30px is the hint (22px) plus the box gap (8px). */
-.sv-composer :where(.sv-box:has(> .sv-action-feedback:not(.sv-action-feedback-float))) textarea {
+.sv-composer :where(.sv-box:has(> .sv-action-feedback:not(.sv-action-feedback-float))) :is(textarea, .sv-markdown-composer) {
   min-height: 53px;
 }
 /* A short pane, such as one half of a stacked split, keeps its height for the conversation. */
-.sv-short .sv-composer textarea {
+.sv-short .sv-composer :is(textarea, .sv-markdown-composer) {
   min-height: 34px;
 }
-.sv-composer textarea::placeholder {
+.sv-composer textarea::placeholder,
+.sv-markdown-composer .cm-placeholder {
   color: var(--text-faint);
+}
+
+.sv-box > :is(textarea, .sv-markdown-composer) {
+  margin-right: 25px;
+}
+.sv-markdown-toggle {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 25px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.sv-markdown-toggle:hover {
+  background: var(--bg-2);
+  color: var(--text);
+}
+.sv-markdown-toggle[aria-pressed="true"] {
+  color: var(--accent);
+}
+.sv-markdown-composer {
+  overflow: hidden;
+  display: flex;
+  min-width: 0;
+}
+.sv-markdown-composer .cm-editor {
+  flex: 1;
+  min-width: 0;
+  font-size: inherit;
+  outline: none;
+}
+.sv-markdown-composer .cm-scroller {
+  font: inherit;
+  letter-spacing: inherit;
+  overflow: auto;
+}
+.sv-markdown-composer .cm-content {
+  font: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  caret-color: var(--text);
+}
+.sv-markdown-composer .cm-line {
+  padding: 0;
+}
+.sv-markdown-composer .sv-md-heading {
+  font-weight: 650;
+  line-height: 1.45;
+}
+.sv-markdown-composer .sv-md-heading-1 { font-size: 1.5em; }
+.sv-markdown-composer .sv-md-heading-2 { font-size: 1.3em; }
+.sv-markdown-composer .sv-md-heading-3 { font-size: 1.14em; }
+.sv-markdown-composer .sv-md-inline-code {
+  font-family: var(--chat-code-font);
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+.sv-md-list-marker {
+  display: inline-block;
+  min-width: 0.8em;
+  text-align: center;
+  color: var(--text);
+}
+.sv-md-task-marker {
+  color: var(--text-mid);
+}
+.sv-md-quote-marker {
+  display: inline-block;
+  width: 3px;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+.sv-markdown-composer .sv-md-quote-line {
+  color: var(--text-mid);
+}
+.sv-md-rule {
+  display: inline-block;
+  width: 96%;
+  border-top: 1px solid var(--border-strong);
+  vertical-align: middle;
+}
+.sv-markdown-composer .sv-md-code-line {
+  font-family: var(--chat-code-font);
+  background: var(--bg-0);
+  border-inline: 1px solid var(--border);
+  padding-inline: 8px;
+}
+.sv-markdown-composer .sv-md-code-first {
+  border-top: 1px solid var(--border);
+  border-radius: 6px 6px 0 0;
+  padding-top: 4px;
+}
+.sv-markdown-composer .sv-md-code-last {
+  border-bottom: 1px solid var(--border);
+  border-radius: 0 0 6px 6px;
+  padding-bottom: 4px;
+}
+.sv-markdown-composer .sv-md-code-fence {
+  font-size: 0.85em;
+  color: var(--text-dim);
 }
 
 /* Pictures inside a message, above its words. Capped rather than full width: a bubble is a message, and a
