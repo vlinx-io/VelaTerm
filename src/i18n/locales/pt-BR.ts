@@ -1910,6 +1910,7 @@ const ptBR: typeof en = {
   "doc.imgLoading": (title, size) => `Carregando ${title} (${size})…`, // Loading {title} ({size})…
   "doc.imgBeingWritten":
     "O arquivo está sendo gravado; será recarregado automaticamente quando estabilizar.", // The file is being written; it will reload automatically once it settles.
+  "doc.videoDecodeFailed": "Não foi possível reproduzir este vídeo. O codec pode não ser compatível ou o arquivo pode estar danificado.",
   "doc.imgDecodeFailed":
     "Não é possível exibir esta imagem (formato não suportado ou arquivo corrompido).", // Cannot display this image (unsupported or corrupted format).
   "doc.imgFit": "Ajustar", // Fit

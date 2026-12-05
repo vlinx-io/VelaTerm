@@ -1877,6 +1877,7 @@ const vi: typeof en = {
     `Đang tải ${title} (${size})…`,
   "doc.imgBeingWritten":
     "Tệp đang được ghi; tệp sẽ tự động tải lại khi ổn định.",
+  "doc.videoDecodeFailed": "Không thể phát video này. Codec có thể không được hỗ trợ hoặc tệp bị hỏng.",
   "doc.imgDecodeFailed":
     "Không thể hiển thị ảnh này (định dạng không hỗ trợ hoặc bị hỏng).",
   "doc.imgFit": "Vừa khung",

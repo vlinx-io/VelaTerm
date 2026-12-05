@@ -1915,6 +1915,7 @@ const fr: typeof en = {
   "doc.imgLoading": (title, size) => `Chargement de ${title} (${size})…`, // Loading {title} ({size})…
   "doc.imgBeingWritten":
     "Le fichier est en cours d'écriture ; il sera rechargé automatiquement une fois stabilisé.", // The file is being written; it will reload automatically once it settles.
+  "doc.videoDecodeFailed": "Impossible de lire cette vidéo. Le codec peut être incompatible ou le fichier endommagé.",
   "doc.imgDecodeFailed":
     "Impossible d'afficher cette image (format non pris en charge ou fichier corrompu).", // Cannot display this image (unsupported or corrupted format).
   "doc.imgFit": "Ajuster", // Fit

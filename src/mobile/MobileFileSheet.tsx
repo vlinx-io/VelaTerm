@@ -87,7 +87,7 @@ function MobileFileSheetContent({
   const FileIconCmp = lookupIcon(icon);
 
   useEffect(() => {
-    if (tab.kind === "image" || tab.kind === "artifact" || !tab.path) return;
+    if (tab.kind === "image" || tab.kind === "video" || tab.kind === "artifact" || !tab.path) return;
     let alive = true;
     setLoad({ status: "loading" });
     readTextFile(tab.path)
@@ -154,7 +154,7 @@ function MobileFileSheetContent({
           <span className="m-title">{fileName}</span>
           {tab.path && <span className="m-file-subpath">{tab.path}</span>}
         </div>
-        {tab.kind !== "image" && tab.kind !== "artifact" && load.status === "ready" && (
+        {tab.kind !== "image" && tab.kind !== "video" && tab.kind !== "artifact" && load.status === "ready" && (
           <>
             {(!isMarkdown || mdMode === "source") && (
               <button
@@ -195,7 +195,7 @@ function MobileFileSheetContent({
         )}
       </header>
 
-      {isMarkdown && tab.kind !== "image" && tab.kind !== "artifact" && (
+      {isMarkdown && tab.kind !== "image" && tab.kind !== "video" && tab.kind !== "artifact" && (
         <nav className="m-file-mode-bar" aria-label={fileName}>
           <button
             type="button"
@@ -227,7 +227,7 @@ function MobileFileSheetContent({
       <div className="m-file-body">
         {tab.kind === "image" ? (
           <ImageDocView tab={tab} hidden={false} />
-        ) : tab.kind === "artifact" ? (
+        ) : tab.kind === "artifact" || tab.kind === "video" ? (
           <DocView tab={tab} hidden={false} />
         ) : load.status === "loading" ? (
           <div className="m-load-status" role="status">

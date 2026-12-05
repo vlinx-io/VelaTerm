@@ -11,7 +11,7 @@ import type { GitChangeSide } from "../ipc/commands";
  * sandboxed preview with preview, source, and split modes; diff shows the file's uncommitted changes read-only;
  * changes lists a repository comparison's files beside the selected file's diff.
  */
-export type DocKind = "markdown" | "code" | "image" | "artifact" | "diff" | "changes";
+export type DocKind = "markdown" | "code" | "image" | "video" | "artifact" | "diff" | "changes";
 
 /** One comparison a changes tab shows, and the file selected in it. */
 export interface ChangesTarget {
@@ -80,6 +80,7 @@ export function docKindOf(path: string): DocKind {
   const ext = title.includes(".") ? title.split(".").pop()!.toLowerCase() : "";
   if (MARKDOWN_EXTS.has(ext)) return "markdown";
   if (IMAGE_EXTS.has(ext)) return "image";
+  if (ext === "mp4") return "video";
   if (ARTIFACT_EXTS.has(ext)) return "artifact";
   return "code";
 }
