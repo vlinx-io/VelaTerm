@@ -424,6 +424,8 @@ const en = {
   "common.save": "Save",
   "common.create": "Create",
   "common.close": "Close",
+  "chat.composerText": "Text",
+  "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Copy as Markdown",
   "chat.copyEntireMessage": "Copy Entire Message",
   "chat.quoteSelection": "Quote in Reply",

@@ -13,7 +13,23 @@ import {
 } from "../../../terminal/clipboardFiles";
 import { imageFromNativeClipboard } from "../../../terminal/imageInput";
 
-type TextField = HTMLTextAreaElement | HTMLInputElement;
+type NativeTextField = HTMLTextAreaElement | HTMLInputElement;
+export interface CustomTextField {
+  readonly element: HTMLElement;
+  readonly value: string;
+  readonly selectionStart: number;
+  readonly selectionEnd: number;
+  readonly disabled: boolean;
+  readonly readOnly: boolean;
+  focus(options?: FocusOptions): void;
+  setSelectionRange(start: number, end: number): void;
+  select(): void;
+  replaceSelection(text: string): void;
+}
+type TextField = NativeTextField | CustomTextField;
+const fieldElement = (field: TextField) => "element" in field ? field.element : field;
+const replaceSelection = (field: TextField, text: string) =>
+  "element" in field ? field.replaceSelection(text) : replaceTextFieldSelection(field, text);
 
 // Only these types expose a text selection. Password fields stay out so the menu cannot copy a secret.
 const TEXT_FIELD = "textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=tel]";
@@ -33,11 +49,13 @@ export function useTextFieldMenu({
   onPaths,
   acceptsImages = Boolean(onImage),
   onCopyFailed,
+  customField,
 }: {
   onImage?: (file: File) => void;
   onPaths?: (paths: string[]) => void;
   acceptsImages?: boolean;
   onCopyFailed: (message: string) => void;
+  customField?: (target: Element) => CustomTextField | null;
 }) {
   const t = useT();
   const [menu, setMenu] = useState<{ x: number; y: number; host: Element; field: TextField; start: number; end: number; selected: string } | null>(null);
@@ -55,7 +73,7 @@ export function useTextFieldMenu({
         const paths = canAttach ? resolved.otherPaths : resolved.allPaths;
         if (paths.length) {
           if (onPaths) onPaths(paths);
-          else if (field.isConnected && !field.disabled) insertPathsIntoTextField(field, paths);
+          else if (!("element" in field) && field.isConnected && !field.disabled) insertPathsIntoTextField(field, paths);
         }
         return;
       }
@@ -68,11 +86,12 @@ export function useTextFieldMenu({
       }
     }
     const text = await platform.clipboard.readText();
-    if (text && field.isConnected && !field.disabled) replaceTextFieldSelection(field, text);
+    if (text && fieldElement(field).isConnected && !field.disabled) replaceSelection(field, text);
   };
   return {
     onContextMenu: (event: MouseEvent<HTMLElement>) => {
-      const field = (event.target as Element).closest<TextField>(TEXT_FIELD);
+      const target = event.target as Element;
+      const field = target.closest<NativeTextField>(TEXT_FIELD) ?? customField?.(target);
       if (!field) return;
       event.preventDefault();
       // A field with its own menu sits inside the pane-wide one; only the innermost may open.
@@ -80,16 +99,16 @@ export function useTextFieldMenu({
       field.focus({ preventScroll: true });
       const start = field.selectionStart ?? 0;
       const end = field.selectionEnd ?? start;
-      setMenu({ x: event.clientX, y: event.clientY, host: field.closest("dialog") || document.body, field, start, end, selected: field.value.slice(start, end) });
+      setMenu({ x: event.clientX, y: event.clientY, host: fieldElement(field).closest("dialog") || document.body, field, start, end, selected: field.value.slice(start, end) });
     },
     textFieldMenu: menu && createPortal(<ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
       { label: t("common.cut"), shortcut: chord("X"), disabled: !menu.selected || menu.field.disabled || menu.field.readOnly, onClick: () => {
         const { field, start, end, selected } = menu;
         void write(selected).then(() => {
           // The write can outlast further typing; never delete text that has since changed.
-          if (!field.isConnected || field.value.slice(start, end) !== selected) return;
+          if (!fieldElement(field).isConnected || field.disabled || field.readOnly || field.value.slice(start, end) !== selected) return;
           field.setSelectionRange(start, end);
-          replaceTextFieldSelection(field, "");
+          replaceSelection(field, "");
         }).catch(copyFailed);
       } },
       { label: t("common.copy"), shortcut: chord("C"), disabled: !menu.selected, onClick: () => void write(menu.selected).catch(copyFailed) },

@@ -424,6 +424,8 @@ const zhTW: typeof en = {
   "common.save": "儲存", // Save
   "common.create": "建立", // Create
   "common.close": "關閉", // Close
+  "chat.composerText": "文字",
+  "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "複製為 Markdown",
   "chat.copyEntireMessage": "複製整則訊息",
   "chat.quoteSelection": "引用至回覆",

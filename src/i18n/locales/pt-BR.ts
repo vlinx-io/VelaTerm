@@ -424,6 +424,8 @@ const ptBR: typeof en = {
   "common.save": "Salvar", // Save
   "common.create": "Criar", // Create
   "common.close": "Fechar", // Close
+  "chat.composerText": "Texto",
+  "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Copiar como Markdown",
   "chat.copyEntireMessage": "Copiar a mensagem inteira",
   "chat.quoteSelection": "Citar na resposta",
