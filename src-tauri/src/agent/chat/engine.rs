@@ -10496,6 +10496,7 @@ mod tests {
                 ("cursor", "cursor", "chat"),
                 ("kimi", "kimi", "chat"),
                 ("grok", "grok", "chat"),
+                ("droid", "droid", "chat"),
                 ("kiro", "kiro", "chat"),
             ] {
                 conn.execute(
@@ -10560,6 +10561,7 @@ mod tests {
             ("cursor", SessionKind::Cursor),
             ("kimi", SessionKind::Kimi),
             ("grok", SessionKind::Grok),
+            ("droid", SessionKind::Droid),
         ] {
             let proc = inert_process(kind);
             proc.ready.store(false, Ordering::Relaxed);

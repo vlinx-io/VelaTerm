@@ -42,6 +42,9 @@ fn list_args(agent: &str) -> Option<&'static [&'static str]> {
         // Copilot has no model-list command; its configuration help lists every accepted `model` value.
         // Verified against Copilot CLI 1.0.63.
         "copilot" => Some(&["help", "config"]),
+        // Droid prints its catalogue at the end of `exec --help`, in an "Available Models" section and, for the
+        // user's own models, a "Custom Models" one. Verified against Droid 1.24.0.
+        "droid" => Some(&["exec", "--help"]),
         _ => None,
     }
 }
@@ -146,6 +149,9 @@ fn parse(agent: &str, text: &str) -> Vec<String> {
     if agent == "copilot" {
         return parse_copilot_config(text);
     }
+    if agent == "droid" {
+        return parse_droid_help(text).into_iter().map(|(id, _)| id).collect();
+    }
     let mut out: Vec<String> = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
@@ -189,6 +195,43 @@ fn parse(agent: &str, text: &str) -> Vec<String> {
             continue;
         }
         out.push(id);
+        if out.len() >= MAX_MODELS {
+            break;
+        }
+    }
+    out
+}
+
+/// Pull `(id, display name)` pairs out of `droid exec --help`.
+///
+/// The catalogue is two sections, `Available Models:` and `Custom Models:`, each a run of lines that ends at the
+/// first blank line: the model id, then spaces, then its display name. A custom model's id is a long
+/// `custom:...` string while its display name is what a person recognises, so both are kept. The help text around
+/// the sections is ignored.
+pub(crate) fn parse_droid_help(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut inside = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if matches!(line, "Available Models:" | "Custom Models:") {
+            inside = true;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        if line.is_empty() {
+            inside = false;
+            continue;
+        }
+        let (id, name) = line.split_once(char::is_whitespace).map_or((line, ""), |(id, name)| (id, name.trim()));
+        // "(default)" marks the default of `droid exec`, not the model a person's own sessions start on, so it
+        // would mislead in a picker.
+        let name = name.strip_suffix("(default)").map_or(name, str::trim_end);
+        if !looks_like_id(id) || out.iter().any(|(known, _)| known == id) {
+            continue;
+        }
+        out.push((id.to_string(), if name.is_empty() { id.to_string() } else { name.to_string() }));
         if out.len() >= MAX_MODELS {
             break;
         }
@@ -361,5 +404,36 @@ mod tests {
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
         assert!(list_args("opencode").is_some());
+    }
+
+    // Shape captured from Droid 1.24.0; the custom entries are invented.
+    const DROID_HELP: &str = "Usage: droid exec [options] [prompt]\n\nOptions:\n  -m, --model <id>  Model ID to use (default: claude-opus-5-5)\n\nAvailable Models:\n  auto                          Auto Model\n  claude-opus-5-5               Opus 5.5 (default)\n  claude-sonnet-4-5-20250929    Sonnet 4.5 [Deprecated]\n  glm-5.3                       GLM-5.3\n\nCustom Models:\n  custom:team/fast-0            Fast \u{b7} Team router\n  custom:solo-1                 Solo\n\nExamples:\n  droid exec --model gpt-5 --list-tools\n";
+
+    #[test]
+    fn droid_models_come_from_both_sections_of_exec_help_and_nothing_else() {
+        let models = super::parse_droid_help(DROID_HELP);
+        let ids: Vec<&str> = models.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["auto", "claude-opus-5-5", "claude-sonnet-4-5-20250929", "glm-5.3", "custom:team/fast-0", "custom:solo-1"]);
+        // Option and example lines around the sections are not models.
+        assert!(!ids.contains(&"-m,") && !ids.contains(&"droid"));
+    }
+
+    #[test]
+    fn droid_models_keep_their_display_names_for_the_picker() {
+        let models = super::parse_droid_help(DROID_HELP);
+        let name = |id: &str| models.iter().find(|(known, _)| known == id).map(|(_, name)| name.as_str());
+        assert_eq!(name("claude-opus-5-5"), Some("Opus 5.5"), "exec's own default marker is not shown");
+        assert_eq!(name("claude-sonnet-4-5-20250929"), Some("Sonnet 4.5 [Deprecated]"));
+        assert_eq!(name("custom:team/fast-0"), Some("Fast \u{b7} Team router"));
+        // A model listed without a name is labelled by its id.
+        assert_eq!(super::parse_droid_help("Available Models:\n  lone-model\n")[0], ("lone-model".into(), "lone-model".into()));
+    }
+
+    #[test]
+    fn droid_help_without_a_catalogue_or_with_repeats_is_handled() {
+        assert!(super::parse_droid_help("Usage: droid exec\n").is_empty());
+        assert_eq!(super::parse_droid_help("Available Models:\n  a  A\n  a  A again\n").len(), 1);
+        // The generic entry point returns the ids only.
+        assert_eq!(super::parse("droid", DROID_HELP).len(), 6);
     }
 }

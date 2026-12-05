@@ -526,6 +526,21 @@ export interface AgentTurnStats {
 }
 
 /** Queries provider usage and activity. Unsupported metrics are null; unreadable recordings reject. */
+/** What a Droid conversation has used. Credits are Factory's own unit and never converted to dollars. */
+export interface DroidSessionUsage {
+  credits: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  thinkingTokens: number;
+}
+
+/** The conversation's credits and tokens, or null until Droid has written its session file. */
+export function droidSessionUsage(sessionId: string): Promise<DroidSessionUsage | null> {
+  return invoke<DroidSessionUsage | null>("droid_session_usage", { sessionId });
+}
+
 export function agentTurnStats(sessionId: string): Promise<AgentTurnStats> {
   return invoke<AgentTurnStats>("agent_turn_stats", { sessionId });
 }

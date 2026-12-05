@@ -69,6 +69,7 @@ fn next_chat_session_name(
         SessionKind::Cursor => "Cursor",
         SessionKind::Kimi => "Kimi Code",
         SessionKind::Grok => "Grok Build",
+        SessionKind::Droid => "Droid",
         _ => return Err("Only chat sessions can be cleared".to_string()),
     };
     let prefix = format!("{label} ");
@@ -2421,6 +2422,23 @@ pub fn read_agent_chat(
         return Ok(Vec::new());
     };
     crate::agent::chat::read(kind, &agent_id)
+}
+
+/// What a Droid conversation has used so far (credits and tokens), for the Info panel. `None` until Droid has
+/// reported its session id and written its session file, and for any other agent.
+pub fn droid_session_usage(
+    ctx: &AppCtx,
+    session_id: &str,
+) -> Result<Option<crate::agent::droid_usage::DroidUsage>, String> {
+    let (kind, agent_id) = match session_kind_and_agent(ctx, session_id) {
+        Ok(found) => found,
+        // No conversation id captured yet is an ordinary state for a session that has not started a turn.
+        Err(_) => return Ok(None),
+    };
+    if kind != SessionKind::Droid {
+        return Ok(None);
+    }
+    Ok(crate::agent::droid_usage::read(&agent_id))
 }
 
 /// Queries model/context usage for the Info panel (Claude, Codex, Grok, OpenCode, Pi, OMP, DeepSeek).

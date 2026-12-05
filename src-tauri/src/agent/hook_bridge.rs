@@ -49,6 +49,8 @@ fn spec(agent: &str) -> Option<Spec> {
         "antigravity" => Spec { events: &["working", "waiting", "stop"], response: b"{}\n" },
         "copilot" => Spec { events: &["boot", "working", "asking", "waiting"], response: b"" },
         // Kimi's forwarding script never wrote to stdout; keep that contract.
+        // Droid prints nothing: for SessionStart and UserPromptSubmit its stdout becomes model context.
+        "droid" => Spec { events: super::droid::EVENTS, response: b"" },
         "kimi" => Spec { events: &["boot", "kimi_working", "kimi_asking", "kimi_waiting", "kimi_idle"], response: b"" },
         _ => return None,
     })
@@ -480,6 +482,9 @@ mod tests {
         let kimi = spec("kimi").unwrap();
         assert_eq!(kimi.events, &["boot", "kimi_working", "kimi_asking", "kimi_waiting", "kimi_idle"][..]);
         assert_eq!(kimi.response, b"");
+        let droid = spec("droid").unwrap();
+        assert_eq!(droid.events, &["droid_boot", "droid_working", "droid_waiting", "droid_asking", "droid_idle"][..]);
+        assert_eq!(droid.response, b"", "Droid adds a hook's stdout to the model context");
         assert!(spec("cline").is_none());
     }
 

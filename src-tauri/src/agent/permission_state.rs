@@ -62,7 +62,7 @@ mod tests {
         for kind in [SessionKind::Claude, SessionKind::Codex, SessionKind::Opencode,
             SessionKind::Copilot, SessionKind::Cursor, SessionKind::Antigravity, SessionKind::Cline,
             SessionKind::Omp, SessionKind::Crush, SessionKind::Kimi, SessionKind::Kiro,
-            SessionKind::Grok, SessionKind::Zoo] {
+            SessionKind::Grok, SessionKind::Zoo, SessionKind::Droid] {
             let original = normalize(kind, None).unwrap();
             let chosen = normalize(kind, Some("skip")).unwrap();
             let before = state(chosen.clone(), Some((original.clone(), None)), false, kind);

@@ -13,6 +13,7 @@ import { processStats, systemStats, type ProcStats, type SystemStats } from "../
 import { type Session } from "../../types";
 import { useTermStore } from "../../store/termStore";
 import { KV, Section } from "./parts";
+import { DroidUsageSection } from "./DroidUsageSection";
 import { TurnSection } from "./TurnSection";
 import { KiroHistoryLink } from "../KiroHistory/navigation";
 import { UsagePanel } from "./UsageSection";
@@ -302,6 +303,8 @@ export function InfoTab({ session, cwd }: { session: Session; cwd: string | null
       </Section>
 
       {provider && <UsagePanel sessionId={session.id} kind={session.kind} provider={provider} />}
+
+      {session.kind === "droid" && <DroidUsageSection sessionId={session.id} />}
 
       {hasContext && <TurnSection key={session.id} session={session} cwd={cwd} agentState={agentState} currentTool={currentTool} />}
 

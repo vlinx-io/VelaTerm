@@ -937,6 +937,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             to_value(core::agent_context_info(app, &req_str(args, "sessionId")?)?)
         }
         "agent_turn_stats" => to_value(core::agent_turn_stats(app, &req_str(args, "sessionId")?)?),
+        "droid_session_usage" => to_value(core::droid_session_usage(app, &req_str(args, "sessionId")?)?),
         // Account-level quotas: one stored copy per machine, refreshed by the background poller in
         // `usage_store`. Clients read it here and never query a provider themselves.
         "codex_reset_credit_consume" => to_value(crate::agent::usage_store::consume_codex_reset(

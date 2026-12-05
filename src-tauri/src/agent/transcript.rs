@@ -966,6 +966,9 @@ pub fn read(kind: SessionKind, agent_session_id: &str) -> Result<Vec<TranscriptM
         SessionKind::Kimi => {
             Err("Transcript view is not supported for kimi sessions yet".to_string())
         }
+        SessionKind::Droid => {
+            Err("Transcript view is not supported for droid sessions yet".to_string())
+        }
         SessionKind::Kiro => {
             Ok(super::kiro_store::read(agent_session_id)?.messages?.into_iter().map(|message| TranscriptMessage {
                 role: message.role.into(), text: message.text, timestamp: message.timestamp, tools: Vec::new(),
