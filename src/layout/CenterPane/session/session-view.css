@@ -1302,8 +1302,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .sv-short .sv-composer :is(textarea, .sv-markdown-composer) {
   min-height: 34px;
 }
-.sv-composer textarea::placeholder,
-.sv-markdown-composer .cm-placeholder {
+.sv-composer textarea::placeholder {
   color: var(--text-faint);
 }
 
@@ -1334,9 +1333,35 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   color: var(--accent);
 }
 .sv-markdown-composer {
+  position: relative;
   overflow: hidden;
   display: flex;
   min-width: 0;
+}
+/* Keep the empty hint out of the editable DOM and the empty caret independent of CodeMirror's
+   text measurements. Clicking anywhere in the empty box still focuses the editor. */
+.sv-markdown-composer[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  inset: 2px 2px auto;
+  padding-inline-start: 1px;
+  color: var(--text-faint);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  z-index: 1;
+}
+.sv-markdown-composer[data-empty="true"] .cm-cursorLayer {
+  visibility: hidden;
+}
+.sv-markdown-composer[data-empty="true"][data-focused="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 2px;
+  top: calc(2px + 0.1em);
+  height: 1.4em;
+  border-inline-start: 1.5px solid var(--text);
+  pointer-events: none;
+  z-index: 2;
 }
 .sv-markdown-composer .cm-editor {
   flex: 1;

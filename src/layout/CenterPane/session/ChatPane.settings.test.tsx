@@ -3115,3 +3115,40 @@ it("cuts the original Markdown source through the composer context menu", async 
     writeText.mockRestore();
   }
 });
+
+it("focuses the empty Markdown box on click and restores the empty state after deletion", async () => {
+  const { container } = await mountPane();
+  fireEvent.click(screen.getByRole("button", { name: "Markdown" }));
+  const host = container.querySelector<HTMLElement>(".sv-markdown-composer")!;
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+  const expectEmpty = () => {
+    expect(editor.state.doc.length).toBe(0);
+    expect(editor.state.selection.main.head).toBe(0);
+    expect(host.dataset.empty).toBe("true");
+    expect(host.dataset.focused).toBe("true");
+    expect(host.dataset.placeholder).toBeTruthy();
+    expect(editor.contentDOM.getAttribute("aria-placeholder")).toBe(host.dataset.placeholder);
+    expect(editor.contentDOM.querySelector(".cm-placeholder")).toBeNull();
+    expect(editor.hasFocus).toBe(true);
+  };
+  act(() => editor.contentDOM.blur());
+  expect(editor.hasFocus).toBe(false);
+  expect(host.dataset.focused).toBeUndefined();
+  fireEvent.click(host);
+  expectEmpty();
+
+  act(() => editor.contentDOM.blur());
+  expect(host.dataset.focused).toBeUndefined();
+  fireEvent.click(editor.contentDOM);
+  expectEmpty();
+
+  act(() => editor.dispatch(editor.state.replaceSelection("x")));
+  expect(host.dataset.empty).toBeUndefined();
+  fireEvent.keyDown(editor.contentDOM, { key: "Backspace" });
+  expectEmpty();
+
+  act(() => editor.dispatch(editor.state.replaceSelection("text")));
+  act(() => editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } }));
+  fireEvent.keyDown(editor.contentDOM, { key: "Backspace" });
+  expectEmpty();
+});

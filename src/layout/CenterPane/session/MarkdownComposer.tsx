@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage, deleteMarkupBackward } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
-import { EditorView, keymap, placeholder } from "@codemirror/view";
+import { drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { CustomTextField } from "./useTextFieldMenu";
 import { liveMarkdown, markdownNewline } from "./markdownComposerFormatting";
@@ -19,6 +19,18 @@ const highlight = HighlightStyle.define([
   { tag: tags.processingInstruction, color: "var(--text-dim)" },
   { tag: tags.list, color: "var(--accent)" },
 ]);
+
+// CodeMirror paints the selection and caret for nonempty drafts. The empty editor has no text
+// geometry to depend on, so its focused caret is painted by the composer itself.
+const composerSelection = [
+  drawSelection({ drawRangeCursor: false }),
+  EditorView.theme({
+    ".cm-cursor": { borderLeftColor: "var(--text)" },
+    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
+      backgroundColor: "var(--accent-soft)",
+    },
+  }),
+];
 
 export type MarkdownComposerProps = {
   editorRef: RefObject<EditorView | null>;
@@ -38,6 +50,7 @@ export type MarkdownComposerProps = {
 /** The editor renders Markdown while keeping the original prompt as its document. */
 export function MarkdownComposer(props: MarkdownComposerProps) {
   const host = useRef<HTMLDivElement>(null);
+  const [focused, setFocused] = useState(false);
   const latest = useRef(props);
   latest.current = props;
   const editability = useRef(new Compartment());
@@ -52,10 +65,10 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
         doc: initial.value,
         selection: { anchor: Math.min(initial.caret, initial.value.length) },
         extensions: [
-          markdown({ base: markdownLanguage, addKeymap: false }), syntaxHighlighting(highlight), liveMarkdown, history(), EditorView.lineWrapping,
+          markdown({ base: markdownLanguage, addKeymap: false }), syntaxHighlighting(highlight), liveMarkdown, history(), EditorView.lineWrapping, composerSelection,
           keymap.of([{ key: "Shift-Enter", run: markdownNewline }, { key: "Backspace", run: deleteMarkupBackward }, ...defaultKeymap, ...historyKeymap]),
           editability.current.of([EditorState.readOnly.of(initial.disabled), EditorView.editable.of(!initial.disabled)]),
-          hint.current.of(placeholder(initial.placeholderText)),
+          hint.current.of(EditorView.contentAttributes.of({ "aria-placeholder": initial.placeholderText })),
           EditorView.contentAttributes.of({ "aria-label": initial.label, "aria-multiline": "true" }),
           Prec.highest(EditorView.domEventHandlers({
             keydown(event) { latest.current.onKeyDown(event); return event.defaultPrevented; },
@@ -83,11 +96,27 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
   useLayoutEffect(() => {
     editorRef.current?.dispatch({ effects: [
       editability.current.reconfigure([EditorState.readOnly.of(disabled), EditorView.editable.of(!disabled)]),
-      hint.current.reconfigure(placeholder(placeholderText)),
+      hint.current.reconfigure(EditorView.contentAttributes.of({ "aria-placeholder": placeholderText })),
     ] });
   }, [editorRef, disabled, placeholderText]);
 
-  return <div ref={host} className="sv-markdown-composer" style={props.style} onContextMenu={props.onContextMenu} />;
+  return <div
+    ref={host}
+    className="sv-markdown-composer"
+    data-empty={value.length === 0 ? "true" : undefined}
+    data-focused={focused && !disabled ? "true" : undefined}
+    data-placeholder={value.length === 0 ? placeholderText : undefined}
+    style={props.style}
+    onFocus={() => setFocused(true)}
+    onBlur={() => setFocused(false)}
+    onClick={() => {
+      const view = editorRef.current;
+      if (!view || view.state.readOnly || view.state.doc.length !== 0) return;
+      if (view.root.activeElement !== view.contentDOM) view.focus();
+      setFocused(view.root.activeElement === view.contentDOM);
+    }}
+    onContextMenu={props.onContextMenu}
+  />;
 }
 
 export function markdownTextField(view: EditorView): CustomTextField {
