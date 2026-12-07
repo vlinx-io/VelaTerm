@@ -3152,3 +3152,37 @@ it("focuses the empty Markdown box on click and restores the empty state after d
   fireEvent.keyDown(editor.contentDOM, { key: "Backspace" });
   expectEmpty();
 });
+
+it("keeps a caret on the selected blank line after Shift+Enter and deletion", async () => {
+  const { container } = await mountPane();
+  fireEvent.click(screen.getByRole("button", { name: "Markdown" }));
+  const host = container.querySelector<HTMLElement>(".sv-markdown-composer")!;
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+  const blankLine = () => editor.contentDOM.querySelector(".sv-md-blank-caret");
+  const expectBlank = (text: string, lineIndex: number) => {
+    expect(editor.state.doc.toString()).toBe(text);
+    expect(host.dataset.focused).toBe("true");
+    expect(editor.dom.dataset.blankCaret).toBe("true");
+    expect(blankLine()).toBe(editor.contentDOM.querySelectorAll(".cm-line")[lineIndex]);
+    expect(editor.contentDOM.querySelectorAll(".sv-md-blank-caret")).toHaveLength(1);
+  };
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expectBlank("\n", 1);
+  act(() => editor.dispatch(editor.state.replaceSelection("abc")));
+  expect(editor.dom.dataset.blankCaret).toBe("false");
+  expect(blankLine()).toBeNull();
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expectBlank("\nabc\n", 2);
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expectBlank("\nabc\n\n", 3);
+  act(() => editor.dispatch(editor.state.replaceSelection("x")));
+  expect(blankLine()).toBeNull();
+  fireEvent.keyDown(editor.contentDOM, { key: "Backspace" });
+  expectBlank("\nabc\n\n", 3);
+  act(() => editor.dispatch({ selection: { anchor: 0 } }));
+  expectBlank("\nabc\n\n", 0);
+  act(() => editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } }));
+  expect(blankLine()).toBeNull();
+  expect(editor.dom.dataset.blankCaret).toBe("false");
+  expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "chat_send")).toBe(false);
+});

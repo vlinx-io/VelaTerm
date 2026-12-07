@@ -1350,7 +1350,8 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   overflow-wrap: anywhere;
   z-index: 1;
 }
-.sv-markdown-composer[data-empty="true"] .cm-cursorLayer {
+.sv-markdown-composer[data-empty="true"] .cm-cursorLayer,
+.sv-markdown-composer .cm-editor[data-blank-caret="true"] .cm-cursorLayer {
   visibility: hidden;
 }
 .sv-markdown-composer[data-empty="true"][data-focused="true"]::after {
@@ -1382,6 +1383,28 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 }
 .sv-markdown-composer .cm-line {
   padding: 0;
+}
+/* Focus is tracked by the composer, including WebKit states where the editable DOM element is
+   active but CodeMirror's document-level focus flag is not set. Keep cursors inside the scrollport. */
+.sv-markdown-composer[data-focused="true"] .cm-editor .cm-cursorLayer .cm-cursor {
+  display: block;
+  margin-left: 0;
+}
+.sv-markdown-composer .cm-line.sv-md-blank-caret {
+  position: relative;
+}
+.sv-markdown-composer[data-focused="true"] .sv-md-blank-caret::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 1px;
+  top: 0.1em;
+  height: 1.4em;
+  border-inline-start: 1.5px solid var(--text);
+  pointer-events: none;
+  z-index: 2;
+}
+.sv-markdown-composer[data-focused="true"] .sv-md-code-line.sv-md-blank-caret::after {
+  inset-inline-start: 8px;
 }
 .sv-markdown-composer .sv-md-heading {
   font-weight: 650;

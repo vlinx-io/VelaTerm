@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage, deleteMarkupBackward } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
-import { drawSelection, EditorView, keymap } from "@codemirror/view";
+import { Decoration, drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { CustomTextField } from "./useTextFieldMenu";
 import { liveMarkdown, markdownNewline } from "./markdownComposerFormatting";
@@ -20,10 +20,25 @@ const highlight = HighlightStyle.define([
   { tag: tags.list, color: "var(--accent)" },
 ]);
 
-// CodeMirror paints the selection and caret for nonempty drafts. The empty editor has no text
-// geometry to depend on, so its focused caret is painted by the composer itself.
+/** The selected blank line has no glyph geometry. Anchor its caret to the line itself. */
+function blankCaretLine(state: EditorState) {
+  if (!state.doc.length || !state.selection.main.empty) return null;
+  const line = state.doc.lineAt(state.selection.main.head);
+  return line.length === 0 ? line.from : null;
+}
+
+const blankCaret = Decoration.line({ class: "sv-md-blank-caret" });
+
+// CodeMirror paints the selection and the caret on text lines; blank lines use a line decoration.
 const composerSelection = [
   drawSelection({ drawRangeCursor: false }),
+  EditorView.decorations.compute(["doc", "selection"], state => {
+    const pos = blankCaretLine(state);
+    return pos === null ? Decoration.none : Decoration.set([blankCaret.range(pos)]);
+  }),
+  EditorView.editorAttributes.compute(["doc", "selection"], state => ({
+    "data-blank-caret": String(blankCaretLine(state) !== null),
+  })),
   EditorView.theme({
     ".cm-cursor": { borderLeftColor: "var(--text)" },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
