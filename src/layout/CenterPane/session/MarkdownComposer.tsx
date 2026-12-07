@@ -6,7 +6,7 @@ import { Compartment, EditorSelection, EditorState, Prec, Transaction } from "@c
 import { Decoration, EditorView, keymap, layer, RectangleMarker, WidgetType } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { CustomTextField } from "./useTextFieldMenu";
-import { codeCaretPosition, liveMarkdown, markdownNewline, leaveCodeBlock } from "./markdownComposerFormatting";
+import { codeCaretPosition, liveMarkdown, markdownNewline, leaveCodeBlock, composerMarkdownConfig } from "./markdownComposerFormatting";
 import { languages } from "@codemirror/language-data";
 import { vlxHighlight } from "../doc/docHighlight";
 
@@ -100,7 +100,7 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
         doc: initial.value,
         selection: { anchor: Math.min(initial.caret, initial.value.length) },
         extensions: [
-          markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false }), syntaxHighlighting(highlight), syntaxHighlighting(vlxHighlight), liveMarkdown, history(), EditorView.lineWrapping, composerCaret,
+          markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, extensions: composerMarkdownConfig }), syntaxHighlighting(highlight), syntaxHighlighting(vlxHighlight), liveMarkdown, history(), EditorView.lineWrapping, composerCaret,
           keymap.of([{ key: "ArrowDown", run: leaveCodeBlock }, { key: "Shift-Enter", run: markdownNewline }, { key: "Backspace", run: deleteMarkupBackward }, ...defaultKeymap, ...historyKeymap]),
           editability.current.of([EditorState.readOnly.of(initial.disabled), EditorView.editable.of(!initial.disabled)]),
           hint.current.of(EditorView.contentAttributes.of({ "aria-placeholder": initial.placeholderText })),

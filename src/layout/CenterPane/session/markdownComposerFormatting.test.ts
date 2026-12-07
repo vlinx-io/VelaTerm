@@ -3,7 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, undo, redo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { continueMarkdownLine, leaveCodeBlock, liveMarkdown } from "./markdownComposerFormatting";
+import { continueMarkdownLine, leaveCodeBlock, liveMarkdown, composerMarkdownConfig } from "./markdownComposerFormatting";
 
 it.each([
   { doc: "\nasdad", pos: 0, expected: "```\n\n```\nasdad" },
@@ -252,4 +252,31 @@ it("joining the preceding line to a code block never leaves inline opening backt
     expect(view.state.doc.toString()).toBe("beforecode\nafter");
     expect(view.contentDOM.querySelector(".sv-md-code-line")).toBeNull();
   } finally {view.destroy();}
+});
+
+
+it.each(["-", "- ", "---", "==="])("does not turn preceding text into a heading: %s", marker => {
+  const doc = "Még mindig van probléma:\n";
+  const view = new EditorView({ state: EditorState.create({ doc, selection: { anchor: doc.length },
+    extensions: [markdown({ extensions: composerMarkdownConfig }), liveMarkdown] }) });
+  try {
+    for (const char of marker) view.dispatch(view.state.replaceSelection(char));
+    expect(view.state.doc.toString()).toBe(doc + marker);
+    expect(view.contentDOM.querySelector(".sv-md-heading")).toBeNull();
+    expect(view.contentDOM.querySelector(".cm-line")?.textContent).toBe(doc.trim());
+    if (marker === "- ") {
+      view.dispatch(view.state.replaceSelection("item"));
+      expect(view.contentDOM.querySelector(".sv-md-list-line")?.textContent).toBe("• item");
+      expect(continueMarkdownLine(view)).toBe(true);
+      expect(view.state.doc.toString()).toBe(doc + "- item\n- ");
+    }
+  } finally { view.destroy(); }
+});
+
+it("keeps hash-prefixed headings in the chat editor", () => {
+  const view = new EditorView({ state: EditorState.create({ doc: "## Heading", selection: { anchor: 10 },
+    extensions: [markdown({ extensions: composerMarkdownConfig }), liveMarkdown] }) });
+  try {
+    expect(view.contentDOM.querySelector(".sv-md-heading-2")?.textContent).toBe("Heading");
+  } finally { view.destroy(); }
 });

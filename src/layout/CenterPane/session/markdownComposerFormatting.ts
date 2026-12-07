@@ -17,6 +17,15 @@ class MarkerWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+// A lone dash after a paragraph starts a list in the chat editor.
+export const composerMarkdownConfig = {
+  remove: ["SetextHeading"],
+  parseBlock: [{
+    name: "ComposerListStart",
+    endLeaf: (_context: unknown, line: { text: string; pos: number }) => /^-[ \t]*$/.test(line.text.slice(line.pos)),
+  }],
+};
+
 const hidden = Decoration.replace({});
 const inlineMarks = new Set(["EmphasisMark", "StrikethroughMark"]);
 const formatLine = (className: string) => Decoration.line({ class: className });
@@ -56,7 +65,7 @@ function decorations(state: EditorState): { visible: DecorationSet; atomic: Deco
           mark(marks[0].to, marks[1].from, "sv-md-inline-code");
         }
         return false;
-      } else if (name.startsWith("ATXHeading") || name.startsWith("SetextHeading")) {
+      } else if (name.startsWith("ATXHeading")) {
         const level = name.slice(-1);
         addLine(from, "sv-md-heading sv-md-heading-" + level);
       } else if (name === "HeaderMark") {
