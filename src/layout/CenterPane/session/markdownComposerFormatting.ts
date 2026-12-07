@@ -1,8 +1,8 @@
 import { insertNewline } from "@codemirror/commands";
 import { insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
-import { type EditorState, type Range } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
+import { countColumn, EditorState, EditorSelection, type ChangeSpec, type Range, type Transaction } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 
 class MarkerWidget extends WidgetType {
   constructor(readonly text: string, readonly className: string) { super(); }
@@ -93,15 +93,26 @@ function decorations(state: EditorState): { visible: DecorationSet; atomic: Deco
         const first = doc.lineAt(from);
         const last = doc.lineAt(to);
         const fences = node.node.getChildren("CodeMark");
+        const closed = fences.length === 2 && last.number > first.number + 1;
+        const firstBody = closed ? first.number + 1 : first.number;
+        const lastBody = fences.length === 2 ? last.number - 1 : last.number;
         for (let n = first.number; n <= last.number; n++) {
           const line = doc.line(n);
           const classes = ["sv-md-code-line"];
-          if (n === first.number) classes.push("sv-md-code-first");
-          if (n === last.number) classes.push("sv-md-code-last");
+          if (n === firstBody) classes.push("sv-md-code-first");
+          if (n === lastBody) classes.push("sv-md-code-last");
           if (fences.some(fence => doc.lineAt(fence.from).number === n)) classes.push("sv-md-code-fence");
+          if (closed && (n === first.number || n === last.number)) {
+            classes.push("sv-md-code-boundary");
+          }
           addLine(line.from, classes.join(" "));
         }
-        for (const fence of fences) conceal(fence.from, fence.to);
+        if (closed) {
+          visible.push(hidden.range(first.from, first.to), hidden.range(last.from, last.to));
+          atomic.push(hidden.range(first.from, first.to + 1), hidden.range(last.from - 1, last.to));
+        } else {
+          for (const fence of fences) conceal(fence.from, fence.to);
+        }
         return false;
       }
     },
@@ -128,17 +139,227 @@ const projection = ViewPlugin.fromClass(class {
 
 export const liveMarkdown = [
   projection,
+  keymap.of([
+    { key: "Backspace", run: view => protectClosingFence(view, -1) },
+    { key: "Delete", run: view => protectClosingFence(view, 1) },
+    { key: "ArrowUp", run: view => moveAcrossCodeBoundary(view, -1, true) },
+    { key: "ArrowLeft", run: view => moveAcrossCodeBoundary(view, -1, false) },
+    { key: "ArrowRight", run: view => moveAcrossCodeBoundary(view, 1, false) },
+  ]),
   EditorView.atomicRanges.of(view => view.plugin(projection)?.atomic ?? Decoration.none),
+  EditorState.transactionFilter.of(tr => {
+    if (!tr.docChanged || !tr.isUserEvent("input") || !tr.startState.selection.main.empty ||
+        tr.newSelection.ranges.length !== 1 || !tr.newSelection.main.empty) return tr;
+    const pos = tr.newSelection.main.head;
+    const line = tr.newDoc.lineAt(pos);
+    if (pos !== line.from + 3 || !line.text.startsWith("```")) return tr;
+    let fenceInput = false;
+    let count = 0;
+    tr.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
+      count++;
+      fenceInput = from === to && ["`", "```"].includes(inserted.toString());
+    });
+    if (count !== 1 || !fenceInput) return tr;
+    let node = syntaxTree(tr.state).resolve(pos, -1);
+    while (node.parent && node.name !== "FencedCode") node = node.parent;
+    if (node.name !== "FencedCode" || node.from !== line.from) return tr;
+    // Close the newly opened block before pre-existing text can become its contents.
+    const suffix = tr.newDoc.sliceString(pos, line.to);
+    const insert = "\n\n```" + (suffix ? "\n" + suffix : "");
+    return [tr, { changes: { from: pos, to: line.to, insert },
+      selection: EditorSelection.cursor(pos + 1), sequential: true }];
+  }),
+  EditorState.transactionFilter.of(protectCodeStructure),
+  EditorState.transactionFilter.of(tr => {
+    if (!tr.selection || !tr.newSelection.main.empty) return tr;
+    const pos = tr.newSelection.main.head;
+    const target = codeCaretPosition(tr.state, pos);
+    return target === pos ? tr : [tr, { selection: EditorSelection.cursor(target), sequential: true }];
+  }),
 ];
 
+/** A caret on hidden syntax belongs at the adjacent visible code position. */
+export function codeCaretPosition(state: EditorState, pos: number): number {
+  let target = pos;
+  syntaxTree(state).iterate({ enter(node) {
+    if (node.name !== "FencedCode") return;
+    const fences = node.node.getChildren("CodeMark");
+    if (fences.length !== 2) return;
+    const opening = state.doc.lineAt(fences[0].from);
+    const closing = state.doc.lineAt(fences[1].from);
+    if (closing.number <= opening.number + 1) return;
+    if (pos >= opening.from && pos <= opening.to) target = opening.to + 1;
+    if (pos >= closing.from && pos <= closing.to) target = closing.from - 1;
+    return false;
+  } });
+  return target;
+}
+
+/** Editing visible text must never leave half a hidden fence in the document. */
+function protectCodeStructure(tr: Transaction) {
+  if (!tr.docChanged || !(tr.isUserEvent("input") || tr.isUserEvent("delete"))) return tr;
+  const edits: { from: number; to: number }[] = [];
+  tr.changes.iterChanges((from, to) => edits.push({ from, to }));
+  const repairs: ChangeSpec[] = [];
+  syntaxTree(tr.startState).iterate({ enter(node) {
+    if (node.name !== "FencedCode") return;
+    const fences = node.node.getChildren("CodeMark");
+    if (fences.length !== 2) return false;
+    const opening = tr.startState.doc.lineAt(fences[0].from);
+    const closing = tr.startState.doc.lineAt(fences[1].from);
+    if (closing.number <= opening.number + 1) return false;
+    const wrappers = [{ from: opening.from, to: opening.to + 1 }, { from: closing.from - 1, to: closing.to }];
+    const boundaries = [
+      ...wrappers,
+      ...(opening.from ? [{from: opening.from - 1, to: opening.from}] : []),
+      ...(closing.to < tr.startState.doc.length ? [{from: closing.to, to: closing.to + 1}] : []),
+    ];
+    const damaged = boundaries.some(wrapper => edits.some(edit => edit.from === edit.to
+      ? edit.from > wrapper.from && edit.from < wrapper.to
+      : edit.from < wrapper.to && edit.to > wrapper.from));
+    if (damaged) {
+      for (const wrapper of wrappers) {
+        // Remove only surviving delimiter text, keeping text inserted by the user's edit.
+        let from = wrapper.from;
+        for (const edit of edits) {
+          if (edit.to < from || edit.from > wrapper.to) continue;
+          const to = Math.min(edit.from, wrapper.to);
+          if (from < to) repairs.push({ from: tr.changes.mapPos(from, 1), to: tr.changes.mapPos(to, -1) });
+          from = Math.max(from, edit.to);
+        }
+        if (from < wrapper.to) repairs.push({ from: tr.changes.mapPos(from, 1), to: tr.changes.mapPos(wrapper.to, -1) });
+      }
+    } else {
+      const from = tr.changes.mapPos(opening.to + 1, -1);
+      const to = tr.changes.mapPos(closing.from - 1, 1);
+      const delimiter = tr.startState.sliceDoc(fences[0].from, fences[0].to);
+      const runs = tr.newDoc.sliceString(from, to).match(/^ {0,3}(`{3,}|~{3,})[^\S\n]*$/gm) ?? [];
+      const longest = Math.max(delimiter.length - 1, ...runs
+        .map(run => run.trim()).filter(run => run[0] === delimiter[0]).map(run => run.length));
+      if (longest >= delimiter.length) {
+        for (const fence of fences) repairs.push({ from: tr.changes.mapPos(fence.from, 1),
+          to: tr.changes.mapPos(fence.to, -1), insert: delimiter[0].repeat(longest + 1) });
+      }
+    }
+    return false;
+  } });
+  return repairs.length ? [tr, { changes: repairs, sequential: true }] : tr;
+}
+
+function moveAcrossCodeBoundary(view: EditorView, direction: -1 | 1, vertical: boolean): boolean {
+  const { state } = view;
+  if (state.readOnly || state.selection.ranges.length !== 1 || !state.selection.main.empty) return false;
+  const pos = state.selection.main.head;
+  let boundary: { from: number; to: number } | null = null;
+  syntaxTree(state).iterate({ enter(node) {
+    if (node.name !== "FencedCode") return;
+    const fences = node.node.getChildren("CodeMark");
+    if (fences.length !== 2) return false;
+    const first = state.doc.lineAt(fences[0].from);
+    const last = state.doc.lineAt(fences[1].from);
+    const onEdge = direction < 0
+      ? (vertical ? state.doc.lineAt(pos).number === first.number + 1 : pos === first.to + 1)
+      : pos === last.from - 1;
+    if (onEdge) boundary = { from: first.from, to: last.to };
+    return false;
+  } });
+  if (!boundary) return false;
+  if (vertical && staysOnWrappedLine(view, direction)) return false;
+  const { from, to } = boundary;
+  const edge = direction < 0 ? from : to;
+  const needsLine = direction < 0 ? from === 0 : to === state.doc.length;
+  view.dispatch({ changes: needsLine ? { from: edge, insert: "\n" } : undefined,
+    selection: { anchor: direction < 0 ? (needsLine ? 0 : from - 1) : to + 1 },
+    scrollIntoView: true, userEvent: needsLine ? "input" : "select" });
+  return true;
+}
+
+function protectClosingFence(view: EditorView, direction: -1 | 1): boolean {
+  const { state } = view;
+  if (state.readOnly || !state.selection.main.empty) return false;
+  const pos = state.selection.main.head;
+  let target: number | null = null;
+  let unwrap: { from: number; to: number; insert: string } | null = null;
+  syntaxTree(state).iterate({ enter(node) {
+    if (node.name !== "FencedCode") return;
+    const fences = node.node.getChildren("CodeMark");
+    const opening = fences[0];
+    if (!opening) return;
+    const first = state.doc.lineAt(opening.from);
+    const bodyStart = first.to + 1;
+    if (direction === -1 && (pos === opening.to || pos === bodyStart)) {
+      const bodyEnd = fences.length === 2 ? state.doc.lineAt(fences[1].from).from - 1 : node.to;
+      const info = fences.length === 1 ? state.sliceDoc(opening.to, first.to) : "";
+      const body = bodyEnd >= bodyStart ? state.sliceDoc(bodyStart, bodyEnd) : "";
+      const insert = info + (info && body ? "\n" : "") + body;
+      const to = !insert && node.to < state.doc.length ? node.to + 1 : node.to;
+      unwrap = { from: node.from, to, insert };
+      target = node.from;
+      return false;
+    }
+    if (fences.length !== 2) return;
+    const closing = state.doc.lineAt(fences[1].from);
+    if (direction === -1 && pos === closing.to + 1) target = state.doc.line(closing.number - 1).to;
+    if (direction === 1 && pos === closing.from - 1) target = closing.to < state.doc.length ? closing.to + 1 : pos;
+    return false;
+  } });
+  if (target === null) return false;
+  view.dispatch({ changes: unwrap ?? undefined, selection: { anchor: target }, scrollIntoView: true,
+    userEvent: unwrap ? "delete.backward" : "select" });
+  return true;
+}
+
 const continueList = insertNewlineContinueMarkupCommand({ nonTightLists: false });
+
+function staysOnWrappedLine(view: EditorView, direction: -1 | 1) {
+  if (!view.lineWrapping) return false;
+  const selection = view.state.selection.main;
+  const next = view.moveVertically(selection, direction > 0);
+  return next.head !== selection.head &&
+    view.state.doc.lineAt(next.head).number === view.state.doc.lineAt(selection.head).number;
+}
+
+/** Step past the concealed closing fence, creating a following line when needed. */
+export function leaveCodeBlock(view: EditorView): boolean {
+  const { state } = view;
+  if (state.readOnly || state.selection.ranges.length !== 1 || !state.selection.main.empty) return false;
+  const pos = state.selection.main.head;
+  let node = syntaxTree(state).resolve(pos, -1);
+  while (node.parent && node.name !== "FencedCode") node = node.parent;
+  if (node.name !== "FencedCode") return false;
+  const fences = node.getChildren("CodeMark");
+  if (fences.length === 1 && state.doc.lineAt(pos).number === state.doc.lineAt(node.to).number) {
+    const opening = fences[0];
+    const first = state.doc.lineAt(opening.from);
+    const delimiter = state.sliceDoc(opening.from, opening.to);
+    const singleLine = first.number === state.doc.lineAt(node.to).number;
+    const text = singleLine ? state.sliceDoc(opening.to, node.to) : "";
+    const from = singleLine ? opening.to : node.to;
+    const insert = (singleLine ? "\n" + text : "") + "\n" + delimiter + "\n";
+    view.dispatch({ changes: { from, to: node.to, insert }, selection: { anchor: from + insert.length },
+      scrollIntoView: true, userEvent: "input" });
+    return true;
+  }
+  if (fences.length !== 2) return false;
+  const closing = state.doc.lineAt(fences[1].from);
+  if (state.doc.lineAt(pos).number < closing.number - 1) return false;
+  if (staysOnWrappedLine(view, 1)) return false;
+  const atEnd = closing.to === state.doc.length;
+  view.dispatch({
+    changes: atEnd ? { from: closing.to, insert: "\n" } : undefined,
+    selection: { anchor: closing.to + 1 },
+    scrollIntoView: true,
+    userEvent: atEnd ? "input" : "select",
+  });
+  return true;
+}
 
 /** Enter keeps editing a list, quote or code block. Elsewhere the chat retains its send shortcut. */
 export function continueMarkdownLine(view: EditorView): boolean {
   const { state } = view;
   if (state.readOnly || state.selection.ranges.length !== 1) return false;
   const pos = state.selection.main.head;
-  let node = syntaxTree(state).resolveInner(pos, -1);
+  let node = syntaxTree(state).resolve(pos, -1);
   while (!node.type.isTop) {
     if (node.name === "FencedCode" || node.name === "CodeBlock") {
       const fences = node.getChildren("CodeMark");
@@ -148,7 +369,7 @@ export function continueMarkdownLine(view: EditorView): boolean {
           line.number === state.doc.lines && line.number === state.doc.lineAt(opening.from).number && pos === line.to) {
         const delimiter = state.sliceDoc(opening.from, opening.to);
         view.dispatch({
-          changes: { from: pos, insert: "\n\n" + delimiter },
+          changes: { from: pos, insert: "\n\n" + delimiter + "\n" },
           selection: { anchor: pos + 1 },
           scrollIntoView: true,
           userEvent: "input",
@@ -156,6 +377,18 @@ export function continueMarkdownLine(view: EditorView): boolean {
         return true;
       }
       return insertNewline(view);
+    }
+    if (node.name === "ListItem") {
+      const marker = node.getChild("ListMark");
+      const first = state.doc.lineAt(node.from);
+      const line = state.doc.lineAt(pos);
+      if (marker && line.from > first.from && /^[ \t]*$/.test(state.sliceDoc(first.from, marker.from))) {
+        const afterMarker = /^[ \t]*/.exec(state.sliceDoc(marker.to, first.to))![0];
+        const contentColumn = countColumn(state.sliceDoc(first.from, marker.to) + afterMarker, state.tabSize);
+        const indentation = /^[ \t]*/.exec(line.text)![0];
+        // Lazy list continuations are ordinary text; digits are not indentation.
+        if (countColumn(indentation, state.tabSize) < contentColumn) return insertNewline(view);
+      }
     }
     if (!node.parent) break;
     node = node.parent;

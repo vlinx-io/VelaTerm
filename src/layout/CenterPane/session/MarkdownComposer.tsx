@@ -2,11 +2,13 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject }
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage, deleteMarkupBackward } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
-import { Decoration, drawSelection, EditorView, keymap } from "@codemirror/view";
+import { Compartment, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
+import { Decoration, EditorView, keymap, layer, RectangleMarker, WidgetType } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { CustomTextField } from "./useTextFieldMenu";
-import { liveMarkdown, markdownNewline } from "./markdownComposerFormatting";
+import { codeCaretPosition, liveMarkdown, markdownNewline, leaveCodeBlock } from "./markdownComposerFormatting";
+import { languages } from "@codemirror/language-data";
+import { vlxHighlight } from "../doc/docHighlight";
 
 const highlight = HighlightStyle.define([
   { tag: tags.heading, fontWeight: "650" },
@@ -17,33 +19,51 @@ const highlight = HighlightStyle.define([
   { tag: tags.quote, color: "var(--text-mid)", fontStyle: "italic" },
   { tag: tags.link, color: "var(--cyan)" },
   { tag: tags.processingInstruction, color: "var(--text-dim)" },
-  { tag: tags.list, color: "var(--accent)" },
 ]);
 
-/** The selected blank line has no glyph geometry. Anchor its caret to the line itself. */
-function blankCaretLine(state: EditorState) {
-  if (!state.doc.length || !state.selection.main.empty) return null;
-  const line = state.doc.lineAt(state.selection.main.head);
-  return line.length === 0 ? line.from : null;
+/** Give empty lines the same font metrics as text, including inside padded code blocks. */
+class EmptyLineMetrics extends WidgetType {
+  eq() { return true; }
+  toDOM() {
+    const span = document.createElement("span");
+    span.textContent = "\u200b";
+    span.setAttribute("aria-hidden", "true");
+    return span;
+  }
+  coordsAt(dom: HTMLElement) {
+    const range = document.createRange();
+    range.selectNodeContents(dom);
+    return range.getBoundingClientRect();
+  }
 }
 
-const blankCaret = Decoration.line({ class: "sv-md-blank-caret" });
-
-// CodeMirror paints the selection and the caret on text lines; blank lines use a line decoration.
-const composerSelection = [
-  drawSelection({ drawRangeCursor: false }),
-  EditorView.decorations.compute(["doc", "selection"], state => {
-    const pos = blankCaretLine(state);
-    return pos === null ? Decoration.none : Decoration.set([blankCaret.range(pos)]);
-  }),
-  EditorView.editorAttributes.compute(["doc", "selection"], state => ({
-    "data-blank-caret": String(blankCaretLine(state) !== null),
-  })),
-  EditorView.theme({
-    ".cm-cursor": { borderLeftColor: "var(--text)" },
-    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
-      backgroundColor: "var(--accent-soft)",
+const emptyLineMetrics = Decoration.widget({widget: new EmptyLineMetrics(), side: 1});
+const composerCaret = [
+  layer({
+    above: true,
+    class: "cm-cursorLayer",
+    markers: view => view.state.selection.ranges.flatMap(range => RectangleMarker.forRange(view, "cm-cursor",
+      EditorSelection.cursor(codeCaretPosition(view.state, range.head), range.assoc))),
+    update(update, dom) {
+      if (!update.state.selection.main.empty) {
+        dom.style.animationName = "none";
+      } else if (update.selectionSet) {
+        dom.style.animationName = dom.style.animationName === "cm-blink" ? "cm-blink2" : "cm-blink";
+      }
+      return update.docChanged || update.selectionSet;
     },
+  }),
+  EditorView.decorations.compute(["doc"], state => {
+    const ranges = [];
+    for (let n = 1; n <= state.doc.lines; n++) {
+      const line = state.doc.line(n);
+      if (!line.length) ranges.push(emptyLineMetrics.range(line.from));
+    }
+    return Decoration.set(ranges);
+  }),
+  EditorView.theme({
+    ".cm-cursor": {borderLeftColor: "var(--text)"},
+    ".cm-content, .cm-line": {caretColor: "transparent !important"},
   }),
 ];
 
@@ -80,8 +100,8 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
         doc: initial.value,
         selection: { anchor: Math.min(initial.caret, initial.value.length) },
         extensions: [
-          markdown({ base: markdownLanguage, addKeymap: false }), syntaxHighlighting(highlight), liveMarkdown, history(), EditorView.lineWrapping, composerSelection,
-          keymap.of([{ key: "Shift-Enter", run: markdownNewline }, { key: "Backspace", run: deleteMarkupBackward }, ...defaultKeymap, ...historyKeymap]),
+          markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false }), syntaxHighlighting(highlight), syntaxHighlighting(vlxHighlight), liveMarkdown, history(), EditorView.lineWrapping, composerCaret,
+          keymap.of([{ key: "ArrowDown", run: leaveCodeBlock }, { key: "Shift-Enter", run: markdownNewline }, { key: "Backspace", run: deleteMarkupBackward }, ...defaultKeymap, ...historyKeymap]),
           editability.current.of([EditorState.readOnly.of(initial.disabled), EditorView.editable.of(!initial.disabled)]),
           hint.current.of(EditorView.contentAttributes.of({ "aria-placeholder": initial.placeholderText })),
           EditorView.contentAttributes.of({ "aria-label": initial.label, "aria-multiline": "true" }),
@@ -98,6 +118,7 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
         ],
       }),
     });
+    view.dispatch({ selection: view.state.selection });
     editorRef.current = view;
     return () => { editorRef.current = null; view.destroy(); };
   }, [editorRef]);

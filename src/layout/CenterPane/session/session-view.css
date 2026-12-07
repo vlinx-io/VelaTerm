@@ -1338,8 +1338,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   display: flex;
   min-width: 0;
 }
-/* Keep the empty hint out of the editable DOM and the empty caret independent of CodeMirror's
-   text measurements. Clicking anywhere in the empty box still focuses the editor. */
+/* Keep the empty hint out of the editable DOM. */
 .sv-markdown-composer[data-empty="true"]::before {
   content: attr(data-placeholder);
   position: absolute;
@@ -1349,20 +1348,6 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   pointer-events: none;
   overflow-wrap: anywhere;
   z-index: 1;
-}
-.sv-markdown-composer[data-empty="true"] .cm-cursorLayer,
-.sv-markdown-composer .cm-editor[data-blank-caret="true"] .cm-cursorLayer {
-  visibility: hidden;
-}
-.sv-markdown-composer[data-empty="true"][data-focused="true"]::after {
-  content: "";
-  position: absolute;
-  inset-inline-start: 2px;
-  top: calc(2px + 0.1em);
-  height: 1.4em;
-  border-inline-start: 1.5px solid var(--text);
-  pointer-events: none;
-  z-index: 2;
 }
 .sv-markdown-composer .cm-editor {
   flex: 1;
@@ -1384,27 +1369,9 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .sv-markdown-composer .cm-line {
   padding: 0;
 }
-/* Focus is tracked by the composer, including WebKit states where the editable DOM element is
-   active but CodeMirror's document-level focus flag is not set. Keep cursors inside the scrollport. */
 .sv-markdown-composer[data-focused="true"] .cm-editor .cm-cursorLayer .cm-cursor {
   display: block;
   margin-left: 0;
-}
-.sv-markdown-composer .cm-line.sv-md-blank-caret {
-  position: relative;
-}
-.sv-markdown-composer[data-focused="true"] .sv-md-blank-caret::after {
-  content: "";
-  position: absolute;
-  inset-inline-start: 1px;
-  top: 0.1em;
-  height: 1.4em;
-  border-inline-start: 1.5px solid var(--text);
-  pointer-events: none;
-  z-index: 2;
-}
-.sv-markdown-composer[data-focused="true"] .sv-md-code-line.sv-md-blank-caret::after {
-  inset-inline-start: 8px;
 }
 .sv-markdown-composer .sv-md-heading {
   font-weight: 650;
@@ -1448,23 +1415,38 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 }
 .sv-markdown-composer .sv-md-code-line {
   font-family: var(--chat-code-font);
-  background: var(--bg-0);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
   border-inline: 1px solid var(--border);
   padding-inline: 8px;
+  line-height: 1.55;
 }
 .sv-markdown-composer .sv-md-code-first {
   border-top: 1px solid var(--border);
   border-radius: 6px 6px 0 0;
-  padding-top: 4px;
+  padding-top: 8px;
 }
 .sv-markdown-composer .sv-md-code-last {
   border-bottom: 1px solid var(--border);
   border-radius: 0 0 6px 6px;
-  padding-bottom: 4px;
+  padding-bottom: 8px;
+  margin-bottom: 6px;
 }
+.sv-markdown-composer .sv-md-code-first.sv-md-code-last { border-radius: 6px; }
 .sv-markdown-composer .sv-md-code-fence {
-  font-size: 0.85em;
-  color: var(--text-dim);
+  font-size: inherit;
+  color: var(--text);
+}
+.sv-markdown-composer .sv-md-code-fence span {
+  font: inherit;
+  color: inherit;
+}
+.sv-markdown-composer .cm-line.sv-md-code-boundary {
+  height: 0;
+  min-height: 0;
+  line-height: 0;
+  padding-block: 0;
+  overflow: hidden;
+  border: 0;
 }
 
 /* Pictures inside a message, above its words. Capped rather than full width: a bubble is a message, and a
