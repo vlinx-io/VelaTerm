@@ -30,6 +30,12 @@ export interface QuotaRow {
   pct: number;
   /** ISO 8601 string or Unix seconds, whichever the provider reports. */
   reset: string | number | null | undefined;
+  /** Shown in place of the percentage, for a limit that is a balance rather than a share (Amp's dollars). */
+  valueText?: string;
+  /** Tooltip override, for a row whose meaning a percentage alone would not carry. */
+  tip?: string;
+  /** False draws no meter, for a balance with no known total to measure against. */
+  meter?: boolean;
 }
 
 /** `ok` below 70%, `warn` from 70%, `crit` from 90%. */
@@ -142,6 +148,36 @@ export function quotaRows(provider: UsageProvider, snap: UsageSnapshot | null): 
     }
     return rows;
   }
+  if (provider === "amp") {
+    const u = snap.amp?.data;
+    if (!u || (!u.tier && u.workspaces.length === 0)) return null;
+    const rows: QuotaRow[] = [];
+    if (u.tier) {
+      const t = u.tier;
+      const left = fmtUsd(t.remainingUsd);
+      const used = t.remainingPercent != null ? 100 - t.remainingPercent : t.totalUsd > 0 ? (1 - t.remainingUsd / t.totalUsd) * 100 : 0;
+      rows.push({
+        key: "tier",
+        label: t.name.replace(/^Amp\s+/, ""),
+        pct: used,
+        reset: null,
+        valueText: left,
+        tip: `${t.name} — ${left} of ${fmtUsd(t.totalUsd)} remaining${t.periodEnd ? ` (renews ${t.periodEnd})` : ""}`,
+      });
+    }
+    u.workspaces.forEach((w, i) => {
+      rows.push({
+        key: `workspace-${i}`,
+        label: w.name,
+        pct: 0,
+        reset: null,
+        valueText: fmtUsd(w.remainingUsd),
+        tip: `Workspace ${w.name} — ${fmtUsd(w.remainingUsd)} remaining`,
+        meter: false,
+      });
+    });
+    return rows;
+  }
   if (provider === "zcode" || provider === "antigravity") {
     const u = snap[provider]?.data;
     if (!u || u.windows.length === 0) return null;
@@ -159,8 +195,14 @@ export function quotaRows(provider: UsageProvider, snap: UsageSnapshot | null): 
   return rows;
 }
 
+/** `$1,234.50`, the way Amp prints a balance. */
+export function fmtUsd(amount: number): string {
+  return `$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 /** Display label for each quota source. */
 function providerLabel(kind: SessionKind): string {
+  if (kind === "amp") return "Amp";
   if (kind === "codex") return "Codex";
   if (kind === "grok") return "Grok";
   if (kind === "zcode") return "ZCode";
@@ -229,9 +271,12 @@ function QuotaLine({
   const displayLabel = label ?? row.label;
   const target = toResetDate(row.reset);
   const resetStr = target ? fmtAbsTime(target) : null;
-  const tip = target
-    ? `${row.label} — ${pct}% used (resets ${target.toLocaleString(dateLocale())})`
-    : `${row.label} — ${pct}% used`;
+  const tip =
+    row.tip ??
+    (target
+      ? `${row.label} — ${pct}% used (resets ${target.toLocaleString(dateLocale())})`
+      : `${row.label} — ${pct}% used`);
+  const showMeter = row.meter !== false;
   return (
     <div className={`usg-row ${tone}${pct === 0 ? " zero" : ""}`} title={tip}>
       {showWinRail && (
@@ -241,19 +286,27 @@ function QuotaLine({
       )}
       <span className={showWinRail ? "usg-scope" : "usg-scope is-flat"}>{displayLabel}</span>
       {resetStr && <span className="usg-reset">{resetStr}</span>}
-      <span
-        className={`usg-meter ${tone}`}
-        role="progressbar"
-        aria-valuenow={pct}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label={row.label}
-      >
-        <i style={{ width: `${pct}%` }} />
-      </span>
-      <span className="usg-pct" aria-label={`${pct}% used`}>
-        {pct}%
-      </span>
+      {showMeter && (
+        <span
+          className={`usg-meter ${tone}`}
+          role="progressbar"
+          aria-valuenow={pct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={row.label}
+        >
+          <i style={{ width: `${pct}%` }} />
+        </span>
+      )}
+      {row.valueText != null ? (
+        <span className="usg-pct is-text" aria-label={row.valueText}>
+          {row.valueText}
+        </span>
+      ) : (
+        <span className="usg-pct" aria-label={`${pct}% used`}>
+          {pct}%
+        </span>
+      )}
     </div>
   );
 }

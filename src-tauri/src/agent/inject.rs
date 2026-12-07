@@ -495,6 +495,8 @@ pub fn permission_flag(kind: SessionKind, mode: Option<&str>) -> Option<&'static
         SessionKind::Crush => Some("--yolo"),
         // Kimi Code uses `--yolo` to bypass all tool confirmations.
         SessionKind::Kimi => Some("--yolo"),
+        // Amp accepts `--dangerously-allow-all` (the CLI flag for its `amp.dangerouslyAllowAll` setting).
+        SessionKind::Amp => Some("--dangerously-allow-all"),
         // OMP's `--yolo` is an alias of `--auto-approve`; both skip every approval prompt.
         SessionKind::Omp => Some("--yolo"),
         // Kiro trusts every tool for the session. Whether its terminal UI still asks for one confirmation
@@ -1385,6 +1387,24 @@ pub fn prepare_with_args_capabilities(
             let launch = launch(shell, "droid", bin_path, &args.join(" "));
             AgentSpawn {
                 env,
+                launch: Some(launch),
+            }
+        }
+        SessionKind::Amp => {
+            // Amp CLI: `amp [threads continue <id>] [--dangerously-allow-all + custom args]`. A resume
+            // runs `amp threads continue <id>`; Amp's interactive TUI takes no initial-prompt argument
+            // (a bare prompt or `-x` runs non-interactively), so spawned tasks are not submitted automatically.
+            let _ = init_prompt;
+            let mut args: Vec<String> = Vec::new();
+            if let Some(rid) = resume {
+                args.push(format!("threads continue {rid}"));
+            }
+            if let Some(extra) = normalize_extra_args(extra_args) {
+                args.push(extra);
+            }
+            let launch = launch(shell, "amp", bin_path, &args.join(" "));
+            AgentSpawn {
+                env: Vec::new(),
                 launch: Some(launch),
             }
         }

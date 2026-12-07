@@ -206,6 +206,20 @@ pub fn install_recipe(agent: &str) -> Option<InstallRecipe> {
             docs_url: "https://docs.factory.com/droid-cli/quickstart".into(),
             auth_hint: "Run `droid` and sign in when it asks.".into(),
         },
+        "amp" => InstallRecipe {
+            label: "Amp".into(),
+            bin: "amp".into(),
+            // The terminal runs `amp`; the conversation view runs the `amp-acp` ACP adapter, which is an npm
+            // package, so both are installed.
+            command: if win {
+                "npm install -g @sourcegraph/amp amp-acp".into()
+            } else {
+                "curl -fsSL https://ampcode.com/install.sh | bash && npm install -g amp-acp".into()
+            },
+            needs_node: true,
+            docs_url: "https://ampcode.com/manual".into(),
+            auth_hint: "Run `amp login` to sign in to Amp.".into(),
+        },
         "kiro" => InstallRecipe {
             // The official installer is a POSIX shell script. Windows support is unconfirmed and VelaTerm's
             // Windows sessions default to PowerShell, so hide one-click installation there while keeping the
@@ -737,6 +751,13 @@ fn agent_layout_at(agent: &str, home: &std::path::Path) -> Option<(&'static str,
             candidates.push(home.join("bin").join(exe_name("droid", win)));
             ("droid", false)
         }
+        // The Amp installer drops `amp` in ~/.local/bin (or ~/.amp/bin); the Windows npm package lands in the
+        // npm prefix, which discovery also searches.
+        "amp" => {
+            candidates.push(home.join(".local").join("bin").join(exe_name("amp", win)));
+            candidates.push(home.join(".amp").join("bin").join(exe_name("amp", win)));
+            ("amp", false)
+        }
         // The Kiro installer drops the binary in ~/.local/bin; honor KIRO_HOME/bin when it is set.
         "kiro" => {
             if let Some(root) = std::env::var_os("KIRO_HOME") {
@@ -1088,7 +1109,7 @@ mod tests {
             fixture_executable(&path, &script);
             kinds.push(option.id);
         }
-        assert_eq!(kinds.len(), 17);
+        assert_eq!(kinds.len(), 18);
         probes.set(0);
         let binaries = locate_installed_bins_with(layout, prefixes);
         assert_eq!(probes.get(), 1, "all npm agents share one prefix lookup");
@@ -1193,6 +1214,7 @@ mod tests {
             ("antigravity", false),
             ("kimi", false),
             ("droid", false),
+            ("amp", false),
             ("deepseek", win),
             ("kiro", false),
             ("zoo", false),

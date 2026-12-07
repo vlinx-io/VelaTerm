@@ -6,13 +6,13 @@ import { acceptsChatImages, hasTerminalInterface, supportsChatEngine, supportsSt
 
 describe("chat capabilities", () => {
   it("opens the conversation view for protocol-driven agents", () => {
-    for (const kind of ["copilot", "cursor", "cline", "kimi", "grok", "droid", "deepseek"] as const) expect(supportsChatEngine(kind)).toBe(true);
+    for (const kind of ["copilot", "cursor", "cline", "kimi", "grok", "droid", "amp", "deepseek"] as const) expect(supportsChatEngine(kind)).toBe(true);
     for (const kind of ["kiro", "crush", "zoo"] as const) expect(supportsChatEngine(kind)).toBe(false);
   });
 
   it("offers steering only where the protocol can join a running turn", () => {
     for (const kind of ["claude", "codex", "opencode", "pi", "omp", "zcode", "antigravity"] as const) expect(supportsSteering(kind)).toBe(true);
-    for (const kind of ["copilot", "cursor", "cline", "kimi", "grok", "droid"] as const) expect(supportsSteering(kind)).toBe(false);
+    for (const kind of ["copilot", "cursor", "cline", "kimi", "grok", "droid", "amp"] as const) expect(supportsSteering(kind)).toBe(false);
     for (const kind of ["opencode", "deepseek", "claude"] as const) expect(supportsSteering(kind)).toBe(true);
   });
 
@@ -24,6 +24,6 @@ describe("chat capabilities", () => {
 
   it("keeps DeepSeek, which has no terminal interface, out of the terminal view", () => {
     for (const kind of ["deepseek", "zcode"] as const) expect(hasTerminalInterface(kind)).toBe(false);
-    for (const kind of ["claude", "codex", "copilot", "droid", "terminal"] as const) expect(hasTerminalInterface(kind)).toBe(true);
+    for (const kind of ["claude", "codex", "copilot", "droid", "amp", "terminal"] as const) expect(hasTerminalInterface(kind)).toBe(true);
   });
 });

@@ -14,6 +14,48 @@ pub fn command_name(kind: SessionKind) -> &'static str {
     }
 }
 
+/// The executable the conversation view starts. Every agent but Amp runs the same binary as its terminal;
+/// Amp's conversation speaks ACP through the separate `amp-acp` adapter (npm `amp-acp`), while its terminal
+/// runs `amp`.
+pub fn chat_command_name(kind: SessionKind) -> &'static str {
+    match kind {
+        SessionKind::Amp => "amp-acp",
+        _ => command_name(kind),
+    }
+}
+
+/// Whether `bin` is the `amp-acp` adapter, which has no `--version`: it starts its server and waits on stdin.
+pub(crate) fn is_amp_acp(bin: &str) -> bool {
+    Path::new(bin)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("amp-acp"))
+}
+
+/// Like `resolve_launch_binary`, for the executable the conversation view starts. Amp's adapter is found on
+/// `PATH` or through the login shell; the session's configured agent path names the terminal `amp`, so it
+/// never applies to the adapter.
+pub fn resolve_chat_launch_binary(app: &AppCtx, id: &str, kind: SessionKind) -> Result<LaunchBinary, String> {
+    if kind != SessionKind::Amp {
+        return resolve_launch_binary(app, id, kind);
+    }
+    let name = chat_command_name(kind);
+    Ok(find_on_path(name)
+        .or_else(|| find_in_shell(name))
+        .map_or(LaunchBinary::Unresolved, LaunchBinary::Path))
+}
+
+/// The executable string the conversation view starts for `session`.
+pub fn chat_for_session(app: &AppCtx, session: &crate::models::Session) -> String {
+    if session.kind != SessionKind::Amp {
+        return for_session(app, session);
+    }
+    match resolve_chat_launch_binary(app, &session.id, session.kind) {
+        Ok(LaunchBinary::Path(path)) => path,
+        _ => chat_command_name(session.kind).to_string(),
+    }
+}
+
 fn configured_path(raw: Option<&str>) -> Option<String> {
     let path = raw?.trim();
     if path.is_empty() {
@@ -1138,6 +1180,17 @@ pub(crate) fn shim_payload_exe(path: &Path) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn amp_runs_amp_in_the_terminal_and_the_acp_adapter_in_the_conversation() {
+        assert_eq!(command_name(SessionKind::Amp), "amp");
+        assert_eq!(chat_command_name(SessionKind::Amp), "amp-acp");
+        // Every other agent runs one binary for both views.
+        assert_eq!(chat_command_name(SessionKind::Kimi), command_name(SessionKind::Kimi));
+        assert!(is_amp_acp("/opt/homebrew/bin/amp-acp"));
+        assert!(is_amp_acp("amp-acp.cmd"));
+        assert!(!is_amp_acp("/home/u/.local/bin/amp"));
+    }
+
     use super::*;
 
     #[cfg(unix)]
@@ -1200,7 +1253,7 @@ mod tests {
             defaults.insert(option.id.as_str().into(), serde_json::json!({"path":bin}));
             expected.push(parent);
         }
-        assert_eq!(expected.len(), 17);
+        assert_eq!(expected.len(), 18);
         let preset_dir = dir.join("preset");
         std::fs::create_dir_all(&preset_dir).unwrap();
         let preset_bin = preset_dir.join("custom-agent");

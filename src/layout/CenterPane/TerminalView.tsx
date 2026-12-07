@@ -614,6 +614,8 @@ export const TerminalView = memo(function TerminalView({
                                     ? "Grok Build"
                                   : session.kind === "droid"
                                     ? "Droid"
+                                  : session.kind === "amp"
+                                    ? "Amp"
                                   : session.kind === "zoo"
                                     ? "Zoo Code"
                                   : session.kind === "zcode"

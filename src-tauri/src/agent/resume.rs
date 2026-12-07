@@ -670,6 +670,8 @@ pub fn confirmed_missing(kind: SessionKind, id: &str) -> bool {
         // Droid writes `<id>.jsonl` under `~/.factory/sessions/<folder>/`, so a readable sessions root with no
         // such file means the conversation is gone and a fresh session starts instead of a failing `-r`.
         SessionKind::Droid => droid_session_missing(id),
+        // Amp keeps threads on its server, so there is no local file to verify; never downgrade a resume.
+        SessionKind::Amp => false,
         // ZCode keeps sessions in SQLite under ~/.zcode/cli/db. An unknown or soft-deleted ID fails only once its
         // server is asked to open it, so confirm absence from a readable database and start a new session instead.
         SessionKind::Zcode => crate::agent::zcode::session_missing(id),

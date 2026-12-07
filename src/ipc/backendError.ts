@@ -8,7 +8,7 @@
 import { t } from "../i18n";
 
 /** Product names for the agents whose sign-in requirement the backend reports by kind. */
-const SIGN_IN_AGENT_LABEL: Record<string, string> = { antigravity: "Antigravity", copilot: "Copilot", cursor: "Cursor", kimi: "Kimi Code", grok: "Grok Build", droid: "Droid" };
+const SIGN_IN_AGENT_LABEL: Record<string, string> = { antigravity: "Antigravity", copilot: "Copilot", cursor: "Cursor", kimi: "Kimi Code", grok: "Grok Build", droid: "Droid", amp: "Amp" };
 
 /** Reason the E2EE WebSocket handshake failed, derived from the server's `e2ee_error` code. */
 export type HandshakeFailure = "rate_limited" | "unauthorized";

@@ -4,6 +4,7 @@
 //! unmount, and mount again — or open on a second device — without disturbing the conversation. What the
 //! agent is doing arrives on one event channel per session.
 
+import type { AmpThreadUsage } from "./commands";
 import { invoke, listen, type UnlistenFn } from "./transport";
 import { t } from "../i18n";
 import { apiUrl } from "./shareBase";
@@ -421,6 +422,8 @@ export interface ChatExtras {
   contextTokens?: number;
   contextWindow?: number;
   totalCostUsd?: number;
+  /** Amp only: what Amp recorded for this conversation's thread, read after each turn. */
+  ampBilling?: AmpThreadUsage;
   /** The agent's own categorised breakdown of the context window after the last turn. */
   contextUsage?: {
     totalTokens?: number;
@@ -574,6 +577,7 @@ export interface ChatSnapshot {
   contextTokens?: number;
   contextWindow?: number;
   totalCostUsd?: number;
+  ampBilling?: ChatExtras["ampBilling"];
   contextUsage?: ChatExtras["contextUsage"];
   rateLimit?: ChatExtras["rateLimit"];
   backgroundTasks?: ChatBackgroundTask[];
@@ -600,6 +604,7 @@ export function extrasOf(snapshot: ChatSnapshot): ChatExtras {
     contextTokens: snapshot.contextTokens,
     contextWindow: snapshot.contextWindow,
     totalCostUsd: snapshot.totalCostUsd,
+    ampBilling: snapshot.ampBilling,
     contextUsage: snapshot.contextUsage,
     rateLimit: snapshot.rateLimit,
     backgroundTasks: snapshot.backgroundTasks,

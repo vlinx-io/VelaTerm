@@ -26,6 +26,7 @@ const AGENT_BINS: &[(&str, &str)] = &[
     ("grok", "grok"),
     ("roo", "zoo"),
     ("droid", "droid"),
+    ("amp", "amp"),
 ];
 
 /// Script runtimes whose first argument is the program actually being run, as with a `#!/usr/bin/env node`

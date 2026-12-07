@@ -70,6 +70,7 @@ fn next_chat_session_name(
         SessionKind::Kimi => "Kimi Code",
         SessionKind::Grok => "Grok Build",
         SessionKind::Droid => "Droid",
+        SessionKind::Amp => "Amp",
         _ => return Err("Only chat sessions can be cleared".to_string()),
     };
     let prefix = format!("{label} ");
@@ -1217,12 +1218,12 @@ pub fn chat_start(
     let cwd = crate::host::spawn_dir(
         session.cwd.as_deref().filter(|c| !c.trim().is_empty()).or(project_root.as_deref()),
     );
-    if crate::agent::executable::resolve_launch_binary(ctx, session_id, session.kind)?
+    if crate::agent::executable::resolve_chat_launch_binary(ctx, session_id, session.kind)?
         == crate::agent::executable::LaunchBinary::Broken
     {
         return Err(format!("agent_not_installed:{}", session.kind.as_str()));
     }
-    let bin = crate::agent::executable::for_session(ctx, &session);
+    let bin = crate::agent::executable::chat_for_session(ctx, &session);
     let mut selection = session_settings::resolve(ctx, &session)?;
     if model.is_some() {
         selection.model = session_settings::clean(model);

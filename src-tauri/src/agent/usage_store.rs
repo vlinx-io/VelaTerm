@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::transcript::CodexUsage;
-use crate::agent::usage::{AntigravityUsage, ClaudeUsage, FetchError, GrokUsage, ZcodeUsage};
+use crate::agent::usage::{AmpUsage, AntigravityUsage, ClaudeUsage, FetchError, GrokUsage, ZcodeUsage};
 use crate::host::AppCtx;
 use crate::models::SessionKind;
 
@@ -93,6 +93,9 @@ pub struct UsageSnapshot {
     /// Defaults so snapshots persisted before Antigravity had a quota still load.
     #[serde(default)]
     pub antigravity: UsageEntry<AntigravityUsage>,
+    /// Defaults so snapshots persisted before Amp had a balance still load.
+    #[serde(default)]
+    pub amp: UsageEntry<AmpUsage>,
     /// True while automatic polling is enabled in settings; the panel hides its countdown when off.
     pub auto: bool,
     /// Effective poll interval in seconds, so the panel can count down to the next refresh.
@@ -107,12 +110,13 @@ pub enum Provider {
     Grok,
     Zcode,
     Antigravity,
+    Amp,
 }
 
 impl Provider {
     /// All providers, in the order the poller visits them.
-    const ALL: [Provider; 5] =
-        [Provider::Claude, Provider::Codex, Provider::Grok, Provider::Zcode, Provider::Antigravity];
+    const ALL: [Provider; 6] =
+        [Provider::Claude, Provider::Codex, Provider::Grok, Provider::Zcode, Provider::Antigravity, Provider::Amp];
 
     /// Parse the frontend's session-kind string; unknown names have no quota source.
     pub fn parse(s: &str) -> Option<Provider> {
@@ -122,6 +126,7 @@ impl Provider {
             "grok" => Some(Provider::Grok),
             "zcode" => Some(Provider::Zcode),
             "antigravity" => Some(Provider::Antigravity),
+            "amp" => Some(Provider::Amp),
             _ => None,
         }
     }
@@ -143,6 +148,8 @@ impl Provider {
             // the CLI when it answers `/usage`.
             Provider::Antigravity => crate::host::home_dir()
                 .is_some_and(|h| h.join(".gemini").join("antigravity-cli").is_dir()),
+            // Amp's per-user data directory, created on first run; the CLI itself says whether it is signed in.
+            Provider::Amp => crate::host::home_dir().is_some_and(|h| h.join(".local").join("share").join("amp").is_dir()),
         }
     }
 }
@@ -193,6 +200,7 @@ fn key(p: Provider) -> &'static str {
         Provider::Grok => "grok",
         Provider::Zcode => "zcode",
         Provider::Antigravity => "antigravity",
+        Provider::Amp => "amp",
     }
 }
 
@@ -340,6 +348,7 @@ fn fetch_one(ctx: &AppCtx, p: Provider, force: bool) -> bool {
         Provider::Grok => crate::agent::usage::grok_usage(force).map(StoredValue::Grok),
         Provider::Zcode => zcode_account_usage(ctx).map(StoredValue::Zcode),
         Provider::Antigravity => antigravity_account_usage(ctx).map(StoredValue::Antigravity),
+        Provider::Amp => amp_account_usage(ctx).map(StoredValue::Amp),
     };
 
     let mut guard = STATE.lock().unwrap();
@@ -369,6 +378,7 @@ fn fetch_one(ctx: &AppCtx, p: Provider, force: bool) -> bool {
         Ok(StoredValue::Grok(u)) => mark_ok(&mut st.snapshot.grok, u, now),
         Ok(StoredValue::Zcode(u)) => mark_ok(&mut st.snapshot.zcode, u, now),
         Ok(StoredValue::Antigravity(u)) => mark_ok(&mut st.snapshot.antigravity, u, now),
+        Ok(StoredValue::Amp(u)) => mark_ok(&mut st.snapshot.amp, u, now),
         // Keep the previous reading on failure: a stale number with a stale marker beats an empty panel.
         Err(e) => match p {
             Provider::Claude => mark_err(&mut st.snapshot.claude, e, now),
@@ -376,6 +386,7 @@ fn fetch_one(ctx: &AppCtx, p: Provider, force: bool) -> bool {
             Provider::Grok => mark_err(&mut st.snapshot.grok, e, now),
             Provider::Zcode => mark_err(&mut st.snapshot.zcode, e, now),
             Provider::Antigravity => mark_err(&mut st.snapshot.antigravity, e, now),
+            Provider::Amp => mark_err(&mut st.snapshot.amp, e, now),
         },
     }
     st.snapshot != before
@@ -402,6 +413,7 @@ enum StoredValue {
     Grok(GrokUsage),
     Zcode(ZcodeUsage),
     Antigravity(AntigravityUsage),
+    Amp(AmpUsage),
 }
 
 /// The ZCode plan quota, with the key of the plan the signed-in account holds. The key is read the way a
@@ -425,6 +437,15 @@ fn antigravity_account_usage(ctx: &AppCtx) -> Result<AntigravityUsage, FetchErro
         .ok_or_else(|| FetchError::from("Antigravity (agy) is not installed".to_string()))?;
     let dir = ctx.data_dir().map_err(FetchError::from)?;
     crate::agent::usage::antigravity_usage(&bin, &dir, &dir.join("agy-usage.log"))
+}
+
+/// The Amp balance, read by asking the installed `amp` for `usage`. It runs from VelaTerm's data directory so
+/// no user project is involved.
+fn amp_account_usage(ctx: &AppCtx) -> Result<AmpUsage, FetchError> {
+    let bin = crate::agent::executable::resolve(ctx, SessionKind::Amp, None)
+        .ok_or_else(|| FetchError::from("Amp is not installed".to_string()))?;
+    let dir = ctx.data_dir().map_err(FetchError::from)?;
+    crate::agent::usage::amp_usage(&bin, &dir)
 }
 
 /// Account-level Codex limits without any session context.
@@ -505,6 +526,9 @@ fn restore_once(ctx: &AppCtx) {
     if st.snapshot.antigravity.data.is_none() {
         st.snapshot.antigravity = snap.antigravity;
     }
+    if st.snapshot.amp.data.is_none() {
+        st.snapshot.amp = snap.amp;
+    }
 }
 
 /// Persist the snapshot so the next launch paints immediately. Failures are logged, never fatal.
@@ -533,6 +557,7 @@ mod tests {
         assert_eq!(Provider::parse("grok"), Some(Provider::Grok));
         assert_eq!(Provider::parse("zcode"), Some(Provider::Zcode));
         assert_eq!(Provider::parse("antigravity"), Some(Provider::Antigravity));
+        assert_eq!(Provider::parse("amp"), Some(Provider::Amp));
         assert_eq!(Provider::parse("terminal"), None);
     }
 
