@@ -2511,6 +2511,8 @@ const ko: typeof en = {
 
   // ── 승인을 기다리는 계획 ──
   "chat.plan.heading": "계획이 승인을 기다리고 있습니다",
+  "chat.plan.tab": "계획",
+  "chat.plan.openTab": "탭에서 열기",
   "chat.plan.implement": "승인하고 실행",
   "chat.plan.reject": "거부",
 

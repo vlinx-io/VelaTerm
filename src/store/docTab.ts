@@ -11,7 +11,7 @@ import type { GitChangeSide } from "../ipc/commands";
  * sandboxed preview with preview, source, and split modes; diff shows the file's uncommitted changes read-only;
  * changes lists a repository comparison's files beside the selected file's diff.
  */
-export type DocKind = "markdown" | "code" | "image" | "artifact" | "diff" | "changes";
+export type DocKind = "markdown" | "code" | "image" | "artifact" | "diff" | "changes" | "plan";
 
 /** One comparison a changes tab shows, and the file selected in it. */
 export interface ChangesTarget {
@@ -37,11 +37,11 @@ export interface DocTab {
   /** `"doc-" + genId()`, used as the visible openTabs ID. */
   id: string;
   /** Canonical absolute path suitable for exact deduplication. New drafts use an empty path until
-   * their first Save As assigns the real path. */
+   * their first Save As assigns the real path; plan snapshots have no file path. */
   path: string;
-  /** Basename displayed in the tab bar. */
+  /** Label displayed in the tab bar. */
   title: string;
-  /** Content type controlling editor/viewer dispatch; only Markdown exposes a mode switch. */
+  /** Content type controlling editor/viewer dispatch. */
   kind: DocKind;
   /** Current editor mode; meaningful for Markdown and artifacts, while code/image retain the source placeholder. */
   mode: DocMode;
@@ -63,6 +63,8 @@ export interface DocTab {
   diff?: { root: string; path: string };
   /** For kind=changes: the comparison shown. */
   changes?: ChangesTarget;
+  /** Read-only snapshot of the proposed Markdown, independent of the agent's filesystem. */
+  plan?: { text: string; cwd?: string; returnTabId?: string; returnPaneId?: string };
 }
 
 /** Markdown-family extensions start as kind=markdown in visual mode. */

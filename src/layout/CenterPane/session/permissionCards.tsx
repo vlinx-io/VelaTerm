@@ -26,6 +26,7 @@ import type { ChatPermission, QuestionAnswerSelection } from "../../../ipc/chat"
 import { QuestionText, useQuestionTranslation } from "../../../translation/Question";
 import { translationError } from "../../../translation/SettingsSection";
 import { Markdown } from "./markdown";
+import { OpenPlanButton } from "./OpenPlanButton";
 import { parsePermissionSuggestions, type Mode, type SuggestionOffer } from "./permissions";
 import {
   areQuestionsAnswered,
@@ -544,6 +545,7 @@ function PlanCard({
       <div className="sv-permission-head">
         <Icons.docLines size={13} />
         <span className="sv-permission-title">{t("chat.plan.heading")}</span>
+        <OpenPlanButton text={plan} />
       </div>
       <div className="sv-plan-body">
         <Markdown text={plan} />

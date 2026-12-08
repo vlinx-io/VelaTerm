@@ -2550,6 +2550,8 @@ const ru: typeof en = {
 
   // ── План, ожидающий одобрения ──
   "chat.plan.heading": "План ожидает одобрения",
+  "chat.plan.tab": "План",
+  "chat.plan.openTab": "Открыть во вкладке",
   "chat.plan.implement": "Одобрить и выполнить",
   "chat.plan.reject": "Отклонить",
 

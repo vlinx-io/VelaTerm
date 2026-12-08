@@ -1292,7 +1292,7 @@ export function TabBar() {
               projectId: "",
               groupId: null,
             };
-            const headItems: MenuItem[] = doc?.isNew
+            const headItems: MenuItem[] = doc.kind === "plan" ? [] : doc?.isNew
               ? buildScratchItems(scratchNode, { variant: "doc", showOpen: false, omitClose: true })
               : [{ label: t("tab.refreshFile"), onClick: () => refreshDocTab(tabId) }];
             const mdItems: MenuItem[] =
@@ -1307,7 +1307,7 @@ export function TabBar() {
                     },
                   ]
                 : [];
-            items = [...headItems, ...mdItems, { label: "", separator: true }, ...closeItems];
+            items = [...headItems, ...mdItems, ...(headItems.length || mdItems.length ? [{ label: "", separator: true }] : []), ...closeItems];
           } else if (taskTabs[tabId] || newSessionTabs[tabId]) {
             // A task or New Session tab has no session, file or node behind it: close actions only.
             items = closeItems;

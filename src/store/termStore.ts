@@ -958,7 +958,7 @@ export interface NewSessionTarget {
 }
 
 /** Restore a task's source only within the selected tab; other navigation keeps the first-leaf fallback. */
-function taskReturnLeaf(tree: PaneNode, tabId: string, task?: TaskTab) {
+function taskReturnLeaf(tree: PaneNode, tabId: string, task?: Pick<TaskTab, "returnTabId" | "returnPaneId">) {
   const source = task?.returnTabId === tabId && task.returnPaneId
     ? findLeaf(tree, task.returnPaneId)
     : null;
@@ -967,7 +967,7 @@ function taskReturnLeaf(tree: PaneNode, tabId: string, task?: TaskTab) {
 
 /**
  * Document tab parallel to terminal pane-tree tabs. It has no pane tree or session, so session reuse cannot
- * replace it and persistence omits it. Document content stays in the mounted `DocView`, not Zustand snapshots.
+ * replace it and persistence omits it. File content stays in the mounted `DocView`; plans hold an in-memory proposal.
  */
 
 interface TermStore {
@@ -1497,6 +1497,7 @@ interface TermStore {
    * Opens a document tab. Reopening an existing path focuses it and forces a disk reload; otherwise creates one.
    */
   openDocTab: (path: string) => void;
+  openPlanTab: (text: string, title: string, cwd?: string) => void;
   /** Creates a document shown beside a conversation and returns its ID; see `dockDocs`. */
   openDockDoc: (path: string) => string;
   /** Removes a document shown beside a conversation, discarding unsaved edits. */
@@ -3413,6 +3414,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       delete paneTrees[tabId];
       // Remove document/browser/task metadata when those tabs close.
       const docTabs = { ...state.docTabs };
+      const closingPlan = docTabs[tabId]?.plan;
       delete docTabs[tabId];
       const browserTabs = { ...state.browserTabs };
       delete browserTabs[tabId];
@@ -3424,10 +3426,11 @@ export const useTermStore = create<TermStore>((set, get) => ({
 
       let { activeTabId, activeSessionId, focusedPaneId } = state;
       if (activeTabId === tabId) {
-        const nextTab = openTabs[idx] ?? openTabs[idx - 1] ?? null;
+        const returnTab = closingPlan?.returnTabId;
+        const nextTab = returnTab && openTabs.includes(returnTab) ? returnTab : openTabs[idx] ?? openTabs[idx - 1] ?? null;
         activeTabId = nextTab;
         if (nextTab && paneTrees[nextTab]) {
-          const leaf = taskReturnLeaf(paneTrees[nextTab], nextTab, closingTask);
+          const leaf = taskReturnLeaf(paneTrees[nextTab], nextTab, closingPlan ?? closingTask);
           activeSessionId = leaf.sessionId;
           focusedPaneId = leaf.paneId;
         } else {
@@ -3468,7 +3471,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
     set((state) => {
       // Focus and reload an already-open canonical path because another `view` request asks for current content.
       const existing = Object.values(state.docTabs).find(
-        (d) => d.path === path && d.kind !== "diff" && d.kind !== "changes",
+        (d) => d.path === path && d.kind !== "diff" && d.kind !== "changes" && d.kind !== "plan",
       );
       if (existing) {
         return {
@@ -3488,6 +3491,29 @@ export const useTermStore = create<TermStore>((set, get) => ({
       return {
         docTabs: { ...state.docTabs, [tab.id]: tab },
         openTabs: [...state.openTabs, tab.id],
+        activeTabId: tab.id,
+        activeSessionId: null,
+        focusedPaneId: null,
+      };
+    });
+    saveLayoutTick();
+  },
+
+  openPlanTab: (text, title, cwd) => {
+    if (!text.trim()) return;
+    set((state) => {
+      const existing = Object.values(state.docTabs).find(
+        (d) => d.kind === "plan" && d.plan?.text === text && d.plan.cwd === cwd,
+      );
+      const origin = existing && state.activeTabId === existing.id ? existing.plan : {
+        text, cwd, returnTabId: state.activeTabId ?? undefined, returnPaneId: state.focusedPaneId ?? undefined,
+      };
+      const tab: DocTab = {
+        ...(existing ?? makeDocTab("")), title, kind: "plan", mode: existing?.mode ?? "visual", plan: origin,
+      };
+      return {
+        docTabs: { ...state.docTabs, [tab.id]: tab },
+        openTabs: existing ? state.openTabs : [...state.openTabs, tab.id],
         activeTabId: tab.id,
         activeSessionId: null,
         focusedPaneId: null,
@@ -4804,7 +4830,8 @@ export const useTermStore = create<TermStore>((set, get) => ({
     const inTaskTab = !!(
       local.activeTabId &&
       (local.taskTabs[local.activeTabId] ||
-        local.newSessionTabs[local.activeTabId])
+        local.newSessionTabs[local.activeTabId] ||
+        local.docTabs[local.activeTabId]?.kind === "plan")
     );
     const activeSessionId = inTaskTab ? local.activeSessionId : c.activeSessionId;
     set((s) => ({
@@ -4830,16 +4857,16 @@ export const useTermStore = create<TermStore>((set, get) => ({
         },
         { ...s.dormantSessions } as Record<SessionId, true>,
       ),
-      // Task and New Session tabs are client-local and absent from the peer's snapshot; keep this
+      // Task, plan and New Session tabs are client-local and absent from the peer's snapshot; keep this
       // client's own at the end so following the layout never closes them.
       openTabs: [
         ...c.openTabs,
         ...s.openTabs.filter(
-          (id) => (s.taskTabs[id] || s.newSessionTabs[id]) && !c.openTabs.includes(id),
+          (id) => (s.taskTabs[id] || s.newSessionTabs[id] || s.docTabs[id]?.kind === "plan") && !c.openTabs.includes(id),
         ),
       ],
       liveTabs: c.liveTabs,
-      pinnedTabs: c.pinnedTabs,
+      pinnedTabs: [...c.pinnedTabs, ...s.pinnedTabs.filter(id => s.docTabs[id]?.kind === "plan" && !c.pinnedTabs.includes(id))],
       activeTabId: inTaskTab ? s.activeTabId : c.activeTabId,
       lastActiveSessionTabId: c.lastActiveSessionTabId,
       activeSessionId,

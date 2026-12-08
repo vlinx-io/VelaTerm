@@ -2490,6 +2490,8 @@ const vi: typeof en = {
 
   // ── Kế hoạch đang chờ phê duyệt ──
   "chat.plan.heading": "Kế hoạch đang chờ phê duyệt",
+  "chat.plan.tab": "Kế hoạch",
+  "chat.plan.openTab": "Mở trong tab",
   "chat.plan.implement": "Phê duyệt và thực hiện",
   "chat.plan.reject": "Từ chối",
 

@@ -29,6 +29,8 @@ import {
   chatToolContextKey,
   chatHistorySessionId,
   hasBoundedChatDetails,
+  chatManifest,
+  readCompleteDetail,
   type ChatRow,
   type ChatImage,
   type ChatImageValue,
@@ -42,7 +44,8 @@ import { ChatImagePreview } from "./ChatImagePreview";
 import { Markdown } from "./markdown";
 import { hideCodexMemoryCitation } from "./codexMemoryCitation";
 import { ReplyTranslation, SentTranslation, useOriginalMessage } from "../../../translation/Message";
-import { parseAnsweredQuestions, type AnsweredQuestion } from "./questionForm";
+import { parseAnsweredQuestions, parsePlanText, type AnsweredQuestion } from "./questionForm";
+import { OpenPlanButton } from "./OpenPlanButton";
 import { artifactPaths, ToolBody, toolSummary } from "./toolCards";
 import { ArtifactCards } from "../doc/artifact/ArtifactCard";
 import { DeferredContents } from "./DeferredContents";
@@ -746,8 +749,19 @@ export function ToolCard({
     [running, isError, name, input, cwd],
   );
   if (answered) return <QuestionAnswerCard items={answered} />;
+  const plan = name === "ExitPlanMode" ? parsePlanText(input) : null;
+  const loadPlan = name === "ExitPlanMode" && source?.detailAvailable && !details ? async () => {
+    if (hasBoundedChatDetails(source)) {
+      const manifest = await chatManifest(source);
+      const field = manifest.fields.find(field => field.label === "input" && field.kind === "text" &&
+        (field.path.endsWith("/plan") || field.path === "/payload/item/text"));
+      return field ? readCompleteDetail(source, field) : null;
+    }
+    return parsePlanText((await loadChatTool(source)).input);
+  } : undefined;
+  const hasPlan = Boolean(plan || loadPlan);
   return (
-    <div className={"sv-tool" + (isError ? " sv-tool-error" : "") + (open ? " sv-tool-open" : "")}>
+    <div className={"sv-tool" + (isError ? " sv-tool-error" : "") + (open ? " sv-tool-open" : "") + (hasPlan ? " sv-tool-plan" : "")}>
       {/* The caret leads the line rather than trailing it: at the far end of a wide pane it sits a screen
           away from the name it opens, and reads as a stray glyph rather than as a disclosure. */}
       <button className="sv-tool-head" onClick={() => setOpen((v) => !v)}>
@@ -764,6 +778,7 @@ export function ToolCard({
         ) : null}
         {running ? <span className="sv-tool-pending">{t("session.toolRunning")}</span> : null}
       </button>
+      {hasPlan && <OpenPlanButton text={plan ?? undefined} load={loadPlan} />}
       {artifacts.length > 0 && <ArtifactCards paths={artifacts} />}
       {open && (
         <div className="sv-tool-body">

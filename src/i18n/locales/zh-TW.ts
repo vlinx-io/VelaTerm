@@ -2474,6 +2474,8 @@ const zhTW: typeof en = {
 
   // ── 等待核准的計畫 ──
   "chat.plan.heading": "計畫已就緒，等待核准",
+  "chat.plan.tab": "計畫",
+  "chat.plan.openTab": "在分頁中開啟",
   "chat.plan.implement": "核准並執行",
   "chat.plan.reject": "拒絕",
 

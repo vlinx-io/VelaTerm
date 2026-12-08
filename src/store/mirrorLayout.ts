@@ -158,7 +158,7 @@ function sessionIdsOf(node: PaneNode, into: Set<string>): void {
  * arrangement serialize identically — that byte equality is what stops the sync loop from feeding itself.
  */
 export function buildMirrorLayout(s: MirrorLayoutSource): MirrorLayout {
-  const openTabs = s.openTabs.filter((id) => !s.taskTabs[id] && !s.newSessionTabs?.[id]);
+  const openTabs = s.openTabs.filter((id) => !s.taskTabs[id] && !s.newSessionTabs?.[id] && s.docTabs[id]?.kind !== "plan");
   const tabIds = [...openTabs, ...s.liveTabs.filter((id) => !openTabs.includes(id))];
   const carried = tabIds.filter((id) => s.paneTrees[id]);
   const paneTrees = pick(s.paneTrees, carried);
@@ -170,7 +170,7 @@ export function buildMirrorLayout(s: MirrorLayoutSource): MirrorLayout {
     center: {
       openTabs,
       liveTabs: [...s.liveTabs],
-      pinnedTabs: [...s.pinnedTabs],
+      pinnedTabs: s.pinnedTabs.filter(id => s.docTabs[id]?.kind !== "plan"),
       activeTabId: active.activeTabId,
       lastActiveSessionTabId: s.lastActiveSessionTabId,
       activeSessionId: active.activeSessionId,
@@ -214,7 +214,7 @@ type PublishedActive = Pick<MirrorCenter, "activeTabId" | "activeSessionId" | "f
  */
 function publishedActive(s: MirrorLayoutSource, openTabs: string[]): PublishedActive {
   const own = { activeTabId: s.activeTabId, activeSessionId: s.activeSessionId, focusedPaneId: s.focusedPaneId };
-  const task = s.activeTabId ? s.taskTabs[s.activeTabId] ?? s.newSessionTabs?.[s.activeTabId] : undefined;
+  const task = s.activeTabId ? s.taskTabs[s.activeTabId] ?? s.newSessionTabs?.[s.activeTabId] ?? s.docTabs[s.activeTabId]?.plan : undefined;
   if (!task) return own;
   const activeTabId = task?.returnTabId && openTabs.includes(task.returnTabId)
     ? task.returnTabId :

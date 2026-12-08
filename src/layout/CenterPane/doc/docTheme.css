@@ -79,6 +79,28 @@
   font-size: var(--ui-fs-xs);
 }
 
+.docview-plan-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.docview-plan {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 24px clamp(16px, 4vw, 48px) 48px;
+  font-family: var(--chat-font);
+  font-size: var(--ui-fs-lg);
+  line-height: 1.65;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.docview-plan-source {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+}
+
 /* WYSIWYG/source segmented mode switch. */
 .docview-seg {
   flex: none;
