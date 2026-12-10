@@ -48,6 +48,7 @@ function Harness({ mobile = false, inline }: { mobile?: boolean; inline: Compose
     { id: "model", node: <button>Model</button> },
     { id: "effort", node: <button>Effort</button> },
     { id: "permission", node: <button>Permission</button> },
+    { id: "markdown", node: <button aria-label="Markdown">M</button> },
     { id: "serviceTier", node: <ControlChip glyph={null} label={choice} title="Speed" value={choice}
       options={[{ value: "standard", label: "Standard" }, { value: "fast", label: "Fast" }]} onPick={setChoice} /> },
   ];
@@ -196,4 +197,13 @@ describe("composer toolbar", () => {
     expect(document.querySelector(".sv-controls-secondary")).toBeNull();
     expect([...document.querySelectorAll(".sv-chip-slot")].map((el) => (el as HTMLElement).dataset.chip)).toEqual(["model", "effort"]);
   });
+});
+
+it("folds the optional Markdown chip into More when the pane is narrow", () => {
+  widths = { row: 100, more: 70, model: 80, markdown: 34 };
+  render(<Harness inline={["model", "markdown"]} />);
+  expect(screen.queryByRole("button", { name: "Markdown" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(screen.getByRole("button", { name: "Markdown" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
 });

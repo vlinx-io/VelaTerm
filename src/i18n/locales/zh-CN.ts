@@ -1049,6 +1049,8 @@ const zhCN: typeof en = {
   "settings.composerChip.tasks": "后台任务",
   "settings.composerChip.account": "账号",
   "settings.composerChip.codexCredits": "Codex 额度重置券",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Markdown 编辑器（桌面端）",
   "settings.fontDefault": "默认",
   "settings.fontDefaultWithName": (name: string) => `${name}（默认）`,
   "settings.fontSearch": "搜索字体…",

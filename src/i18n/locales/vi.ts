@@ -1056,6 +1056,8 @@ const vi: typeof en = {
   "settings.composerChip.tasks": "Tác vụ nền",
   "settings.composerChip.account": "Tài khoản",
   "settings.composerChip.codexCredits": "Lượt đặt lại giới hạn Codex",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Trình soạn thảo Markdown (máy tính)",
   "settings.fontDefault": "Mặc định",
   "settings.fontDefaultWithName": (name: string) => `${name} (mặc định)`,
   "settings.fontSearch": "Tìm phông chữ…",

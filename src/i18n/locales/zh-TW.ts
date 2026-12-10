@@ -1050,6 +1050,8 @@ const zhTW: typeof en = {
   "settings.composerChip.tasks": "背景工作",
   "settings.composerChip.account": "帳戶",
   "settings.composerChip.codexCredits": "Codex 額度重設券",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Markdown 編輯器（桌面版）",
   "settings.fontDefault": "預設", // Default
   "settings.fontDefaultWithName": (name: string) => `${name}（預設）`,
   "settings.fontSearch": "搜尋字型…",

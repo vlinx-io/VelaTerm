@@ -1060,6 +1060,8 @@ const es: typeof en = {
   "settings.composerChip.tasks": "Tareas en segundo plano",
   "settings.composerChip.account": "Cuenta",
   "settings.composerChip.codexCredits": "Créditos de restablecimiento de Codex",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Editor Markdown (escritorio)",
   "settings.fontDefault": "Predeterminada",
   "settings.fontDefaultWithName": (name: string) => `${name} (predeterminada)`,
   "settings.fontSearch": "Buscar fuentes…",

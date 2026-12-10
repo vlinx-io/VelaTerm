@@ -1740,10 +1740,11 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   color: var(--text-mid);
   cursor: pointer;
 }
-.sv-markdown-button:hover {
+.sv-chip.sv-markdown-button:hover {
   color: var(--text);
+  background: transparent;
 }
-.sv-markdown-button[aria-pressed="true"] {
+.sv-chip.sv-markdown-button[aria-pressed="true"] {
   color: var(--accent);
 }
 .sv-send {

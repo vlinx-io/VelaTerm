@@ -178,8 +178,9 @@ export interface PersistedSettings {
   chatLineHeight: number;
   /** Conversation letter spacing in pixels; null is automatic. */
   chatLetterSpacing: number | null;
-  /** Maximum size in MB that pasted or dropped conversation images are compressed down to before sending. */
+  /** Enable live Markdown editing in desktop chat composers. */
   markdownComposer: boolean;
+  /** Maximum size in MB that pasted or dropped conversation images are compressed down to before sending. */
   chatImageMaxMb: ChatImageMaxMb;
   /** Global shortcut overrides from action ID to chord; missing entries use shortcutRegistry defaults. */
   shortcutOverrides: Record<string, string>;
@@ -285,6 +286,7 @@ export const COMPOSER_CHIP_IDS = [
   "tasks",
   "account",
   "codexCredits",
+  "markdown",
 ] as const;
 export type ComposerChipId = (typeof COMPOSER_CHIP_IDS)[number];
 /** Delay thresholds offered for input latency logging, in milliseconds. */
@@ -443,8 +445,7 @@ function sanitizeReferSummary(value: unknown): ReferSummaryConfig {
 export function loadSettings(): PersistedSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    const legacyMarkdown = localStorage.getItem("vlx-composer-markdown") === "true";
-    if (!raw) return { ...SETTINGS_DEFAULTS, markdownComposer: legacyMarkdown };
+    if (!raw) return { ...SETTINGS_DEFAULTS };
     // Older versions stored boolean gpuRender and an app-wide defaultSessionEngine outside the current
     // shape; declare both solely for migration.
     const parsed = JSON.parse(raw) as Partial<PersistedSettings> & {
@@ -479,7 +480,7 @@ export function loadSettings(): PersistedSettings {
     merged.chatFontSize =
       merged.chatFontSize == null ? null : normalizeTextSize(merged.chatFontSize, DEFAULT_CONVERSATION_FONT_SIZE);
     merged.chatLineHeight = normalizeTextLineHeight(merged.chatLineHeight);
-    merged.markdownComposer = parsed.markdownComposer === undefined ? legacyMarkdown : parsed.markdownComposer === true;
+    merged.markdownComposer = parsed.markdownComposer === true;
     merged.chatImageMaxMb = normalizeChatImageMaxMb(parsed.chatImageMaxMb);
     merged.termLineHeight = normalizeTextLineHeight(merged.termLineHeight);
     merged.leftOptionAsMeta = merged.leftOptionAsMeta === true;

@@ -3,7 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, undo, redo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { continueMarkdownLine, leaveCodeBlock, liveMarkdown, composerMarkdownConfig } from "./markdownComposerFormatting";
+import { continueMarkdownLine, leaveCodeBlock, liveMarkdown, composerMarkdownConfig, composerIsComposing } from "./markdownComposerFormatting";
 
 it.each(["input.type.compose.start", "input.type.compose"])("leaves marked fence text and its selection intact during %s", userEvent => {
   const state = EditorState.create({ extensions: [markdown(), liveMarkdown] });
@@ -273,7 +273,7 @@ it.each(["-", "- ", "---", "==="])("does not turn preceding text into a heading:
     expect(view.contentDOM.querySelector(".cm-line")?.textContent).toBe(doc.trim());
     if (marker === "- ") {
       view.dispatch(view.state.replaceSelection("item"));
-      expect(view.contentDOM.querySelector(".sv-md-list-line")?.textContent).toBe("• item");
+      expect(view.contentDOM.querySelector(".sv-md-list-marker")?.closest(".cm-line")?.textContent).toBe("• item");
       expect(continueMarkdownLine(view)).toBe(true);
       expect(view.state.doc.toString()).toBe(doc + "- item\n- ");
     }
@@ -287,5 +287,57 @@ it("keeps hash-prefixed headings in the chat editor", () => {
     const heading = view.contentDOM.querySelector(".sv-md-heading-2");
     expect(heading?.textContent).toBe("## Heading");
     expect(heading?.querySelector(".sv-md-delimiter")?.textContent).toBe("## ");
+  } finally { view.destroy(); }
+});
+
+it("defers new projections during composition and refreshes them on compositionend", async () => {
+  const view = new EditorView({ state: EditorState.create({
+    doc: "x", extensions: [markdown(), liveMarkdown],
+  }) });
+  try {
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    expect(view.compositionStarted).toBe(true);
+    view.dispatch({ changes: { from: 0, to: 1, insert: "- item" }, userEvent: "input.type.compose" });
+    expect(view.contentDOM.querySelector(".sv-md-list-marker")).toBeNull();
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(view.compositionStarted).toBe(false);
+    expect(view.contentDOM.querySelector(".sv-md-list-marker")?.textContent).toBe("•");
+    expect(view.state.doc.toString()).toBe("- item");
+  } finally { view.destroy(); }
+});
+
+it("skips structural filters even for unannotated edits while the editor is composing", () => {
+  let composing = true;
+  const state = EditorState.create({ doc: "``", selection: { anchor: 2 },
+    extensions: [markdown(), liveMarkdown, composerIsComposing.of(() => composing)] });
+  const insert = { changes: { from: 2, insert: "`" }, selection: { anchor: 3 }, userEvent: "input.type" };
+  expect(state.update(insert).newDoc.toString()).toBe("```");
+  composing = false;
+  expect(state.update(insert).newDoc.toString()).toBe("```\n\n```");
+});
+
+it("keeps a large pasted code block literal and restores formatting after shrinking it", () => {
+  const doc = "```\ncode\n```";
+  const view = new EditorView({ state: EditorState.create({ doc, extensions: [markdown(), liveMarkdown] }) });
+  try {
+    expect(view.contentDOM.querySelector(".sv-md-code-line")).toBeTruthy();
+    const large = "```\n" + "log line\n".repeat(201) + "```";
+    view.dispatch({ changes: { from: 0, to: doc.length, insert: large }, userEvent: "input.paste" });
+    expect(view.state.doc.toString()).toBe(large);
+    expect(view.contentDOM.querySelector(".sv-md-code-line")).toBeNull();
+    expect(view.contentDOM.querySelector(".cm-line")?.textContent).toBe("```");
+    view.dispatch({ changes: { from: 0, to: large.length, insert: doc }, userEvent: "input.paste" });
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(view.contentDOM.querySelector(".sv-md-code-line")).toBeTruthy();
+  } finally { view.destroy(); }
+});
+
+it("skips projections for a very large single-line draft", () => {
+  const doc = "# " + "x".repeat(100_001);
+  const view = new EditorView({ state: EditorState.create({ doc, extensions: [markdown(), liveMarkdown] }) });
+  try {
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(view.contentDOM.querySelector(".sv-md-heading")).toBeNull();
   } finally { view.destroy(); }
 });

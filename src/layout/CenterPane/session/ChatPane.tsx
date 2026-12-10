@@ -11,6 +11,7 @@
 
 import { useAgentPermissions, savePermissionDefault } from "../../../hooks/useAgentPermissions";
 import { permissionLabelKeyFor } from "../../../components/AgentPermissionSelect";
+import { isImeComposing } from "../../../hooks/textInputGuards";
 import { useSessionPermissionState } from "../../../hooks/useSessionPermissionState";
 import { currentPermissionLabel, PermissionStateDetails } from "../../../components/PermissionStateDetails";
 import { type SetStateAction, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -717,7 +718,7 @@ export function ChatPane({
   }, [inputLatencyLog, session.id]);
   // Lets the session tree hand the keyboard to this composer the way it hands it to a terminal.
   useEffect(() => registerComposer(session.id, () => markdownRef.current ?? inputRef.current), [session.id]);
-  // Where the caret belongs once a chosen suggestion has been rendered into the textarea.
+  // Where the caret belongs once a chosen suggestion has been rendered into the composer.
   const placeCaret = useRef<number | null>(null);
   // Whether the reader is following the end of the conversation. Scrolling up parks the view, so an
   // arriving message does not pull the text out from under someone reading back.
@@ -2859,7 +2860,7 @@ export function ChatPane({
     focusInput();
   };
 
-  // The chosen text reaches the textarea on the next render, so the caret can only be moved after it.
+  // The chosen text reaches the composer on the next render; then move the caret.
   useEffect(() => {
     const at = placeCaret.current;
     if (at === null) return;
@@ -2883,9 +2884,9 @@ export function ChatPane({
   const behaviorOf = (e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey">): SendBehavior =>
     !busy ? "queue" : e.metaKey || e.ctrlKey ? "interrupt" : e.altKey && supportsSteering(session.kind) ? "steer" : "queue";
 
-  const composerKeyDown = (e: Pick<KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey" | "keyCode" | "preventDefault" | "stopPropagation">, isComposing: boolean) => {
+  const composerKeyDown = (e: KeyboardEvent | React.KeyboardEvent) => {
     // Candidate navigation and confirmation belong to the input method, including WebKit’s trailing keydown.
-    if (isComposing || e.keyCode === 229) return;
+    if (isImeComposing(e)) return;
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
         !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       // An open list takes the arrows; input history waits until it is closed.
@@ -3208,6 +3209,15 @@ export function ChatPane({
     <AgentAccountMenu provider={authProvider} sessionId={session.id} state={authState} busy={turnStartedAt !== undefined} />
   ) });
   if (session.kind === "codex") composerChips.push({ id: "codexCredits", node: <CodexResetCredits /> });
+  if (!mobile) composerChips.push({ id: "markdown", node: (
+    <button type="button" className="sv-chip sv-markdown-button"
+      aria-label={t("chat.composerMarkdown")} title={t("chat.composerMarkdown")}
+      aria-pressed={markdownMode} onClick={toggleMarkdownMode}>
+      <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
+        <path d={siMarkdown.path} />
+      </svg>
+    </button>
+  ) });
 
   // What is typed decides the button, not what the agent is doing: with text in the box the action is
   // always "send" — queued while a turn runs — and only an empty box during a turn turns it into the
@@ -3796,7 +3806,7 @@ export function ChatPane({
                 placeholderText={composerPlaceholder}
                 onChange={(text, at) => { updateDraft(text); setCaret(at); }}
                 onCaret={setCaret}
-                onKeyDown={e => composerKeyDown(e, e.isComposing)}
+                onKeyDown={composerKeyDown}
                 onPaste={onPaste}
                 onContextMenu={composerMenu.onContextMenu}
               /> : <textarea
@@ -3815,7 +3825,7 @@ export function ChatPane({
                 onKeyUp={syncCaret}
                 onClick={syncCaret}
                 onSelect={syncCaret}
-                onKeyDown={e => composerKeyDown(e, e.nativeEvent.isComposing)}
+                onKeyDown={composerKeyDown}
               />}
               {mobile && <div className="sv-quick-actions">
                 <ComposerOptionsButton expanded={composerOptions.expanded} onToggle={composerOptions.toggle} />
@@ -3838,13 +3848,6 @@ export function ChatPane({
               <ComposerToolbar mobile={mobile} chips={composerChips} inline={["translation", ...composerInlineChips, "deepseekApi"]}
                 actions={<>
                   <UsageMeter extras={extras} />
-                  {!mobile && <button type="button" className="sv-markdown-button"
-                    aria-label={t("chat.composerMarkdown")} title={t("chat.composerMarkdown")}
-                    aria-pressed={markdownMode} onClick={toggleMarkdownMode}>
-                    <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
-                      <path d={siMarkdown.path} />
-                    </svg>
-                  </button>}
                   {busy && supportsSteering(session.kind) && (
                     <button
                       className="sv-steer"

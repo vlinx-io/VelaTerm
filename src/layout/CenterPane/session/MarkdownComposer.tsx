@@ -5,10 +5,13 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { isImeComposing } from "../../../hooks/textInputGuards";
 import type { CustomTextField } from "./useTextFieldMenu";
-import { liveMarkdown, markdownNewline, leaveCodeBlock, composerMarkdownConfig } from "./markdownComposerFormatting";
+import { liveMarkdown, markdownNewline, leaveCodeBlock, composerMarkdownConfig, composerIsComposing } from "./markdownComposerFormatting";
 import { languages } from "@codemirror/language-data";
 import { vlxHighlight } from "../doc/docHighlight";
+
+const IME_ENTER_REPLAY_WINDOW_MS = 16;
 
 const highlight = HighlightStyle.define([
   { tag: tags.heading, fontWeight: "650" },
@@ -43,6 +46,7 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
   latest.current = props;
   const editability = useRef(new Compartment());
   const hint = useRef(new Compartment());
+  const imeKeydownAt = useRef<number | null>(null);
   const { editorRef, value, disabled, placeholderText } = props;
   useLayoutEffect(() => {
     if (!host.current) return;
@@ -53,8 +57,20 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
         doc: initial.value,
         selection: { anchor: Math.min(initial.caret, initial.value.length) },
         extensions: [
-          markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, extensions: composerMarkdownConfig }), syntaxHighlighting(highlight), syntaxHighlighting(vlxHighlight), liveMarkdown, history(), EditorView.lineWrapping,
-          keymap.of([{ key: "ArrowDown", run: leaveCodeBlock }, { key: "Shift-Enter", run: markdownNewline }, { key: "Backspace", run: deleteMarkupBackward }, ...defaultKeymap, ...historyKeymap]),
+          markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, extensions: composerMarkdownConfig }),
+          syntaxHighlighting(highlight),
+          syntaxHighlighting(vlxHighlight),
+          liveMarkdown,
+          history(),
+          EditorView.lineWrapping,
+          composerIsComposing.of(() => editorRef.current?.compositionStarted ?? false),
+          keymap.of([
+            { key: "ArrowDown", run: leaveCodeBlock },
+            { key: "Shift-Enter", run: markdownNewline },
+            { key: "Backspace", run: deleteMarkupBackward },
+            ...defaultKeymap,
+            ...historyKeymap,
+          ]),
           editability.current.of([EditorState.readOnly.of(initial.disabled), EditorView.editable.of(!initial.disabled)]),
           hint.current.of(EditorView.contentAttributes.of({ "aria-placeholder": initial.placeholderText })),
           EditorView.contentAttributes.of({ "aria-label": initial.label, "aria-multiline": "true" }),
@@ -97,11 +113,25 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
     data-placeholder={value.length === 0 ? placeholderText : undefined}
     style={props.style}
     onKeyDownCapture={event => {
-      // Let the browser handle IME keys before chat shortcuts or editor keymaps can consume them.
-      if (event.nativeEvent.isComposing || event.keyCode === 229 || editorRef.current?.compositionStarted) {
+      // WebKitGTK can replay an IME-handled Enter immediately after compositionend. Its timestamp
+      // can differ slightly from the 229 keydown, and CodeMirror may still be flushing the commit.
+      if (event.key === "Enter" && !isImeComposing(event) &&
+          imeKeydownAt.current !== null && Math.abs(event.nativeEvent.timeStamp - imeKeydownAt.current) <= IME_ENTER_REPLAY_WINDOW_MS) {
+        imeKeydownAt.current = null;
+        event.preventDefault();
         event.stopPropagation();
+        return;
       }
+      // Let the browser handle IME keys before chat shortcuts or editor keymaps can consume them.
+      if (isImeComposing(event) || editorRef.current?.compositionStarted) {
+        if (event.key === "Unidentified" && event.keyCode === 229) imeKeydownAt.current = event.nativeEvent.timeStamp;
+        event.stopPropagation();
+        return;
+      }
+      imeKeydownAt.current = null;
     }}
+    onKeyUpCapture={() => { imeKeydownAt.current = null; }}
+    onBlurCapture={() => { imeKeydownAt.current = null; }}
     onClick={() => {
       const view = editorRef.current;
       if (!view || view.state.readOnly || view.state.doc.length !== 0) return;
@@ -122,6 +152,9 @@ export function markdownTextField(view: EditorView): CustomTextField {
     focus: () => view.focus(),
     setSelectionRange: (from, to) => view.dispatch({ selection: { anchor: from, head: to } }),
     select: () => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }),
-    replaceSelection: text => { view.focus(); view.dispatch(view.state.replaceSelection(text)); },
+    replaceSelection(text) {
+      view.focus();
+      view.dispatch({ ...view.state.replaceSelection(text), userEvent: text ? "input.paste" : "delete.cut" });
+    },
   };
 }

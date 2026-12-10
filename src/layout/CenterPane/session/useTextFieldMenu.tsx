@@ -28,6 +28,7 @@ export interface CustomTextField {
 }
 type TextField = NativeTextField | CustomTextField;
 const fieldElement = (field: TextField) => "element" in field ? field.element : field;
+const canEdit = (field: TextField) => fieldElement(field).isConnected && !field.disabled && !field.readOnly;
 const replaceSelection = (field: TextField, text: string) =>
   "element" in field ? field.replaceSelection(text) : replaceTextFieldSelection(field, text);
 
@@ -67,13 +68,14 @@ export function useTextFieldMenu({
       const canAttach = Boolean(onImage) && acceptsImages;
       const resolved = await resolveClipboardFiles([], { loadMissingImages: canAttach }).catch(() => null);
       if (resolved) {
+        if (!canEdit(field)) return;
         if (canAttach && onImage && resolved.imageFiles.length) {
           for (const image of resolved.imageFiles) onImage(image);
         }
         const paths = canAttach ? resolved.otherPaths : resolved.allPaths;
         if (paths.length) {
           if (onPaths) onPaths(paths);
-          else if (!("element" in field) && field.isConnected && !field.disabled) insertPathsIntoTextField(field, paths);
+          else if (!("element" in field)) insertPathsIntoTextField(field, paths);
         }
         return;
       }
@@ -81,12 +83,12 @@ export function useTextFieldMenu({
     if (onImage && env.isTauri) {
       const image = await imageFromNativeClipboard().catch(() => null);
       if (image) {
-        onImage(image);
+        if (canEdit(field)) onImage(image);
         return;
       }
     }
     const text = await platform.clipboard.readText();
-    if (text && fieldElement(field).isConnected && !field.disabled) replaceSelection(field, text);
+    if (text && canEdit(field)) replaceSelection(field, text);
   };
   return {
     onContextMenu: (event: MouseEvent<HTMLElement>) => {
@@ -106,7 +108,7 @@ export function useTextFieldMenu({
         const { field, start, end, selected } = menu;
         void write(selected).then(() => {
           // The write can outlast further typing; never delete text that has since changed.
-          if (!fieldElement(field).isConnected || field.disabled || field.readOnly || field.value.slice(start, end) !== selected) return;
+          if (!canEdit(field) || field.value.slice(start, end) !== selected) return;
           field.setSelectionRange(start, end);
           replaceSelection(field, "");
         }).catch(copyFailed);

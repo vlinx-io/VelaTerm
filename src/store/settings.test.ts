@@ -6,25 +6,25 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPOSER_CHIP_IDS, DEFAULT_COMPOSER_INLINE_CHIPS, SETTINGS_KEY, defaultEngineFor, loadSettings, sanitizeComposerInlineChips, saveSettings } from "./settings";
 import { useTermStore } from "./termStore";
 
-it("migrates the standalone Markdown preference and gives the shared setting precedence", () => {
+it("defaults to plain text and persists the shared Markdown setting", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   const previous = useTermStore.getState().markdownComposer;
   const saved = localStorage.getItem(SETTINGS_KEY);
   try {
     localStorage.removeItem(SETTINGS_KEY);
-    localStorage.setItem("vlx-composer-markdown", "true");
+    expect(loadSettings().markdownComposer).toBe(false);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ markdownComposer: "true" }));
+    expect(loadSettings().markdownComposer).toBe(false);
+    useTermStore.getState().setMarkdownComposer(true);
     expect(loadSettings().markdownComposer).toBe(true);
-    localStorage.setItem(SETTINGS_KEY, "{}");
-    expect(loadSettings().markdownComposer).toBe(true);
+    useTermStore.setState({ markdownComposer: false });
+    useTermStore.getState().hydrateSettingsFromCache();
+    expect(useTermStore.getState().markdownComposer).toBe(true);
     useTermStore.getState().setMarkdownComposer(false);
     expect(loadSettings().markdownComposer).toBe(false);
-    useTermStore.setState({ markdownComposer: true });
-    useTermStore.getState().hydrateSettingsFromCache();
-    expect(useTermStore.getState().markdownComposer).toBe(false);
   } finally {
     vi.unstubAllGlobals();
     useTermStore.setState({ markdownComposer: previous });
-    localStorage.removeItem("vlx-composer-markdown");
     if (saved === null) localStorage.removeItem(SETTINGS_KEY);
     else localStorage.setItem(SETTINGS_KEY, saved);
   }

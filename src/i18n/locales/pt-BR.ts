@@ -1060,6 +1060,8 @@ const ptBR: typeof en = {
   "settings.composerChip.tasks": "Tarefas em segundo plano",
   "settings.composerChip.account": "Conta",
   "settings.composerChip.codexCredits": "Créditos de redefinição do Codex",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Editor Markdown (desktop)",
   "settings.fontDefault": "Padrão",
   "settings.fontDefaultWithName": (name: string) => `${name} (padrão)`,
   "settings.fontSearch": "Pesquisar fontes…",

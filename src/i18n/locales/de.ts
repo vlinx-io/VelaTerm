@@ -1059,6 +1059,8 @@ const de: typeof en = {
   "settings.composerChip.tasks": "Hintergrundaufgaben",
   "settings.composerChip.account": "Konto",
   "settings.composerChip.codexCredits": "Codex-Reset-Guthaben",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Markdown-Editor (Desktop)",
   "settings.fontDefault": "Standard",
   "settings.fontDefaultWithName": (name: string) => `${name} (Standard)`,
   "settings.fontSearch": "Schriftarten suchen…",

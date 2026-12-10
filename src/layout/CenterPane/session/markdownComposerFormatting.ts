@@ -1,7 +1,7 @@
 import { insertNewline } from "@codemirror/commands";
 import { insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
-import { countColumn, EditorState, EditorSelection, type ChangeSpec, type Range, type Transaction } from "@codemirror/state";
+import { countColumn, EditorState, EditorSelection, Facet, type ChangeSpec, type Range, type Text, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 
 class MarkerWidget extends WidgetType {
@@ -33,9 +33,28 @@ const delimiter = Decoration.mark({ class: "sv-md-delimiter", attributes: { "ari
 const inlineMarks = new Set(["EmphasisMark", "StrikethroughMark"]);
 const formatLine = (className: string) => Decoration.line({ class: className });
 
+// Bound work for large pasted logs/diffs; raw Markdown remains editable above either limit.
+const MAX_FORMATTED_LINES = 200;
+const MAX_FORMATTED_CHARS = 100_000;
+
+function withinFormattingLimit(doc: Text) {
+  return doc.lines <= MAX_FORMATTED_LINES && doc.length <= MAX_FORMATTED_CHARS;
+}
+
+// Transaction filters run on state, so the editor supplies its live composition status.
+export const composerIsComposing = Facet.define<() => boolean, () => boolean>({
+  combine: values => values[0] ?? (() => false),
+});
+
+function skipStructuralEdit(tr: Transaction) {
+  return tr.startState.facet(composerIsComposing)() || tr.isUserEvent("input.type.compose") ||
+    !withinFormattingLimit(tr.startState.doc) || !withinFormattingLimit(tr.newDoc);
+}
+
 /** A live, editable projection of the raw prompt. Replacement widgets conceal only parsed Markdown
  * syntax; incomplete or escaped syntax stays literal. Selecting inside a delimiter exposes it. */
 function decorations(state: EditorState): { visible: DecorationSet; atomic: DecorationSet } {
+  if (!withinFormattingLimit(state.doc)) return { visible: Decoration.none, atomic: Decoration.none };
   const visible: Range<Decoration>[] = [];
   const atomic: Range<Decoration>[] = [];
   const { doc, selection } = state;
@@ -80,11 +99,9 @@ function decorations(state: EditorState): { visible: DecorationSet; atomic: Deco
           conceal(from, to);
         }
       } else if (name === "ListMark") {
-        const line = doc.lineAt(from);
         const ordered = parent?.parent?.name === "OrderedList";
         const text = ordered ? doc.sliceString(from, to) : "•";
         conceal(from, to, new MarkerWidget(text, "sv-md-list-marker"));
-        addLine(line.from, "sv-md-list-line");
       } else if (name === "QuoteMark") {
         conceal(from, to, new MarkerWidget("", "sv-md-quote-marker"));
         addLine(from, "sv-md-quote-line");
@@ -135,19 +152,43 @@ function decorations(state: EditorState): { visible: DecorationSet; atomic: Deco
 const projection = ViewPlugin.fromClass(class {
   decorations: DecorationSet;
   atomic: DecorationSet;
+  private refreshPending = false;
+  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   constructor(view: EditorView) {
     const result = decorations(view.state);
     this.decorations = result.visible;
     this.atomic = result.atomic;
   }
   update(update: ViewUpdate) {
-    if (update.docChanged || update.selectionSet || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+    if (update.view.compositionStarted || update.transactions.some(tr => tr.isUserEvent("input.type.compose"))) {
+      // Preserve existing widgets and DOM boundaries while the IME owns the marked text.
+      this.decorations = this.decorations.map(update.changes);
+      this.atomic = this.atomic.map(update.changes);
+      this.refreshPending = true;
+      if (!update.view.compositionStarted) this.refreshAfterComposition(update.view);
+      return;
+    }
+    if (this.refreshPending || update.docChanged || update.selectionSet || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      this.refreshPending = false;
       const result = decorations(update.state);
       this.decorations = result.visible;
       this.atomic = result.atomic;
     }
   }
-}, { decorations: value => value.decorations });
+  refreshAfterComposition(view: EditorView) {
+    clearTimeout(this.refreshTimer);
+    // The final marked-text transaction may arrive after the compositionend event.
+    this.refreshTimer = setTimeout(() => {
+      if (this.refreshPending && !view.compositionStarted) view.dispatch({});
+    }, 0);
+  }
+  destroy() { clearTimeout(this.refreshTimer); }
+}, {
+  decorations: value => value.decorations,
+  eventObservers: {
+    compositionend(_event, view) { this.refreshAfterComposition(view); },
+  },
+});
 
 export const liveMarkdown = [
   projection,
@@ -160,7 +201,7 @@ export const liveMarkdown = [
   ]),
   EditorView.atomicRanges.of(view => view.compositionStarted ? Decoration.none : view.plugin(projection)?.atomic ?? Decoration.none),
   EditorState.transactionFilter.of(tr => {
-    if (tr.isUserEvent("input.type.compose") || !tr.docChanged || !tr.isUserEvent("input") || !tr.startState.selection.main.empty ||
+    if (skipStructuralEdit(tr) || !tr.docChanged || !tr.isUserEvent("input") || !tr.startState.selection.main.empty ||
         tr.newSelection.ranges.length !== 1 || !tr.newSelection.main.empty) return tr;
     const pos = tr.newSelection.main.head;
     const line = tr.newDoc.lineAt(pos);
@@ -183,7 +224,7 @@ export const liveMarkdown = [
   }),
   EditorState.transactionFilter.of(protectCodeStructure),
   EditorState.transactionFilter.of(tr => {
-    if (tr.isUserEvent("input.type.compose") || !tr.selection || !tr.newSelection.main.empty) return tr;
+    if (skipStructuralEdit(tr) || !tr.selection || !tr.newSelection.main.empty) return tr;
     const pos = tr.newSelection.main.head;
     const target = codeCaretPosition(tr.state, pos);
     return target === pos ? tr : [tr, { selection: EditorSelection.cursor(target), sequential: true }];
@@ -209,7 +250,7 @@ function codeCaretPosition(state: EditorState, pos: number): number {
 
 /** Editing visible text must never leave half a hidden fence in the document. */
 function protectCodeStructure(tr: Transaction) {
-  if (tr.isUserEvent("input.type.compose") || !tr.docChanged || !(tr.isUserEvent("input") || tr.isUserEvent("delete"))) return tr;
+  if (skipStructuralEdit(tr) || !tr.docChanged || !(tr.isUserEvent("input") || tr.isUserEvent("delete"))) return tr;
   const edits: { from: number; to: number }[] = [];
   tr.changes.iterChanges((from, to) => edits.push({ from, to }));
   const repairs: ChangeSpec[] = [];
@@ -260,7 +301,7 @@ function protectCodeStructure(tr: Transaction) {
 
 function moveAcrossCodeBoundary(view: EditorView, direction: -1 | 1, vertical: boolean): boolean {
   const { state } = view;
-  if (state.readOnly || state.selection.ranges.length !== 1 || !state.selection.main.empty) return false;
+  if (view.compositionStarted || !withinFormattingLimit(state.doc) || state.readOnly || state.selection.ranges.length !== 1 || !state.selection.main.empty) return false;
   const pos = state.selection.main.head;
   let boundary: { from: number; to: number } | null = null;
   syntaxTree(state).iterate({ enter(node) {
@@ -288,7 +329,7 @@ function moveAcrossCodeBoundary(view: EditorView, direction: -1 | 1, vertical: b
 
 function protectClosingFence(view: EditorView, direction: -1 | 1): boolean {
   const { state } = view;
-  if (state.readOnly || !state.selection.main.empty) return false;
+  if (view.compositionStarted || !withinFormattingLimit(state.doc) || state.readOnly || !state.selection.main.empty) return false;
   const pos = state.selection.main.head;
   let target: number | null = null;
   let unwrap: { from: number; to: number; insert: string } | null = null;
@@ -334,7 +375,7 @@ function staysOnWrappedLine(view: EditorView, direction: -1 | 1) {
 /** Step past the concealed closing fence, creating a following line when needed. */
 export function leaveCodeBlock(view: EditorView): boolean {
   const { state } = view;
-  if (state.readOnly || state.selection.ranges.length !== 1 || !state.selection.main.empty) return false;
+  if (view.compositionStarted || !withinFormattingLimit(state.doc) || state.readOnly || state.selection.ranges.length !== 1 || !state.selection.main.empty) return false;
   const pos = state.selection.main.head;
   let node = syntaxTree(state).resolve(pos, -1);
   while (node.parent && node.name !== "FencedCode") node = node.parent;
@@ -369,7 +410,7 @@ export function leaveCodeBlock(view: EditorView): boolean {
 /** Continue the current Markdown structure when inserting a line break. */
 export function continueMarkdownLine(view: EditorView): boolean {
   const { state } = view;
-  if (state.readOnly || state.selection.ranges.length !== 1) return false;
+  if (view.compositionStarted || !withinFormattingLimit(state.doc) || state.readOnly || state.selection.ranges.length !== 1) return false;
   const pos = state.selection.main.head;
   let node = syntaxTree(state).resolve(pos, -1);
   while (!node.type.isTop) {

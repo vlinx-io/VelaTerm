@@ -1058,6 +1058,8 @@ const ja: typeof en = {
   "settings.composerChip.tasks": "バックグラウンドタスク",
   "settings.composerChip.account": "アカウント",
   "settings.composerChip.codexCredits": "Codex リセット券",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Markdown エディター（デスクトップ）",
   "settings.fontDefault": "デフォルト",
   "settings.fontDefaultWithName": (name: string) => `${name}（デフォルト）`,
   "settings.fontSearch": "フォントを検索…",

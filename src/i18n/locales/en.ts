@@ -1061,6 +1061,8 @@ const en = {
   "settings.composerChip.tasks": "Background tasks",
   "settings.composerChip.account": "Account",
   "settings.composerChip.codexCredits": "Codex reset credits",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Markdown editor (desktop)",
   "settings.fontDefault": "Default",
   "settings.fontDefaultWithName": (name: string) => `${name} (default)`,
   "settings.fontSearch": "Search fonts…",

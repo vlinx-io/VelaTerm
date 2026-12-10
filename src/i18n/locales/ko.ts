@@ -1058,6 +1058,8 @@ const ko: typeof en = {
   "settings.composerChip.tasks": "백그라운드 작업",
   "settings.composerChip.account": "계정",
   "settings.composerChip.codexCredits": "Codex 초기화 이용권",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Markdown 편집기 (데스크톱)",
   "settings.fontDefault": "기본값",
   "settings.fontDefaultWithName": (name: string) => `${name} (기본값)`,
   "settings.fontSearch": "글꼴 검색…",

@@ -1240,8 +1240,9 @@ interface TermStore {
   chatLineHeight: number;
   /** Conversation letter spacing in pixels, or `null` for automatic. */
   chatLetterSpacing: number | null;
-  /** Maximum size in MB that conversation images are compressed down to before sending. */
+  /** Enable live Markdown editing in desktop chat composers. */
   markdownComposer: boolean;
+  /** Maximum size in MB that conversation images are compressed down to before sending. */
   chatImageMaxMb: ChatImageMaxMb;
   /** Custom global shortcut overrides by action ID. */
   shortcutOverrides: Record<string, string>;
@@ -1819,8 +1820,8 @@ interface TermStore {
   setChatCodeFontFamily: (v: string | null) => void;
   /** Conversation letter spacing in pixels, clamped to -1–2; `null` is automatic. */
   setChatLetterSpacing: (v: number | null) => void;
-  /** Maximum size in MB that conversation images are compressed down to before sending. */
   setMarkdownComposer: (enabled: boolean) => void;
+  /** Maximum size in MB that conversation images are compressed down to before sending. */
   setChatImageMaxMb: (v: ChatImageMaxMb) => void;
   /** Restores every conversation font setting together. */
   resetChatTypography: () => void;
