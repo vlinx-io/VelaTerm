@@ -424,6 +424,7 @@ const ko: typeof en = {
   "common.save": "저장", // Save
   "common.create": "생성", // Create
   "common.close": "닫기", // Close
+  "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Markdown 형식으로 복사",
   "chat.copyEntireMessage": "메시지 전체 복사",
   "chat.quoteSelection": "답장에 인용",
@@ -1057,6 +1058,8 @@ const ko: typeof en = {
   "settings.composerChip.tasks": "백그라운드 작업",
   "settings.composerChip.account": "계정",
   "settings.composerChip.codexCredits": "Codex 초기화 이용권",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Markdown 편집기 (데스크톱)",
   "settings.fontDefault": "기본값",
   "settings.fontDefaultWithName": (name: string) => `${name} (기본값)`,
   "settings.fontSearch": "글꼴 검색…",

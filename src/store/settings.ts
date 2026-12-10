@@ -178,6 +178,8 @@ export interface PersistedSettings {
   chatLineHeight: number;
   /** Conversation letter spacing in pixels; null is automatic. */
   chatLetterSpacing: number | null;
+  /** Enable live Markdown editing in desktop chat composers. */
+  markdownComposer: boolean;
   /** Maximum size in MB that pasted or dropped conversation images are compressed down to before sending. */
   chatImageMaxMb: ChatImageMaxMb;
   /** Global shortcut overrides from action ID to chord; missing entries use shortcutRegistry defaults. */
@@ -284,6 +286,7 @@ export const COMPOSER_CHIP_IDS = [
   "tasks",
   "account",
   "codexCredits",
+  "markdown",
 ] as const;
 export type ComposerChipId = (typeof COMPOSER_CHIP_IDS)[number];
 /** Delay thresholds offered for input latency logging, in milliseconds. */
@@ -346,6 +349,7 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   chatFontSize: null,
   chatLineHeight: DEFAULT_TERMINAL_LINE_HEIGHT,
   chatLetterSpacing: null,
+  markdownComposer: false,
   chatImageMaxMb: DEFAULT_CHAT_IMAGE_MAX_MB,
   shortcutOverrides: {},
   agentDefaults: {},
@@ -476,6 +480,7 @@ export function loadSettings(): PersistedSettings {
     merged.chatFontSize =
       merged.chatFontSize == null ? null : normalizeTextSize(merged.chatFontSize, DEFAULT_CONVERSATION_FONT_SIZE);
     merged.chatLineHeight = normalizeTextLineHeight(merged.chatLineHeight);
+    merged.markdownComposer = parsed.markdownComposer === true;
     merged.chatImageMaxMb = normalizeChatImageMaxMb(parsed.chatImageMaxMb);
     merged.termLineHeight = normalizeTextLineHeight(merged.termLineHeight);
     merged.leftOptionAsMeta = merged.leftOptionAsMeta === true;

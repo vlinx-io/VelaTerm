@@ -75,7 +75,7 @@ export function setComposerHeight(height: number | null) {
  * Drag the top edge of the composer: moving up makes the text box taller, since the composer is anchored
  * to the bottom of the pane. The box never grows past most of the pane, so some transcript stays visible.
  */
-export function startComposerResize(e: React.MouseEvent<HTMLElement>, input: HTMLTextAreaElement | null, heightOffset = 0) {
+export function startComposerResize(e: React.MouseEvent<HTMLElement>, input: HTMLElement | null, heightOffset = 0) {
   if (!input || e.button !== 0) return;
   e.preventDefault();
   const startY = e.clientY;

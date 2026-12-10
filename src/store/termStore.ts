@@ -1240,6 +1240,8 @@ interface TermStore {
   chatLineHeight: number;
   /** Conversation letter spacing in pixels, or `null` for automatic. */
   chatLetterSpacing: number | null;
+  /** Enable live Markdown editing in desktop chat composers. */
+  markdownComposer: boolean;
   /** Maximum size in MB that conversation images are compressed down to before sending. */
   chatImageMaxMb: ChatImageMaxMb;
   /** Custom global shortcut overrides by action ID. */
@@ -1819,6 +1821,7 @@ interface TermStore {
   setChatCodeFontFamily: (v: string | null) => void;
   /** Conversation letter spacing in pixels, clamped to -1–2; `null` is automatic. */
   setChatLetterSpacing: (v: number | null) => void;
+  setMarkdownComposer: (enabled: boolean) => void;
   /** Maximum size in MB that conversation images are compressed down to before sending. */
   setChatImageMaxMb: (v: ChatImageMaxMb) => void;
   /** Restores every conversation font setting together. */
@@ -1998,6 +2001,7 @@ function persistAndApplyVisual(getState: () => TermStore) {
     chatFontSize: s.chatFontSize,
     chatLineHeight: s.chatLineHeight,
     chatLetterSpacing: s.chatLetterSpacing,
+    markdownComposer: s.markdownComposer,
     chatImageMaxMb: s.chatImageMaxMb,
     shortcutOverrides: s.shortcutOverrides,
     agentDefaults: s.agentDefaults,
@@ -5529,6 +5533,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
   setChatLetterSpacing: (v) => {
     set({ chatLetterSpacing: normalizeLetterSpacing(v) });
+    persistAndApplyVisual(get);
+  },
+  setMarkdownComposer: (enabled) => {
+    set({ markdownComposer: enabled });
     persistAndApplyVisual(get);
   },
   setChatImageMaxMb: (v) => {

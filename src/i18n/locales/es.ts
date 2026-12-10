@@ -424,6 +424,7 @@ const es: typeof en = {
   "common.save": "Guardar", // Save
   "common.create": "Crear", // Create
   "common.close": "Cerrar", // Close
+  "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Copiar como Markdown",
   "chat.copyEntireMessage": "Copiar todo el mensaje",
   "chat.quoteSelection": "Citar en la respuesta",
@@ -1059,6 +1060,8 @@ const es: typeof en = {
   "settings.composerChip.tasks": "Tareas en segundo plano",
   "settings.composerChip.account": "Cuenta",
   "settings.composerChip.codexCredits": "Créditos de restablecimiento de Codex",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Editor Markdown (escritorio)",
   "settings.fontDefault": "Predeterminada",
   "settings.fontDefaultWithName": (name: string) => `${name} (predeterminada)`,
   "settings.fontSearch": "Buscar fuentes…",

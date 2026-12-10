@@ -102,7 +102,7 @@ it("lists every composer chip with a switch and arrows, persisting each change",
   await act(async () => render(<SettingsModal onClose={() => {}} />));
   fireEvent.click(screen.getByRole("link", { name: "Conversation view" }));
   expect(screen.getByText("Composer toolbar")).toBeTruthy();
-  for (const name of ["Model", "Thinking effort", "Collaboration mode", "Permission mode", "Fast mode", "Speed", "Tone", "MCP servers", "Background tasks", "Account", "Codex reset credits"]) {
+  for (const name of ["Model", "Thinking effort", "Collaboration mode", "Permission mode", "Fast mode", "Speed", "Tone", "MCP servers", "Background tasks", "Account", "Codex reset credits", "Markdown"]) {
     expect(row(name).getByRole("button", { name: "Off" })).toBeTruthy();
   }
   expect(screen.getAllByRole("button", { name: /^Move .* up$/ })).toHaveLength(COMPOSER_CHIP_IDS.length);
@@ -139,4 +139,19 @@ it("offers 1 MB, 2 MB, and 4 MB image size choices in Conversation view and pers
   fireEvent.click(imageRow.getByRole("button", { name: "4 MB" }));
   expect(useTermStore.getState().chatImageMaxMb).toBe(4);
   expect(loadSettings().chatImageMaxMb).toBe(4);
+});
+
+it("enables the Markdown editor and its toolbar chip independently", async () => {
+  await act(async () => render(<SettingsModal onClose={() => {}} />));
+  fireEvent.click(screen.getByRole("link", { name: "Conversation view" }));
+  expect(row("Markdown editor (desktop)").getByRole("button", { name: "Off" }).className).toContain("on");
+  expect(row("Markdown").getByRole("button", { name: "Off" }).className).toContain("on");
+  fireEvent.click(row("Markdown editor (desktop)").getByRole("button", { name: "On" }));
+  expect(loadSettings().markdownComposer).toBe(true);
+  expect(loadSettings().composerInlineChips).not.toContain("markdown");
+  fireEvent.click(row("Markdown").getByRole("button", { name: "On" }));
+  expect(loadSettings().composerInlineChips).toContain("markdown");
+  fireEvent.click(row("Markdown editor (desktop)").getByRole("button", { name: "Off" }));
+  expect(loadSettings().markdownComposer).toBe(false);
+  expect(loadSettings().composerInlineChips).toContain("markdown");
 });

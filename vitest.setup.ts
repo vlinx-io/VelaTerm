@@ -50,3 +50,13 @@ if (typeof HTMLElement !== "undefined") {
     HTMLElement.prototype.scrollIntoView = () => {};
   }
 }
+
+// CodeMirror measures text ranges during its animation-frame layout pass. jsdom has no layout engine.
+if (typeof Range !== "undefined") {
+  if (!Range.prototype.getClientRects) {
+    Range.prototype.getClientRects = () => document.createElement("span").getClientRects();
+  }
+  if (!Range.prototype.getBoundingClientRect) {
+    Range.prototype.getBoundingClientRect = () => new DOMRect();
+  }
+}

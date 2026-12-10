@@ -424,6 +424,7 @@ const ja: typeof en = {
   "common.save": "保存", // Save
   "common.create": "作成", // Create
   "common.close": "閉じる", // Close
+  "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Markdown 形式でコピー",
   "chat.copyEntireMessage": "メッセージ全体をコピー",
   "chat.quoteSelection": "返信に引用",
@@ -1057,6 +1058,8 @@ const ja: typeof en = {
   "settings.composerChip.tasks": "バックグラウンドタスク",
   "settings.composerChip.account": "アカウント",
   "settings.composerChip.codexCredits": "Codex リセット券",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Markdown エディター（デスクトップ）",
   "settings.fontDefault": "デフォルト",
   "settings.fontDefaultWithName": (name: string) => `${name}（デフォルト）`,
   "settings.fontSearch": "フォントを検索…",

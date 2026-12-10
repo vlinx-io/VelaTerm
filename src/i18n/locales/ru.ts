@@ -434,6 +434,7 @@ const ru: typeof en = {
   "common.save": "Сохранить", // Save
   "common.create": "Создать", // Create
   "common.close": "Закрыть", // Close
+  "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Копировать в формате Markdown",
   "chat.copyEntireMessage": "Копировать всё сообщение",
   "chat.quoteSelection": "Цитировать в ответе",
@@ -1067,6 +1068,8 @@ const ru: typeof en = {
   "settings.composerChip.tasks": "Фоновые задачи",
   "settings.composerChip.account": "Аккаунт",
   "settings.composerChip.codexCredits": "Сбросы лимитов Codex",
+  "settings.composerChip.markdown": "Markdown",
+  "settings.markdownComposer": "Редактор Markdown (настольное приложение)",
   "settings.fontDefault": "По умолчанию",
   "settings.fontDefaultWithName": (name: string) => `${name} (по умолчанию)`,
   "settings.fontSearch": "Поиск шрифтов…",

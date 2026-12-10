@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { md } from "../../../markdownEngine";
+import { EditorView } from "@codemirror/view";
+import { platform } from "../../../platform";
 import type { ChatEvent, ChatPermission, ChatRow, ChatSnapshot } from "../../../ipc/chat";
 import type { TranslationSession, TranslationSettings } from "../../../ipc/translation";
 import type { SessionPermissionState } from "../../../hooks/useSessionPermissionState";
@@ -75,7 +77,7 @@ beforeEach(() => {
   });
   // Every chip inline: jsdom reports no widths, so nothing folds into a More row and the assertions below
   // can reach every chip directly.
-  useTermStore.setState({ chatModel: "old-model", chatModelByKind: { claude: "old-model" }, chatEffortByModel: {}, runtimes: {}, agentDefaults: {}, composerInlineChips: [...COMPOSER_CHIP_IDS], chatImageMaxMb: 2 });
+  useTermStore.setState({ markdownComposer: false, chatModel: "old-model", chatModelByKind: { claude: "old-model" }, chatEffortByModel: {}, runtimes: {}, agentDefaults: {}, composerInlineChips: [...COMPOSER_CHIP_IDS], chatImageMaxMb: 2 });
   vi.mocked(invoke).mockImplementation((command, args) => {
     if (command === "agent_permission_catalog") {
       const agent = (args as { agent: string }).agent;
@@ -1054,6 +1056,9 @@ for (const kind of ["claude", "codex", "opencode"] as const) {
     expect(screen.getByText(/Stop · Esc/)).toBeTruthy();
     const input = container.querySelector(".sv-composer textarea") ?? screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "Use the smaller change" } });
+    const steer = screen.getByRole("button", { name: "Steer" });
+    expect(container.querySelector(".sv-controls-actions .sv-markdown-button")).toBeNull();
+    expect(steer.nextElementSibling).toBe(container.querySelector(".sv-send"));
     const previous = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation((command, args) => command === "chat_send"
       ? Promise.reject(new Error("Steering refused")) : previous(command, args));
@@ -2267,7 +2272,7 @@ it("keeps MCP and Tasks chips in the row while no process runs, disabled and sil
   // The account chip is offered too; it is only disabled while a sign-in is unresolved.
   expect(screen.getByRole("button", { name: "Claude account" }).hasAttribute("disabled")).toBe(false);
   expect([...container.querySelectorAll(".sv-controls-primary .sv-chip-slot")].map((el) => (el as HTMLElement).dataset.chip))
-    .toEqual(["model", "effort", "permission", "mcp", "chrome", "tasks", "account"]);
+    .toEqual(["model", "effort", "permission", "mcp", "chrome", "tasks", "account", "markdown"]);
   act(() => eventCallback({ type: "process", pid: 123, startedAt: 100 }));
   expect(screen.getByRole("button", { name: "MCP" })).toBe(mcp);
   expect(mcp.hasAttribute("disabled")).toBe(false);
@@ -2967,4 +2972,280 @@ it("renders byte-level indexing progress when chat_snapshot reports partial cove
   const bar = await screen.findByRole("progressbar");
   expect(bar.getAttribute("aria-valuenow")).toBe("42");
   expect(screen.getByText(/42% · 42 MB \/ 100 MB/)).toBeTruthy();
+});
+
+function toggleMarkdown(container: HTMLElement) {
+  fireEvent.click(container.querySelector<HTMLButtonElement>(".sv-markdown-button")!);
+}
+
+it("shares the desktop composer mode across mounted panes and keeps mobile on its native input", async () => {
+  const first = await mountPane();
+  const second = await mountPane("codex", null);
+  const mobile = await mountPane("claude", null, true);
+  expect(first.container.querySelector(".sv-box textarea")).toBeTruthy();
+  const button = first.container.querySelector<HTMLButtonElement>('[data-chip="markdown"] .sv-markdown-button')!;
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  expect(first.container.querySelector(".sv-controls-actions .sv-markdown-button")).toBeNull();
+  expect(mobile.container.querySelector(".sv-markdown-button")).toBeNull();
+  toggleMarkdown(first.container);
+  expect(button.getAttribute("aria-pressed")).toBe("true");
+  expect(first.container.querySelector(".cm-content")).toBeTruthy();
+  expect(second.container.querySelector(".cm-content")).toBeTruthy();
+  const mobileInput = mobile.container.querySelector("textarea")!;
+  expect(mobileInput).toBeTruthy();
+  fireEvent.contextMenu(mobileInput);
+  expect(screen.queryByRole("menuitemcheckbox", { name: "Markdown" })).toBeNull();
+});
+
+it("switches to Markdown without changing the prompt and sends its original source", async () => {
+  const { container } = await mountPane();
+  const input = container.querySelector<HTMLTextAreaElement>(".sv-box textarea")!;
+  const prompt = "# Heading\nUse **bold**, *italic* and `code`.\n```js\nconst n = 1;\n```";
+  fireEvent.change(input, { target: { value: prompt, selectionStart: 5, selectionEnd: 5 } });
+  toggleMarkdown(container);
+  const editorDOM = container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!;
+  const editor = EditorView.findFromDOM(editorDOM)!;
+  expect(editor.state.doc.toString()).toBe(prompt);
+  expect(editor.state.selection.main.from).toBe(5);
+  expect(editorDOM.querySelectorAll(".cm-line span").length).toBeGreaterThan(0);
+  act(() => editor.dispatch({ changes: { from: prompt.length, insert: "\nEnd" }, selection: { anchor: prompt.length + 4 } }));
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter" });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_send", expect.objectContaining({ text: prompt + "\nEnd" })));
+});
+
+it("can return to the native text field with the edited Markdown intact", async () => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!)!;
+  act(() => editor.dispatch({ changes: { from: 0, insert: "`hello`" }, selection: { anchor: 7 } }));
+  toggleMarkdown(container);
+  const input = container.querySelector<HTMLTextAreaElement>(".sv-box textarea")!;
+  expect(input.value).toBe("`hello`");
+  await waitFor(() => expect(input.selectionStart).toBe(7));
+});
+
+it.each([["claude", "/vsp", "/vspawn "], ["codex", "**Use** $vsp", "**Use** $vspawn "]] as const)("completes skills in Markdown mode for %s", async (kind, prompt, native) => {
+  snapshotOverrides = { running: false, commands: [] };
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => command === "chat_commands"
+    ? Promise.resolve([{ name: "vspawn", description: "Create a child session", invocation: kind === "codex" ? "$" : "/" }]) as Promise<never>
+    : fallback(command, args));
+  const { container } = await mountPane(kind);
+  toggleMarkdown(container);
+  const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!)!;
+  act(() => editor.dispatch({ changes: { from: 0, insert: prompt }, selection: { anchor: prompt.length } }));
+  await screen.findByRole("option", { name: /vspawn/ });
+  fireEvent.keyDown(editor.contentDOM, { key: "Tab" });
+  expect(editor.state.doc.toString()).toBe(native);
+  expect(editor.state.selection.main.from).toBe(editor.state.doc.length);
+  fireEvent.keyDown(editor.contentDOM, { key: "Shift", shiftKey: true });
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expect(editor.state.doc.toString()).toBe(native + "\n");
+  expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "chat_send")).toBe(false);
+});
+
+it("renders Markdown as formatted text with no visible syntax delimiters", async () => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!)!;
+  const source = "# Heading\n\n**Bold**, *italic* and `literal **code**`\n\n- First\n- Second\n\n1. One\n2. Two\n\n> Quote\n\n```js\nconst n = 1;\n```";
+  act(() => editor.dispatch({ changes: { from: 0, insert: source }, selection: { anchor: source.length } }));
+  const content = editor.contentDOM.cloneNode(true) as HTMLElement;
+  expect(Array.from(content.querySelectorAll(".sv-md-delimiter"), node => node.textContent)).toContain("**");
+  content.querySelectorAll(".sv-md-delimiter").forEach(node => node.remove());
+  expect(content.querySelector(".sv-md-heading-1")?.textContent).toBe("Heading");
+  expect(content.querySelector(".sv-md-inline-code")?.textContent).toBe("literal **code**");
+  expect(content.querySelectorAll(".sv-md-list-marker")).toHaveLength(4);
+  expect(content.querySelector(".sv-md-list-marker")?.closest(".cm-line")?.textContent).toBe("• First");
+  expect(content.querySelectorAll(".sv-md-code-line")).toHaveLength(3);
+  expect(content.querySelector(".sv-md-code-first")?.textContent).toBe("const n = 1;");
+  expect(content.querySelector(".sv-md-code-last")?.textContent).toBe("const n = 1;");
+  expect(content.querySelectorAll(".sv-md-code-boundary")).toHaveLength(2);
+  expect(content.textContent).not.toContain("**Bold**");
+  expect(content.textContent).not.toContain("*italic*");
+  expect(content.textContent).not.toContain("```");
+  expect(editor.state.doc.toString()).toBe(source);
+});
+
+it.each(["- 項目", "> 引用", "```\n한글\n```"])("sends Markdown with Enter after IME confirmation: %s", async prompt => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+  act(() => editor.dispatch({ changes: { from: 0, insert: prompt }, selection: { anchor: 3 } }));
+  for (const imeKey of [{ key: "Enter", keyCode: 229 }, { key: "Enter", isComposing: true }, { key: "Backspace", isComposing: true }]) {
+    expect(fireEvent.keyDown(editor.contentDOM, imeKey)).toBe(true);
+    expect(editor.state.doc.toString()).toBe(prompt);
+  }
+  expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "chat_send")).toBe(false);
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter" });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_send", expect.objectContaining({ text: prompt })));
+});
+
+it.each([["- First", "- "], ["1. First", "2. "], ["> First", "> "]] as const)("continues Markdown lists and quotes on Shift+Enter: %s", async (first, marker) => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!)!;
+  act(() => editor.dispatch({ changes: { from: 0, insert: first }, selection: { anchor: first.length } }));
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expect(editor.state.doc.toString()).toBe(first + "\n" + marker);
+  expect(editor.state.selection.main.head).toBe(editor.state.doc.length);
+  expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "chat_send")).toBe(false);
+});
+
+it("continues and exits a list, then submits the original Markdown with Enter", async () => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!)!;
+  act(() => editor.dispatch({ changes: { from: 0, insert: "- First" }, selection: { anchor: 7 } }));
+  fireEvent.keyDown(editor.contentDOM, { key: "Shift", shiftKey: true });
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expect(editor.state.doc.toString()).toBe("- First\n- ");
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expect(editor.state.doc.toString()).toBe("- First\n");
+  expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "chat_send")).toBe(false);
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter" });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_send", expect.objectContaining({ text: "- First" })));
+});
+
+it("opens a fenced code block, edits multiple lines and returns to normal text", async () => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!)!;
+  act(() => editor.dispatch({ changes: { from: 0, insert: "```js" }, selection: { anchor: 5 } }));
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expect(editor.state.doc.toString()).toBe("```js\n\n```\n");
+  expect(editor.state.selection.main.head).toBe(6);
+  act(() => editor.dispatch(editor.state.replaceSelection("let n = 1;")));
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expect(editor.state.doc.toString()).toBe("```js\nlet n = 1;\n\n```\n");
+  expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "chat_send")).toBe(false);
+  fireEvent.keyDown(editor.contentDOM, { key: "ArrowDown" });
+  expect(editor.state.doc.toString()).toBe("```js\nlet n = 1;\n\n```\n");
+  expect(editor.state.selection.main.head).toBe(editor.state.doc.length);
+  expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "chat_send")).toBe(false);
+});
+
+it("keeps multiline link destinations editable without removing line breaks", async () => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!)!;
+  const source = "[label](\nhttps://example.com\n)\n\n**Bold**";
+  act(() => editor.dispatch({ changes: { from: 0, insert: source }, selection: { anchor: source.length } }));
+  expect(editor.state.doc.toString()).toBe(source);
+  expect(editor.contentDOM.textContent).toContain("https://example.com");
+  expect(Array.from(editor.contentDOM.querySelectorAll(".sv-md-delimiter"), node => node.textContent)).toEqual(["**", "**"]);
+});
+
+it.each([
+  { source: "**Bold** text", start: 0, end: 8, expected: " text" },
+  { source: "before\n```\nasdasd\n```\nafter", start: 3, end: 13, expected: "befdasd\nafter" },
+])("cuts original Markdown source through the context menu: $source", async ({ source, start, end, expected }) => {
+  const writeText = vi.spyOn(platform.clipboard, "writeText").mockResolvedValue();
+  try {
+    const { container } = await mountPane();
+    toggleMarkdown(container);
+    const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!)!;
+    act(() => editor.dispatch({ changes: { from: 0, insert: source }, selection: { anchor: start, head: end } }));
+    fireEvent.contextMenu(editor.contentDOM);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Cut" }));
+    await waitFor(() => expect(editor.state.doc.toString()).toBe(expected));
+    expect(writeText).toHaveBeenCalledWith(source.slice(start, end), { reportFailure: true });
+    toggleMarkdown(container);
+    expect(container.querySelector<HTMLTextAreaElement>(".sv-box textarea")?.value).toBe(expected);
+  } finally {
+    writeText.mockRestore();
+  }
+});
+
+it("focuses the empty Markdown box on click and restores the empty state after deletion", async () => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const host = container.querySelector<HTMLElement>(".sv-markdown-composer")!;
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+  const expectEmpty = () => {
+    expect(editor.state.doc.length).toBe(0);
+    expect(editor.state.selection.main.head).toBe(0);
+    expect(host.dataset.empty).toBe("true");
+    expect(host.dataset.placeholder).toBeTruthy();
+    expect(editor.contentDOM.getAttribute("aria-placeholder")).toBe(host.dataset.placeholder);
+    expect(editor.contentDOM.querySelector(".cm-placeholder")).toBeNull();
+    expect(editor.hasFocus).toBe(true);
+  };
+  act(() => editor.contentDOM.blur());
+  expect(editor.hasFocus).toBe(false);
+  fireEvent.click(host);
+  expectEmpty();
+
+  act(() => editor.contentDOM.blur());
+  fireEvent.click(editor.contentDOM);
+  expectEmpty();
+
+  act(() => editor.dispatch(editor.state.replaceSelection("x")));
+  expect(host.dataset.empty).toBeUndefined();
+  fireEvent.keyDown(editor.contentDOM, { key: "Backspace" });
+  expectEmpty();
+
+  act(() => editor.dispatch(editor.state.replaceSelection("text")));
+  act(() => editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } }));
+  fireEvent.keyDown(editor.contentDOM, { key: "Backspace" });
+  expectEmpty();
+});
+
+it("keeps a caret on the selected blank line after Shift+Enter and deletion", async () => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const host = container.querySelector<HTMLElement>(".sv-markdown-composer")!;
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+  const activeLine = () => editor.contentDOM.querySelectorAll(".cm-line")[editor.state.doc.lineAt(editor.state.selection.main.head).number - 1];
+  const expectBlank = (text: string, lineIndex: number) => {
+    expect(editor.state.doc.toString()).toBe(text);
+    expect(editor.state.doc.lineAt(editor.state.selection.main.head).number).toBe(lineIndex + 1);
+    expect(activeLine().textContent).toBe("");
+  };
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expectBlank("\n", 1);
+  act(() => editor.dispatch(editor.state.replaceSelection("abc")));
+  expect(activeLine().textContent).toBe("abc");
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expectBlank("\nabc\n", 2);
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", shiftKey: true });
+  expectBlank("\nabc\n\n", 3);
+  act(() => editor.dispatch(editor.state.replaceSelection("x")));
+  expect(activeLine().textContent).toBe("x");
+  fireEvent.keyDown(editor.contentDOM, { key: "Backspace" });
+  expectBlank("\nabc\n\n", 3);
+  act(() => editor.dispatch({ selection: { anchor: 0 } }));
+  expectBlank("\nabc\n\n", 0);
+  act(() => editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } }));
+  expect(editor.dom.querySelector(".cm-cursorLayer")).toBeNull();
+  expect(editor.dom.querySelector(".cm-selectionBackground")).toBeNull();
+  expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "chat_send")).toBe(false);
+});
+
+it("does not render the Markdown chip unless enabled in the toolbar preferences", async () => {
+  useTermStore.setState({ composerInlineChips: DEFAULT_COMPOSER_INLINE_CHIPS, markdownComposer: true });
+  const { container } = await mountPane();
+  expect(container.querySelector(".sv-markdown-button")).toBeNull();
+  expect(container.querySelector(".sv-markdown-composer")).toBeTruthy();
+});
+
+it("does not send on the WebKitGTK Enter replay after IME confirmation", async () => {
+  const { container } = await mountPane();
+  toggleMarkdown(container);
+  const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>(".sv-markdown-composer .cm-editor")!)!;
+  act(() => editor.dispatch(editor.state.replaceSelection("- item한")));
+  const sends = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === "chat_send");
+  const press = (key: string, keyCode: number, timeStamp: number) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    Object.defineProperty(event, "keyCode", { value: keyCode });
+    Object.defineProperty(event, "timeStamp", { value: timeStamp });
+    return fireEvent(editor.contentDOM, event);
+  };
+  expect(press("Unidentified", 229, 100)).toBe(true);
+  expect(press("Enter", 13, 101)).toBe(false);
+  expect(editor.state.doc.toString()).toBe("- item한");
+  expect(sends()).toHaveLength(0);
+  fireEvent.keyUp(editor.contentDOM, { key: "Enter" });
+  press("Enter", 13, 150);
+  await waitFor(() => expect(sends()).toHaveLength(1));
 });

@@ -272,10 +272,11 @@ function ChatImagesSection() {
   );
 }
 
-/** One row per composer chip: the chips that are on come first in their toolbar order, then the rest.
- * Turning a chip on appends it; the arrows swap neighbours within the enabled list. */
-function ComposerChipsSection() {
+/** Editor mode and independently configurable toolbar chips. Enabled chips appear in toolbar order. */
+function ComposerSettingsSection() {
   const t = useT();
+  const markdown = useTermStore((s) => s.markdownComposer);
+  const setMarkdown = useTermStore((s) => s.setMarkdownComposer);
   const inline = useTermStore((s) => s.composerInlineChips);
   const setInline = useTermStore((s) => s.setComposerInlineChips);
   const rows: ComposerChipId[] = [...inline, ...COMPOSER_CHIP_IDS.filter((id) => !inline.includes(id))];
@@ -290,6 +291,13 @@ function ComposerChipsSection() {
   };
   return (
     <div style={{ marginTop: 20 }}>
+      <Field label={t("settings.markdownComposer")}>
+        <Seg<"on" | "off">
+          value={markdown ? "on" : "off"}
+          options={[["on", t("common.on")], ["off", t("common.off")]]}
+          onChange={(value) => setMarkdown(value === "on")}
+        />
+      </Field>
       <SectionTitle>{t("settings.composerChips")}</SectionTitle>
       <p style={{ color: "var(--text-dim)", fontSize: "var(--ui-fs-sm)", lineHeight: 1.5, margin: "0 0 12px" }}>
         {t("settings.composerChipsHint")}
@@ -903,7 +911,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <TypographyPreview variant="chat" />
                 <FontResetRow onReset={resetChatTypography} />
                 <ChatImagesSection />
-                <ComposerChipsSection />
+                <ComposerSettingsSection />
               </>
             )}
 

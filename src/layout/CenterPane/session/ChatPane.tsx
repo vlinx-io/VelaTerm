@@ -11,10 +11,13 @@
 
 import { useAgentPermissions, savePermissionDefault } from "../../../hooks/useAgentPermissions";
 import { permissionLabelKeyFor } from "../../../components/AgentPermissionSelect";
+import { isImeComposing } from "../../../hooks/textInputGuards";
 import { useSessionPermissionState } from "../../../hooks/useSessionPermissionState";
 import { currentPermissionLabel, PermissionStateDetails } from "../../../components/PermissionStateDetails";
 import { type SetStateAction, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { measureElement, observeElementOffset, useVirtualizer } from "@tanstack/react-virtual";
+import type { EditorView } from "@codemirror/view";
+import { siMarkdown } from "simple-icons";
 
 import Icons from "../../../components/Icons";
 import { UserMessageRail } from "./UserMessageRail";
@@ -22,6 +25,7 @@ import { userMessageItems, type UserMessageItem } from "./userMessageRailItems";
 import { useUserMessageJump } from "./useUserMessageJump";
 import { ComposerOptionsButton, useComposerOptions } from "./ComposerOptions";
 import { ComposerToolbar } from "./ComposerToolbar";
+import { MarkdownComposer, markdownTextField } from "./MarkdownComposer";
 import { COMPOSER_FEEDBACK_HEIGHT, COMPOSER_MIN_HEIGHT, composerFitsOnOneLine, composerHasFeedbackRoom, setComposerHeight, startComposerResize, useComposerHeight, useShortPane } from "./composerHeight";
 import type { ComposerChip } from "./composerLayout";
 import { navigateTranslation, settingsTranslationUrl, useTranslationRoute } from "../../../translation/navigation";
@@ -625,6 +629,32 @@ export function ChatPane({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scrollGeometry = useRef({ height: 0, viewport: 0 });
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const markdownRef = useRef<EditorView | null>(null);
+  const markdownMode = useTermStore(s => !mobile && s.markdownComposer);
+  const focusInput = useCallback(() => (markdownRef.current ?? inputRef.current)?.focus(), []);
+  const inputSelection = () => markdownRef.current?.state.selection.main ?? {
+    from: inputRef.current?.selectionStart ?? latestDraft.current.length,
+    to: inputRef.current?.selectionEnd ?? latestDraft.current.length,
+  };
+  const selectInput = useCallback((from: number, to = from) => {
+    const view = markdownRef.current;
+    if (view) view.dispatch({ selection: { anchor: Math.min(from, view.state.doc.length), head: Math.min(to, view.state.doc.length) } });
+    else inputRef.current?.setSelectionRange(from, to);
+  }, []);
+  const modeSelection = useRef<{ from: number; to: number } | null>(null);
+  useLayoutEffect(() => {
+    const selection = modeSelection.current;
+    if (!selection) return;
+    modeSelection.current = null;
+    selectInput(selection.from, selection.to);
+    focusInput();
+  }, [markdownMode, selectInput, focusInput]);
+  const toggleMarkdownMode = () => {
+    const { from, to } = inputSelection();
+    modeSelection.current = { from, to };
+    setCaret(from);
+    useTermStore.getState().setMarkdownComposer(!markdownMode);
+  };
 
   // The panel beside this conversation: an HTML page it wrote, or any file `vartifact` opened. Phones have no
   // room for it, so cards there open the page as a tab instead.
@@ -660,11 +690,11 @@ export function ChatPane({
       const detail = (e as CustomEvent<ComposerInsertDetail>).detail;
       if (!detail || detail.sessionId !== session.id) return;
       setDraft((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${detail.text}` : detail.text));
-      requestAnimationFrame(() => inputRef.current?.focus());
+      requestAnimationFrame(() => focusInput());
     };
     window.addEventListener(COMPOSER_INSERT_EVENT, onInsert);
     return () => window.removeEventListener(COMPOSER_INSERT_EVENT, onInsert);
-  }, [session.id]);
+  }, [session.id, focusInput]);
   // `vartifact <file>` run by this conversation's agent opens the file beside it. A conversation in a
   // background tab stays mounted, so accept the page even while hidden and show it when the reader comes
   // back: docking must not depend on which tab happened to be in front when the command reached the app.
@@ -684,11 +714,11 @@ export function ChatPane({
 
   useEffect(() => {
     if (!inputLatencyLog) return;
-    return attachInputLatencyLog(() => inputRef.current, session.id);
+    return attachInputLatencyLog(() => markdownRef.current?.contentDOM ?? inputRef.current, session.id);
   }, [inputLatencyLog, session.id]);
   // Lets the session tree hand the keyboard to this composer the way it hands it to a terminal.
-  useEffect(() => registerComposer(session.id, () => inputRef.current), [session.id]);
-  // Where the caret belongs once a chosen suggestion has been rendered into the textarea.
+  useEffect(() => registerComposer(session.id, () => markdownRef.current ?? inputRef.current), [session.id]);
+  // Where the caret belongs once a chosen suggestion has been rendered into the composer.
   const placeCaret = useRef<number | null>(null);
   // Whether the reader is following the end of the conversation. Scrolling up parks the view, so an
   // arriving message does not pull the text out from under someone reading back.
@@ -1520,7 +1550,7 @@ export function ChatPane({
   const recallInput = (direction: "ArrowUp" | "ArrowDown") => {
     if (direction === "ArrowDown" && !inputHistory.current) return false;
     const browsing = inputHistory.current ?? {
-      id: null, draft, caret: inputRef.current?.selectionStart ?? draft.length, loading: false,
+      id: null, draft, caret: inputSelection().from, loading: false,
     };
     inputHistory.current = browsing;
     // Down cancels an outstanding older-page request; its result must not replace the restored draft.
@@ -1556,8 +1586,8 @@ export function ChatPane({
       setDismissed(text);
       placeCaret.current = at;
       // Adjacent submissions can have identical text, so caret placement cannot depend on a rerender.
-      if (inputRef.current?.value === text) {
-        inputRef.current.setSelectionRange(at, at);
+      if ((markdownRef.current?.state.doc.toString() ?? inputRef.current?.value) === text) {
+        selectInput(at);
         placeCaret.current = null;
       }
     };
@@ -2055,6 +2085,16 @@ export function ChatPane({
   const composerHint = busy && feedbackHasRoom;
   const composerFeedback = composerHint || !!actionFeedback;
   const composerInset = !mobile && feedbackHasRoom && composerFeedback ? COMPOSER_FEEDBACK_HEIGHT : 0;
+  const composerStyle: React.CSSProperties | undefined = !mobile && composerHeight !== null
+    ? { height: composerHeight - composerInset, minHeight: COMPOSER_MIN_HEIGHT, maxHeight: "70vh" }
+    : undefined;
+  const composerPlaceholder = busy
+    ? t("chat.placeholderBusy")
+    : session.kind === "opencode"
+      ? t("chat.placeholderOpencode")
+      : session.kind === "antigravity"
+        ? t("chat.antigravity.placeholder")
+        : t("chat.placeholder");
   const canRewind =
     !readOnly &&
     engineRunning &&
@@ -2433,15 +2473,13 @@ export function ChatPane({
 
   /** Put dropped or pasted file paths into the draft at the caret, spaced off from the text around them. */
   const insertDroppedPaths = (paths: string[]) => {
-    const el = inputRef.current;
     const current = latestDraft.current;
-    const start = el?.selectionStart ?? current.length;
-    const end = el?.selectionEnd ?? start;
+    const { from: start, to: end } = inputSelection();
     const { value, caret: at } = formatSpacedChatPaths(current, start, end, paths);
     updateDraft(value);
     setCaret(at);
     placeCaret.current = at;
-    el?.focus();
+    focusInput();
   };
 
   /** Quote a selected Markdown passage from the conversation into the composer and focus the input. */
@@ -2452,7 +2490,7 @@ export function ChatPane({
     updateDraft(next);
     setCaret(next.length);
     placeCaret.current = next.length;
-    inputRef.current?.focus();
+    focusInput();
   };
 
   /**
@@ -2490,7 +2528,8 @@ export function ChatPane({
    * Files and images from a paste, matching `onComposerDrop`: OS file-clipboard entries insert paths for
    * non-image files (and for text-only agents) instead of falling through to Finder's synthesized file icon.
    */
-  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+  const onPaste = (e: Pick<ClipboardEvent, "clipboardData" | "preventDefault">) => {
+    if (!e.clipboardData) return;
     const captured = capturePasteData(e.clipboardData);
     const local = isLocalDesktop();
     if (!captured.hasFileSignal && (captured.text || !env.isTauri)) return;
@@ -2526,6 +2565,7 @@ export function ChatPane({
     onPaths: insertDroppedPaths,
     acceptsImages: composerAcceptsImages,
     onCopyFailed: setError,
+    customField: target => markdownRef.current?.contentDOM.contains(target) ? markdownTextField(markdownRef.current) : null,
   });
   const paneFieldMenu = useTextFieldMenu({ onCopyFailed: setError });
 
@@ -2817,16 +2857,16 @@ export function ChatPane({
     updateDraft(suggestion.insert);
     setCaret(at);
     placeCaret.current = at;
-    inputRef.current?.focus();
+    focusInput();
   };
 
-  // The chosen text reaches the textarea on the next render, so the caret can only be moved after it.
+  // The chosen text reaches the composer on the next render; then move the caret.
   useEffect(() => {
     const at = placeCaret.current;
     if (at === null) return;
     placeCaret.current = null;
-    inputRef.current?.setSelectionRange(at, at);
-  }, [draft]);
+    selectInput(at);
+  }, [draft, selectInput]);
 
   /** Follow the caret through arrow keys, clicks, and selections, which do not change the draft. */
   const syncCaret = (e: React.SyntheticEvent<HTMLTextAreaElement>) => {
@@ -2841,8 +2881,62 @@ export function ChatPane({
   /** What a keypress in the composer asks for: interrupt with the primary modifier, steer with Alt.
    *  With no turn running there is nothing to steer or interrupt, so the modifiers fall back to a
    *  normal send instead of an error. */
-  const behaviorOf = (e: React.KeyboardEvent): SendBehavior =>
+  const behaviorOf = (e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey">): SendBehavior =>
     !busy ? "queue" : e.metaKey || e.ctrlKey ? "interrupt" : e.altKey && supportsSteering(session.kind) ? "steer" : "queue";
+
+  const composerKeyDown = (e: KeyboardEvent | React.KeyboardEvent) => {
+    // Candidate navigation and confirmation belong to the input method, including WebKit’s trailing keydown.
+    if (isImeComposing(e)) return;
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
+        !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // An open list takes the arrows; input history waits until it is closed.
+      if (completion && chosenSuggestion) {
+        e.preventDefault();
+        e.stopPropagation();
+        const at = completion.indexOf(chosenSuggestion);
+        const step = e.key === "ArrowUp" ? -1 : 1;
+        setActiveSuggestion((at + step + completion.length) % completion.length);
+        return;
+      }
+      const input = inputRef.current;
+      const { from, to } = inputSelection();
+      // Let the browser move through explicit and visually wrapped lines before recalling history.
+      const atBoundary = e.key === "ArrowUp"
+        ? from === 0 : to === draft.length;
+      if (from === to &&
+          (atBoundary || (input ? composerFitsOnOneLine(input) : !!markdownRef.current && markdownRef.current.contentHeight <= markdownRef.current.defaultLineHeight + 1)) && recallInput(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
+    if (e.key === "Escape" && (completion || (wantsCatalogue && catalogueLoading))) {
+      // Dismiss the list rather than letting Escape reach the pane, where it means something else.
+      e.preventDefault();
+      e.stopPropagation();
+      setDismissed(draft);
+      return;
+    }
+    if (e.key === "Tab" && chosenSuggestion) {
+      e.preventDefault();
+      complete(chosenSuggestion);
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      // Exact client commands execute on the first Enter. Otherwise completion would add
+      // its cosmetic trailing space and make `/clear` or `/rewind` need two submissions.
+      if (attachments.length === 0 && /^\/(?:clear|new|rewind|compact|review|undo|redo|share|unshare)\s*$/.test(draft)) {
+        send(behaviorOf(e));
+      } else if (wantsCatalogue && catalogueLoading && draft !== dismissed) {
+        return;
+      } else if (chosenSuggestion) complete(chosenSuggestion);
+      // Holding the modifier says "not later, now": the running turn is stopped and this
+      // message goes first. Alt says "and also this": it joins the running turn. Plain
+      // Enter queues, which is the safe default.
+      else send(behaviorOf(e));
+    }
+  };
 
   const label = assistantLabel(session.kind);
   // The agent's own mark, drawn in the margin beside each of its answers.
@@ -3115,6 +3209,15 @@ export function ChatPane({
     <AgentAccountMenu provider={authProvider} sessionId={session.id} state={authState} busy={turnStartedAt !== undefined} />
   ) });
   if (session.kind === "codex") composerChips.push({ id: "codexCredits", node: <CodexResetCredits /> });
+  if (!mobile) composerChips.push({ id: "markdown", node: (
+    <button type="button" className="sv-chip sv-markdown-button"
+      aria-label={t("chat.composerMarkdown")} title={t("chat.composerMarkdown")}
+      aria-pressed={markdownMode} onClick={toggleMarkdownMode}>
+      <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
+        <path d={siMarkdown.path} />
+      </svg>
+    </button>
+  ) });
 
   // What is typed decides the button, not what the agent is doing: with text in the box the action is
   // always "send" — queued while a turn runs — and only an empty box during a turn turns it into the
@@ -3690,26 +3793,31 @@ export function ChatPane({
               {!mobile && <div
                 className="sv-box-resize"
                 title={t("splitter.dragToResize")}
-                onMouseDown={(e) => startComposerResize(e, inputRef.current, composerInset)}
+                onMouseDown={(e) => startComposerResize(e, markdownRef.current?.dom.parentElement ?? inputRef.current, composerInset)}
                 onDoubleClick={() => setComposerHeight(null)}
               />}
-              <textarea
+              {markdownMode ? <MarkdownComposer
+                editorRef={markdownRef}
+                label={t("chat.composerMarkdown")}
+                value={draft}
+                caret={caret}
+                disabled={clientCommandRunning}
+                style={composerStyle}
+                placeholderText={composerPlaceholder}
+                onChange={(text, at) => { updateDraft(text); setCaret(at); }}
+                onCaret={setCaret}
+                onKeyDown={composerKeyDown}
+                onPaste={onPaste}
+                onContextMenu={composerMenu.onContextMenu}
+              /> : <textarea
                 ref={inputRef}
                 onPaste={onPaste}
                 onContextMenu={composerMenu.onContextMenu}
                 disabled={clientCommandRunning}
                 value={draft}
                 rows={1}
-                style={!mobile && composerHeight !== null ? { height: composerHeight - composerInset, minHeight: COMPOSER_MIN_HEIGHT, maxHeight: "70vh" } : undefined}
-                placeholder={
-                  busy
-                    ? t("chat.placeholderBusy")
-                    : session.kind === "opencode"
-                      ? t("chat.placeholderOpencode")
-                      : session.kind === "antigravity"
-                        ? t("chat.antigravity.placeholder")
-                      : t("chat.placeholder")
-                }
+                style={composerStyle}
+                placeholder={composerPlaceholder}
                 onChange={(e) => {
                   updateDraft(e.target.value);
                   setCaret(e.target.selectionStart ?? e.target.value.length);
@@ -3717,59 +3825,8 @@ export function ChatPane({
                 onKeyUp={syncCaret}
                 onClick={syncCaret}
                 onSelect={syncCaret}
-                onKeyDown={(e) => {
-                  if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
-                      !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
-                      !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                    // An open list takes the arrows; input history waits until it is closed.
-                    if (completion && chosenSuggestion) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const at = completion.indexOf(chosenSuggestion);
-                      const step = e.key === "ArrowUp" ? -1 : 1;
-                      setActiveSuggestion((at + step + completion.length) % completion.length);
-                      return;
-                    }
-                    const input = e.currentTarget;
-                    // Let the browser move through explicit and visually wrapped lines before recalling history.
-                    const atBoundary = e.key === "ArrowUp"
-                      ? input.selectionStart === 0 : input.selectionEnd === input.value.length;
-                    if (input.selectionStart === input.selectionEnd &&
-                        (atBoundary || composerFitsOnOneLine(input)) && recallInput(e.key)) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      return;
-                    }
-                  }
-                  if (e.key === "Escape" && (completion || (wantsCatalogue && catalogueLoading))) {
-                    // Dismiss the list rather than letting Escape reach the pane, where it means something else.
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDismissed(draft);
-                    return;
-                  }
-                  if (e.key === "Tab" && chosenSuggestion) {
-                    e.preventDefault();
-                    complete(chosenSuggestion);
-                    return;
-                  }
-                  // WebKit ends composition before the confirming Enter, so that keydown has isComposing false and keyCode 229.
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                    e.preventDefault();
-                    // Exact client commands execute on the first Enter. Otherwise completion would add
-                    // its cosmetic trailing space and make `/clear` or `/rewind` need two submissions.
-                    if (attachments.length === 0 && /^\/(?:clear|new|rewind|compact|review|undo|redo|share|unshare)\s*$/.test(draft)) {
-                      send(behaviorOf(e));
-                    } else if (wantsCatalogue && catalogueLoading && draft !== dismissed) {
-                      return;
-                    } else if (chosenSuggestion) complete(chosenSuggestion);
-                    // Holding the modifier says "not later, now": the running turn is stopped and this
-                    // message goes first. Alt says "and also this": it joins the running turn. Plain
-                    // Enter queues, which is the safe default.
-                    else send(behaviorOf(e));
-                  }
-                }}
-              />
+                onKeyDown={composerKeyDown}
+              />}
               {mobile && <div className="sv-quick-actions">
                 <ComposerOptionsButton expanded={composerOptions.expanded} onToggle={composerOptions.toggle} />
                 {sendButton}

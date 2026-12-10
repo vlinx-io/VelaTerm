@@ -2,11 +2,11 @@
 //! counterpart of `focusTerminal` in terminal/registry. ChatPane registers a getter by sessionId rather than
 //! the element itself, so a composer that is not rendered yet simply has nothing to focus.
 
-const composers = new Map<string, () => HTMLTextAreaElement | null>();
+const composers = new Map<string, () => { focus(): void } | null>();
 
 /** Register a session's composer; the returned cleanup removes only this registration, so a remount's
  * replacement survives the old instance's teardown. */
-export function registerComposer(id: string, get: () => HTMLTextAreaElement | null): () => void {
+export function registerComposer(id: string, get: () => { focus(): void } | null): () => void {
   composers.set(id, get);
   return () => {
     if (composers.get(id) === get) composers.delete(id);

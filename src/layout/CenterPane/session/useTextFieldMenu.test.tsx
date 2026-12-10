@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { platform } from "../../../platform";
@@ -94,6 +94,17 @@ it("pastes over the selection and updates the controlled value", async () => {
   const field = openMenu();
   fireEvent.click(item("Paste"));
   await waitFor(() => expect(field.value).toBe("goodbye world"));
+});
+
+it("does not modify a field that becomes read-only while reading the clipboard", async () => {
+  let finish: (text: string) => void = () => {};
+  vi.spyOn(platform.clipboard, "readText").mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  render(<Field />);
+  const field = openMenu();
+  fireEvent.click(item("Paste"));
+  field.readOnly = true;
+  await act(async () => { finish("goodbye"); });
+  expect(field.value).toBe("hello world");
 });
 
 it("hands a clipboard image to fields that accept attachments", async () => {
