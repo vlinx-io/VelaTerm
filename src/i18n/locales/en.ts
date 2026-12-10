@@ -2541,6 +2541,8 @@ const en = {
 
   // ── A plan waiting to be approved ──
   "chat.plan.heading": "Plan ready for approval",
+  "chat.plan.tab": "Plan",
+  "chat.plan.openTab": "Open in tab",
   "chat.plan.implement": "Approve and run",
   "chat.plan.reject": "Reject",
 

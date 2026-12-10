@@ -1134,7 +1134,7 @@ export function chatDetailImage(row:ChatRow,field:ChatDetailField):ChatImageRefe
   const image={attachmentId:`history:${field.detailRef}`,mimeType:field.mimeType ?? "application/octet-stream",contentRevision:field.contentRevision,sizeBytes:field.sizeBytes};
   snapshotImageContexts.set(image,{sessionId:context.sessionId,cacheOwner:`${context.sessionId}\u0000${context.historyGeneration ?? "history"}`,historyGeneration:context.historyGeneration,childPath:context.childPath});return image;
 }
-async function readCompleteDetail(row:ChatRow,field:ChatDetailField,signal?:AbortSignal):Promise<string> {
+export async function readCompleteDetail(row:ChatRow,field:ChatDetailField,signal?:AbortSignal):Promise<string> {
   if (!canCopyCompleteChatDetail(field)) throw new Error("detail_requires_download: "+t("chat.history.clipboardLimit"));
   const parts:string[]=[];let bytes=0;let cursor:string|undefined;
   do {

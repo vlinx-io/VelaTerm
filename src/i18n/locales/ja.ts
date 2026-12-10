@@ -2528,6 +2528,8 @@ const ja: typeof en = {
 
   // ── 承認待ちのプラン ──
   "chat.plan.heading": "プランの承認待ちです",
+  "chat.plan.tab": "プラン",
+  "chat.plan.openTab": "タブで開く",
   "chat.plan.implement": "承認して実行",
   "chat.plan.reject": "却下",
 

@@ -103,7 +103,7 @@ export function groupToolRuns(rows: readonly ChatRow[], minRun = MIN_RUN): Displ
   };
 
   for (const row of rows) {
-    if (row.kind === "tool") {
+    if (row.kind === "tool" && row.name !== "ExitPlanMode") {
       pending.push(row);
       continue;
     }
@@ -206,7 +206,11 @@ export function foldAgentTurns(
       const candidate = entries[at];
       if (candidate.kind === "row" && candidate.row.kind === "assistant" && candidate.row.text.trim() !== "") answer = at;
     }
-    const interim = (at: number) => at !== answer && isAgentWork(entries[at]) && !isQuestion(entries[at]);
+    const interim = (at: number) => {
+      const entry = entries[at];
+      const isPlan = entry.kind === "row" && entry.row.kind === "tool" && entry.row.name === "ExitPlanMode";
+      return at !== answer && isAgentWork(entry) && !isQuestion(entry) && !isPlan;
+    };
     let steps = 0;
     for (let at = index; at < end; at += 1) {
       const candidate = entries[at];

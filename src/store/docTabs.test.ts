@@ -199,6 +199,40 @@ describe("openDocTab: creating, focusing and deduplicating", () => {
   });
 });
 
+describe("openPlanTab", () => {
+  it("opens a read-only Markdown snapshot and focuses it again without duplicating it", () => {
+    seed();
+    const store = useTermStore.getState();
+    store.openSession("A");
+    const plan = "# Plan\n\n1. First\n2. Last\n";
+    store.openDocTab("/tmp/other.md");
+    store.setActiveTab("A");
+    store.openPlanTab(plan, "Plan", "/repo");
+    const id = useTermStore.getState().activeTabId!;
+    expect(useTermStore.getState().docTabs[id]).toMatchObject({
+      path: "", kind: "plan", mode: "visual", dirty: false, plan: { text: plan, cwd: "/repo" },
+    });
+    expect(useTermStore.getState().activeTabId).toBe(id);
+    store.setActiveTab("A");
+    store.openPlanTab(plan, "Plan", "/repo");
+    expect(Object.values(useTermStore.getState().docTabs).filter(tab => tab.kind === "plan")).toHaveLength(1);
+    expect(useTermStore.getState().activeTabId).toBe(id);
+    store.requestCloseDocTab(id);
+    expect(useTermStore.getState().docTabs[id]).toBeUndefined();
+    expect(useTermStore.getState().activeTabId).toBe("A");
+  });
+
+  it("keeps revisions separate and ignores empty proposals", () => {
+    seed();
+    const store = useTermStore.getState();
+    store.openPlanTab("   ", "Plan");
+    expect(useTermStore.getState().docTabs).toEqual({});
+    store.openPlanTab("# First", "Plan");
+    store.openPlanTab("# Revised", "Plan");
+    expect(Object.values(useTermStore.getState().docTabs).map(tab => tab.plan?.text)).toEqual(["# First", "# Revised"]);
+  });
+});
+
 describe("refreshDocTab: the Refresh file action in the tab context menu", () => {
   it("increments reloadNonce and leaves the other metadata alone", () => {
     seed();

@@ -2539,6 +2539,8 @@ const de: typeof en = {
 
   // ── Ein Plan wartet auf Freigabe ──
   "chat.plan.heading": "Plan wartet auf Freigabe",
+  "chat.plan.tab": "Plan",
+  "chat.plan.openTab": "In Tab öffnen",
   "chat.plan.implement": "Freigeben und ausführen",
   "chat.plan.reject": "Ablehnen",
 

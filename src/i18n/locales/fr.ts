@@ -2549,6 +2549,8 @@ const fr: typeof en = {
 
   // ── Un plan en attente d'approbation ──
   "chat.plan.heading": "Plan en attente d'approbation",
+  "chat.plan.tab": "Plan",
+  "chat.plan.openTab": "Ouvrir dans un onglet",
   "chat.plan.implement": "Approuver et exécuter",
   "chat.plan.reject": "Rejeter",
 

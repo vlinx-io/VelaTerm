@@ -2471,6 +2471,8 @@ const zhCN: typeof en = {
 
   // ── 等待批准的计划 ──
   "chat.plan.heading": "计划已就绪，等待批准",
+  "chat.plan.tab": "计划",
+  "chat.plan.openTab": "在标签页中打开",
   "chat.plan.implement": "批准并执行",
   "chat.plan.reject": "拒绝",
 

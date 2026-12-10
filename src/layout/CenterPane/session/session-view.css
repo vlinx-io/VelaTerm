@@ -2441,6 +2441,32 @@ select.sv-pill {
   color: var(--text);
   font-size: var(--ui-fs);
 }
+.sv-open-plan {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sv-open-plan > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sv-tool-plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.sv-tool-plan > .sv-tool-body {
+  grid-column: 1 / -1;
+}
+.sv-plan-error {
+  color: var(--red);
+  font-size: var(--ui-fs-xs);
+}
+.sv-permission-head .sv-open-plan {
+  margin: 0 0 0 auto;
+}
 
 /* Slash-command completion, anchored above the input it completes. */
 .sv-complete {

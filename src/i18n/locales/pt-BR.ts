@@ -2543,6 +2543,8 @@ const ptBR: typeof en = {
 
   // ── Um plano aguardando aprovação ──
   "chat.plan.heading": "Plano aguardando aprovação",
+  "chat.plan.tab": "Plano",
+  "chat.plan.openTab": "Abrir em uma aba",
   "chat.plan.implement": "Aprovar e executar",
   "chat.plan.reject": "Rejeitar",
 

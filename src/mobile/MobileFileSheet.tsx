@@ -74,15 +74,16 @@ function MobileFileSheetContent({
   onClose: () => void;
 }) {
   const t = useT();
-  const isMarkdown = tab.kind === "markdown" || /\.(md|mdx|markdown)$/i.test(tab.path);
+  const isMarkdown = tab.kind === "plan" || tab.kind === "markdown" || /\.(md|mdx|markdown)$/i.test(tab.path);
   const [mdMode, setMdMode] = useState<"preview" | "source">("preview");
   const [wrapLines, setWrapLines] = useState(true);
   const [copiedKind, setCopiedKind] = useState<"content" | "path" | null>(null);
-  const [load, setLoad] = useState<LoadResult>({ status: "loading" });
+  const [fileLoad, setLoad] = useState<LoadResult>({ status: "loading" });
+  const load: LoadResult = tab.plan ? { status: "ready", content: tab.plan.text, truncated: false } : fileLoad;
 
   const flavor = detectFlavor(tab.path);
-  const fileName = baseName(tab.path, flavor) || tab.path;
-  const parentDir = tab.path ? parentPath(tab.path, flavor) || undefined : undefined;
+  const fileName = tab.kind === "plan" ? tab.title : baseName(tab.path, flavor) || tab.path;
+  const parentDir = tab.plan?.cwd ?? (tab.path ? parentPath(tab.path, flavor) || undefined : undefined);
   const { icon, color } = fileIcon(fileName, false, false);
   const FileIconCmp = lookupIcon(icon);
 

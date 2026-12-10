@@ -44,6 +44,13 @@ describe("groupToolRuns", () => {
     expect(shape(groupToolRuns(rows))).toEqual(["row:t1", "row:t2", "row:a1"]);
   });
 
+  it("keeps a proposed plan accessible outside a tool run and a collapsed turn", () => {
+    const rows = [tool("t1", "Read"), tool("t2", "Read"), tool("t3", "Grep"), tool("plan", "ExitPlanMode"), assistant("a1")];
+    const grouped = groupToolRuns(rows);
+    expect(shape(grouped)).toEqual(["run:t1", "row:plan", "row:a1"]);
+    expect(shape(foldAgentTurns(markAgentTurns(grouped), () => true).rows)).toEqual(["row:plan", "row:a1"]);
+  });
+
   it("keeps the calls that are still running out of the fold", () => {
     const rows = [
       tool("t1", "Read"),

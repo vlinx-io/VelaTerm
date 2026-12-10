@@ -175,6 +175,21 @@ describe("buildMirrorLayout", () => {
     expect(buildMirrorLayout(source({ ...received.center, taskTabs: {} }))).toEqual(published);
   });
 
+  it("keeps plan text local and mirrors the originating conversation instead", () => {
+    const before = source();
+    const plan = {
+      id: "doc-plan", path: "", title: "Plan", kind: "plan", mode: "visual",
+      dirty: false, pendingClose: false, reloadNonce: 0,
+      plan: { text: "private plan", returnTabId: "A", returnPaneId: "pa" },
+    } as const;
+    const published = buildMirrorLayout(source({
+      ...before, openTabs: ["A", plan.id], activeTabId: plan.id, activeSessionId: null, focusedPaneId: null,
+      docTabs: { [plan.id]: plan },
+    }));
+    expect(published).toEqual(buildMirrorLayout(before));
+    expect(JSON.stringify(published)).not.toContain("private plan");
+  });
+
   it("publishes a snapshot a peer's reconcile keeps as is, so following it echoes nothing back", () => {
     const published = buildMirrorLayout(source({ ...inTaskTab, openTabs: ["A", "task-1"] }));
     const received = sanitizeMirrorLayout(JSON.parse(JSON.stringify(published)))!;
