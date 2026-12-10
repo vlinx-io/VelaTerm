@@ -25,7 +25,6 @@ import { useUserMessageJump } from "./useUserMessageJump";
 import { ComposerOptionsButton, useComposerOptions } from "./ComposerOptions";
 import { ComposerToolbar } from "./ComposerToolbar";
 import { MarkdownComposer, markdownTextField } from "./MarkdownComposer";
-import { continueMarkdownLine } from "./markdownComposerFormatting";
 import { COMPOSER_FEEDBACK_HEIGHT, COMPOSER_MIN_HEIGHT, composerFitsOnOneLine, composerHasFeedbackRoom, setComposerHeight, startComposerResize, useComposerHeight, useShortPane } from "./composerHeight";
 import type { ComposerChip } from "./composerLayout";
 import { navigateTranslation, settingsTranslationUrl, useTranslationRoute } from "../../../translation/navigation";
@@ -630,7 +629,7 @@ export function ChatPane({
   const scrollGeometry = useRef({ height: 0, viewport: 0 });
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const markdownRef = useRef<EditorView | null>(null);
-  const [markdownMode, setMarkdownMode] = useState(() => { try { return localStorage.getItem("vlx-composer-markdown") === "true"; } catch { return false; } });
+  const markdownMode = useTermStore(s => !mobile && s.markdownComposer);
   const focusInput = useCallback(() => (markdownRef.current ?? inputRef.current)?.focus(), []);
   const inputSelection = () => markdownRef.current?.state.selection.main ?? {
     from: inputRef.current?.selectionStart ?? latestDraft.current.length,
@@ -653,8 +652,7 @@ export function ChatPane({
     const { from, to } = inputSelection();
     modeSelection.current = { from, to };
     setCaret(from);
-    setMarkdownMode(!markdownMode);
-    try { localStorage.setItem("vlx-composer-markdown", String(!markdownMode)); } catch { /* The mode still applies to this pane. */ }
+    useTermStore.getState().setMarkdownComposer(!markdownMode);
   };
 
   // The panel beside this conversation: an HTML page it wrote, or any file `vartifact` opened. Phones have no
@@ -2886,9 +2884,10 @@ export function ChatPane({
     !busy ? "queue" : e.metaKey || e.ctrlKey ? "interrupt" : e.altKey && supportsSteering(session.kind) ? "steer" : "queue";
 
   const composerKeyDown = (e: Pick<KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey" | "keyCode" | "preventDefault" | "stopPropagation">, isComposing: boolean) => {
+    // Candidate navigation and confirmation belong to the input method, including WebKit’s trailing keydown.
+    if (isComposing || e.keyCode === 229) return;
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
-        !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
-        !isComposing && e.keyCode !== 229) {
+        !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       // An open list takes the arrows; input history waits until it is closed.
       if (completion && chosenSuggestion) {
         e.preventDefault();
@@ -2922,14 +2921,7 @@ export function ChatPane({
       complete(chosenSuggestion);
       return;
     }
-    // WebKit ends composition before the confirming Enter, so that keydown has isComposing false and keyCode 229.
-    if (e.key === "Enter" && !e.shiftKey && !isComposing && e.keyCode !== 229) {
-      if (markdownRef.current && !e.ctrlKey && !e.metaKey && !e.altKey &&
-          !chosenSuggestion && continueMarkdownLine(markdownRef.current)) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       // Exact client commands execute on the first Enter. Otherwise completion would add
       // its cosmetic trailing space and make `/clear` or `/rewind` need two submissions.
@@ -3794,11 +3786,6 @@ export function ChatPane({
                 onMouseDown={(e) => startComposerResize(e, markdownRef.current?.dom.parentElement ?? inputRef.current, composerInset)}
                 onDoubleClick={() => setComposerHeight(null)}
               />}
-              <button type="button" className="sv-markdown-toggle" aria-pressed={markdownMode}
-                aria-label={t("chat.composerMarkdown")} title={markdownMode ? t("chat.composerText") : t("chat.composerMarkdown")}
-                onClick={toggleMarkdownMode}>
-                <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={siMarkdown.path} /></svg>
-              </button>
               {markdownMode ? <MarkdownComposer
                 editorRef={markdownRef}
                 label={t("chat.composerMarkdown")}
@@ -3851,6 +3838,13 @@ export function ChatPane({
               <ComposerToolbar mobile={mobile} chips={composerChips} inline={["translation", ...composerInlineChips, "deepseekApi"]}
                 actions={<>
                   <UsageMeter extras={extras} />
+                  {!mobile && <button type="button" className="sv-markdown-button"
+                    aria-label={t("chat.composerMarkdown")} title={t("chat.composerMarkdown")}
+                    aria-pressed={markdownMode} onClick={toggleMarkdownMode}>
+                    <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
+                      <path d={siMarkdown.path} />
+                    </svg>
+                  </button>}
                   {busy && supportsSteering(session.kind) && (
                     <button
                       className="sv-steer"

@@ -424,7 +424,6 @@ const ja: typeof en = {
   "common.save": "保存", // Save
   "common.create": "作成", // Create
   "common.close": "閉じる", // Close
-  "chat.composerText": "テキスト",
   "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Markdown 形式でコピー",
   "chat.copyEntireMessage": "メッセージ全体をコピー",

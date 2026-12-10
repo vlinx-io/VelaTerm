@@ -1,12 +1,12 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage, deleteMarkupBackward } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { Compartment, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
-import { Decoration, EditorView, keymap, layer, RectangleMarker, WidgetType } from "@codemirror/view";
+import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { CustomTextField } from "./useTextFieldMenu";
-import { codeCaretPosition, liveMarkdown, markdownNewline, leaveCodeBlock, composerMarkdownConfig } from "./markdownComposerFormatting";
+import { liveMarkdown, markdownNewline, leaveCodeBlock, composerMarkdownConfig } from "./markdownComposerFormatting";
 import { languages } from "@codemirror/language-data";
 import { vlxHighlight } from "../doc/docHighlight";
 
@@ -20,52 +20,6 @@ const highlight = HighlightStyle.define([
   { tag: tags.link, color: "var(--cyan)" },
   { tag: tags.processingInstruction, color: "var(--text-dim)" },
 ]);
-
-/** Give empty lines the same font metrics as text, including inside padded code blocks. */
-class EmptyLineMetrics extends WidgetType {
-  eq() { return true; }
-  toDOM() {
-    const span = document.createElement("span");
-    span.textContent = "\u200b";
-    span.setAttribute("aria-hidden", "true");
-    return span;
-  }
-  coordsAt(dom: HTMLElement) {
-    const range = document.createRange();
-    range.selectNodeContents(dom);
-    return range.getBoundingClientRect();
-  }
-}
-
-const emptyLineMetrics = Decoration.widget({widget: new EmptyLineMetrics(), side: 1});
-const composerCaret = [
-  layer({
-    above: true,
-    class: "cm-cursorLayer",
-    markers: view => view.state.selection.ranges.flatMap(range => RectangleMarker.forRange(view, "cm-cursor",
-      EditorSelection.cursor(codeCaretPosition(view.state, range.head), range.assoc))),
-    update(update, dom) {
-      if (!update.state.selection.main.empty) {
-        dom.style.animationName = "none";
-      } else if (update.selectionSet) {
-        dom.style.animationName = dom.style.animationName === "cm-blink" ? "cm-blink2" : "cm-blink";
-      }
-      return update.docChanged || update.selectionSet;
-    },
-  }),
-  EditorView.decorations.compute(["doc"], state => {
-    const ranges = [];
-    for (let n = 1; n <= state.doc.lines; n++) {
-      const line = state.doc.line(n);
-      if (!line.length) ranges.push(emptyLineMetrics.range(line.from));
-    }
-    return Decoration.set(ranges);
-  }),
-  EditorView.theme({
-    ".cm-cursor": {borderLeftColor: "var(--text)"},
-    ".cm-content, .cm-line": {caretColor: "transparent !important"},
-  }),
-];
 
 export type MarkdownComposerProps = {
   editorRef: RefObject<EditorView | null>;
@@ -85,7 +39,6 @@ export type MarkdownComposerProps = {
 /** The editor renders Markdown while keeping the original prompt as its document. */
 export function MarkdownComposer(props: MarkdownComposerProps) {
   const host = useRef<HTMLDivElement>(null);
-  const [focused, setFocused] = useState(false);
   const latest = useRef(props);
   latest.current = props;
   const editability = useRef(new Compartment());
@@ -100,7 +53,7 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
         doc: initial.value,
         selection: { anchor: Math.min(initial.caret, initial.value.length) },
         extensions: [
-          markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, extensions: composerMarkdownConfig }), syntaxHighlighting(highlight), syntaxHighlighting(vlxHighlight), liveMarkdown, history(), EditorView.lineWrapping, composerCaret,
+          markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, extensions: composerMarkdownConfig }), syntaxHighlighting(highlight), syntaxHighlighting(vlxHighlight), liveMarkdown, history(), EditorView.lineWrapping,
           keymap.of([{ key: "ArrowDown", run: leaveCodeBlock }, { key: "Shift-Enter", run: markdownNewline }, { key: "Backspace", run: deleteMarkupBackward }, ...defaultKeymap, ...historyKeymap]),
           editability.current.of([EditorState.readOnly.of(initial.disabled), EditorView.editable.of(!initial.disabled)]),
           hint.current.of(EditorView.contentAttributes.of({ "aria-placeholder": initial.placeholderText })),
@@ -118,6 +71,7 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
         ],
       }),
     });
+    // Apply the same hidden-fence selection rules when opening an existing draft.
     view.dispatch({ selection: view.state.selection });
     editorRef.current = view;
     return () => { editorRef.current = null; view.destroy(); };
@@ -140,16 +94,18 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
     ref={host}
     className="sv-markdown-composer"
     data-empty={value.length === 0 ? "true" : undefined}
-    data-focused={focused && !disabled ? "true" : undefined}
     data-placeholder={value.length === 0 ? placeholderText : undefined}
     style={props.style}
-    onFocus={() => setFocused(true)}
-    onBlur={() => setFocused(false)}
+    onKeyDownCapture={event => {
+      // Let the browser handle IME keys before chat shortcuts or editor keymaps can consume them.
+      if (event.nativeEvent.isComposing || event.keyCode === 229 || editorRef.current?.compositionStarted) {
+        event.stopPropagation();
+      }
+    }}
     onClick={() => {
       const view = editorRef.current;
       if (!view || view.state.readOnly || view.state.doc.length !== 0) return;
       if (view.root.activeElement !== view.contentDOM) view.focus();
-      setFocused(view.root.activeElement === view.contentDOM);
     }}
     onContextMenu={props.onContextMenu}
   />;

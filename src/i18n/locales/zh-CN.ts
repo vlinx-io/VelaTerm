@@ -424,7 +424,6 @@ const zhCN: typeof en = {
   "common.save": "保存",
   "common.create": "新建",
   "common.close": "关闭",
-  "chat.composerText": "文本",
   "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "复制为 Markdown",
   "chat.copyEntireMessage": "复制整条消息",

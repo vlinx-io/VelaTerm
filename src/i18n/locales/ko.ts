@@ -424,7 +424,6 @@ const ko: typeof en = {
   "common.save": "저장", // Save
   "common.create": "생성", // Create
   "common.close": "닫기", // Close
-  "chat.composerText": "텍스트",
   "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Markdown 형식으로 복사",
   "chat.copyEntireMessage": "메시지 전체 복사",

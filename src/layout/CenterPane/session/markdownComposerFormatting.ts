@@ -27,6 +27,9 @@ export const composerMarkdownConfig = {
 };
 
 const hidden = Decoration.replace({});
+// WebKit can lose marked text inside emphasis when adjacent delimiters become replacement widgets.
+// Keep inline syntax in its original text flow with zero-width glyphs.
+const delimiter = Decoration.mark({ class: "sv-md-delimiter", attributes: { "aria-hidden": "true" } });
 const inlineMarks = new Set(["EmphasisMark", "StrikethroughMark"]);
 const formatLine = (className: string) => Decoration.line({ class: className });
 
@@ -40,7 +43,7 @@ function decorations(state: EditorState): { visible: DecorationSet; atomic: Deco
     // View-plugin replacements must not cover line breaks.
     if (from === to || doc.lineAt(from).number !== doc.lineAt(to).number || selection.ranges.some(range =>
       range.empty ? range.from > from && range.from < to : range.from < to && range.to > from)) return;
-    const range = (widget ? Decoration.replace({ widget }) : hidden).range(from, to);
+    const range = (widget ? Decoration.replace({ widget }) : delimiter).range(from, to);
     visible.push(range);
     atomic.push(range);
   };
@@ -155,9 +158,9 @@ export const liveMarkdown = [
     { key: "ArrowLeft", run: view => moveAcrossCodeBoundary(view, -1, false) },
     { key: "ArrowRight", run: view => moveAcrossCodeBoundary(view, 1, false) },
   ]),
-  EditorView.atomicRanges.of(view => view.plugin(projection)?.atomic ?? Decoration.none),
+  EditorView.atomicRanges.of(view => view.compositionStarted ? Decoration.none : view.plugin(projection)?.atomic ?? Decoration.none),
   EditorState.transactionFilter.of(tr => {
-    if (!tr.docChanged || !tr.isUserEvent("input") || !tr.startState.selection.main.empty ||
+    if (tr.isUserEvent("input.type.compose") || !tr.docChanged || !tr.isUserEvent("input") || !tr.startState.selection.main.empty ||
         tr.newSelection.ranges.length !== 1 || !tr.newSelection.main.empty) return tr;
     const pos = tr.newSelection.main.head;
     const line = tr.newDoc.lineAt(pos);
@@ -180,7 +183,7 @@ export const liveMarkdown = [
   }),
   EditorState.transactionFilter.of(protectCodeStructure),
   EditorState.transactionFilter.of(tr => {
-    if (!tr.selection || !tr.newSelection.main.empty) return tr;
+    if (tr.isUserEvent("input.type.compose") || !tr.selection || !tr.newSelection.main.empty) return tr;
     const pos = tr.newSelection.main.head;
     const target = codeCaretPosition(tr.state, pos);
     return target === pos ? tr : [tr, { selection: EditorSelection.cursor(target), sequential: true }];
@@ -188,7 +191,7 @@ export const liveMarkdown = [
 ];
 
 /** A caret on hidden syntax belongs at the adjacent visible code position. */
-export function codeCaretPosition(state: EditorState, pos: number): number {
+function codeCaretPosition(state: EditorState, pos: number): number {
   let target = pos;
   syntaxTree(state).iterate({ enter(node) {
     if (node.name !== "FencedCode") return;
@@ -206,7 +209,7 @@ export function codeCaretPosition(state: EditorState, pos: number): number {
 
 /** Editing visible text must never leave half a hidden fence in the document. */
 function protectCodeStructure(tr: Transaction) {
-  if (!tr.docChanged || !(tr.isUserEvent("input") || tr.isUserEvent("delete"))) return tr;
+  if (tr.isUserEvent("input.type.compose") || !tr.docChanged || !(tr.isUserEvent("input") || tr.isUserEvent("delete"))) return tr;
   const edits: { from: number; to: number }[] = [];
   tr.changes.iterChanges((from, to) => edits.push({ from, to }));
   const repairs: ChangeSpec[] = [];
@@ -363,7 +366,7 @@ export function leaveCodeBlock(view: EditorView): boolean {
   return true;
 }
 
-/** Enter keeps editing a list, quote or code block. Elsewhere the chat retains its send shortcut. */
+/** Continue the current Markdown structure when inserting a line break. */
 export function continueMarkdownLine(view: EditorView): boolean {
   const { state } = view;
   if (state.readOnly || state.selection.ranges.length !== 1) return false;

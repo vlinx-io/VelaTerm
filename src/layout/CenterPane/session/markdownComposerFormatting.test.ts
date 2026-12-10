@@ -5,6 +5,13 @@ import { defaultKeymap, history, undo, redo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { continueMarkdownLine, leaveCodeBlock, liveMarkdown, composerMarkdownConfig } from "./markdownComposerFormatting";
 
+it.each(["input.type.compose.start", "input.type.compose"])("leaves marked fence text and its selection intact during %s", userEvent => {
+  const state = EditorState.create({ extensions: [markdown(), liveMarkdown] });
+  const tr = state.update({ changes: { from: 0, insert: "```" }, selection: { anchor: 3 }, userEvent });
+  expect(tr.newDoc.toString()).toBe("```");
+  expect(tr.newSelection.main.head).toBe(3);
+});
+
 it.each([
   { doc: "\nasdad", pos: 0, expected: "```\n\n```\nasdad" },
   { doc: "before\n\nasdad", pos: 7, expected: "before\n```\n\n```\nasdad" },
@@ -277,6 +284,8 @@ it("keeps hash-prefixed headings in the chat editor", () => {
   const view = new EditorView({ state: EditorState.create({ doc: "## Heading", selection: { anchor: 10 },
     extensions: [markdown({ extensions: composerMarkdownConfig }), liveMarkdown] }) });
   try {
-    expect(view.contentDOM.querySelector(".sv-md-heading-2")?.textContent).toBe("Heading");
+    const heading = view.contentDOM.querySelector(".sv-md-heading-2");
+    expect(heading?.textContent).toBe("## Heading");
+    expect(heading?.querySelector(".sv-md-delimiter")?.textContent).toBe("## ");
   } finally { view.destroy(); }
 });

@@ -1295,43 +1295,19 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   outline: none;
 }
 /* The running-turn hint takes its height from the text box. 30px is the hint (22px) plus the box gap (8px). */
-.sv-composer :where(.sv-box:has(> .sv-action-feedback:not(.sv-action-feedback-float))) :is(textarea, .sv-markdown-composer) {
+.sv-composer :where(.sv-box:has(> .sv-action-feedback:not(.sv-action-feedback-float))) textarea,
+.sv-composer :where(.sv-box:has(> .sv-action-feedback:not(.sv-action-feedback-float))) .sv-markdown-composer {
   min-height: 53px;
 }
 /* A short pane, such as one half of a stacked split, keeps its height for the conversation. */
-.sv-short .sv-composer :is(textarea, .sv-markdown-composer) {
+.sv-short .sv-composer textarea,
+.sv-short .sv-composer .sv-markdown-composer {
   min-height: 34px;
 }
 .sv-composer textarea::placeholder {
   color: var(--text-faint);
 }
 
-.sv-box > :is(textarea, .sv-markdown-composer) {
-  margin-right: 25px;
-}
-.sv-markdown-toggle {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 27px;
-  height: 25px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-faint);
-  cursor: pointer;
-}
-.sv-markdown-toggle:hover {
-  background: var(--bg-2);
-  color: var(--text);
-}
-.sv-markdown-toggle[aria-pressed="true"] {
-  color: var(--accent);
-}
 .sv-markdown-composer {
   position: relative;
   overflow: hidden;
@@ -1360,7 +1336,7 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   letter-spacing: inherit;
   overflow: auto;
 }
-.sv-markdown-composer .cm-content {
+.sv-markdown-composer .cm-editor .cm-content {
   font: inherit;
   letter-spacing: inherit;
   padding: 0;
@@ -1369,9 +1345,10 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
 .sv-markdown-composer .cm-line {
   padding: 0;
 }
-.sv-markdown-composer[data-focused="true"] .cm-editor .cm-cursorLayer .cm-cursor {
-  display: block;
-  margin-left: 0;
+.sv-markdown-composer .sv-md-delimiter {
+  font-size: 0;
+  line-height: 0;
+  letter-spacing: 0;
 }
 .sv-markdown-composer .sv-md-heading {
   font-weight: 650;
@@ -1752,6 +1729,23 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   color: var(--text-faint);
 }
 
+.sv-markdown-button {
+  display: grid;
+  place-items: center;
+  width: var(--sh-ctrl-h, 34px);
+  height: var(--sh-ctrl-h, 34px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-mid);
+  cursor: pointer;
+}
+.sv-markdown-button:hover {
+  color: var(--text);
+}
+.sv-markdown-button[aria-pressed="true"] {
+  color: var(--accent);
+}
 .sv-send {
   flex: none;
   display: grid;

@@ -434,7 +434,6 @@ const ru: typeof en = {
   "common.save": "Сохранить", // Save
   "common.create": "Создать", // Create
   "common.close": "Закрыть", // Close
-  "chat.composerText": "Текст",
   "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Копировать в формате Markdown",
   "chat.copyEntireMessage": "Копировать всё сообщение",

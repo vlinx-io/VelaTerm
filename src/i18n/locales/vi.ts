@@ -424,7 +424,6 @@ const vi: typeof en = {
   "common.save": "Lưu",
   "common.create": "Tạo",
   "common.close": "Đóng",
-  "chat.composerText": "Văn bản",
   "chat.composerMarkdown": "Markdown",
   "chat.copyAsMarkdown": "Sao chép dưới dạng Markdown",
   "chat.copyEntireMessage": "Sao chép toàn bộ tin nhắn",

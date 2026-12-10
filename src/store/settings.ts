@@ -179,6 +179,7 @@ export interface PersistedSettings {
   /** Conversation letter spacing in pixels; null is automatic. */
   chatLetterSpacing: number | null;
   /** Maximum size in MB that pasted or dropped conversation images are compressed down to before sending. */
+  markdownComposer: boolean;
   chatImageMaxMb: ChatImageMaxMb;
   /** Global shortcut overrides from action ID to chord; missing entries use shortcutRegistry defaults. */
   shortcutOverrides: Record<string, string>;
@@ -346,6 +347,7 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   chatFontSize: null,
   chatLineHeight: DEFAULT_TERMINAL_LINE_HEIGHT,
   chatLetterSpacing: null,
+  markdownComposer: false,
   chatImageMaxMb: DEFAULT_CHAT_IMAGE_MAX_MB,
   shortcutOverrides: {},
   agentDefaults: {},
@@ -441,7 +443,8 @@ function sanitizeReferSummary(value: unknown): ReferSummaryConfig {
 export function loadSettings(): PersistedSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...SETTINGS_DEFAULTS };
+    const legacyMarkdown = localStorage.getItem("vlx-composer-markdown") === "true";
+    if (!raw) return { ...SETTINGS_DEFAULTS, markdownComposer: legacyMarkdown };
     // Older versions stored boolean gpuRender and an app-wide defaultSessionEngine outside the current
     // shape; declare both solely for migration.
     const parsed = JSON.parse(raw) as Partial<PersistedSettings> & {
@@ -476,6 +479,7 @@ export function loadSettings(): PersistedSettings {
     merged.chatFontSize =
       merged.chatFontSize == null ? null : normalizeTextSize(merged.chatFontSize, DEFAULT_CONVERSATION_FONT_SIZE);
     merged.chatLineHeight = normalizeTextLineHeight(merged.chatLineHeight);
+    merged.markdownComposer = parsed.markdownComposer === undefined ? legacyMarkdown : parsed.markdownComposer === true;
     merged.chatImageMaxMb = normalizeChatImageMaxMb(parsed.chatImageMaxMb);
     merged.termLineHeight = normalizeTextLineHeight(merged.termLineHeight);
     merged.leftOptionAsMeta = merged.leftOptionAsMeta === true;
