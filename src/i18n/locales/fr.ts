@@ -3457,6 +3457,9 @@ const fr: typeof en = {
   "onboarding.previewUserPrompt": "Résume les tests en échec et propose un correctif propre.",
   "onboarding.previewAssistantReply": "Cause identifiée dans le renouvellement du jeton. Tous les tests passent après correction :",
   "onboarding.previewFootnote": "Les modifications s’appliquent instantanément dans VelaTerm et restent synchronisées entre les fenêtres.",
+  "settings.chatPromptSuggestions": "Suggestions de messages",
+  "settings.chatPromptSuggestionsHint": "Propose un prochain message lorsque Claude Code ou Codex prend cette fonction en charge. Les changements de génération pour Claude Code s’appliquent au prochain démarrage du processus.",
+  "chat.promptSuggestionHint": "Tab pour insérer",
 };
 
 export default fr;

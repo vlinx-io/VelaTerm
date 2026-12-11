@@ -3372,6 +3372,9 @@ const zhCN: typeof en = {
   "onboarding.previewUserPrompt": "总结失败的测试用例，并给出简洁的修复方案。",
   "onboarding.previewAssistantReply": "已定位到令牌刷新逻辑的问题，修复后全部测试均已通过：",
   "onboarding.previewFootnote": "所有调整都会实时生效，并在不同窗口之间自动保持同步。",
+  "settings.chatPromptSuggestions": "提示词建议",
+  "settings.chatPromptSuggestionsHint": "在 Claude Code 或 Codex 支持此功能时预测下一条消息。Claude Code 的建议生成设置在下次启动进程时生效。",
+  "chat.promptSuggestionHint": "Tab 插入",
 };
 
 export default zhCN;

@@ -44,6 +44,7 @@ mod generation;
 mod opencode;
 mod outgoing_wire;
 mod permission_restart;
+mod prompt_suggestions;
 mod pi;
 mod zcode;
 
@@ -685,6 +686,7 @@ pub struct ChatWindow {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSnapshot {
+    pub prompt_suggestion: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_messages: Option<Vec<super::user_messages::UserMessage>>,
     pub positions: HashMap<String, usize>,
@@ -1162,6 +1164,8 @@ struct ChatProcess {
 /// with nothing left to wake it.
 #[derive(Default)]
 struct TurnQueue {
+    suggestion: prompt_suggestions::Suggestion,
+    prediction_unsupported: bool,
     revision: u64,
     /// Tasks announced through Claude's lifecycle stream, including foreground tasks moved to the background.
     active_tasks: HashSet<String>,
@@ -1830,6 +1834,9 @@ impl ChatManager {
         match kind {
             SessionKind::Claude => {
                 cmd.args(protocol::launch_args(resume, fork, model, effort, &mode));
+                if prompt_suggestions::claude_supports(bin) {
+                    cmd.args(["--prompt-suggestions", if prompt_suggestions::enabled(app) { "true" } else { "false" }]);
+                }
                 if let Some(ov) = &plugin_override {
                     if let Some(preamble) = ov.system_preamble.as_deref().filter(|s| !s.trim().is_empty()) {
                         cmd.arg("--append-system-prompt").arg(preamble);
@@ -3799,6 +3806,7 @@ impl ChatManager {
     pub fn snapshot_window(&self, session_id: &str, window: Option<&ChatWindow>) -> ChatSnapshot {
         let Some(proc) = self.sessions.lock().unwrap().get(session_id).cloned() else {
             return ChatSnapshot {
+                prompt_suggestion: None,
                 user_messages: Some(Vec::new()),
                 positions: HashMap::new(), page_kind: if window.is_some_and(|w|w.control_only) {"control"} else {"full"}, has_more: false, total_rows: 0,
                 submission_receipts: true,
@@ -3877,10 +3885,10 @@ impl ChatManager {
             (selected, positions, timeline.revision, kind, start > 0, total, user_messages)
             }
         };
-        let (queue, turn_started_at, queue_revision) = {
+        let (queue, turn_started_at, queue_revision, prompt_suggestion) = {
             let mut turn = proc.turn.lock().unwrap();
             turn.revision += 1;
-            (turn.waiting.clone(), turn.started_at, turn.revision)
+            (turn.waiting.clone(), turn.started_at, turn.revision, turn.suggestion.text.clone())
         };
         let permissions: Vec<Value> = proc.permissions.lock().unwrap().values().cloned().collect();
         let commands = proc.commands.lock().unwrap().clone();
@@ -3901,6 +3909,7 @@ impl ChatManager {
         let personality = proc.personality.lock().unwrap().clone();
         let extras = proc.extras.lock().unwrap().published();
         ChatSnapshot {
+            prompt_suggestion,
             user_messages,
             positions, page_kind, has_more, total_rows,
             submission_receipts: true,
@@ -4030,6 +4039,7 @@ impl ChatManager {
                 _=>return Err("Conversation rewind is unavailable for this provider".into()),
             }
             // The provider owns the branch mutation. Clients locate a fresh bounded page afterwards.
+            proc.turn.lock().unwrap().suggestion = Default::default();
             proc.timeline.lock().unwrap().replace_all(Vec::new());proc.user_targets.lock().unwrap().clear();
             emit_state(app,session,AgentState::Waiting);
         }
@@ -4134,6 +4144,7 @@ impl ChatManager {
             if !proc.timeline.lock().unwrap().trim_from_user(row_id) {
                 return Err("That user message is no longer in the conversation".to_string());
             }
+            proc.turn.lock().unwrap().suggestion = Default::default();
             emit_state(app, session_id, AgentState::Waiting);
         }
 
@@ -5503,6 +5514,11 @@ fn handle_line(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, line: &s
         Incoming::ControlResponse { request_id, response, error } => {
             handle_control_response(app, session_id, proc, &request_id, response, error)
         }
+        Incoming::PromptSuggestion(text) => {
+            if proc.kind == SessionKind::Claude {
+                prompt_suggestions::receive(app, session_id, proc, None, Some(&text));
+            }
+        }
         Incoming::Other => {}
     }
 }
@@ -5702,6 +5718,16 @@ fn handle_codex_response(
     error: Option<String>,
 ) {
     let kind = proc.pending.lock().unwrap().remove(request_id);
+    if kind == Some("prompt_prediction") {
+        // Predictions are optional. Unsupported servers or prediction errors must never fail a turn.
+        if error.as_deref().is_some_and(|message| {
+            let message = message.to_ascii_lowercase();
+            message.contains("not implemented") || message.contains("method not found") || message.contains("unknown method")
+        }) {
+            proc.turn.lock().unwrap().prediction_unsupported = true;
+        }
+        return;
+    }
     if auth::response(app, session_id, proc, kind, request_id, &result, error.as_deref()) { return; }
     let sent_mode = proc.codex_permission_state.lock().unwrap().requests.remove(request_id);
     if let Some(waiter) = proc.waiters.lock().unwrap().remove(request_id) {
@@ -6021,6 +6047,7 @@ fn adopt_agent_turn(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
         }
         let now = now_ms();
         turn.running = true;
+        turn.suggestion = Default::default();
         turn.started_at = Some(now);
         turn.waking = None;
         now
@@ -6265,6 +6292,13 @@ fn handle_codex_notification(
         return;
     }
     match method {
+        "thread/prediction/updated" => {
+            if let Some(source) = params["sourceTurnId"].as_str() {
+                let text = (params["result"]["type"] == "completed")
+                    .then(|| params["result"]["text"].as_str()).flatten();
+                prompt_suggestions::receive(app, session_id, proc, Some(source), text);
+            }
+        }
         "thread/started" => {
             let thread = params.get("thread").unwrap_or(&params);
             if let Some(id) = thread.get("id").and_then(Value::as_str) {
@@ -6317,6 +6351,11 @@ fn handle_codex_notification(
             }
             let failure = codex::turn_failure(proc, &params);
             handle_turn_end(app, session_id, proc, subtype, None);
+            if subtype == "success" && !interrupted {
+                if let Some(source) = params.pointer("/turn/id").and_then(Value::as_str) {
+                    prompt_suggestions::request_codex(app, proc, source);
+                }
+            }
             // The generic "ended with: failed" row is replaced in place by Codex's own reason — the
             // usage limit that was hit, the context window that overflowed — when it gave one.
             if subtype == "failed" && !interrupted {
@@ -6918,7 +6957,11 @@ fn handle_turn_end(
             turn.stale_results -= 1;
             return;
         }
-        take_turn_end(app, proc, &mut turn)
+        let end = take_turn_end(app, proc, &mut turn);
+        turn.suggestion = prompt_suggestions::Suggestion::after_turn(
+            subtype == "success" && !end.interrupted && end.next.is_none() && !end.background,
+        );
+        end
     };
     finish_turn_end(app, session_id, proc, subtype, reported_duration_ms, end);
 }
@@ -7452,6 +7495,7 @@ fn dispatch(
     claim_native_writer(app,proc)?;
     let (turn_started_at, newly_started) = {
         let mut turn = proc.turn.lock().unwrap();
+        turn.suggestion = Default::default();
         match turn.started_at {
             Some(started_at) => (started_at, false),
             None => {
@@ -12044,6 +12088,40 @@ mod tests {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
+    }
+
+    #[test]
+    fn prompt_suggestions_codex_request_and_response_are_turn_scoped() {
+        let (app, proc, mut reader) = codex_permission_fixture("prediction");
+        proc.turn.lock().unwrap().running = true;
+        handle_codex_notification(&app, "s", &proc, "turn/completed",
+            json!({"turn":{"id":"t1","status":"completed"}}));
+        let request = read_codex_request(&mut reader);
+        assert_eq!(request["method"], "thread/prediction/request");
+        assert_eq!(request["params"], json!({"threadId":"thread-permissions","sourceTurnId":"t1"}));
+        for source in ["old", "t1"] {
+            handle_codex_notification(&app, "s", &proc, "thread/prediction/updated",
+                json!({"threadId":"thread-permissions","sourceTurnId":source,"result":{"type":"completed","text":"Continue"}}));
+            assert_eq!(app.chat().snapshot("s").prompt_suggestion.as_deref(), (source == "t1").then_some("Continue"));
+        }
+        handle_codex_response(&app, "s", &proc, request["id"].as_str().unwrap(), Value::Null,
+            Some("thread/prediction/request is not implemented yet".into()));
+        assert!(proc.turn.lock().unwrap().prediction_unsupported);
+    }
+
+    #[test]
+    fn prompt_suggestions_claude_frames_are_not_timeline_rows() {
+        let (app, proc, _reader) = claude_auth_fixture("native-prediction");
+        let line = r#"{"type":"prompt_suggestion","suggestion":"Write the tests","session_id":"claude-original"}"#;
+        assert!(matches!(protocol::parse_line(line), Incoming::PromptSuggestion(text) if text == "Write the tests"));
+        handle_line(&app, "s", &proc, line);
+        assert!(app.chat().snapshot("s").prompt_suggestion.is_none());
+        proc.turn.lock().unwrap().running = true;
+        handle_turn_end(&app, "s", &proc, "success", None);
+        handle_line(&app, "s", &proc, line);
+        let snapshot = app.chat().snapshot("s");
+        assert_eq!(snapshot.prompt_suggestion.as_deref(), Some("Write the tests"));
+        assert_eq!(snapshot.rows.len(), 1);
     }
 
     #[test]

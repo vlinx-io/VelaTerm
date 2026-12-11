@@ -3412,6 +3412,9 @@ const ko: typeof en = {
   "onboarding.previewUserPrompt": "실패한 테스트를 요약하고 깔끔한 수정 방안을 제안해 주세요.",
   "onboarding.previewAssistantReply": "토큰 갱신 로직에서 원인을 찾았습니다. 패치 후 모든 테스트가 통과합니다:",
   "onboarding.previewFootnote": "변경 사항은 즉시 적용되며 모든 창에서 자동으로 동기화됩니다.",
+  "settings.chatPromptSuggestions": "프롬프트 제안",
+  "settings.chatPromptSuggestionsHint": "Claude Code 또는 Codex에서 지원하는 경우 다음 메시지를 예측하여 제안합니다. Claude Code의 생성 설정 변경은 다음 프로세스 시작 시 적용됩니다.",
+  "chat.promptSuggestionHint": "Tab으로 삽입",
 };
 
 export default ko;

@@ -3429,6 +3429,9 @@ const ja: typeof en = {
   "onboarding.previewUserPrompt": "失敗しているテストを整理し、簡潔な修正案を提示してください。",
   "onboarding.previewAssistantReply": "トークン更新処理に原因が見つかりました。修正後、すべてのテストが通過しています：",
   "onboarding.previewFootnote": "変更は即座に適用され、すべてのウィンドウ間で自動的に同期されます。",
+  "settings.chatPromptSuggestions": "プロンプトの提案",
+  "settings.chatPromptSuggestionsHint": "Claude Code または Codex が対応している場合、次のメッセージの候補を表示します。Claude Code の生成設定は次回のプロセス起動時に反映されます。",
+  "chat.promptSuggestionHint": "Tab で挿入",
 };
 
 export default ja;

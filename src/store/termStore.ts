@@ -1244,6 +1244,7 @@ interface TermStore {
   markdownComposer: boolean;
   /** Maximum size in MB that conversation images are compressed down to before sending. */
   chatImageMaxMb: ChatImageMaxMb;
+  chatPromptSuggestions: boolean;
   /** Custom global shortcut overrides by action ID. */
   shortcutOverrides: Record<string, string>;
   /** Default arguments and permission mode by agent type, applied when new sessions omit them. */
@@ -1824,6 +1825,7 @@ interface TermStore {
   setMarkdownComposer: (enabled: boolean) => void;
   /** Maximum size in MB that conversation images are compressed down to before sending. */
   setChatImageMaxMb: (v: ChatImageMaxMb) => void;
+  setChatPromptSuggestions: (enabled: boolean) => void;
   /** Restores every conversation font setting together. */
   resetChatTypography: () => void;
   /** Persists a global shortcut override for one action. */
@@ -2003,6 +2005,7 @@ function persistAndApplyVisual(getState: () => TermStore) {
     chatLetterSpacing: s.chatLetterSpacing,
     markdownComposer: s.markdownComposer,
     chatImageMaxMb: s.chatImageMaxMb,
+    chatPromptSuggestions: s.chatPromptSuggestions,
     shortcutOverrides: s.shortcutOverrides,
     agentDefaults: s.agentDefaults,
     spawnConfirm: s.spawnConfirm,
@@ -5541,6 +5544,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
   setChatImageMaxMb: (v) => {
     set({ chatImageMaxMb: normalizeChatImageMaxMb(v) });
+    persistAndApplyVisual(get);
+  },
+  setChatPromptSuggestions: (enabled) => {
+    set({ chatPromptSuggestions: enabled });
     persistAndApplyVisual(get);
   },
   resetChatTypography: () => {

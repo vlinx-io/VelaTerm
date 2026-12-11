@@ -3394,6 +3394,9 @@ const vi: typeof en = {
   "onboarding.previewUserPrompt": "Tóm tắt các bài kiểm thử bị lỗi và đề xuất cách sửa gọn gàng.",
   "onboarding.previewAssistantReply": "Đã tìm thấy nguyên nhân ở bước làm mới token. Tất cả kiểm thử đều đạt sau khi vá:",
   "onboarding.previewFootnote": "Mọi thay đổi được áp dụng ngay lập tức trong VelaTerm và đồng bộ giữa các cửa sổ.",
+  "settings.chatPromptSuggestions": "Gợi ý lời nhắn",
+  "settings.chatPromptSuggestionsHint": "Đề xuất lời nhắn tiếp theo khi Claude Code hoặc Codex hỗ trợ tính năng này. Thay đổi chế độ tạo gợi ý của Claude Code được áp dụng khi tiến trình khởi động lại.",
+  "chat.promptSuggestionHint": "Tab để chèn",
 };
 
 export default vi;

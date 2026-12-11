@@ -3455,6 +3455,9 @@ const es: typeof en = {
   "onboarding.previewUserPrompt": "Resume las pruebas fallidas y propón una corrección limpia.",
   "onboarding.previewAssistantReply": "Encontré la causa en la renovación del token. Tras el cambio, todas las pruebas pasan:",
   "onboarding.previewFootnote": "Los cambios se aplican de inmediato en VelaTerm y se sincronizan entre ventanas.",
+  "settings.chatPromptSuggestions": "Sugerencias de mensajes",
+  "settings.chatPromptSuggestionsHint": "Ofrece una predicción del siguiente mensaje cuando Claude Code o Codex lo permiten. Los cambios en la generación de Claude Code se aplican al iniciar de nuevo su proceso.",
+  "chat.promptSuggestionHint": "Tab para insertar",
 };
 
 export default es;
