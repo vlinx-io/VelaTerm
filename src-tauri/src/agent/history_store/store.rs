@@ -464,7 +464,7 @@ impl Store {
         let validation=file.try_clone().map_err(|e|e.to_string())?;
         let scan_file=std::cell::RefCell::new(file.try_clone().map_err(|e|e.to_string())?);
         let reader=Hashing {file:&mut file,hasher:hasher.clone(),cancel};
-        let mut parser=Projector::new(reader.take(limit-start),start).long_checkpoints_only();
+        let mut parser=Projector::for_history(reader.take(limit-start), start, kind);
         let mut gaps=false;let mut checkpoints=Vec::new();let mut published=start;let mut checked=start;
         loop {
             if cancel.load(Ordering::Relaxed) {return Err("read_canceled".into());}
@@ -557,7 +557,7 @@ pub fn cancel_reader(scope:&str,id:&str) -> Result<(),String> {
 fn scan_memory(kind:SessionKind,source:&RegisteredSource,cancel:&AtomicBool) -> Result<(),String> {
     let bytes=source.virtual_bytes().ok_or("unsupported_record: database history bytes are unavailable")?;
     let start=source.current()?.indexed.min(bytes.len() as u64);
-    let mut parser=Projector::new(&bytes[start as usize..],start).long_checkpoints_only();
+    let mut parser=Projector::for_history(&bytes[start as usize..], start, kind);
     let mut checkpoints=Vec::new();let mut gaps=false;
     loop {
         if cancel.load(Ordering::Relaxed) {return Err("read_canceled".into());}
@@ -721,7 +721,7 @@ fn remember_block(key:BlockKey,file:&File,bytes:Vec<u8>) -> Result<Arc<Vec<u8>>,
 pub(super) fn reproject(source:&RegisteredSource,start:u64,sink:&mut impl FnMut(Checkpoint)->Result<(),String>) -> Result<Record,String> {
     let end=source.current()?.records.get(&start).map(|record|record.end).ok_or("index_incomplete: history record is unavailable")?;
     let reader=RecordReader {source,at:start,end,buffer:Vec::new(),offset:0};
-    let mut parser=Projector::new(reader,start).long_checkpoints_only();
+    let mut parser=Projector::for_history(reader, start, source.index.kind);
     let mut record=parser.next(sink)?.ok_or_else(||changed(source))?;
     if record.end!=end && !(record.end+1==end && !record.complete) {return Err(changed(source));}
     record.end=end;record.complete=true;
