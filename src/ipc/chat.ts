@@ -517,6 +517,7 @@ export interface ChatUserMessage {
 
 /** Everything needed to draw a conversation from scratch. */
 export interface ChatSnapshot {
+  promptSuggestion?: string | null;
   protocolVersion?: 1 | 2;
   historyGeneration?: string;
   readJobId?: string;
@@ -616,6 +617,7 @@ export function extrasOf(snapshot: ChatSnapshot): ChatExtras {
 
 /** What arrives on a session's chat channel. */
 export type ChatEvent =
+  | { type: "promptSuggestion"; text: string }
   | { type: "historyReadError"; message: string }
   | { type: "rows"; protocolVersion?: 1 | 2; positions?: Record<string, number>; rows: ChatRow[]; revision?: number; epoch?: number }
   /** A rewind removed rows. Replace rather than merge so every connected view drops the same tail. */

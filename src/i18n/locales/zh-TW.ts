@@ -3375,6 +3375,9 @@ const zhTW: typeof en = {
   "onboarding.previewUserPrompt": "整理失敗的測試項目，並提出簡潔的修正方案。",
   "onboarding.previewAssistantReply": "已找出權杖更新邏輯的問題，套用修正後所有測試皆已通過：",
   "onboarding.previewFootnote": "所有變更都會即時生效，並在不同視窗間自動同步。",
+  "settings.chatPromptSuggestions": "提示詞建議",
+  "settings.chatPromptSuggestionsHint": "在 Claude Code 或 Codex 支援此功能時預測下一則訊息。Claude Code 的建議產生設定在下次啟動程序時生效。",
+  "chat.promptSuggestionHint": "Tab 插入",
 };
 
 export default zhTW;

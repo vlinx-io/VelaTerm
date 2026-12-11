@@ -272,6 +272,21 @@ function ChatImagesSection() {
   );
 }
 
+function PromptSuggestionsField() {
+  const t = useT();
+  const enabled = useTermStore((s) => s.chatPromptSuggestions);
+  const setEnabled = useTermStore((s) => s.setChatPromptSuggestions);
+  return (
+    <Field label={t("settings.chatPromptSuggestions")} hint={t("settings.chatPromptSuggestionsHint")}>
+      <Seg<string>
+        value={enabled ? "on" : "off"}
+        options={[["on", t("common.on")], ["off", t("common.off")]]}
+        onChange={(v) => setEnabled(v === "on")}
+      />
+    </Field>
+  );
+}
+
 /** Editor mode and independently configurable toolbar chips. Enabled chips appear in toolbar order. */
 function ComposerSettingsSection() {
   const t = useT();
@@ -298,6 +313,7 @@ function ComposerSettingsSection() {
           onChange={(value) => setMarkdown(value === "on")}
         />
       </Field>
+      <PromptSuggestionsField />
       <SectionTitle>{t("settings.composerChips")}</SectionTitle>
       <p style={{ color: "var(--text-dim)", fontSize: "var(--ui-fs-sm)", lineHeight: 1.5, margin: "0 0 12px" }}>
         {t("settings.composerChipsHint")}

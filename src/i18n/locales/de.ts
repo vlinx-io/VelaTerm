@@ -3446,6 +3446,9 @@ const de: typeof en = {
   "onboarding.previewUserPrompt": "Fasse die fehlgeschlagenen Tests zusammen und schlage eine saubere Lösung vor.",
   "onboarding.previewAssistantReply": "Ursache in der Token-Aktualisierung gefunden. Nach dem Patch bestehen alle Prüfungen:",
   "onboarding.previewFootnote": "Änderungen gelten sofort in VelaTerm und bleiben fensterübergreifend synchron.",
+  "settings.chatPromptSuggestions": "Prompt-Vorschläge",
+  "settings.chatPromptSuggestionsHint": "Bietet eine Vorhersage der nächsten Nachricht an, wenn Claude Code oder Codex sie unterstützt. Änderungen an der Generierung durch Claude Code gelten beim nächsten Prozessstart.",
+  "chat.promptSuggestionHint": "Tab zum Einfügen",
 };
 
 export default de;

@@ -3462,6 +3462,9 @@ const ru: typeof en = {
   "onboarding.previewUserPrompt": "Собери сводку по упавшим тестам и предложи аккуратное исправление.",
   "onboarding.previewAssistantReply": "Причина найдена в обновлении токена. После правки все проверки проходят:",
   "onboarding.previewFootnote": "Изменения применяются сразу и автоматически синхронизируются между окнами.",
+  "settings.chatPromptSuggestions": "Предложения сообщений",
+  "settings.chatPromptSuggestionsHint": "Предлагает следующий возможный текст сообщения, если Claude Code или Codex поддерживает эту функцию. Изменения генерации Claude Code вступают в силу при следующем запуске процесса.",
+  "chat.promptSuggestionHint": "Tab — вставить",
 };
 
 export default ru;

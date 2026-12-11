@@ -77,7 +77,7 @@ beforeEach(() => {
   });
   // Every chip inline: jsdom reports no widths, so nothing folds into a More row and the assertions below
   // can reach every chip directly.
-  useTermStore.setState({ markdownComposer: false, chatModel: "old-model", chatModelByKind: { claude: "old-model" }, chatEffortByModel: {}, runtimes: {}, agentDefaults: {}, composerInlineChips: [...COMPOSER_CHIP_IDS], chatImageMaxMb: 2 });
+  useTermStore.setState({ markdownComposer: false, chatModel: "old-model", chatModelByKind: { claude: "old-model" }, chatEffortByModel: {}, runtimes: {}, agentDefaults: {}, composerInlineChips: [...COMPOSER_CHIP_IDS], chatImageMaxMb: 2, chatPromptSuggestions: true });
   vi.mocked(invoke).mockImplementation((command, args) => {
     if (command === "agent_permission_catalog") {
       const agent = (args as { agent: string }).agent;
@@ -103,6 +103,78 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+it.each(["claude", "codex"] as const)("requires Tab to insert a native %s prediction before sending", async (kind) => {
+  const { container } = await mountPane(kind);
+  const input = container.querySelector("textarea")!;
+  act(() => eventCallback({ type: "promptSuggestion", text: "Write the tests" }));
+  expect(input.placeholder).toBe("Write the tests");
+  expect(input.value).toBe("");
+  expect(container.querySelector<HTMLButtonElement>(".sv-send")!.disabled).toBe(true);
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+  expect(input.value).toBe("");
+  expect(input.placeholder).toBe("Write the tests");
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.value).toBe("Write the tests");
+  expect(container.querySelector<HTMLButtonElement>(".sv-send")!.disabled).toBe(false);
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_send", expect.objectContaining({ text: "Write the tests" })));
+  expect(input.placeholder).not.toBe("Write the tests");
+});
+
+it("lets typing override a prediction and never sends it with typed text", async () => {
+  const { container } = await mountPane();
+  const input = container.querySelector("textarea")!;
+  act(() => eventCallback({ type: "promptSuggestion", text: "Write the tests" }));
+  fireEvent.change(input, { target: { value: "My own message" } });
+  expect(input.placeholder).not.toBe("Write the tests");
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_send", expect.objectContaining({ text: "My own message" })));
+});
+
+it("retains a prediction when typing and deleting, when deleting an accepted prediction, and after Escape", async () => {
+  const { container } = await mountPane();
+  const input = container.querySelector("textarea")!;
+  act(() => eventCallback({ type: "promptSuggestion", text: "Edit this" }));
+  fireEvent.change(input, { target: { value: "Accidental typing" } });
+  expect(input.placeholder).not.toBe("Edit this");
+  fireEvent.change(input, { target: { value: "" } });
+  expect(input.placeholder).toBe("Edit this");
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input.placeholder).toBe("Edit this");
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.value).toBe("Edit this");
+  fireEvent.change(input, { target: { value: "" } });
+  expect(input.placeholder).toBe("Edit this");
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.value).toBe("Edit this");
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+});
+
+it("retains a prediction received during typing, replaces it on the next turn and respects the setting", async () => {
+  const { container } = await mountPane();
+  const input = container.querySelector("textarea")!;
+  fireEvent.change(input, { target: { value: "Accidental typing" } });
+  act(() => eventCallback({ type: "promptSuggestion", text: "First suggestion" }));
+  fireEvent.change(input, { target: { value: "" } });
+  expect(input.placeholder).toBe("First suggestion");
+  act(() => {
+    eventCallback({ type: "turnStarted", startedAt: 100 });
+    eventCallback({ type: "turnCompleted" });
+    eventCallback({ type: "promptSuggestion", text: "New suggestion" });
+  });
+  expect(input.placeholder).toBe("New suggestion");
+  act(() => {
+    useTermStore.setState({ chatPromptSuggestions: false });
+    eventCallback({ type: "turnStarted", startedAt: 200 });
+    eventCallback({ type: "turnCompleted" });
+    eventCallback({ type: "promptSuggestion", text: "Hidden prediction" });
+  });
+  expect(input.placeholder).not.toBe("Hidden prediction");
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+});
 
 it("reads an archive range without acquiring a process or replacing its runtime state", async () => {
   const runtime={status:"running" as const,pid:719,startedAt:100,agent:"codex" as const,agentState:"working" as const};
@@ -3227,6 +3299,34 @@ it("does not render the Markdown chip unless enabled in the toolbar preferences"
   const { container } = await mountPane();
   expect(container.querySelector(".sv-markdown-button")).toBeNull();
   expect(container.querySelector(".sv-markdown-composer")).toBeTruthy();
+});
+
+it("uses native predictions in the Markdown composer without inserting them until accepted", async () => {
+  useTermStore.setState({ markdownComposer: true });
+  const { container } = await mountPane();
+  const host = container.querySelector<HTMLElement>(".sv-markdown-composer")!;
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+  act(() => eventCallback({ type: "promptSuggestion", text: "Write the tests" }));
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  expect(editor.state.doc.toString()).toBe("");
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", keyCode: 13 });
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  act(() => editor.dispatch(editor.state.replaceSelection("x")));
+  expect(host.dataset.placeholder).toBeUndefined();
+  act(() => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length } }));
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  fireEvent.keyDown(editor.contentDOM, { key: "Escape" });
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  fireEvent.keyDown(editor.contentDOM, { key: "Tab" });
+  expect(editor.state.doc.toString()).toBe("Write the tests");
+  expect(editor.state.selection.main.head).toBe("Write the tests".length);
+  act(() => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length } }));
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  fireEvent.keyDown(editor.contentDOM, { key: "Tab" });
+  expect(editor.state.doc.toString()).toBe("Write the tests");
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", keyCode: 13 });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_send", expect.objectContaining({ text: "Write the tests" })));
 });
 
 it("does not send on the WebKitGTK Enter replay after IME confirmation", async () => {

@@ -3451,6 +3451,9 @@ const ptBR: typeof en = {
   "onboarding.previewUserPrompt": "Resuma os testes com falha e proponha uma correção limpa.",
   "onboarding.previewAssistantReply": "Encontrei a causa na renovação do token. Todos os testes passam após o ajuste:",
   "onboarding.previewFootnote": "As alterações são aplicadas imediatamente no VelaTerm e permanecem sincronizadas entre janelas.",
+  "settings.chatPromptSuggestions": "Sugestões de mensagens",
+  "settings.chatPromptSuggestionsHint": "Oferece uma previsão da próxima mensagem quando Claude Code ou Codex têm esse recurso. Alterações na geração do Claude Code são aplicadas quando seu processo for iniciado novamente.",
+  "chat.promptSuggestionHint": "Tab para inserir",
 };
 
 export default ptBR;

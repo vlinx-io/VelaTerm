@@ -155,3 +155,15 @@ it("enables the Markdown editor and its toolbar chip independently", async () =>
   expect(loadSettings().markdownComposer).toBe(false);
   expect(loadSettings().composerInlineChips).toContain("markdown");
 });
+
+it("enables native prompt suggestions by default and persists disabling them", async () => {
+  await act(async () => render(<SettingsModal onClose={() => {}} />));
+  fireEvent.click(screen.getByRole("link", { name: "Conversation view" }));
+  const toggle = row("Prompt suggestions");
+  expect(toggle.getByRole("button", { name: "On" }).className).toContain("on");
+  fireEvent.click(toggle.getByRole("button", { name: "Off" }));
+  expect(loadSettings().chatPromptSuggestions).toBe(false);
+  expect(pushSetting).toHaveBeenLastCalledWith(SETTINGS_KEY, expect.stringContaining('"chatPromptSuggestions":false'));
+  fireEvent.click(toggle.getByRole("button", { name: "On" }));
+  expect(loadSettings().chatPromptSuggestions).toBe(true);
+});
