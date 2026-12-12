@@ -2,14 +2,13 @@
 //!
 //! Agents answer in Markdown, so a bubble that showed the raw text would be full of `**` and stray fences.
 //! `marked` tokenizes; this module maps the tokens straight to React nodes. Going through tokens rather than
-//! `marked.parse` keeps HTML out of the picture entirely — nothing is ever fed to `dangerouslySetInnerHTML`,
-//! so a transcript that quotes markup cannot inject anything into the app.
+//! `marked.parse` keeps transcript HTML out of the DOM. Math is rendered separately as sanitized MathML.
 //!
 //! Only what agent answers actually contain is handled. Raw HTML blocks render as their own source text,
 //! which is both honest and safe.
 
 import { type Token, type Tokens } from "marked";
-import { md } from "../../../markdownEngine";
+import { chatMarkdown, MathFormula, type MathToken } from "./markdownMath";
 import { memo, type ReactNode } from "react";
 
 import { highlight } from "../../RightPanel/highlight";
@@ -37,7 +36,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }): Reac
   }
   let tokens: Token[];
   try {
-    tokens = md.lexer(text);
+    tokens = chatMarkdown.lexer(text);
   } catch {
     // A tokenizer failure must not blank out the message; show the source instead.
     return (
@@ -61,6 +60,8 @@ function blocks(tokens: Token[]): ReactNode[] {
 
 function Block({ token }: { token: Token }): ReactNode {
   switch (token.type) {
+    case "displayMath":
+      return <MathFormula token={token as MathToken} />;
     case "space":
     // A task item's box is already drawn as its list marker.
     case "checkbox":
@@ -179,6 +180,8 @@ function inline(tokens: Token[] | undefined): ReactNode[] {
   if (!tokens) return [];
   return tokens.map((tk, i) => {
     switch (tk.type) {
+      case "inlineMath":
+        return <MathFormula key={i} token={tk as MathToken} />;
       case "text": {
         const t = tk as Tokens.Text;
         return t.tokens ? <span key={i}>{inline(t.tokens)}</span> : <span key={i}>{t.text}</span>;
