@@ -580,6 +580,7 @@ const browserUrlTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Serialized persistent layout. */
 interface PersistedLayout {
   openTabs: string[];
+  pinnedTabs?: string[];
   paneTrees: Record<string, PaneNode>;
   activeTabId: string | null;
   activeSessionId: string | null;
@@ -681,6 +682,7 @@ function buildLayout(keepEphemeral: boolean): PersistedLayout {
         : null;
     return {
       openTabs,
+      pinnedTabs: s.pinnedTabs.filter((id) => openTabs.includes(id)),
       paneTrees,
       activeTabId: s.activeTabId,
       activeSessionId,
@@ -2447,6 +2449,9 @@ export const useTermStore = create<TermStore>((set, get) => ({
             // Restore visible tabs, background tabs, and split trees intact.
             layoutPatch = {
               ...reconciled,
+              pinnedTabs: Array.isArray(saved.pinnedTabs)
+                ? saved.pinnedTabs.filter((id) => reconciled.openTabs.includes(id))
+                : [],
               ephemeralSessions: restoredEph,
             };
             if (dormant) {
@@ -3239,12 +3244,17 @@ export const useTermStore = create<TermStore>((set, get) => ({
       // Locate the target in a background tab whose whole split tree remains intact.
       const inLive = locate(state.paneTrees, state.liveTabs, id);
 
-      // Single-tab reuse prefers the active reusable session tab, then the most recent one. Reusable means a
-      // pane-tree session tab that is not pinned; document, browser, explicit-new-tab, and scratch tabs survive.
-      const isReusableTab = (t: SessionId | null): t is SessionId =>
-        t != null &&
-        state.paneTrees[t] != null &&
-        !state.pinnedTabs.includes(t);
+      // An agent slot must still contain an agent. Older layouts can lack pins, and archiving the
+      // agent in a split can leave only its scratch terminal under the original tab ID.
+      const sessById = new Map(state.sessions.map((s) => [s.id, s]));
+      const isReusableTab = (tabId: SessionId | null): tabId is SessionId => {
+        if (!tabId || state.pinnedTabs.includes(tabId)) return false;
+        const tree = state.paneTrees[tabId];
+        return !!tree && collectSessionIds(tree).some((sid) => {
+          const session = sessById.get(sid);
+          return session && session.kind !== "terminal" && session.kind !== "browser";
+        });
+      };
       // Terminal sessions do not displace the agent main slot. They open pinned like scratch terminals; only
       // agent sessions reuse the single agent slot.
       const openedSess = sess ?? state.ephemeralSessions[id];
@@ -3260,7 +3270,6 @@ export const useTermStore = create<TermStore>((set, get) => ({
       if (canReuse) {
         // Reuse the current slot browser-style, moving the old complete pane tree into `liveTabs` intact.
         const oldTabId = reuseTabId!;
-        const oldTree = state.paneTrees[oldTabId];
         const idx = state.openTabs.indexOf(oldTabId);
         const openTabs = [...state.openTabs];
         const paneTrees = { ...state.paneTrees };
@@ -3280,17 +3289,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
           focusedPaneId = leaf.paneId;
         }
 
-        // Preindex sessions by ID for named-session checks and eviction labels.
-        const sessById = new Map(state.sessions.map((s) => [s.id, s]));
-        // Background only tabs containing a named session; discard purely ephemeral tabs for later pruning.
-        const oldHasNamed = oldTree
-          ? collectSessionIds(oldTree).some((sid) => sessById.has(sid))
-          : false;
-        if (oldHasNamed) {
-          if (!liveTabs.includes(oldTabId)) liveTabs.push(oldTabId);
-        } else {
-          delete paneTrees[oldTabId];
-        }
+        if (!liveTabs.includes(oldTabId)) liveTabs.push(oldTabId);
         // On overflow, evict the oldest inactive background tab and show a notice. If all are active, ask
         // through `LiveTabsOverLimitDialog` and preserve overflow when declined.
         const eviction = evictLiveOverflow(

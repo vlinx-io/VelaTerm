@@ -190,6 +190,54 @@ describe("restoring a saved workspace on the next launch", () => {
     expect(Object.keys(s.dormantSessions).sort()).toEqual(["A", "B"]);
   });
 
+  it.each(["desktop", "browser"])("keeps explicitly opened tabs pinned on %s restore", async (mode) => {
+    const browser = mode === "browser";
+    vi.useFakeTimers();
+    try {
+      desktopEnv.isBrowser = browser;
+      const store = await freshStore();
+      seedTwoTabs(store);
+      store.getState().closeTab("B");
+      store.getState().openSession("B", { newTab: true });
+      if (browser) await vi.advanceTimersByTimeAsync(300);
+      else store.getState().saveWorkspaceSnapshot();
+
+      const relaunched = await freshStore();
+      const { settleFirstMirrorAlign } = await import("./mirrorAlign");
+      settleFirstMirrorAlign(false);
+      await relaunched.getState().loadTree();
+      expect(relaunched.getState().openTabs).toEqual(["A", "B"]);
+      expect(relaunched.getState().pinnedTabs).toEqual(["B"]);
+    } finally {
+      desktopEnv.isBrowser = false;
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a scratch terminal in an older workspace when a session opens from a new tab", async () => {
+    const store = await freshStore();
+    seedTwoTabs(store);
+    const scratch = { ...mkSession("eph-old"), kind: "terminal" };
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify({
+      openTabs: [scratch.id],
+      activeTabId: scratch.id,
+      activeSessionId: scratch.id,
+      focusedPaneId: "old-pane",
+      paneTrees: { [scratch.id]: { kind: "leaf", paneId: "old-pane", sessionId: scratch.id } },
+      ephemeralSessions: { [scratch.id]: scratch },
+      liveTabs: [],
+    }));
+    await store.getState().loadTree();
+    store.setState({ singleTabMode: true });
+    store.getState().openSession(scratch.id);
+    await store.getState().newScratchTab({ cwd: "/tmp" });
+    const newTab = store.getState().activeTabId;
+    store.getState().openSession("A");
+
+    expect(store.getState().openTabs).toEqual([scratch.id, newTab, "A"]);
+    expect(store.getState().ephemeralSessions[scratch.id]).toEqual(scratch);
+  });
+
   it("consumes the snapshot so a later launch starts clean", async () => {
     const store = await freshStore();
     seedTwoTabs(store);

@@ -267,6 +267,27 @@ describe("keep-alive invariants when switching sessions in the centre pane", () 
     expect(st.activeTabId).toBe("T"); // The newly opened terminal receives focus.
   });
 
+  it("keeps the remaining split terminal mounted after its agent leaves the tree", async () => {
+    seed(true);
+    beforeEachRender();
+    open("A");
+    await act(async () => {
+      await useTermStore.getState().splitNew("horizontal");
+    });
+    const terminal = useTermStore.getState().activeSessionId!;
+    const { listTree } = await import("../../ipc/tree");
+    const tree = await listTree();
+    vi.mocked(listTree).mockResolvedValueOnce({ ...tree, sessions: tree.sessions.filter((s) => s.id !== "A") });
+    await act(async () => {
+      await useTermStore.getState().loadTree();
+    });
+    open("B");
+
+    expect(useTermStore.getState().openTabs).toEqual(["A", "B"]);
+    expect(countMounts(terminal)).toBe(1);
+    expect(countUnmounts(terminal)).toBe(0);
+  });
+
   // Control: the terminal exception must not affect single-tab reuse between agents. Opening another agent
   // still reuses the primary slot and moves the previous one to background keep-alive.
   it("single-tab mode: opening an agent session still reuses the main slot, so only agents displace each other", () => {
