@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::models::SessionKind;
+
 use super::limits::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,13 +109,14 @@ pub struct Projector<R> {
     document: bool,
     /// Skip the checkpoint of a string that fits in one piece; readers decode its raw range directly.
     long_only: bool,
+    skip_claude_records: bool,
 }
 
 impl<R: Read> Projector<R> {
     pub fn new(reader: R, offset: u64) -> Self {
         Self {
             reader, buffer: vec![0; INPUT_BYTES].into_boxed_slice(), at: 0, filled: 0, offset,
-            record_start: offset, fields: Vec::new(), nodes: 0, preview_bytes: 0, metadata_bytes: 0, semantic_bytes: 0, classification_bytes: 0, key_bytes: 0, capture: None, document:false, long_only:false,
+            record_start: offset, fields: Vec::new(), nodes: 0, preview_bytes: 0, metadata_bytes: 0, semantic_bytes: 0, classification_bytes: 0, key_bytes: 0, capture: None, document:false, long_only:false, skip_claude_records:false,
         }
     }
 
@@ -121,6 +124,12 @@ impl<R: Read> Projector<R> {
     /// and verified against the source blocks when it is needed, so storing its hash would only
     /// duplicate what the index already guarantees.
     pub fn long_checkpoints_only(mut self) -> Self {self.long_only=true;self}
+
+    pub(super) fn for_history(reader: R, offset: u64, kind: SessionKind) -> Self {
+        let mut projector = Self::new(reader, offset).long_checkpoints_only();
+        projector.skip_claude_records = kind == SessionKind::Claude;
+        projector
+    }
 
     pub fn document(reader:R,offset:u64) -> Self {
         let mut parser=Self::new(reader,offset);parser.document=true;parser
@@ -234,7 +243,11 @@ impl<R: Read> Projector<R> {
         }
         self.space()?;
         // A scan never stores these subtrees; read past them without building or counting them.
-        if self.long_only && !super::adapter::addressed(path) {self.skip()?;return Ok(Value::Null);}
+        // Claude's top-level records array holds data-flow metadata, which no history view reads.
+        if (self.skip_claude_records && path == "/records") || (self.long_only && !super::adapter::addressed(path)) {
+            self.skip()?;
+            return Ok(Value::Null);
+        }
         self.nodes += 1;
         let start=self.offset;
         let container=matches!(self.peek()?,Some(b'{'|b'['));

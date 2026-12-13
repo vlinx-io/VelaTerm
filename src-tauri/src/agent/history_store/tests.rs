@@ -483,6 +483,31 @@ async fn markdown_ticket_streams_complete_originals_without_a_staged_export_file
     }
 
 #[test]
+fn claude_data_flow_metadata_does_not_hide_the_conversation() {
+    use crate::models::SessionKind;
+
+    let records = vec![serde_json::json!({"id": "metadata"}); MAX_FIELDS];
+    let raw = [
+        serde_json::json!({"type": "user", "uuid": "user-1", "parentUuid": null,
+            "message": {"role": "user", "content": "Before metadata"}}),
+        serde_json::json!({"type": "data-flow-records", "records": records}),
+        serde_json::json!({"type": "assistant", "uuid": "assistant-1", "parentUuid": "user-1",
+            "message": {"id": "msg_1", "role": "assistant", "content": [
+                {"type": "text", "text": "After metadata"}
+            ]}}),
+    ].map(|record| record.to_string() + "\n").concat();
+
+    let temp = Temp::new();
+    let branch = indexed_kind(&temp, &raw, SessionKind::Claude);
+    let page = branch.page(None, None, None).unwrap();
+    assert_eq!(page["coverage"], "complete");
+    assert!(page["historyError"].is_null());
+    let texts: Vec<_> = page["rows"].as_array().unwrap().iter()
+        .filter_map(|row| row["text"].as_str()).collect();
+    assert_eq!(texts, ["Before metadata", "After metadata"]);
+}
+
+#[test]
 fn a_running_process_pages_only_rows_recorded_before_its_launch() {
     use crate::models::SessionKind;
     fn turn(raw:&mut String,parent:&mut Option<String>,index:usize) {
