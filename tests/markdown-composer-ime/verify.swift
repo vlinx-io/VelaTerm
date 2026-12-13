@@ -56,6 +56,29 @@ import WebKit
             ("Cancel", "앞뒤", 1, 1, ["ㅈ", "자"], ""),
         ]
         let current = NSRange(location: NSNotFound, length: 0)
+        for marked in [false, true] {
+            let prefix = marked ? "``" : ""
+            _ = try await web.callAsyncJavaScript("window.prepare(doc, doc.length, doc.length)",
+                arguments: ["doc": prefix], in: nil, contentWorld: .page)
+            guard let client = window.firstResponder as? NSTextInputClient else {
+                throw NSError(domain: "Missing WKWebView text input client", code: 1)
+            }
+            if marked {
+                client.setMarkedText("`", selectedRange: NSRange(location: 1, length: 0), replacementRange: current)
+                let state = try await snapshot()
+                try check(state["text"] as? String == "```" && state["composing"] as? Bool == true,
+                          "Fence preedit: \(state)")
+            }
+            for _ in prefix.count..<3 {
+                client.insertText("`", replacementRange: current)
+                _ = try await snapshot()
+            }
+            let state = try await snapshot()
+            try check(state["text"] as? String == "```\n\n```" && state["from"] as? Int == 4
+                      && state["to"] as? Int == 4 && state["composing"] as? Bool == false,
+                      "Fence after \(marked ? "marked" : "direct") input: \(state)")
+            print("PASS fence after \(marked ? "marked" : "direct") input")
+        }
         for (label, doc, from, to, updates, final) in cases {
             _ = try await web.callAsyncJavaScript("window.prepare(doc, from, to)",
                 arguments: ["doc": doc, "from": from, "to": to], in: nil, contentWorld: .page)
