@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { md } from "../../../markdownEngine";
+import { chatMarkdown } from "./markdownMath";
 import { EditorView } from "@codemirror/view";
 import { platform } from "../../../platform";
 import type { ChatEvent, ChatPermission, ChatRow, ChatSnapshot } from "../../../ipc/chat";
@@ -1959,7 +1959,7 @@ it("does not reparse unchanged history while typing or moving the caret, but upd
     { kind: "assistant", id: "reply", text: "Initial answer", streaming: true },
   ] };
   const { container } = await mountPane();
-  const lexer = vi.spyOn(md, "lexer");
+  const lexer = vi.spyOn(chatMarkdown, "lexer");
   try {
     const input = container.querySelector<HTMLTextAreaElement>(".sv-box textarea")!;
     fireEvent.change(input, { target: { value: "Follow-up question" } });

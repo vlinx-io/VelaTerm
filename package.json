@@ -61,6 +61,7 @@
     "cmdk": "^1.1.1",
     "codemirror": "^6.0.2",
     "dompurify": "^3.4.11",
+    "katex": "^0.19.1",
     "lucide-react": "^1.82.0",
     "marked": "^18.0.5",
     "mermaid": "^11.15.0",

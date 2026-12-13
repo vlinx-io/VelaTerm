@@ -13,6 +13,7 @@
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 
+export const COPY_MATH_ATTRIBUTE = "data-sv-markdown-math";
 export const COPY_TAG_ATTRIBUTE = "data-sv-markdown-tag";
 export const COPY_IGNORE_ATTRIBUTE = "data-sv-markdown-ignore";
 export const COPY_LIST_MARKER_ATTRIBUTE = "data-sv-markdown-list-marker";
@@ -95,6 +96,13 @@ const turndown = new TurndownService({
   strongDelimiter: "**",
 });
 turndown.use(gfm);
+turndown.addRule("mathSource", {
+  filter: (node) => node.hasAttribute(COPY_MATH_ATTRIBUTE),
+  replacement: (content, node) => {
+    const source = node.getAttribute(COPY_MATH_ATTRIBUTE) ?? content;
+    return node.nodeName === "DIV" ? `\n\n${source}\n\n` : source;
+  },
+});
 turndown.addRule("escapedGfmTableCell", {
   filter: ["th", "td"],
   replacement: (content, node) => {
@@ -497,7 +505,7 @@ function restoreMarkdownElements(container: HTMLElement): void {
   for (const link of Array.from(container.querySelectorAll('[data-sv-markdown-unwrap="true"]')).reverse()) {
     link.replaceWith(...link.childNodes);
   }
-  for (const element of Array.from(container.querySelectorAll("div, span")).reverse()) {
+  for (const element of Array.from(container.querySelectorAll(`div:not([${COPY_MATH_ATTRIBUTE}]), span:not([${COPY_MATH_ATTRIBUTE}])`)).reverse()) {
     element.replaceWith(...element.childNodes);
   }
 }

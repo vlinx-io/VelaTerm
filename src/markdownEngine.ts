@@ -123,14 +123,18 @@ function cjkEmStrong(
   }
 }
 
-export const md = new Marked({
-  tokenizer: {
-    del(src) {
-      if (!src.startsWith("~~")) return undefined;
-      // `false` (unlike `undefined`) hands the `~~` form back to marked's own tokenizer, keeping its
-      // delimiter-run rules intact.
-      return false;
+export function createMarkdownEngine(): Marked {
+  return new Marked({
+    tokenizer: {
+      del(src) {
+        if (!src.startsWith("~~")) return undefined;
+        // `false` (unlike `undefined`) hands the `~~` form back to marked's own tokenizer, keeping its
+        // delimiter-run rules intact.
+        return false;
+      },
+      emStrong: cjkEmStrong,
     },
-    emStrong: cjkEmStrong,
-  },
-});
+  });
+}
+
+export const md = createMarkdownEngine();
