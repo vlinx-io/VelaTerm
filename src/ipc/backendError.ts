@@ -5,7 +5,8 @@
 //! `code:detail` strings instead of raw English prose, so the UI can localize them. wsClient maps
 //! every invoke rejection through here; unknown errors pass through unchanged.
 
-import { t } from "../i18n";
+import { getLocale, t } from "../i18n";
+import { sharingText } from "../sharing/copy";
 
 /** Product names for the agents whose sign-in requirement the backend reports by kind. */
 const SIGN_IN_AGENT_LABEL: Record<string, string> = { antigravity: "Antigravity", copilot: "Copilot", cursor: "Cursor", kimi: "Kimi Code", grok: "Grok Build", droid: "Droid", amp: "Amp" };
@@ -85,6 +86,17 @@ export function mapBackendError(raw: string): string {
   } as const;
   if (Object.prototype.hasOwnProperty.call(installErrorKey, clean)) {
     return t(installErrorKey[clean as keyof typeof installErrorKey]);
+  }
+  const authCodeErrorKey = {
+    account_auth_code_invalid: "authCode.invalid",
+    account_auth_code_rate_limited: "authCode.rateLimited",
+    account_auth_code_invalid_request: "authCode.invalidRequest",
+    account_already_linked: "authCode.alreadyLinked",
+    account_auth_required: "authCode.authRequired",
+    account_service_unavailable: "The request failed. Check the account service and try again.",
+  } as const;
+  if (Object.prototype.hasOwnProperty.call(authCodeErrorKey, clean)) {
+    return sharingText(authCodeErrorKey[clean as keyof typeof authCodeErrorKey], getLocale());
   }
   // Codex refuses to resume a thread whose writer lock is still held by another process. Match both
   // the stable backend code and raw CLI/stderr output so older remote servers render cleanly too.

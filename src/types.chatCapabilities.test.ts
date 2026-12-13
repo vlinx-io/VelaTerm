@@ -2,12 +2,17 @@
 //! protocol lacks.
 
 import { describe, expect, it } from "vitest";
-import { acceptsChatImages, hasTerminalInterface, supportsChatEngine, supportsSteering } from "./types";
+import { acceptsChatImages, hasTerminalInterface, supportsChatEngine, supportsPlanExecute, supportsSteering } from "./types";
 
 describe("chat capabilities", () => {
   it("opens the conversation view for protocol-driven agents", () => {
     for (const kind of ["copilot", "cursor", "cline", "kimi", "grok", "droid", "amp", "deepseek"] as const) expect(supportsChatEngine(kind)).toBe(true);
     for (const kind of ["kiro", "crush", "zoo"] as const) expect(supportsChatEngine(kind)).toBe(false);
+  });
+
+  it("includes ZCode alongside core chat agents in Plan/Execute workflows", () => {
+    for (const kind of ["claude", "codex", "antigravity", "opencode", "pi", "omp", "zcode"] as const) expect(supportsPlanExecute(kind)).toBe(true);
+    for (const kind of ["terminal", "browser", "kiro"] as const) expect(supportsPlanExecute(kind)).toBe(false);
   });
 
   it("offers steering only where the protocol can join a running turn", () => {

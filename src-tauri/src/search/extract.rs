@@ -55,8 +55,8 @@ fn add_tools(message:&mut Message,tools:Vec<String>) {for tool in tools {if mess
 /// provider that is not read directly.
 pub(crate) fn conversation(kind:SessionKind,id:&str,cancel:&AtomicBool) -> Result<Option<Vec<transcript::TranscriptMessage>>,String> {
     let convert=|message:Message|transcript::TranscriptMessage {role:message.role.into(),text:message.text,timestamp:message.timestamp,tools:message.tools};
-    if matches!(kind,SessionKind::Opencode|SessionKind::Deepseek|SessionKind::Kiro) {
-        let (found,_)=native_messages(kind,id,cancel)?.ok_or("conversation recording is unavailable")?;
+    if matches!(kind,SessionKind::Opencode|SessionKind::Deepseek|SessionKind::Kiro|SessionKind::Zcode) {
+        let (found,_)=native_messages_at(kind,None,id,cancel)?.ok_or("conversation recording is unavailable")?;
         return Ok(Some(found.into_iter().map(convert).collect()));
     }
     if !supported(kind) {return Ok(None);}
@@ -209,10 +209,10 @@ fn head(path:&Path,limit:u64) -> Result<String,String> {
     Ok(Sha256::digest(&bytes).iter().map(|byte|format!("{byte:02x}")).collect())
 }
 
-/// Messages of a provider that keeps its conversations in a database rather than a file: OpenCode and
-/// Kiro. They carry no record offset; a hit is located by its message number. Returns the messages and a
-/// revision that changes when any of them does.
-pub(super) fn native_messages(kind:SessionKind,id:&str,cancel:&AtomicBool) -> Result<Option<(Vec<Message>,String)>,String> {
+/// Messages of a provider that keeps its conversations in a database rather than a file: OpenCode,
+/// ZCode and Kiro. They carry no record offset; a hit is located by its message number. Returns the
+/// messages and a revision that changes when any of them does.
+pub(super) fn native_messages_at(kind:SessionKind,path_hint:Option<&Path>,id:&str,cancel:&AtomicBool) -> Result<Option<(Vec<Message>,String)>,String> {
     let pieces:Vec<transcript::Piece>=match kind {
         SessionKind::Opencode|SessionKind::Deepseek=> {
             if kind==SessionKind::Deepseek && crate::agent::history_store::deepseek_legacy::is_legacy(id) {
@@ -221,7 +221,7 @@ pub(super) fn native_messages(kind:SessionKind,id:&str,cancel:&AtomicBool) -> Re
                     timestamp: message.timestamp, tools: message.tools,
                 }).collect()
             } else {
-            let Some(path)=crate::agent::opencode_store::db_path().filter(|path|path.is_file()) else {return Ok(None);};
+            let Some(path)=path_hint.map(Path::to_path_buf).or_else(crate::agent::opencode_store::db_path).filter(|path|path.is_file()) else {return Ok(None);};
             let messages=match crate::agent::opencode_store::messages_in(&path,id) {
                 Ok(messages)=>messages,
                 Err(error) if error.starts_with("OpenCode has no session") || error.contains("OpenCode's store")=>return Ok(None),
@@ -234,6 +234,15 @@ pub(super) fn native_messages(kind:SessionKind,id:&str,cancel:&AtomicBool) -> Re
             let session=match crate::agent::kiro_store::read(id) {Ok(session)=>session,Err(_)=>return Ok(None)};
             let messages=session.messages.map_err(|error|format!("unsupported_record: {error}"))?;
             messages.into_iter().map(|message|transcript::Piece {role:message.role,text:message.text,timestamp:message.timestamp,tools:Vec::new()}).collect()
+        },
+        SessionKind::Zcode=> {
+            let Some(path)=path_hint.map(Path::to_path_buf).or_else(crate::agent::zcode::session_db_path).filter(|path|path.is_file()) else {return Ok(None);};
+            let events=match crate::agent::zcode::history_events_in(&path,id) {
+                Ok(events)=>events,
+                Err(error) if error.starts_with("ZCode has no conversation") || error.starts_with("ZCode has not recorded")=>return Ok(None),
+                Err(error)=>return Err(error),
+            };
+            check(cancel)?;transcript::events_pieces(events)
         },
         _=>return Err("unsupported_record: this provider is read from its recording file".into()),
     };

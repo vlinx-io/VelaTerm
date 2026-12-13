@@ -257,10 +257,11 @@ mod tests {
         {
             let conn = app.db().conn.lock().unwrap();
             let project = repo::create_virtual_project(&conn, "Permission validation").unwrap();
+            let group = repo::create_group(&conn, &project.id, None, "Default").unwrap();
             let session = repo::create_session(
                 &conn,
                 &project.id,
-                None,
+                Some(&group.id),
                 "OpenCode",
                 SessionKind::Opencode,
                 None,

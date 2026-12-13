@@ -1819,23 +1819,46 @@ fn handle_request(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: V
             }
             let card = format!("acp-{}", wire::id_key(&id));
             let payload = wire::permission_payload(proc.kind, &card, &params, Some(&proc.acp.lock().unwrap().mapper));
+            if crate::agent::plan_execute::intercepts_user_question(
+                app,
+                session_id,
+                payload.get("tool_name").and_then(Value::as_str),
+            ) {
+                let option = wire::interaction_question_option(&payload, &params, false, None);
+                let _ = proc.write(&wire::permission_outcome(&id, option.as_deref()));
+                return;
+            }
             proc.acp.lock().unwrap().requests.insert(card.clone(), PendingRequest::Permission { id, params });
-            proc.permissions.lock().unwrap().insert(card, payload.clone());
-            emit(app, session_id, json!({"type":"permission","request":payload}));
-            emit_state(app, session_id, AgentState::Asking);
+            super::record_permission(app, session_id, proc, card, payload);
         }
         "elicitation/create" => {
             // Keep elicitation prompts (including `ask_question`) interactive even in bypassPermissions
             // so the user still answers questions instead of auto-submitting empty forms.
             let card = format!("acp-elicit-{}", wire::id_key(&id));
             let payload = wire::elicitation_payload(proc.kind, &card, &params);
+            if crate::agent::plan_execute::intercepts_user_question(
+                app,
+                session_id,
+                payload.get("tool_name").and_then(Value::as_str),
+            ) {
+                let _ = proc.write(&wire::elicitation_outcome(
+                    &id,
+                    &payload,
+                    &params,
+                    false,
+                    None,
+                    Some(crate::agent::plan_execute::ORCHESTRATED_QUESTION_DISABLED_REASON),
+                ));
+                if let Some(row) = proc.acp.lock().unwrap().mapper.record_ask_question_answer(None, false) {
+                    proc.timeline.lock().unwrap().upsert(row);
+                }
+                return;
+            }
             proc.acp.lock().unwrap().requests.insert(
                 card.clone(),
                 PendingRequest::Elicitation { id, params, card_payload: payload.clone() },
             );
-            proc.permissions.lock().unwrap().insert(card, payload.clone());
-            emit(app, session_id, json!({"type":"permission","request":payload}));
-            emit_state(app, session_id, AgentState::Asking);
+            super::record_permission(app, session_id, proc, card, payload);
         }
         wire::CURSOR_ASK_QUESTION => {
             let card = format!("acp-cursor-q-{}", wire::id_key(&id));
@@ -1843,13 +1866,22 @@ fn handle_request(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: V
                 let _ = proc.write(&wire::error_response(&id, -32602, "Invalid cursor/ask_question request"));
                 return;
             };
+            if crate::agent::plan_execute::intercepts_user_question(
+                app,
+                session_id,
+                payload.get("tool_name").and_then(Value::as_str),
+            ) {
+                let _ = proc.write(&wire::cursor_ask_question_outcome(&id, &payload, false, None));
+                if let Some(row) = proc.acp.lock().unwrap().mapper.record_ask_question_answer(None, false) {
+                    proc.timeline.lock().unwrap().upsert(row);
+                }
+                return;
+            }
             proc.acp.lock().unwrap().requests.insert(
                 card.clone(),
                 PendingRequest::CursorQuestion { id, card_payload: payload.clone() },
             );
-            proc.permissions.lock().unwrap().insert(card, payload.clone());
-            emit(app, session_id, json!({"type":"permission","request":payload}));
-            emit_state(app, session_id, AgentState::Asking);
+            super::record_permission(app, session_id, proc, card, payload);
         }
         wire::CURSOR_CREATE_PLAN => {
             let plan = params.get("plan")
@@ -1900,13 +1932,26 @@ fn handle_request(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: V
                 let _ = proc.write(&wire::error_response(&id, -32601, &format!("{method} is not supported by this client")));
                 return;
             };
+            if crate::agent::plan_execute::intercepts_user_question(
+                app,
+                session_id,
+                payload.get("tool_name").and_then(Value::as_str),
+            ) {
+                let _ = proc.write(&wire::grok_dialog_answer(
+                    &id,
+                    method,
+                    &params,
+                    false,
+                    None,
+                    Some(crate::agent::plan_execute::ORCHESTRATED_QUESTION_DISABLED_REASON),
+                ));
+                return;
+            }
             proc.acp.lock().unwrap().requests.insert(
                 card.clone(),
                 PendingRequest::GrokDialog { id, method: method.to_string(), params },
             );
-            proc.permissions.lock().unwrap().insert(card, payload.clone());
-            emit(app, session_id, json!({"type":"permission","request":payload}));
-            emit_state(app, session_id, AgentState::Asking);
+            super::record_permission(app, session_id, proc, card, payload);
         }
         _ => {
             // Neither file system nor terminal access was offered; anything else is unknown to this client.
@@ -2096,6 +2141,60 @@ pub(super) fn recover_stalled_tool(
             "input": mapped_input,
         })
     };
+    if crate::agent::plan_execute::intercepts_user_question(
+        app,
+        session_id,
+        payload.get("tool_name").and_then(Value::as_str),
+    ) {
+        let updated_row = {
+            let timeline = proc.timeline.lock().unwrap();
+            timeline.get(row_id).cloned().and_then(|row| match row {
+                ChatRow::Tool { id, name, input, is_error: _, status, subagent, children, .. } => {
+                    Some(ChatRow::Tool {
+                        id,
+                        name,
+                        input,
+                        output: Some(crate::agent::plan_execute::ORCHESTRATED_QUESTION_DISABLED_REASON.to_string()),
+                        is_error: true,
+                        status,
+                        subagent,
+                        children,
+                    })
+                }
+                _ => None,
+            })
+        };
+        if let Some(row) = updated_row {
+            proc.timeline.lock().unwrap().upsert(row);
+        }
+        let settled = vec![row_id.to_string()];
+        super::antigravity_tasks::settle_rows(proc, &settled);
+        if !proc.turn.lock().unwrap().running {
+            retire_parked_stop_before_send(proc);
+            let started_at = {
+                let mut turn = proc.turn.lock().unwrap();
+                turn.running = true;
+                turn.interrupted = false;
+                let now = now_ms();
+                turn.started_at = Some(now);
+                now
+            };
+            emit(app, session_id, json!({"type":"turnStarted","startedAt":started_at}));
+            emit_state(app, session_id, AgentState::Working);
+            if dispatch(proc, crate::agent::plan_execute::ORCHESTRATED_QUESTION_DISABLED_REASON, &[]).is_err() {
+                let mut turn = proc.turn.lock().unwrap();
+                turn.running = false;
+                turn.started_at = None;
+                drop(turn);
+                emit(app, session_id, json!({"type":"turnCompleted"}));
+                emit_state(app, session_id, AgentState::Waiting);
+            } else if proc.kind == SessionKind::Antigravity {
+                super::antigravity_tasks::ensure_poller(app, session_id, proc);
+                start_prompt_watchdog(app, session_id, proc);
+            }
+        }
+        return;
+    }
     proc.acp.lock().unwrap().requests.insert(
         card.clone(),
         PendingRequest::DetachedRecovery {
@@ -2105,15 +2204,13 @@ pub(super) fn recover_stalled_tool(
             card_payload: payload.clone(),
         },
     );
-    proc.permissions.lock().unwrap().insert(card, payload.clone());
-    emit(app, session_id, json!({"type":"permission","request":payload}));
-    emit_state(app, session_id, AgentState::Asking);
+    super::record_permission(app, session_id, proc, card, payload);
 }
 
 fn resolve(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, card: &str) {
     proc.acp.lock().unwrap().requests.remove(card);
     proc.permissions.lock().unwrap().remove(card);
-    emit(app, session_id, json!({"type":"permissionResolved","id":card}));
+    super::emit_permission_resolved(app, session_id, card);
     if !proc.permissions.lock().unwrap().is_empty() { return; }
     emit_state(app, session_id, if proc.turn.lock().unwrap().running { AgentState::Working } else { AgentState::Waiting });
 }
@@ -2205,26 +2302,30 @@ fn refresh_amp_billing(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) 
     }
     let (app, session_id, proc) = (app.clone(), session_id.to_string(), Arc::clone(proc));
     std::thread::spawn(move || {
-        std::thread::sleep(AMP_BILLING_SETTLE);
-        // The thread id is a local round trip to the adapter, so not knowing it yet (the adapter has not
-        // created the thread) is retried on the next turn instead of waiting out the interval.
+        // Query the thread id immediately while the adapter is still running: it is a fast local round trip,
+        // so closing the tab during the billing settle window does not lose the thread id, and not knowing it
+        // yet retries on the next turn without sleeping first.
         let thread = (|| {
             let native = proc.agent_session_id.lock().unwrap().clone()?;
             let answer = proc.request_and_wait("amp_native_metadata", |id| wire::amp_native_metadata(id, &native)).ok()?;
             answer.get("ampThreadId").and_then(Value::as_str).map(str::to_string)
         })();
-        let usage = thread.as_deref().and_then(|thread| {
+        let Some(thread) = thread else {
+            let mut extras = proc.extras.lock().unwrap();
+            extras.amp_billing_busy = false;
+            extras.amp_billing_polled_at = None;
+            return;
+        };
+        std::thread::sleep(AMP_BILLING_SETTLE);
+        let usage = (|| {
             let bin = crate::agent::executable::resolve(&app, SessionKind::Amp, None)?;
             let dir = app.data_dir().ok()?;
             let _one_at_a_time = AMP_BILLING_CLI.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            crate::agent::usage::amp_thread_usage(&bin, &dir, thread).ok()
-        });
+            crate::agent::usage::amp_thread_usage(&bin, &dir, &thread).ok()
+        })();
         let changed = {
             let mut extras = proc.extras.lock().unwrap();
             extras.amp_billing_busy = false;
-            if thread.is_none() {
-                extras.amp_billing_polled_at = None;
-            }
             match usage {
                 Some(usage) if extras.amp_billing.as_ref() != Some(&usage) => {
                     extras.total_cost_usd = Some(usage.cost_usd);

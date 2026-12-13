@@ -30,7 +30,7 @@ import { defaultEngineFor } from "../../store/settings";
 import { extOf } from "../../terminal/imageInput";
 import { useTermStore, type NewSessionTab } from "../../store/termStore";
 import {
-  hasTerminalInterface, isVirtualProject, resolveProjectPath, supportsChatEngine, supportsPermissionToggle,
+  hasTerminalInterface, isVirtualProject, supportsChatEngine, supportsPermissionToggle, worktreeRepoRoot,
   type AgentPreset, type SessionEngine, type SessionKind,
 } from "../../types";
 import { dataUrl, type Attachment } from "../CenterPane/session/attachments";
@@ -39,7 +39,7 @@ import { agentChoices, recentAgentChoices, recentProjectId, rememberAgentChoice,
 import { kindIconEl } from "../sessionViewers/sessionMeta";
 import { Seg } from "../TitleBar/settingsParts";
 import {
-  isSystemCollection, SESSION_TYPE_COLLECTION, sessionTypeOf, SystemCollectionIcon, systemLabel, type SessionType,
+  allowsDirectSessions, isSystemCollection, SESSION_TYPE_COLLECTION, sessionTypeOf, SystemCollectionIcon, systemLabel, type SessionType,
   type SystemSection,
 } from "../LeftSidebar/systemCollections";
 import "./new-session.css";
@@ -179,18 +179,30 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
   const project = projects.find((p) => p.id === tab.projectId);
   const sessionType = sessionTypeOf(tab.projectId);
   // Fixed collections are not projects to pick; Tasks and Chat are reached through the type switch.
-  // A project session can also be created directly in a user's own collection, listed after the projects.
-  const pickable = useMemo(() => {
-    const own = projects.filter((p) => !isSystemCollection(p.id));
-    return [...own.filter((p) => !isVirtualProject(p)), ...own.filter(isVirtualProject)];
-  }, [projects]);
+  // User collections hold projects and groups only, so the location picker lists folder projects only;
+  // when opened from a group or legacy parent session inside a collection, that collection stays shown as the current location.
+  const pickable = useMemo(
+    () => projects.filter((p) => !isSystemCollection(p.id) && !isVirtualProject(p)),
+    [projects],
+  );
   // A backend without the fixed collections can only create project sessions.
   const typeAvailable = (type: SessionType) =>
     type === "project" || projects.some((p) => p.id === SESSION_TYPE_COLLECTION[type]);
   const group = tab.groupId ? groups.find((g) => g.id === tab.groupId && g.projectId === tab.projectId) : null;
   const parent = tab.parentSessionId
     ? sessions.find((s) => s.id === tab.parentSessionId && !s.archivedAt && s.projectId === tab.projectId) : null;
-  const validTarget = !!project && (!tab.groupId || !!group) && (!tab.parentSessionId || !!parent);
+  const locationOptions = useMemo(
+    () =>
+      project && isVirtualProject(project) && !isSystemCollection(project.id) && (group || parent)
+        ? [...pickable, project]
+        : pickable,
+    [pickable, project, group, parent],
+  );
+  const validTarget =
+    !!project &&
+    (!tab.groupId || !!group) &&
+    (!tab.parentSessionId || !!parent) &&
+    (allowsDirectSessions(project) || !!group || !!parent);
   const context = useMemo<AgentSessionContext>(() => ({
     projectId: tab.projectId || null, groupId: tab.groupId, activeSessionId: tab.parentSessionId,
     placement: tab.parentSessionId ? "child" : "sibling",
@@ -217,13 +229,18 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
   // first project, instead of leaving the agent chip empty until a project is picked.
   // The last location used may be Tasks or Chat, which reopens that session type.
   useEffect(() => {
-    if (tab.projectId || !projects.length) return;
+    if (!projects.length) return;
+    const disallowCollectionRoot = !!project && !allowsDirectSessions(project) && !tab.groupId && !tab.parentSessionId;
+    if (tab.projectId && !disallowCollectionRoot) return;
     const recent = recentProjectId();
     // With no project at all the tab stays empty: it offers project entry points and the other types.
-    const fallback = projects.find((p) => p.id === recent && sessionTypeOf(p.id) !== "project")
+    const fallback = (!disallowCollectionRoot
+      ? projects.find((p) => p.id === recent && sessionTypeOf(p.id) !== "project")
+      : undefined)
       ?? pickable.find((p) => p.id === recent) ?? pickable[0];
     if (fallback) useTermStore.getState().retargetNewSessionTab(tab.id, { projectId: fallback.id });
-  }, [tab.id, tab.projectId, projects, pickable]);
+    else if (disallowCollectionRoot) useTermStore.getState().retargetNewSessionTab(tab.id, { projectId: "" });
+  }, [tab.id, tab.projectId, tab.groupId, tab.parentSessionId, project, projects, pickable]);
 
   const pendingPrepare = useRef<{ key: string; promise: Promise<boolean> } | null>(null);
   useEffect(() => {
@@ -264,12 +281,14 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
   // An agent with only one view always opens in it; the switch shows the other one disabled.
   const view: SessionEngine = sessionType === "chat" ? "chat"
     : !canChat ? "tui" : !canTui ? "chat" : engine ?? defaultEngineFor(kind, agentDefaults);
+  // The folder the session starts in, resolved as the backend places it: the parent's, else the worktree of the group
+  // or its nearest ancestor, else the project's. Under a collection it is the folder of the project the group is bound
+  // to, else the collection's bound directory.
+  const cwd = project
+    ? worktreeRepoRoot(projects, groups, { projectId: project.id, groupId: group?.id ?? null, parentCwd: parent?.cwd })
+    : null;
   // Task and chat sessions have no project folder, so there is nothing to branch a worktree from.
-  // A collection inherits a bound directory from itself or an ancestor when configured.
-  const effectiveRoot = resolveProjectPath(projects, project);
-  const worktreeAllowed = sessionType === "project" && Boolean(effectiveRoot);
-  // The folder the session starts in: its parent's, else the project's or collection's effective directory.
-  const cwd = parent?.cwd || effectiveRoot || null;
+  const worktreeAllowed = sessionType === "project" && !!cwd;
   const git = useGitBranchInfo(cwd, !hidden);
   const fallbackLocationNames = [project?.name, group?.name, parent?.name].filter((name): name is string => Boolean(name));
   const location = (ready ? prepared.locationNames : fallbackLocationNames).join(" / ");
@@ -412,7 +431,9 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
         ...(launchPrompt && session.engine !== "chat" ? { pendingPrompts: { ...state.pendingPrompts, [session.id]: launchPrompt } } : {}),
       }));
       rememberAgentChoice(choice.id);
-      rememberProject(session.projectId);
+      if (allowsDirectSessions(useTermStore.getState().projects.find((p) => p.id === session.projectId))) {
+        rememberProject(session.projectId);
+      }
       store.openSession(session.id);
       useTermStore.getState().closeTab(tab.id);
       // The sidebar switches to the section the session was created in and scrolls to its row.
@@ -462,7 +483,7 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
           })}
         </div>
 
-        {sessionType === "project" && !pickable.length ? (
+        {sessionType === "project" && !locationOptions.length ? (
           <div className="nsv-card nsv-empty">
             <p>{t("agentPicker.noProject")}</p>
             <Button type="button" variant="outline" onClick={() => void useTermStore.getState().importProject()}>
@@ -476,7 +497,7 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
                 <Select value={project?.id ?? ""} width="100%" menuPortal disabled={busy}
                   ariaLabel={t("newSession.location")} placeholder={t("agentPicker.selectProject")}
                   searchable searchPlaceholder={t("newSession.locationSearch")} noMatchLabel={t("tree.noMatch")}
-                  options={pickable.map((p) => isVirtualProject(p)
+                  options={locationOptions.map((p) => isVirtualProject(p)
                     ? { value: p.id, label: p.name, icon: <Icons.collection size={15} />, hint: t("newSession.collectionOption") }
                     : { value: p.id, label: p.name, icon: <Icons.folder size={15} /> })}
                   onChange={retarget}

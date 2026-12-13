@@ -592,14 +592,84 @@ fn every_offered_agent_has_an_invocation_and_a_display_name() {
                 spec.shape,
                 runner::process::Shape::ClaudeJson
                     | runner::process::Shape::CodexEvents
+                    | runner::process::Shape::AntigravityStreamJson
                     | runner::process::Shape::Plain
             ),
             "{agent}"
         );
         assert_ne!(runner::agent_label(agent), *agent, "{agent}");
     }
+    assert!(runner::process::AGENTS.contains(&"antigravity"));
     assert!(runner::process::spec("cursor").is_none());
     assert!(runner::process::spec("terminal").is_none());
+}
+
+#[test]
+fn antigravity_organizer_command_builds_stream_json_envelope_and_strips_model_effort_suffix() {
+    let f = Fixture::new();
+    let dir = runner::process::WorkDir::new(&f.app, "agy-cmd-test").unwrap();
+    let job = runner::Job {
+        id: "job-1".into(),
+        source_id: "src-1".into(),
+        session_id: "sess-1".into(),
+        session_name: "Test".into(),
+        agent: "antigravity".into(),
+        agent_label: "Antigravity".into(),
+        model: "gemini-4-neon-high".into(),
+        effort: "medium".into(),
+        status: "running".into(),
+        stage: "extract".into(),
+        progress: 0,
+        total: 1,
+        error: String::new(),
+        entries: Vec::new(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    let (cmd, stdin) =
+        runner::process::command("/usr/local/bin/agy", &job, &dir, "Extract notes").unwrap();
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(args.windows(2).any(|w| w == ["--input-format", "stream-json"]));
+    assert!(args.windows(2).any(|w| w == ["--output-format", "stream-json"]));
+    assert!(args.iter().any(|a| a == "--sandbox"));
+    assert!(args.iter().any(|a| a == "--disable-slash-commands"));
+    assert!(args.iter().any(|a| a == "--json-schema"));
+    assert!(args.windows(2).any(|w| w == ["--model", "gemini-4-neon"]));
+    assert!(args.windows(2).any(|w| w == ["--effort", "medium"]));
+    let payload = stdin.expect("Antigravity prompt travels on stdin as a stream-json envelope");
+    let envelope: Value = serde_json::from_str(payload.trim()).unwrap();
+    assert_eq!(envelope["event"], "user");
+    assert_eq!(envelope["message"]["content"], "Extract notes");
+}
+
+#[test]
+fn antigravity_organizer_decodes_structured_output_response_and_errors() {
+    let structured = concat!(
+        "{\"event\":\"assistant\",\"text\":\"working\"}\n",
+        "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"structured_output\":{\"entries\":[{\"title\":\"T\"}]},\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n"
+    );
+    let (value, usage) = runner::process::decode("antigravity", structured).unwrap();
+    assert_eq!(value["entries"][0]["title"], "T");
+    assert_eq!(usage["input_tokens"], 10);
+
+    let fallback = "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"```json\\n{\\\"entries\\\":[{\\\"title\\\":\\\"R\\\"}]}\\n```\"}}\n";
+    let (value, _) = runner::process::decode("antigravity", fallback).unwrap();
+    assert_eq!(value["entries"][0]["title"], "R");
+
+    let failed = "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"boom\"}}\n";
+    assert_eq!(
+        runner::process::decode("antigravity", failed).unwrap_err(),
+        "memory_process_failed"
+    );
+
+    let missing = "{\"event\":\"assistant\",\"text\":\"no result\"}\n";
+    assert_eq!(
+        runner::process::decode("antigravity", missing).unwrap_err(),
+        "memory_invalid_output"
+    );
 }
 
 #[cfg(unix)]
@@ -941,6 +1011,28 @@ fn collections_group_archived_sessions_by_original_project_and_nest_descendants(
     assert_eq!(row("s3")["parentId"], json!(null));
     assert_eq!(result["sessions"].as_array().unwrap().len(), 3);
     assert!(result["sessions"].as_array().unwrap().iter().any(|s| s["id"] == "s2" && s["name"] == "Child"));
+}
+
+#[test]
+fn a_collection_session_bound_through_its_group_is_filed_under_the_bound_project() {
+    let f = Fixture::new();
+    let conn = f.app.db().conn.lock().unwrap();
+    conn.execute_batch(
+        "INSERT INTO projects(id,name,root_path,sort_order,created_at) VALUES('p','Site','/tmp/vlx-site',1,1);
+         INSERT INTO projects(id,name,root_path,sort_order,created_at) VALUES('c','Marketing','',2,1);
+         INSERT INTO groups(id,project_id,name,created_at,bound_project_id) VALUES('g','c','Posts',1,'p');
+         INSERT INTO groups(id,project_id,parent_group_id,name,created_at) VALUES('n','c','g','Drafts',1);
+         INSERT INTO sessions(id,project_id,group_id,name,kind,created_at) VALUES('s','c','n','Launch post','claude',1);
+         INSERT INTO sessions(id,project_id,name,kind,created_at) VALUES('loose','c','Loose','claude',1);",
+    ).unwrap();
+    super::hierarchy::snapshot(&conn, "s", "Launch post").unwrap();
+    super::hierarchy::snapshot(&conn, "loose", "Loose").unwrap();
+    let filed = |id: &str| -> (String, String) {
+        conn.query_row("SELECT project_id,project_name FROM memory_sessions WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    };
+    assert_eq!(filed("s"), ("p".to_string(), "Site".to_string()));
+    assert_eq!(filed("loose"), ("c".to_string(), "Marketing".to_string()));
 }
 
 #[test]

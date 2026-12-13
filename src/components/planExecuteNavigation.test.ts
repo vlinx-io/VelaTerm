@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bindPlanExecuteUrl,
   navigateBindPlanExecute,
+  navigateOrchestrationInfo,
+  orchestrationInfoUrl,
   planExecuteUrl,
 } from "./planExecuteNavigation";
 
@@ -76,6 +78,32 @@ describe("planExecuteNavigation bind URL handling", () => {
     navigateBindPlanExecute("tauri://localhost");
     window.removeEventListener("popstate", onPop);
     expect(pushSpy).toHaveBeenCalledWith(null, "", "tauri://localhost");
+    expect(onPop).toHaveBeenCalledTimes(1);
+  });
+
+  it("constructs and clears orchestrationInfo query params including tauri://localhost without trailing slash", () => {
+    setLocation("tauri://localhost?planExecute=old&planProject=p1&bindPlanExecute=b1&bindPlan=s-plan");
+    const built = orchestrationInfoUrl("s-orch-1");
+    expect(built).toBe("tauri://localhost?orchestrationInfo=s-orch-1");
+
+    setLocation(built);
+    const cleared = orchestrationInfoUrl(null);
+    expect(cleared).toBe("tauri://localhost");
+    expect(cleared).not.toBe("");
+
+    // Opening bind or create route clears orchestrationInfo.
+    setLocation("http://localhost:18733/?foo=1&orchestrationInfo=s-orch-1");
+    const bindHref = bindPlanExecuteUrl({ requestId: "req-9", plannerId: "s-plan" });
+    const bindParsed = new URL(bindHref);
+    expect(bindParsed.searchParams.has("orchestrationInfo")).toBe(false);
+    expect(bindParsed.searchParams.get("foo")).toBe("1");
+
+    const pushSpy = vi.spyOn(window.history, "pushState").mockImplementation(() => {});
+    const onPop = vi.fn();
+    window.addEventListener("popstate", onPop);
+    navigateOrchestrationInfo("tauri://localhost?orchestrationInfo=s-orch-2");
+    window.removeEventListener("popstate", onPop);
+    expect(pushSpy).toHaveBeenCalledWith(null, "", "tauri://localhost?orchestrationInfo=s-orch-2");
     expect(onPop).toHaveBeenCalledTimes(1);
   });
 });

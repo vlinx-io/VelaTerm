@@ -343,7 +343,7 @@ async fn handle_socket(
         crate::host::SETTINGS_CHANGED,
         crate::session_state::STATE_EVENT,
     ];
-    let full_events: [&str; 24] = [
+    let full_events: [&str; 25] = [
         "spawn://request",
         "spawn://resolved",
         "plan-execute://proposal",
@@ -352,6 +352,7 @@ async fn handle_socket(
         crate::assist::REQUEST_EVENT,
         // Some of those actions were decided, so every other view of that session drops them too.
         crate::assist::CHANGED_EVENT,
+        crate::scheduler::CHANGED_EVENT,
         "knowledge://changed",
         crate::plugins::PLUGIN_EVENT,
         crate::plugins::PLUGINS_CHANGED,
@@ -1066,6 +1067,7 @@ mod tests {
             mode,
             limiter: Arc::new(super::super::rate_limit::LoginRateLimiter::new()),
             tunnel_secret: None,
+            daemon_control: None,
         }
     }
 
@@ -1128,7 +1130,8 @@ mod tests {
         let (out_tx,mut out_rx)=outbound::channel();
         let pty_state=SharedPtyState::default();let mut listened=HashSet::new();let mut chat_listened=HashSet::new();let mut event_ids=Vec::new();
         let sid={let conn=ctx.app.db().conn.lock().unwrap();let project=crate::db::repo::create_virtual_project(&conn,"Translation event fixture").unwrap();
-            let session=crate::db::repo::create_session(&conn,&project.id,None,"Translation",SessionKind::Codex,None,None,None,None,None).unwrap();
+            let group=crate::db::repo::create_group(&conn,&project.id,None,"Default").unwrap();
+            let session=crate::db::repo::create_session(&conn,&project.id,Some(&group.id),"Translation",SessionKind::Codex,None,None,None,None,None).unwrap();
             crate::db::repo::set_session_engine(&conn,&session.id,"chat").unwrap();session.id};
         for id in [1,2] {
             let frame=json!({"t":"invoke","id":id,"cmd":"translation_session","args":{"sessionId":sid}});
@@ -1214,8 +1217,9 @@ mod tests {
         let sid = {
             let conn = ctx.app.db().conn.lock().unwrap();
             let project = crate::db::repo::create_virtual_project(&conn, "Antigravity history fixture").unwrap();
+            let group = crate::db::repo::create_group(&conn, &project.id, None, "Default").unwrap();
             let session = crate::db::repo::create_session(
-                &conn, &project.id, None, "Antigravity chat", SessionKind::Antigravity, None, None, None, None, None,
+                &conn, &project.id, Some(&group.id), "Antigravity chat", SessionKind::Antigravity, None, None, None, None, None,
             ).unwrap();
             crate::db::repo::set_session_engine(&conn, &session.id, "chat").unwrap();
             session.id

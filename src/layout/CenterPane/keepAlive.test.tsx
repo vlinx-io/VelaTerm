@@ -110,6 +110,7 @@ function seed(singleTabMode: boolean) {
     ephemeralSessions: {},
     pendingPrompts: {},
     openTabs: [],
+    pinnedTabs: [],
     activeTabId: null,
     paneTrees: {},
     activeSessionId: null,
@@ -135,6 +136,7 @@ function seedMany(n: number) {
     ephemeralSessions: {},
     pendingPrompts: {},
     openTabs: [],
+    pinnedTabs: [],
     activeTabId: null,
     paneTrees: {},
     activeSessionId: null,
@@ -267,9 +269,12 @@ describe("keep-alive invariants when switching sessions in the centre pane", () 
     expect(st.activeTabId).toBe("T"); // The newly opened terminal receives focus.
   });
 
-  it("keeps the remaining split terminal mounted after its agent leaves the tree", async () => {
+  it("keeps the remaining split terminal mounted after its agent leaves and even if the agent is later restored", async () => {
     seed(true);
     beforeEachRender();
+    open("A");
+    openNewTab("C");
+    expect(useTermStore.getState().pinnedTabs).toEqual(["C"]);
     open("A");
     await act(async () => {
       await useTermStore.getState().splitNew("horizontal");
@@ -277,13 +282,30 @@ describe("keep-alive invariants when switching sessions in the centre pane", () 
     const terminal = useTermStore.getState().activeSessionId!;
     const { listTree } = await import("../../ipc/tree");
     const tree = await listTree();
-    vi.mocked(listTree).mockResolvedValueOnce({ ...tree, sessions: tree.sessions.filter((s) => s.id !== "A") });
+    vi.mocked(listTree).mockResolvedValueOnce({
+      ...tree,
+      sessions: tree.sessions.filter((s) => s.id !== "A" && s.id !== "C"),
+    });
     await act(async () => {
       await useTermStore.getState().loadTree();
     });
-    open("B");
+    // The orphaned split tab re-keys to the surviving terminal and archived pinned tabs drop from pinnedTabs.
+    expect(useTermStore.getState().openTabs).toEqual([terminal]);
+    expect(useTermStore.getState().pinnedTabs).toEqual([]);
 
-    expect(useTermStore.getState().openTabs).toEqual(["A", "B"]);
+    open("B");
+    expect(useTermStore.getState().openTabs).toEqual([terminal, "B"]);
+    expect(countMounts(terminal)).toBe(1);
+    expect(countUnmounts(terminal)).toBe(0);
+
+    // Restoring and reopening A reuses B's agent slot instead of colliding with the surviving terminal tab.
+    vi.mocked(listTree).mockResolvedValueOnce(tree);
+    await act(async () => {
+      await useTermStore.getState().loadTree();
+    });
+    open("A");
+    expect(useTermStore.getState().openTabs).toEqual([terminal, "A"]);
+    expect(useTermStore.getState().liveTabs).toContain("B");
     expect(countMounts(terminal)).toBe(1);
     expect(countUnmounts(terminal)).toBe(0);
   });

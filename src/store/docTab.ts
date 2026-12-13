@@ -6,12 +6,14 @@ import type { GitChangeSide } from "../ipc/commands";
 
 /**
  * Document content type used by DocView dispatch:
- * markdown supports visual, source, and comparison modes; image uses the built-in viewer; code uses the source
- * editor with filename-based language highlighting and plain-text fallback; artifact renders an HTML page in a
- * sandboxed preview with preview, source, and split modes; diff shows the file's uncommitted changes read-only;
- * changes lists a repository comparison's files beside the selected file's diff.
+ * markdown supports visual, source, and comparison modes; image uses the built-in viewer; media plays
+ * video and audio files in-tab; pdf displays PDF documents inline with the browser's native viewer;
+ * code uses the source editor with filename-based language highlighting and plain-text fallback;
+ * artifact renders an HTML page in a sandboxed preview with preview, source, and split modes; diff
+ * shows the file's uncommitted changes read-only; changes lists a repository comparison's files beside
+ * the selected file's diff.
  */
-export type DocKind = "markdown" | "code" | "image" | "artifact" | "diff" | "changes" | "plan";
+export type DocKind = "markdown" | "code" | "image" | "media" | "pdf" | "artifact" | "diff" | "changes" | "plan";
 
 /** One comparison a changes tab shows, and the file selected in it. */
 export interface ChangesTarget {
@@ -74,25 +76,56 @@ const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"]);
 const ARTIFACT_EXTS = new Set(["html", "htm"]);
 
 /** Image extensions use kind=image and the built-in viewer. */
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
+const IMAGE_EXTS = new Set([
+  "png", "jpg", "jpeg", "jfif", "pjpeg", "pjp", "gif", "webp", "svg", "bmp", "ico", "avif",
+  "apng", "tif", "tiff", "heic", "heif",
+]);
+
+/** Video extensions played in MediaDocView using `<video>`. */
+const VIDEO_EXTS = new Set(["mp4", "m4v", "webm", "mov", "ogv", "3gp", "mkv"]);
+
+/** Audio extensions played in MediaDocView using `<audio>`. */
+const AUDIO_EXTS = new Set([
+  "mp3", "wav", "m4a", "aac", "ogg", "oga", "flac", "opus", "weba", "aif", "aiff", "caf",
+]);
+
+/** PDF documents use kind=pdf and open in the inline viewer. */
+const PDF_EXTS = new Set(["pdf"]);
+
+/** Returns whether a path is a built-in playable video or audio file. */
+export function mediaKindOf(path: string): "video" | "audio" | null {
+  const title = path.split(/[\\/]/).pop() || path;
+  const ext = title.includes(".") ? title.split(".").pop()!.toLowerCase() : "";
+  if (VIDEO_EXTS.has(ext)) return "video";
+  if (AUDIO_EXTS.has(ext)) return "audio";
+  return null;
+}
 
 /** Classify by extension; all other files, including extensionless paths, are code. */
 export function docKindOf(path: string): DocKind {
-  const title = path.split("/").pop() || path;
+  const title = path.split(/[\\/]/).pop() || path;
   const ext = title.includes(".") ? title.split(".").pop()!.toLowerCase() : "";
   if (MARKDOWN_EXTS.has(ext)) return "markdown";
   if (IMAGE_EXTS.has(ext)) return "image";
+  if (VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext)) return "media";
+  if (PDF_EXTS.has(ext)) return "pdf";
   if (ARTIFACT_EXTS.has(ext)) return "artifact";
   return "code";
 }
 
+/** Strip a leading slash before a Windows drive letter (`/F:/...` or `/F:\...` -> `F:/...`). */
+export function normalizeDocPath(path: string): string {
+  return path.replace(/^\/([a-z]:[\\/])/i, "$1");
+}
+
 /** Create document-tab metadata for a path. */
 export function makeDocTab(path: string): DocTab {
-  const title = path.split("/").pop() || path;
-  const kind = docKindOf(path);
+  const normalized = normalizeDocPath(path);
+  const title = normalized.split(/[\\/]/).pop() || normalized;
+  const kind = docKindOf(normalized);
   return {
     id: `doc-${genId()}`,
-    path,
+    path: normalized,
     title,
     kind,
     mode: kind === "markdown" ? "visual" : kind === "artifact" ? "preview" : "source",

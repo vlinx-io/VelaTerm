@@ -448,4 +448,17 @@ describe("workflow wait status display and counts", () => {
     });
     expect(effectiveStatus(useTermStore.getState().runtimes[SID])).toBe("waiting");
   });
+
+  it("suppresses unread and manual pending markers for v2 centralized workers while projecting reported/working", () => {
+    useTermStore.getState().applySessionStates({
+      [SID]: { agent: "antigravity", agentState: "waiting", unread: true, workflowWait: "exec_active" },
+    });
+    expect(effectiveStatus(useTermStore.getState().runtimes[SID])).toBe("reported");
+    expect(SID in useTermStore.getState().notifications).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+
+    useTermStore.getState().markSessionsReview([SID], "pending");
+    expect(SID in useTermStore.getState().notifications).toBe(false);
+    expect(markSessionPending).not.toHaveBeenCalled();
+  });
 });

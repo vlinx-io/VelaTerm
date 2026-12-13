@@ -22,7 +22,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useT } from "../../../i18n";
-import type { ChatPermission, QuestionAnswerSelection } from "../../../ipc/chat";
+import type {
+  ChatPermission,
+  DelegatedChatPermission,
+  QuestionAnswerSelection,
+} from "../../../ipc/chat";
 import { QuestionText, useQuestionTranslation } from "../../../translation/Question";
 import { translationError } from "../../../translation/SettingsSection";
 import { Markdown } from "./markdown";
@@ -70,6 +74,75 @@ export interface PermissionCardProps {
   request: ChatPermission;
   cwd?: string;
   onAnswer: (request: ChatPermission, answer: PermissionAnswer) => void | Promise<void>;
+}
+
+export interface DelegatedPermissionCardProps {
+  item: DelegatedChatPermission;
+  onOpenSession: (sessionId: string) => void;
+  onAnswer: (request: ChatPermission, answer: PermissionAnswer) => void | Promise<void>;
+}
+
+/** A child worker's runtime tool-permission card delegated directly into the command session view. */
+export function DelegatedPermissionCard({
+  item,
+  onOpenSession,
+  onAnswer,
+}: DelegatedPermissionCardProps) {
+  const t = useT();
+  const hasSuggestions = useMemo(
+    () => parsePermissionSuggestions(item.request.permission_suggestions).length > 0,
+    [item.request.permission_suggestions],
+  );
+  const cwdLeaf = useMemo(() => {
+    const raw = item.cwd?.trim();
+    if (!raw) return null;
+    const parts = raw.split(/[\\/]/).filter(Boolean);
+    return parts.length > 0 ? parts[parts.length - 1] : raw;
+  }, [item.cwd]);
+  const titleText =
+    item.role === "reviewer"
+      ? t("chat.delegatedPermission.fromReviewer", item.sessionName)
+      : t("chat.delegatedPermission.fromExecutor", item.sessionName);
+  const openLabel =
+    item.role === "reviewer"
+      ? t("chat.delegatedPermission.openReviewer")
+      : t("chat.delegatedPermission.openExecutor");
+
+  return (
+    <div className="sv-delegated-permission" data-worker-session-id={item.sessionId}>
+      <div className="sv-delegated-permission-head">
+        <div className="sv-delegated-permission-meta">
+          <Icons.planExecute size={14} />
+          <strong className="sv-delegated-permission-title">{titleText}</strong>
+          {item.taskName && item.taskName !== item.sessionName && (
+            <span className="sv-delegated-permission-badge">{item.taskName}</span>
+          )}
+          {cwdLeaf && (
+            <code className="sv-delegated-permission-cwd" title={item.cwd ?? undefined}>
+              {cwdLeaf}
+            </code>
+          )}
+        </div>
+        <button
+          type="button"
+          className="vlx-btn sv-delegated-permission-jump"
+          onClick={() => onOpenSession(item.sessionId)}
+        >
+          {openLabel}
+        </button>
+      </div>
+      {hasSuggestions && (
+        <div className="sv-delegated-permission-scope">
+          {t("chat.delegatedPermission.ruleScope", item.sessionName)}
+        </div>
+      )}
+      <PermissionCard
+        request={item.request}
+        cwd={item.cwd ?? undefined}
+        onAnswer={onAnswer}
+      />
+    </div>
+  );
 }
 
 /** A tool waiting for permission, shown above the composer where an answer is expected. */

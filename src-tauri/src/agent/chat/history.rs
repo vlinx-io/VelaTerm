@@ -829,6 +829,13 @@ fn scope_child_rows(rows: &mut [ChatRow], agent_id: &str) {
     }
 }
 
+/// Fold raw export events from a child session into scoped `ChatRow`s for a subagent card or task tab.
+pub(crate) fn replay_child_events(events: Vec<Event>, child_id: &str) -> Vec<ChatRow> {
+    let mut rows = to_rows(fold(events));
+    scope_child_rows(&mut rows, child_id);
+    rows
+}
+
 /// Restore every parsed row. Snapshot windows bound transport; replay must retain the source for paging.
 fn to_rows(events: Vec<ChatEvent>) -> Vec<ChatRow> {
     to_rows_with_subagents(events, &HashMap::new())

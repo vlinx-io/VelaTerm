@@ -1,3 +1,20 @@
+## v0.3.10 — 2026-12-13
+
+- ⏰ Integrierte geplante Aufgaben mit eigenem Arbeitsbereich in der Aktivitätsleiste und `vcron`-CLI hinzugefügt, um Shell-Befehle oder native KI-Agenten-Sitzungen (einschließlich Antigravity, Claude, Codex und aller chatfähigen Agenten) per Cron, Intervall oder Einmalplan inklusive Nachholung verpasster Läufe auszuführen.
+- 🖥️ Eigenständige `vela-server`-Distribution mit Einzeilen-Installationsskripten, Hintergrunddienst-Verwaltung, Gerätekopplung und integrierten Selbst-Update-Befehlen hinzugefügt.
+- 🤖 Factory Droid (Terminal- und Gesprächsansicht mit Credit- und Token-Verbrauch) sowie Amp (Gesprächsansicht mit verbleibendem Guthaben und Sitzungsabrechnung im Info-Panel) als unterstützte KI-Agenten ergänzt.
+- 🧭 Orchestrierungs-Workflows mit zentralisiertem Koordinator-Routing, an den Koordinator delegierten Berechtigungsabfragen, einem Dialog für Orchestrierungsdetails und bis zu 12 parallelen Ausführungsslots erweitert.
+- 💬 Die Gesprächsansicht um einen optionalen Markdown-Editor, Inline- und Block-LaTeX-Formelrendering mit kopierbarem Quelltext sowie das Öffnen von Planvorschlägen per Klick in einem eigenen Tab erweitert.
+- 🎬 Integrierte Wiedergabe und Vorschau für Videos, Audio und PDFs direkt in Dokument-Tabs (einschließlich über `vopen`) mit flüssigem Springen und einem Desktop-Fallback „Mit Standard-App öffnen“ hinzugefügt.
+- 🔀 Ein Git-Untermenü im Kontextmenü der Seitenleiste für Projekte, Gruppen und Sitzungen (Branch wechseln/erstellen, Fetch/Pull/Push, Merge und Worktrees) ergänzt und den Dialog „Neue Agenten-Sitzung“ mit einklappbaren erweiterten Optionen gestrafft.
+- 🗂️ Gruppen der obersten Ebene in Sammlungen lassen sich nun in Untersammlungen umwandeln, Gruppen können an ein Projektverzeichnis gebunden werden, sodass Sitzungen Arbeitsbereich und Wissensdatenbank erben, Sammlungen bleiben als Container strukturiert bei Erhalt bestehender Sitzungen, und Filter- sowie Fußzeilenmenü der Seitenleiste teilen dieselben Sortieroptionen.
+- ⚡ ZCode umfassend aufgewertet: sofortige Anzeige der ersten Nachricht, offizielles MCP und integrierte Anmeldung, Prüf-Karten für Workspace-Hooks, Volltextsuche im Verlauf, Verlaufsbilder und Subagenten-Ansicht, Ein-Klick-Updates sowie Plan/Execute-Orchestrierung.
+- 🔑 12-stellige Einmal-Autorisierungscodes im Konto-Panel hinzugefügt, um Desktop-Apps, `vela-server link` und Mobilgeräte ohne erneute Zugangsdaten zu verbinden, begleitet von der Mobile-App v0.1.3.
+- ✨ Inline-`/skill`-Autovervollständigung an beliebiger Stelle in Eingaben für alle Chat-Agenten aktiviert, `vapp session create` zum direkten Erstellen und Verketten von Sitzungen hinzugefügt und Antigravity im Wissensorganisator für archivierte Sitzungen unterstützt.
+- 🍎 Vollständige macOS-Hardened-Runtime-Berechtigungen und Datenschutzhinweise eingebunden, damit Terminal-Unterprozesse Systemrechte reibungslos anfordern können, native Ordnerauswahl-Optionen für Plugins freigegeben sowie CJK-Überschriften-Typografie und Kontrast des dunklen Eingabefelds verfeinert.
+- 🪟 Windows: Das Öffnen von Dateien und `vopen`-Pfaden mit führendem Schrägstrich vor Laufwerksbuchstaben korrigiert und die zuverlässige Ausgabe von `vela --help` sowie `--version` in der Eingabeaufforderung und in GUI-Konsolen wiederhergestellt.
+- 🛠️ Geöffnete Terminal-Tabs bleiben beim Starten einer weiteren Sitzung erhalten, Nicht-Nachrichten-Datenflussdatensätze von Claude werden bei der Verlaufsindexierung übersprungen und die intelligente Umbenennung extrahiert Titel aus verschachtelten Antworten zuverlässig.
+
 ## v0.3.9 — 2026-12-04
 
 - 🚀 Neuer 4-stufiger Einrichtungsassistent für frische Arbeitsbereiche zur Wahl von Design und Akzentfarben, Schriftarten und -größen, automatischen Erkennung und Stapelübernahme von Projekten und Sitzungen aus vorhandenen KI-Agenten sowie direktem Arbeitsstart (jederzeit unter Einstellungen ▸ Allgemein wieder aufrufbar), mit dem Dunkelmodus als neuem Standarddesign.

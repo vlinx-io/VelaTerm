@@ -4,6 +4,7 @@
 
 mod agent;
 mod artifact;
+mod media;
 // `vapp`: validates and records app actions a session's agent asks the user to confirm.
 mod assist;
 // Undoes the AppImage launcher's environment rewrite for child processes on Linux.
@@ -52,6 +53,7 @@ mod security;
 pub use security::run_draft_verifier;
 mod procstat;
 mod pty;
+mod scheduler;
 mod search;
 mod session_state;
 mod mobile_push;
@@ -75,8 +77,9 @@ mod server_supply;
 pub use server_supply::run_verify_update;
 // International (velaterm.com) or China mirror (velaterm.cn) for updates, downloads and website links.
 mod server_region;
-// vela-server host subcommands: account linking, full access, service install and self-update.
-mod host_cli;
+// vela-server daemon and host subcommands: lifecycle, cross-platform service, pairing, config, doctor, update.
+#[cfg_attr(feature = "gui", allow(dead_code))]
+mod server_cli;
 // Minimal ~/.ssh/config parser shared by the SSH transports. Consulted by the russh path so a user's
 // existing publickey configuration is honoured instead of falling through to a password prompt.
 mod ssh_config;
@@ -512,6 +515,11 @@ pub fn run_app(args: &[String]) -> ! {
     agent::app_cli::run_cli(args)
 }
 
+/// `vcron`: manage built-in scheduled tasks (shell commands and native Chat agent runs).
+pub fn run_cron(args: &[String]) -> ! {
+    scheduler::cli::run_cli(args)
+}
+
 pub fn run_flow(args: &[String]) -> ! {
     agent::plan_execute::run_cli(args)
 }
@@ -584,8 +592,10 @@ pub fn run_clipboard_probe() {
 /// SSH provisioning parses line one as `velaterm <semver>` and line two as `commit: <hash>` to decide
 /// binary reuse. Keep this format stable unless the remote parser changes with it.
 pub fn print_version() {
-    println!("velaterm {VERSION}");
-    println!("commit: {GIT_COMMIT}");
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "velaterm {VERSION}");
+    let _ = writeln!(out, "commit: {GIT_COMMIT}");
 }
 
 /// Send a session-aware native notification and return whether the platform handled it. macOS uses
@@ -728,6 +738,10 @@ fn pasted_image_cleanup_enabled(db: &Db) -> bool {
     }
 }
 
+pub(crate) fn pasted_image_cleanup_for_cli(db: &Db) -> bool {
+    pasted_image_cleanup_enabled(db)
+}
+
 /// Desktop GUI entry that builds the Tauri app; absent from the minimal server.
 #[cfg(feature = "gui")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -780,6 +794,28 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
             let path = request.uri().path().trim_start_matches('/').to_string();
             tauri::async_runtime::spawn_blocking(move || {
                 let served = artifact::serve(&path);
+                let mut response = tauri::http::Response::builder().status(served.status);
+                for (name, value) in served.headers {
+                    response = response.header(name, value);
+                }
+                match response.body(served.body) {
+                    Ok(response) => responder.respond(response),
+                    Err(_) => responder.respond(tauri::http::Response::builder().status(500).body(Vec::new()).unwrap()),
+                }
+            });
+        })
+        // Media playback: `<video>` / `<audio>` elements load vlxmedia://localhost/<grant>/<name> with byte-range
+        // support so seeking works and large files never materialize in memory.
+        .register_asynchronous_uri_scheme_protocol("vlxmedia", |_ctx, request, responder| {
+            let path = request.uri().path().trim_start_matches('/').to_string();
+            let head_only = request.method() == tauri::http::Method::HEAD;
+            let range = request
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            tauri::async_runtime::spawn_blocking(move || {
+                let served = media::serve_scheme(&path, head_only, range.as_deref());
                 let mut response = tauri::http::Response::builder().status(served.status);
                 for (name, value) in served.headers {
                     response = response.header(name, value);
@@ -1199,6 +1235,7 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
             app_ctx.plugins().start(app_ctx.clone());
             // Sends the continuation prompt to conversations waiting for a usage limit to reset.
             agent::chat::auto_continue::start(app_ctx.clone());
+            scheduler::start(app_ctx.clone());
             agent::remote_model_catalog::start(app_ctx.clone());
 
             // Refresh the search index in the background so the first search only pays for what changed
@@ -2231,30 +2268,23 @@ pub(crate) fn resolve_data_dir(explicit: Option<&str>, identifier: &str) -> Resu
     )
 }
 
-/// Serves a linked host through the account relay only, with no local web listener. Used by `vela-server`
-/// after linking and by `vela-server run` under a service manager.
-pub(crate) fn run_relay_serve(data_dir: Option<String>) -> Result<(), String> {
-    serve_main(&ServeArgs {
-        port: 0,
-        password: String::new(),
-        data_dir,
-        local_http: false,
-        lan_http: false,
-        print_pairing: false,
-        mirror: None,
-        relay_only: true,
-        bind: None,
-    })
+pub(crate) fn read_password_file_for_cli(path: &str) -> Result<String, String> {
+    read_password_file(path)
 }
 
-/// Pure-CLI headless entry point for `vlx-term --serve`.
-///
-/// Build no Tauri app/window/display dependency. Construct GUI-equivalent Db/PtyManager/HookServer
-/// state under AppCtx::Headless and reuse the HTTPS/login/WebSocket/PTY service. Ctrl+C/SIGTERM shuts
-/// down axum and active PTYs gracefully.
-/// Runs a `vela-server` host subcommand (`link`, `run`, `devices`, …). Returns false when `args` is not one.
-pub fn run_host_cli(args: &[String]) -> bool {
-    host_cli::run(args)
+pub(crate) fn describe_listen_error_for_cli(e: &str) -> String {
+    describe_listen_error(e)
+}
+
+/// Scrub `VELA_SERVE_PASSWORD` / `VLX_SERVE_PASSWORD` from the process environment around login-shell
+/// hydration so no probe or session child inherits the plaintext password.
+pub fn scrub_serve_password_env(hydrate: impl FnOnce()) -> Option<String> {
+    serve_startup_env(hydrate)
+}
+
+/// Runs a `vela-server` CLI invocation (`daemon`, `service`, `link`, `doctor`, …).
+pub fn run_host_cli(args: &[String], env_password: Option<String>) -> bool {
+    server_cli::run(args, env_password)
 }
 
 pub fn run_serve(args: &[String]) {
@@ -2474,6 +2504,7 @@ fn serve_main(args: &ServeArgs) -> Result<(), String> {
     agent::usage_store::start(ctx.clone());
     agent::managed::reclaim_on_startup(ctx.clone());
     agent::chat::auto_continue::start(ctx.clone());
+    scheduler::start(ctx.clone());
     agent::remote_model_catalog::start(ctx.clone());
 
     // Same background index warm-up as the desktop entry point.

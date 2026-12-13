@@ -11,12 +11,16 @@ import { FormModal, type FieldDef } from "../components/FormModal";
 import Icons from "../components/Icons";
 import { canExportContext, exportSessionToFile } from "../exportSession";
 import { t, useT } from "../i18n";
+import { isV2WorkerWait } from "../types";
 import { navigateSmartRename, smartRenameUrl } from "./SmartRename/navigation";
 import {
   createWorktree,
   downloadFullGitbash,
   gitbashStatus,
   type GitbashStatus,
+  gitFetch,
+  gitPull,
+  gitPush,
   listShells,
   ptyKill,
   removeWorktree,
@@ -35,11 +39,14 @@ import {
   isWorktreeGone,
   peekGitBranchInfo,
   prefetchGitBranchInfo,
+  refreshGitBranch,
 } from "../hooks/useGitBranch";
+import { isShareSurface } from "../ipc/shareBase";
 import { type SelNode, useTermStore } from "../store/termStore";
 import { findLeaf } from "./CenterPane/paneTree";
 import { defaultEngineFor, effectivePermissionMode } from "../store/settings";
 import {
+  groupBoundRoot,
   isVirtualProject,
   resolveProjectPath,
   supportsPlanExecute,
@@ -51,22 +58,28 @@ import {
   type SessionRuntime,
   supportsPermissionToggle,
   worktreeGroup,
+  worktreeRepoRoot,
 } from "../types";
 import { MARK_LABEL_KEYS, NODE_MARKS, normalizeMark } from "../marks";
 import { type TreeNodeRef } from "./LeftSidebar/ProjectTree";
 import { lockGroupNavigation, navigateNewGroup, useNewGroupRoute } from "./LeftSidebar/groupNavigation";
 import { kindIconEl } from "./sessionViewers/sessionMeta";
 import { importSessionsUrl, openImportSessions } from "./ImportSessions";
-import { memoryNavigate, memoryUrl } from "./Memory/navigation";
+import { memoryNavigate, memoryRouteHidesRightPanel, memoryUrl } from "./Memory/navigation";
+import { schedulerNavigate, schedulerRouteHidesRightPanel, schedulerUrl } from "./Scheduler/navigation";
 import { isPluginEnabled, translatePluginKeySafe } from "../plugins/enabledRegistry";
-import { pluginNavigate, pluginUrl } from "../plugins/navigation";
+import { pluginRouteHidesRightPanel } from "../plugins/host";
+import { clearPluginSearchParams, pluginNavigate, pluginUrl } from "../plugins/navigation";
 import { rebasedPluginUrl, REBASED_PLUGIN_ID } from "../plugins/rebasedLink";
+import type { GitMenuSyncState } from "./sessionMenuDialogs";
 import { kindLabel, supportsAgentArgs } from "./sessionMenuShared";
 import { projectDisplayName } from "./LeftSidebar/systemCollections";
 import {
   bindPlanExecuteUrl,
   navigateBindPlanExecute,
+  navigateOrchestrationInfo,
   navigatePlanExecute,
+  orchestrationInfoUrl,
   planExecuteUrl,
 } from "../components/planExecuteNavigation";
 
@@ -82,6 +95,8 @@ const NewGroup = lazy(() => loadDialogs().then((m) => ({ default: m.NewGroup }))
 const ProjectInfo = lazy(() => loadDialogs().then((m) => ({ default: m.ProjectInfo })));
 const ResumeSession = lazy(() => loadDialogs().then((m) => ({ default: m.ResumeSession })));
 const SessionInfo = lazy(() => loadDialogs().then((m) => ({ default: m.SessionInfo })));
+const SwitchBranchDialog = lazy(() => loadDialogs().then((m) => ({ default: m.SwitchBranchDialog })));
+const GitSyncNotice = lazy(() => loadDialogs().then((m) => ({ default: m.GitSyncNotice })));
 
 /** Number of direct agent shortcuts on the first New Session menu level. */
 const QUICK_AGENT_COUNT = 3;
@@ -140,6 +155,8 @@ export function sessionStatusItem(ids: readonly string[]): MenuItem | null {
   });
   if (targets.length === 0) return null;
   const unread = targets.filter((id) => id in st.notifications).length;
+  const pendingTargets = targets.filter((id) => !isV2WorkerWait(st.runtimes[id]?.workflowWait));
+  const pendingUnread = pendingTargets.filter((id) => id in st.notifications).length;
   return {
     label: t("tree.setStatus"),
     submenu: [
@@ -150,8 +167,8 @@ export function sessionStatusItem(ids: readonly string[]): MenuItem | null {
       },
       {
         label: t("tree.filterAsking"),
-        disabled: unread === targets.length,
-        onClick: () => useTermStore.getState().markSessionsReview(targets, "pending"),
+        disabled: pendingTargets.length === 0 || pendingUnread === pendingTargets.length,
+        onClick: () => useTermStore.getState().markSessionsReview(pendingTargets, "pending"),
       },
     ],
   };
@@ -188,6 +205,11 @@ export type Dialog =
       type: "deleteWorktree";
       repoRoot: string;
       defaultPath: string | null;
+    }
+  | {
+      type: "switchBranch";
+      repoDir: string;
+      displayName?: string;
     };
 
 export interface SessionMenu {
@@ -227,12 +249,14 @@ export interface SessionMenu {
   /** Mark submenu offering the emoji palette plus No Mark, checking the node's current marker. Works for any node
    *  kind, so the sidebar reuses it for projects and groups. */
   buildMarkItem: (kind: NodeKind, id: string) => MenuItem;
-  /** Shared Git submenu: repositories get View Changes/Merge; worktrees also get Copy Path/Open Directory. Empty for
-   *  non-repositories. MergeModal resolves either a session or group mergeTargetId. */
+  /** Shared Git submenu: repositories get panel entry, view changes, sync, branch switch, merge, and worktree cleanup.
+   *  Empty for non-repositories. MergeModal resolves project, group, or session mergeTargetId. */
   buildGitItems: (opts: {
     repoDir: string | null;
     worktreePath?: string | null;
     mergeTargetId: string;
+    targetKind?: NodeKind;
+    displayName?: string;
   }) => MenuItem[];
   /** Opens a dialog, including batch and project/group deletion confirmation. */
   openDialog: (dialog: Dialog) => void;
@@ -282,6 +306,12 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
   const sessions = useTermStore((s) => s.sessions);
 
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [gitSyncState, setGitSyncState] = useState<GitMenuSyncState | null>(null);
+  const gitSyncBusyRef = useRef(false);
+  const gitSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (gitSyncTimerRef.current) clearTimeout(gitSyncTimerRef.current);
+  }, []);
   const groupRoute = useNewGroupRoute(!!opts?.groupNavigation);
   const treeLoaded = useTermStore(s => s.treeLoaded);
   const newGroup = groupRoute ? (treeLoaded ? groupRoute : null) : dialog?.type === "newGroup" ? dialog : null;
@@ -443,21 +473,16 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     };
   };
 
-  /** Directory a worktree would be created from: the parent session's, the group's, then the project's. Null inside
-   *  a collection with no worktree above it, which is what hides the worktree entries. */
-  const worktreeRepoRoot = (
+  /** Directory a worktree would be created from, as `worktreeRepoRoot` resolves it. Null inside a collection with no
+   *  worktree or bound project above it, which is what hides the worktree entries. */
+  const menuRepoRoot = (
     projectId: string,
     groupId: string | null,
     parentSessionId: string | null,
   ): string | null => {
     const st = useTermStore.getState();
     const parent = parentSessionId ? st.sessions.find((s) => s.id === parentSessionId) : null;
-    return (
-      parent?.cwd ||
-      worktreeGroup(st.groups, groupId)?.worktreePath ||
-      resolveProjectPath(st.projects, st.projects.find((p) => p.id === projectId)) ||
-      null
-    );
+    return worktreeRepoRoot(st.projects, st.groups, { projectId, groupId, parentCwd: parent?.cwd });
   };
 
   // Create/open immediately after kind selection, using an explicit name or generated Kind N and persisting agent arguments.
@@ -638,8 +663,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     const parent = parentSessionId
       ? st.sessions.find((s) => s.id === parentSessionId)
       : null;
-    const project = st.projects.find((p) => p.id === projectId);
-    const repoRoot = parent?.cwd || resolveProjectPath(st.projects, project) || null;
+    const repoRoot = worktreeRepoRoot(st.projects, st.groups, { projectId, groupId, parentCwd: parent?.cwd });
     if (!repoRoot) throw new Error(t("worktree.noRepoRoot"));
     // Worktree directory and branch use a dedicated worktree name independent of the session name.
     const wt = await createWorktree(repoRoot, payload.worktreeName);
@@ -916,7 +940,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     },
     // New Worktree Session shares the custom dialog but opens in new-worktree mode; users can change to existing/none.
     // It needs a repository to branch from, so it is omitted inside a collection that has none.
-    ...(worktreeRepoRoot(projectId, groupId, parentSessionId)
+    ...(menuRepoRoot(projectId, groupId, parentSessionId)
       ? [
           {
             label: t("tree.newWorktreeSession"),
@@ -954,26 +978,133 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     },
   ];
 
-  // Git submenu offers View Changes/Merge for repositories and Copy Path/Open Directory for worktrees. Hide known
-  // non-repositories; optimistically show unknown paths while warming cache. Worktree nodes skip detection.
+  const runGitSync = (
+    repoDir: string,
+    action: "fetch" | "pull" | "push",
+    openPanel?: () => void,
+  ) => {
+    if (gitSyncBusyRef.current) return;
+    gitSyncBusyRef.current = true;
+    if (gitSyncTimerRef.current) {
+      clearTimeout(gitSyncTimerRef.current);
+      gitSyncTimerRef.current = null;
+    }
+    const runningKey =
+      action === "fetch"
+        ? "git.running.fetch"
+        : action === "pull"
+          ? "git.running.pull"
+          : "git.running.push";
+    setGitSyncState({ phase: "running", message: t(runningKey) });
+    const req =
+      action === "fetch"
+        ? gitFetch(repoDir)
+        : action === "pull"
+          ? gitPull(repoDir, "ff-only")
+          : gitPush(repoDir, false);
+    void req
+      .then(() => {
+        refreshGitBranch(repoDir);
+        const doneKey =
+          action === "fetch"
+            ? "tree.gitFetchDone"
+            : action === "pull"
+              ? "tree.gitPullDone"
+              : "tree.gitPushDone";
+        setGitSyncState({ phase: "done", message: t(doneKey) });
+        gitSyncTimerRef.current = setTimeout(() => {
+          gitSyncTimerRef.current = null;
+          setGitSyncState((cur) => (cur?.phase === "done" ? null : cur));
+        }, 3000);
+      })
+      .catch((err) => {
+        const msg = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
+        let friendly = t("tree.gitSyncFailed");
+        if (
+          action === "pull" &&
+          (msg.includes("fast-forward") || msg.includes("diverg") || msg.includes("ff-only"))
+        ) {
+          friendly = t("tree.gitPullDiverged");
+        } else if (
+          action === "push" &&
+          (msg.includes("rejected") || msg.includes("fetch first") || msg.includes("non-fast-forward"))
+        ) {
+          friendly = t("tree.gitPushRejected");
+        } else if (
+          msg.includes("no remote") ||
+          msg.includes("no configured push destination") ||
+          msg.includes("no upstream")
+        ) {
+          friendly = t("tree.gitNoRemote");
+        } else if (
+          msg.includes("uncommitted") ||
+          msg.includes("overwritten") ||
+          msg.includes("local changes")
+        ) {
+          friendly = t("tree.gitSyncDirtyError");
+        }
+        setGitSyncState({
+          phase: "error",
+          message: friendly,
+          onOpenPanel: !isShareSurface ? openPanel : undefined,
+        });
+      })
+      .finally(() => {
+        gitSyncBusyRef.current = false;
+      });
+  };
+
+  // Git submenu offers panel entry, View Changes, Pull/Push/Fetch, Switch/Create Branch, Merge, and Worktree actions.
+  // Hide known non-repositories; optimistically show unknown paths while warming cache. Worktree nodes skip detection.
   const buildGitItems = (opts: {
     repoDir: string | null;
     worktreePath?: string | null;
     mergeTargetId: string;
+    targetKind?: NodeKind;
+    displayName?: string;
   }): MenuItem[] => {
-    const { repoDir, worktreePath, mergeTargetId } = opts;
+    const { repoDir, worktreePath, mergeTargetId, targetKind, displayName } = opts;
     if (!repoDir) return [];
     if (!worktreePath) {
       const info = peekGitBranchInfo(repoDir);
-      if (info === undefined) prefetchGitBranchInfo(repoDir);
+      if (info == null) prefetchGitBranchInfo(repoDir);
       else if (!info.isRepo) return []; // Known non-repository.
     }
+    const resolveTargetKind = (): NodeKind => {
+      if (targetKind) return targetKind;
+      const st = useTermStore.getState();
+      if (st.sessions.some((s) => s.id === mergeTargetId) || mergeTargetId in st.ephemeralSessions) {
+        return "session";
+      }
+      if (st.groups.some((g) => g.id === mergeTargetId)) return "group";
+      return "project";
+    };
+    const openGitPanel = () => {
+      const search = window.location.search;
+      if (memoryRouteHidesRightPanel(search)) memoryNavigate(memoryUrl(""));
+      if (schedulerRouteHidesRightPanel(search)) schedulerNavigate(schedulerUrl(null));
+      if (pluginRouteHidesRightPanel(search)) clearPluginSearchParams();
+      const st = useTermStore.getState();
+      st.setInspectTarget?.({ id: mergeTargetId, kind: resolveTargetKind() });
+      st.setInspectorTab?.("git");
+      if (st.rightCollapsed) st.toggleRight?.();
+    };
+    const syncDisabled = gitSyncState?.phase === "running";
     const sep: MenuItem = { label: "", separator: true };
     return [
       {
         label: t("tree.gitMenu"),
         icon: <Icons.branch size={14} />,
         submenu: [
+          ...(!isShareSurface
+            ? [
+                {
+                  label: t("tree.gitOpenPanel"),
+                  icon: <Icons.git size={14} />,
+                  onClick: openGitPanel,
+                },
+              ]
+            : []),
           ...(isPluginEnabled(REBASED_PLUGIN_ID)
             ? [
                 {
@@ -983,7 +1114,41 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
                 },
               ]
             : []),
-          { label: t("tree.viewChanges"), onClick: () => openChanges(repoDir) },
+          {
+            label: t("tree.viewChanges"),
+            icon: <Icons.docLines size={14} />,
+            onClick: () => openChanges(repoDir),
+          },
+          sep,
+          {
+            label: t("git.pull"),
+            icon: <Icons.download size={14} />,
+            disabled: syncDisabled,
+            onClick: () => runGitSync(repoDir, "pull", openGitPanel),
+          },
+          {
+            label: t("git.push"),
+            icon: <Icons.upload size={14} />,
+            disabled: syncDisabled,
+            onClick: () => runGitSync(repoDir, "push", openGitPanel),
+          },
+          {
+            label: t("git.fetch"),
+            icon: <Icons.restart size={14} />,
+            disabled: syncDisabled,
+            onClick: () => runGitSync(repoDir, "fetch", openGitPanel),
+          },
+          sep,
+          {
+            label: t("tree.gitSwitchBranchMenu"),
+            icon: <Icons.branch size={14} />,
+            onClick: () =>
+              setDialog({
+                type: "switchBranch",
+                repoDir,
+                displayName,
+              }),
+          },
           { label: t("tree.merge"), onClick: () => openMerge(mergeTargetId) },
           ...(worktreePath
             ? [
@@ -1121,13 +1286,14 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       items.push(buildMarkItem("session", node.id), sep, buildMoveTo(), sep, remove);
       return items;
     }
-    // Fork is available only to Claude/Codex/Pi/OMP/ZCode with a captured conversation ID and native fork support.
+    // Fork is available only to agents with native fork support (Droid supports fork in the terminal view only).
     const canFork =
       (sessionRec?.kind === "claude" ||
         sessionRec?.kind === "codex" ||
         sessionRec?.kind === "pi" ||
         sessionRec?.kind === "omp" ||
-        sessionRec?.kind === "zcode") &&
+        sessionRec?.kind === "zcode" ||
+        (sessionRec?.kind === "droid" && sessionRec.engine !== "chat")) &&
       !!sessionRec?.agentSessionId;
 
     // Quick shell switching applies only to plain terminals with detected shells; agents use fixed injection logic.
@@ -1159,11 +1325,25 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
             const execHref = eligible
               ? bindPlanExecuteUrl({ role: "exec", sessionIds: [node.id] })
               : undefined;
+            const infoHref = sessionRec.orchestrationRole ? orchestrationInfoUrl(node.id) : undefined;
+            const infoItem: MenuItem | null = infoHref
+              ? {
+                  label: t("tree.orchestrationInfo"),
+                  icon: <Icons.planExecute size={14} />,
+                  href: infoHref,
+                  onClick: (event: React.MouseEvent) => {
+                    if (event?.metaKey || event?.ctrlKey || event?.shiftKey || event?.altKey) return;
+                    event?.preventDefault?.();
+                    navigateOrchestrationInfo(infoHref);
+                  },
+                }
+              : null;
             return [
               {
                 label: t("tree.orchestrationMenu"),
                 icon: <Icons.planExecute size={14} />,
                 submenu: [
+                  ...(infoItem ? [infoItem, sep] : []),
                   {
                     label: t("tree.newPlanExecuteSession"),
                     icon: <Icons.planExecute size={14} />,
@@ -1244,6 +1424,8 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
         repoDir: gitRepoDir,
         worktreePath: sessionRec?.worktreePath,
         mergeTargetId: node.id,
+        targetKind: "session",
+        displayName: sessionRec?.name,
       }),
       // Convert to Normal appears only after the bound worktree directory is deleted; it clears bindings/cwd so
       // launches return to project root. Worktree deletion and conversion are separate actions.
@@ -1265,6 +1447,23 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
         // Option/Alt opens advanced mode with the complete launch command.
         onClick: (e) => setDialog({ type: "sessionInfo", id: node.id, advanced: e.altKey }),
       },
+      ...(sessionRec?.orchestrationRole
+        ? (() => {
+            const infoHref = orchestrationInfoUrl(node.id);
+            return [
+              {
+                label: t("tree.orchestrationInfo"),
+                icon: <Icons.planExecute size={14} />,
+                href: infoHref,
+                onClick: (event: React.MouseEvent) => {
+                  if (event?.metaKey || event?.ctrlKey || event?.shiftKey || event?.altKey) return;
+                  event?.preventDefault?.();
+                  navigateOrchestrationInfo(infoHref);
+                },
+              } as MenuItem,
+            ];
+          })()
+        : []),
       {
         label: t("common.edit"),
         onClick: () => {
@@ -1522,9 +1721,12 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
             if (worktree.mode === "new") {
               const st = useTermStore.getState();
               const project = st.projects.find((p) => p.id === newGroup.projectId);
-              // Use the worktree bound above the new group as repository root when nested, otherwise project root.
+              // Use the worktree or project bound above the new group as repository root when nested, otherwise
+              // the project root.
               const repoRoot =
-                worktreeGroup(st.groups, newGroup.parentGroupId)?.worktreePath || project?.rootPath || null;
+                worktreeGroup(st.groups, newGroup.parentGroupId)?.worktreePath ||
+                groupBoundRoot(st.groups, st.projects, newGroup.parentGroupId) ||
+                resolveProjectPath(st.projects, project);
               if (!repoRoot) throw new Error(t("worktree.noRepoRoot"));
               const wt = await createWorktree(repoRoot, worktree.name);
               await addGroup(newGroup.projectId, newGroup.parentGroupId, name, {
@@ -1553,10 +1755,13 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
             let path: string;
             let baseRef: string | null = null;
             if (worktree.mode === "new") {
-              // Resolve the repository against the ancestor groups or project, not this group's own binding.
+              // Resolve the repository against the ancestor groups' worktree, not this group's own one, then the
+              // project the group is bound to, then the project it sits in.
               const project = st.projects.find((p) => p.id === group?.projectId);
               const repoRoot =
-                worktreeGroup(st.groups, group?.parentGroupId)?.worktreePath || project?.rootPath || null;
+                worktreeGroup(st.groups, group?.parentGroupId)?.worktreePath ||
+                groupBoundRoot(st.groups, st.projects, dialog.groupId) ||
+                resolveProjectPath(st.projects, project);
               if (!repoRoot) throw new Error(t("worktree.noRepoRoot"));
               const wt = await createWorktree(repoRoot, worktree.name);
               path = wt.path;
@@ -1613,6 +1818,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       {dialog?.type === "newAgentSession" && (
         <NewAgentSession
           projectId={dialog.projectId}
+          groupId={dialog.groupId}
           parentSessionId={dialog.parentSessionId}
           initialWtMode={dialog.initialWtMode}
           onCancel={() => setDialog(null)}
@@ -1748,6 +1954,29 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
             invalidateGitBranch(path);
             prefetchGitBranchInfo(path);
             setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.type === "switchBranch" && (
+        <SwitchBranchDialog
+          repoDir={dialog.repoDir}
+          displayName={dialog.displayName}
+          onCancel={() => setDialog(null)}
+          onSwitched={() => {
+            refreshGitBranch(dialog.repoDir);
+            setDialog(null);
+          }}
+        />
+      )}
+      {gitSyncState && (
+        <GitSyncNotice
+          state={gitSyncState}
+          onDismiss={() => {
+            if (gitSyncTimerRef.current) {
+              clearTimeout(gitSyncTimerRef.current);
+              gitSyncTimerRef.current = null;
+            }
+            setGitSyncState(null);
           }}
         />
       )}

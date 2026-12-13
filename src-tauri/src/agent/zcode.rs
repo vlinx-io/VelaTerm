@@ -12,8 +12,8 @@
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use sha2::{Digest, Sha256};
 
@@ -24,6 +24,37 @@ const REFRESH_TTL: Duration = Duration::from_secs(30 * 60);
 const RETRY_BACKOFF: Duration = Duration::from_secs(5 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONFIG_BYTES: usize = 10 * 1024 * 1024;
+const MODELS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+
+type FileStamp = (u64, SystemTime);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ModelsCacheKey {
+    bin: PathBuf,
+    bin_stamp: Option<FileStamp>,
+    builtin: Option<(PathBuf, Option<u64>, Option<FileStamp>)>,
+    credentials: Option<FileStamp>,
+    personal: Option<FileStamp>,
+}
+
+struct CachedModels {
+    models: Vec<serde_json::Value>,
+    expires_at: Instant,
+}
+
+struct ModelsInFlight {
+    result: Mutex<Option<Result<Vec<serde_json::Value>, String>>>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct ModelsCache {
+    epoch: u64,
+    entries: HashMap<ModelsCacheKey, CachedModels>,
+    in_flight: HashMap<ModelsCacheKey, Arc<ModelsInFlight>>,
+}
+
+static MODELS_CACHE: Mutex<Option<ModelsCache>> = Mutex::new(None);
 
 #[derive(Default)]
 struct RefreshEntry {
@@ -65,17 +96,112 @@ fn desktop_env(resources: &Path, win: bool) -> Vec<(&'static str, PathBuf)> {
     env
 }
 
+/// Parse the `root='...'` directory from a VelaTerm-generated `~/.local/bin/zcode` shim script.
+pub(crate) fn velaterm_shim_root(bin: &Path) -> Option<PathBuf> {
+    let shim = std::fs::read(bin).ok().filter(|bytes| bytes.len() < 4096)?;
+    let text = String::from_utf8_lossy(&shim);
+    if !text.contains("Installed by VelaTerm") {
+        return None;
+    }
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("root='").and_then(|s| s.strip_suffix('\'')) {
+            if !rest.is_empty() {
+                return Some(PathBuf::from(rest));
+            }
+        }
+    }
+    zcode_home().map(|home| home.join("vlx-term").join("agent"))
+}
+
+/// Whether `bin` is a ZCode launcher shim installed by VelaTerm.
+pub(crate) fn is_velaterm_shim(bin: &Path) -> bool {
+    velaterm_shim_root(bin).is_some()
+}
+
+/// The underlying agent bundle (`glm/zcode.cjs`) that determines the version of a desktop binary or
+/// VelaTerm-managed ZCode shim, so version caches invalidate whenever the bundle is upgraded in place.
+pub(crate) fn version_stamp_target(bin: &Path) -> Option<PathBuf> {
+    if let Some(resources) = desktop_resources(bin) {
+        let entry = resources.join("glm").join("zcode.cjs");
+        if entry.is_file() {
+            return Some(entry);
+        }
+    }
+    if let Some(root) = velaterm_shim_root(bin) {
+        let entry = root.join("glm").join("zcode.cjs");
+        if entry.is_file() {
+            return Some(entry);
+        }
+    }
+    None
+}
+
+/// Normalize a desktop release tag or Info.plist version string (e.g. `v3.15.3` or `4.0.0`) into semver.
+fn parse_release_version(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_start_matches('v');
+    let parsed = semver::Version::parse(trimmed).ok()?;
+    Some(parsed.to_string())
+}
+
+/// Extract `CFBundleShortVersionString` from a macOS `Info.plist` XML file.
+fn plist_short_version(plist: &str) -> Option<String> {
+    let key_idx = plist.find("<key>CFBundleShortVersionString</key>")?;
+    let after_key = &plist[key_idx + "<key>CFBundleShortVersionString</key>".len()..];
+    let open = after_key.find("<string>")?;
+    let after_open = &after_key[open + "<string>".len()..];
+    let close = after_open.find("</string>")?;
+    parse_release_version(&after_open[..close])
+}
+
+/// The desktop release version (same scale as `zai-org/ZCode` GitHub release tags like `3.15.3` or `4.0.0`)
+/// behind `bin`, when known.
+///
+/// `zcode --version` reports the bundled CLI version (e.g. `0.17.1`), which is on a separate scale from
+/// GitHub desktop release tags. Returning `None` for source-built CLIs or shims without a recorded release
+/// tag prevents false update notifications from cross-scale comparison.
+pub(crate) fn installed_release_version(bin: &Path) -> Option<String> {
+    if let Some(resources) = desktop_resources(bin) {
+        if let Some(contents) = resources.parent() {
+            let plist = contents.join("Info.plist");
+            if let Ok(text) = std::fs::read_to_string(&plist) {
+                if let Some(ver) = plist_short_version(&text) {
+                    return Some(ver);
+                }
+            }
+        }
+        if let Ok(tag) = std::fs::read_to_string(resources.join("release-tag")) {
+            if let Some(ver) = parse_release_version(&tag) {
+                return Some(ver);
+            }
+        }
+        for pkg in [resources.join("package.json"), resources.parent().map(|p| p.join("package.json")).unwrap_or_default()] {
+            if let Ok(bytes) = std::fs::read(&pkg) {
+                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    if let Some(ver) = val.get("version").and_then(serde_json::Value::as_str).and_then(parse_release_version) {
+                        return Some(ver);
+                    }
+                }
+            }
+        }
+        return None;
+    }
+    if let Some(root) = velaterm_shim_root(bin) {
+        if let Ok(tag) = std::fs::read_to_string(root.join("release-tag")) {
+            return parse_release_version(&tag);
+        }
+    }
+    None
+}
+
 /// The built-in provider config the agent at `bin` ships with: the desktop release's, or the copy VelaTerm's
 /// one-click install keeps beside the `zcode` shim it writes. Unknown for any other `zcode` command.
 fn shipped_config(bin: &Path, resources: Option<&Path>) -> Option<PathBuf> {
     if let Some(resources) = resources {
         return Some(resources.join("config").join("provider").join("zcode-builtin.json"));
     }
-    let shim = std::fs::read(bin).ok().filter(|bytes| bytes.len() < 4096)?;
-    if !String::from_utf8_lossy(&shim).contains("Installed by VelaTerm") {
-        return None;
-    }
-    let config = zcode_home()?.join("vlx-term").join("agent").join("config").join("provider").join("zcode-builtin.json");
+    let root = velaterm_shim_root(bin)?;
+    let config = root.join("config").join("provider").join("zcode-builtin.json");
     config.is_file().then_some(config)
 }
 
@@ -337,6 +463,7 @@ pub fn refresh_builtin_config(bin: &str) {
                 match write_atomic_private(&cache_path, &bytes) {
                     Ok(()) => {
                         new_url = Some(url);
+                        invalidate_models_cache();
                         crate::diagnostics::record("INFO", "zcode_builtin_config_updated", serde_json::json!({
                             "revision": revision, "previousRevision": floor,
                         }));
@@ -367,6 +494,43 @@ pub fn refresh_builtin_config(bin: &str) {
         entry.next_check = Some(Instant::now() + backoff);
         entry.last_url = new_url;
     }
+}
+
+/// Non-blocking variant of `refresh_builtin_config` for startup hot paths (`chat_start`, `list_models`).
+///
+/// Whenever a valid local shipped or cached `zcode-builtin.json` is already available, this returns
+/// immediately with zero network wait and schedules the single-flight remote refresh on a detached worker
+/// thread when the TTL has expired. Returns `true` if a background refresh thread was spawned.
+pub fn refresh_builtin_config_async(bin: &str) -> bool {
+    use crate::agent::zcode_account::BUILTIN_CONFIG;
+    if exported(BUILTIN_CONFIG).is_some() {
+        return false;
+    }
+    let resources = desktop_resources(Path::new(bin));
+    let Some(shipped) = shipped_config(Path::new(bin), resources.as_deref()) else { return false };
+    if builtin_revision(&shipped).is_none() {
+        return false;
+    }
+    let Some(base) = exported("ZCODE_DATA_BASE_DIR").map(PathBuf::from).or_else(crate::host::home_dir) else {
+        return false;
+    };
+    let platform = client_platform();
+    let origin = endpoint_origin();
+    let cache_path = velaterm_builtin_cache_path(&base, &platform, &origin);
+    let now = Instant::now();
+    {
+        let guard = REFRESH_STATE.lock().unwrap();
+        if let Some(entry) = guard.as_ref().and_then(|m| m.get(&cache_path)) {
+            if entry.in_flight || entry.next_check.is_some_and(|next| now < next) {
+                return false;
+            }
+        }
+    }
+    let bin = bin.to_string();
+    std::thread::Builder::new()
+        .name("zcode-builtin-refresh".into())
+        .spawn(move || refresh_builtin_config(&bin))
+        .is_ok()
 }
 
 /// A command that runs ZCode from `bin`, before its subcommand. The desktop app's binary runs the bundled
@@ -453,16 +617,155 @@ fn session_missing_in(db: &Path, id: &str) -> bool {
     }
 }
 
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let meta = std::fs::metadata(resolved).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// Drop all cached ZCode model catalogues and advance the cache epoch so any in-flight lookup from before
+/// an account login/logout or provider config refresh cannot repopulate stale entries.
+pub fn invalidate_models_cache() {
+    let mut guard = MODELS_CACHE.lock().unwrap();
+    let cache = guard.get_or_insert_with(ModelsCache::default);
+    cache.epoch = cache.epoch.wrapping_add(1);
+    cache.entries.clear();
+}
+
+fn models_cache_key(bin: &str, cmd: &std::process::Command) -> ModelsCacheKey {
+    use crate::agent::zcode_account::{env_of, BUILTIN_CONFIG, PERSONAL_CONFIG};
+    let bin_path = Path::new(bin);
+    let stamp_target = version_stamp_target(bin_path).unwrap_or_else(|| bin_path.to_path_buf());
+    let resolved_bin = std::fs::canonicalize(bin_path).unwrap_or_else(|_| bin_path.to_path_buf());
+    let builtin = env_of(cmd, BUILTIN_CONFIG).map(PathBuf::from).map(|path| {
+        let rev = builtin_revision(&path);
+        let stamp = file_stamp(&path);
+        (path, rev, stamp)
+    });
+    let base = env_of(cmd, "ZCODE_DATA_BASE_DIR").map(PathBuf::from).or_else(crate::host::home_dir);
+    let credentials = base
+        .as_deref()
+        .map(|b| b.join(".zcode").join("v2").join("credentials.json"))
+        .and_then(|p| file_stamp(&p));
+    let personal = env_of(cmd, PERSONAL_CONFIG)
+        .map(PathBuf::from)
+        .or_else(|| base.as_deref().map(|b| b.join(".zcode").join("v2").join("provider_config.json")))
+        .and_then(|p| file_stamp(&p));
+    ModelsCacheKey {
+        bin: resolved_bin,
+        bin_stamp: file_stamp(&stamp_target),
+        builtin,
+        credentials,
+        personal,
+    }
+}
+
+/// Process-level single-flight cache lookup for `list_models`. Concurrent callers for the same cache key
+/// share one `zcode app-server` probe instead of spawning competing processes against `db.sqlite`.
+fn list_models_cached<F>(key: ModelsCacheKey, fetch: F) -> Result<Vec<serde_json::Value>, String>
+where
+    F: FnOnce() -> Result<Vec<serde_json::Value>, String>,
+{
+    let (flight, started_epoch) = {
+        let mut guard = MODELS_CACHE.lock().unwrap();
+        let cache = guard.get_or_insert_with(ModelsCache::default);
+        let now = Instant::now();
+        if let Some(entry) = cache.entries.get(&key) {
+            if now < entry.expires_at {
+                return Ok(entry.models.clone());
+            }
+        }
+        if let Some(existing) = cache.in_flight.get(&key).cloned() {
+            drop(guard);
+            let mut slot = existing.result.lock().unwrap();
+            while slot.is_none() {
+                slot = existing.ready.wait(slot).unwrap();
+            }
+            return slot
+                .clone()
+                .unwrap_or_else(|| Err("ZCode model catalogue lookup was interrupted".to_string()));
+        }
+        let flight = Arc::new(ModelsInFlight {
+            result: Mutex::new(None),
+            ready: Condvar::new(),
+        });
+        cache.in_flight.insert(key.clone(), flight.clone());
+        (flight, cache.epoch)
+    };
+
+    struct InFlightGuard {
+        key: ModelsCacheKey,
+        flight: Arc<ModelsInFlight>,
+        completed: bool,
+    }
+    impl Drop for InFlightGuard {
+        fn drop(&mut self) {
+            if !self.completed {
+                if let Ok(mut guard) = MODELS_CACHE.lock() {
+                    if let Some(cache) = guard.as_mut() {
+                        cache.in_flight.remove(&self.key);
+                    }
+                }
+                if let Ok(mut slot) = self.flight.result.lock() {
+                    if slot.is_none() {
+                        *slot = Some(Err("ZCode model catalogue lookup aborted".to_string()));
+                    }
+                }
+                self.flight.ready.notify_all();
+            }
+        }
+    }
+
+    let mut guard = InFlightGuard {
+        key: key.clone(),
+        flight: flight.clone(),
+        completed: false,
+    };
+    let outcome = fetch();
+    {
+        let mut cache_guard = MODELS_CACHE.lock().unwrap();
+        let cache = cache_guard.get_or_insert_with(ModelsCache::default);
+        cache.in_flight.remove(&key);
+        if let Ok(models) = &outcome {
+            if cache.epoch == started_epoch {
+                if cache.entries.len() >= 32 {
+                    let now = Instant::now();
+                    cache.entries.retain(|_, v| now < v.expires_at);
+                    if cache.entries.len() >= 32 {
+                        cache.entries.clear();
+                    }
+                }
+                cache.entries.insert(key, CachedModels {
+                    models: models.clone(),
+                    expires_at: Instant::now() + MODELS_CACHE_TTL,
+                });
+            }
+        }
+    }
+    {
+        let mut slot = flight.result.lock().unwrap();
+        *slot = Some(outcome.clone());
+    }
+    guard.completed = true;
+    flight.ready.notify_all();
+    outcome
+}
+
+/// Return the fresh in-memory cached model catalogue for `bin` and `cmd` without spawning a probe process.
+pub(crate) fn peek_cached_models(bin: &str, cmd: &std::process::Command) -> Option<Vec<serde_json::Value>> {
+    let key = models_cache_key(bin, cmd);
+    let guard = MODELS_CACHE.lock().unwrap();
+    let entry = guard.as_ref()?.entries.get(&key)?;
+    (Instant::now() < entry.expires_at && !entry.models.is_empty()).then(|| entry.models.clone())
+}
+
 /// The model catalogue a short-lived `zcode app-server` reports, for a conversation with no running process.
 ///
-/// A draft `session/create` answers with the catalogue and is closed straight away; ZCode persists a session
-/// only once it receives a message, so the lookup leaves nothing behind.
+/// Results are cached in-process and deduplicated via single-flight keyed on executable metadata, active
+/// built-in config revision, and credential/personal config stamps, so concurrent `chat_models` and readiness
+/// probes share one process instead of competing for `~/.zcode/cli/db/db.sqlite`.
 pub fn list_models(bin: &str, cwd: &str) -> Result<Vec<serde_json::Value>, String> {
-    use crate::agent::chat::zcode_protocol::{self as wire, Incoming};
-    use std::io::{BufRead, BufReader, Write};
-    use std::process::Stdio;
-
-    refresh_builtin_config(bin);
+    refresh_builtin_config_async(bin);
     let mut cmd = command(bin);
     cmd.arg("app-server").arg("--stdio").current_dir(cwd);
     crate::login_env::refresh_command(&mut cmd);
@@ -470,8 +773,22 @@ pub fn list_models(bin: &str, cwd: &str) -> Result<Vec<serde_json::Value>, Strin
     for key in crate::pty::manager::AGENT_HARNESS_MARKERS {
         cmd.env_remove(key);
     }
+    let key = models_cache_key(bin, &cmd);
+    list_models_cached(key, move || probe_models_via_app_server(bin, cmd, cwd))
+}
+
+fn probe_models_via_app_server(
+    bin: &str,
+    mut cmd: std::process::Command,
+    cwd: &str,
+) -> Result<Vec<serde_json::Value>, String> {
+    use crate::agent::chat::zcode_protocol::{self as wire, Incoming};
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let account = crate::agent::zcode_account::Account::for_command(&cmd).and_then(|account| account.config());
+    let account_handle = crate::agent::zcode_account::Account::for_command(&cmd);
+    let account = account_handle.as_ref().and_then(|account| account.config());
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to start ZCode {bin:?} to read its model catalogue: {e}"))?;
@@ -500,11 +817,20 @@ pub fn list_models(bin: &str, cwd: &str) -> Result<Vec<serde_json::Value>, Strin
     while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
         let Ok(line) = rx.recv_timeout(left) else { break };
         match wire::parse_line(&line) {
-            Some(Incoming::Request { id, method, .. }) => {
-                let answer = if method == "session/requestRuntimePreferences" {
-                    wire::reply(&id, serde_json::json!({"nativeSearchEnhancementsEnabled": false}))
-                } else {
-                    wire::reply_unsupported(&id)
+            Some(Incoming::Request { id, method, params }) => {
+                let answer = match method.as_str() {
+                    "session/requestRuntimePreferences" => {
+                        wire::reply(&id, serde_json::json!({"nativeSearchEnhancementsEnabled": false}))
+                    }
+                    // The throwaway catalogue probe closes immediately without running MCP tools; return a
+                    // structured schema reply (reusing cached non-network headers when ready) instead of -32601.
+                    "interaction/requestOfficialMcpAuthHeaders" => match &account_handle {
+                        Some(acc) if !acc.official_mcp_auth_headers_need_network(&params) => {
+                            wire::reply(&id, acc.official_mcp_auth_headers(&params))
+                        }
+                        _ => wire::reply(&id, serde_json::json!({"ok": false, "reason": "official_auth_unavailable"})),
+                    },
+                    _ => wire::reply_unsupported(&id),
                 };
                 send(&mut stdin, &answer);
             }
@@ -529,6 +855,92 @@ pub fn list_models(bin: &str, cwd: &str) -> Result<Vec<serde_json::Value>, Strin
     Ok(wire::to_chat_models(&available))
 }
 
+/// A ZCode subagent's own conversation read from ZCode's SQLite store, scoped to descendants of `parent_id`.
+pub(crate) fn subagent_rows(parent_id: &str, child_id: &str) -> Result<Vec<crate::agent::chat::engine::ChatRow>, String> {
+    let db = session_db_path().ok_or("ZCode's session store could not be located")?;
+    subagent_rows_in(&db, parent_id, child_id)
+}
+
+fn subagent_rows_in(
+    db: &Path,
+    parent_id: &str,
+    child_id: &str,
+) -> Result<Vec<crate::agent::chat::engine::ChatRow>, String> {
+    if !session_is_descendant_in(db, parent_id, child_id) {
+        return Err("Subagent session does not belong to this conversation".to_string());
+    }
+    let events = history_events_in(db, child_id)?;
+    Ok(crate::agent::chat::history::replay_child_events(events, child_id))
+}
+
+/// Verify via `session.parent_id` that `child_id` is a direct or nested descendant of `parent_id`.
+fn session_is_descendant_in(db: &Path, parent_id: &str, child_id: &str) -> bool {
+    use rusqlite::{Connection, OpenFlags, OptionalExtension};
+    if parent_id.is_empty() || child_id.is_empty() || parent_id == child_id || !db.is_file() {
+        return false;
+    }
+    let Ok(conn) = Connection::open_with_flags(
+        db,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return false;
+    };
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
+    let mut current = child_id.to_string();
+    for _ in 0..8 {
+        let next = conn
+            .query_row("SELECT parent_id FROM session WHERE id = ?1", [&current], |row| {
+                row.get::<_, Option<String>>(0)
+            })
+            .optional()
+            .ok()
+            .flatten()
+            .flatten();
+        match next {
+            Some(ancestor) if ancestor == parent_id => return true,
+            Some(ancestor) if !ancestor.is_empty() => current = ancestor,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Format an attachment/file part from ZCode's `part` table for offline replay and Markdown export.
+fn attachment_part_label(part: &serde_json::Value) -> Option<String> {
+    let kind = part.get("type").and_then(serde_json::Value::as_str)?;
+    let hidden = part.get("synthetic").and_then(serde_json::Value::as_bool) == Some(true)
+        || part.get("ignored").and_then(serde_json::Value::as_bool) == Some(true);
+    if hidden {
+        return None;
+    }
+    match kind {
+        "image" => Some("[image]".to_string()),
+        "file" => {
+            let mime = part
+                .get("mime")
+                .or_else(|| part.get("mediaType"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if mime.starts_with("image/") {
+                return Some("[image]".to_string());
+            }
+            let name = part
+                .get("filename")
+                .or_else(|| part.get("fileName"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            Some(match name {
+                Some(name) => format!("[file: {name}]"),
+                None => "[attachment]".to_string(),
+            })
+        }
+        _ => None,
+    }
+}
+
 /// A ZCode conversation read back from its session store, oldest first, for replay and export.
 ///
 /// Messages and their parts live in the `message` and `part` tables as JSON. User messages ZCode itself
@@ -539,7 +951,7 @@ pub(crate) fn history_events(id: &str) -> Result<Vec<crate::agent::export::Event
     history_events_in(&db, id)
 }
 
-fn history_events_in(db: &Path, id: &str) -> Result<Vec<crate::agent::export::Event>, String> {
+pub(crate) fn history_events_in(db: &Path, id: &str) -> Result<Vec<crate::agent::export::Event>, String> {
     use crate::agent::export::Event;
     use rusqlite::{Connection, OpenFlags};
     use serde_json::Value;
@@ -599,14 +1011,18 @@ fn history_events_in(db: &Path, id: &str) -> Result<Vec<crate::agent::export::Ev
                 if !visible {
                     continue;
                 }
-                let text: Vec<String> = parts
-                    .iter()
-                    .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-                    .filter_map(text_of)
-                    .filter(|text| !text.is_empty())
-                    .collect();
-                if !text.is_empty() {
-                    events.push(Event::User { text: text.join("\n\n"), ts: ts(&info) });
+                let mut chunks: Vec<String> = Vec::new();
+                for part in &parts {
+                    if part.get("type").and_then(Value::as_str) == Some("text") {
+                        if let Some(text) = text_of(part).filter(|t| !t.is_empty()) {
+                            chunks.push(text);
+                        }
+                    } else if let Some(label) = attachment_part_label(part) {
+                        chunks.push(label);
+                    }
+                }
+                if !chunks.is_empty() {
+                    events.push(Event::User { text: chunks.join("\n\n"), ts: ts(&info) });
                 }
             }
             Some("assistant") => {
@@ -827,5 +1243,164 @@ mod tests {
         assert_eq!(validate_cdn_url("https://zcode.z.ai", "http://cdn-zcode.z.ai/r47.json"), None);
         assert_eq!(validate_cdn_url("http://127.0.0.1:3000", "http://127.0.0.1:3000/r47.json").as_deref(), Some("http://127.0.0.1:3000/r47.json"));
         assert_eq!(validate_cdn_url("https://zcode.z.ai", "https://u:p@cdn-zcode.z.ai/r47.json"), None);
+    }
+
+    #[test]
+    fn list_models_cache_hits_and_deduplicates_concurrent_callers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let key = ModelsCacheKey {
+            bin: PathBuf::from(format!("/virtual/zcode-{}", uuid::Uuid::new_v4())),
+            bin_stamp: None,
+            builtin: None,
+            credentials: None,
+            personal: None,
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let k = key.clone();
+            let c = calls.clone();
+            let b = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                list_models_cached(k, || {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(80));
+                    Ok(vec![serde_json::json!({"id": "account:bigmodel-team-coding-plan/GLM-5.3"})])
+                })
+            }));
+        }
+        for handle in handles {
+            let models = handle.join().unwrap().unwrap();
+            assert_eq!(models.len(), 1);
+            assert_eq!(models[0]["id"], "account:bigmodel-team-coding-plan/GLM-5.3");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "concurrent callers must share one single-flight probe");
+
+        // Subsequent call hits the in-memory cache without re-running `fetch`.
+        let cached = list_models_cached(key.clone(), || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![])
+        }).unwrap();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Active invalidation (e.g. after login/logout) forces a fresh lookup.
+        invalidate_models_cache();
+        let refreshed = list_models_cached(key, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![serde_json::json!({"id": "account:zai-start-plan/GLM-5.3-Flash"})])
+        }).unwrap();
+        assert_eq!(refreshed[0]["id"], "account:zai-start-plan/GLM-5.3-Flash");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn refresh_builtin_config_async_returns_immediately_when_local_config_is_valid() {
+        let home = temp_home("async-refresh");
+        let agent_root = home.join("agent");
+        let builtin = agent_root.join("config/provider/zcode-builtin.json");
+        std::fs::create_dir_all(builtin.parent().unwrap()).unwrap();
+        std::fs::write(&builtin, sample_builtin(52)).unwrap();
+        let shim = home.join("zcode");
+        std::fs::write(
+            &shim,
+            format!("#!/bin/sh\n# Installed by VelaTerm.\nroot='{}'\nexec node \"$root/glm/zcode.cjs\" \"$@\"\n", agent_root.display()),
+        ).unwrap();
+
+        // Point to an unroutable TEST-NET address or verify call returns non-blocking well under HTTP_TIMEOUT.
+        let started = Instant::now();
+        let _ = refresh_builtin_config_async(shim.to_str().unwrap());
+        assert!(started.elapsed() < Duration::from_secs(1), "async refresh must never block caller");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn history_preserves_image_only_and_file_attachment_parts() {
+        use crate::agent::export::Event;
+        let home = temp_home("history-images");
+        let db = home.join("db.sqlite");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(r#"
+            CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT, sequence INTEGER);
+            CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT, sequence INTEGER);
+            INSERT INTO message VALUES ('m0','s',1,1,'{"role":"user","time":{"created":1792981439350},"semantics":{"uiVisibility":"visible"}}',0);
+            INSERT INTO message VALUES ('m1','s',2,2,'{"role":"user","time":{"created":1792981439360},"semantics":{"uiVisibility":"visible"}}',1);
+            INSERT INTO part VALUES ('p0','m0','s',1,1,'{"type":"file","mime":"image/png","url":"zcode-artifact://s/a1"}',0);
+            INSERT INTO part VALUES ('p1','m1','s',2,2,'{"type":"text","text":"check this"}',0);
+            INSERT INTO part VALUES ('p2','m1','s',2,2,'{"type":"file","mime":"application/pdf","filename":"spec.pdf"}',1);
+        "#).unwrap();
+        drop(conn);
+        let events = history_events_in(&db, "s").unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[0], Event::User { text, .. } if text == "[image]"));
+        assert!(matches!(&events[1], Event::User { text, .. } if text == "check this\n\n[file: spec.pdf]"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn subagent_rows_loads_descendant_and_rejects_unrelated_sessions() {
+        let home = temp_home("subagent-rows");
+        let db = home.join("db.sqlite");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(r#"
+            CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT);
+            CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT, sequence INTEGER);
+            CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT, sequence INTEGER);
+            INSERT INTO session VALUES ('parent_1', NULL), ('child_1', 'parent_1'), ('other_1', NULL);
+            INSERT INTO message VALUES ('m0','child_1',1,1,'{"role":"user","semantics":{"uiVisibility":"visible"}}',0);
+            INSERT INTO message VALUES ('m1','child_1',2,2,'{"role":"assistant"}',1);
+            INSERT INTO part VALUES ('p0','m0','child_1',1,1,'{"type":"text","text":"find auth"}',0);
+            INSERT INTO part VALUES ('p1','m1','child_1',2,2,'{"type":"text","text":"found it"}',0);
+            INSERT INTO message VALUES ('m2','other_1',1,1,'{"role":"user","semantics":{"uiVisibility":"visible"}}',0);
+            INSERT INTO part VALUES ('p2','m2','other_1',1,1,'{"type":"text","text":"secret"}',0);
+        "#).unwrap();
+        drop(conn);
+        let rows = subagent_rows_in(&db, "parent_1", "child_1").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(subagent_rows_in(&db, "parent_1", "other_1").is_err(), "unrelated session must be rejected");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn version_stamp_target_and_release_version_track_bundle_and_desktop_tags() {
+        let home = temp_home("release-ver");
+        // macOS ZCode.app layout
+        let contents = home.join("ZCode.app/Contents");
+        let bin = contents.join("MacOS/ZCode");
+        let cjs = contents.join("Resources/glm/zcode.cjs");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(cjs.parent().unwrap()).unwrap();
+        std::fs::write(&bin, "").unwrap();
+        std::fs::write(&cjs, "// bundle").unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            "<plist><dict><key>CFBundleShortVersionString</key><string>3.15.3</string></dict></plist>",
+        ).unwrap();
+        assert_eq!(version_stamp_target(&bin), Some(cjs));
+        assert_eq!(installed_release_version(&bin).as_deref(), Some("3.15.3"));
+
+        // VelaTerm shim layout with release-tag
+        let root = home.join("managed-agent");
+        let shim_cjs = root.join("glm/zcode.cjs");
+        std::fs::create_dir_all(shim_cjs.parent().unwrap()).unwrap();
+        std::fs::write(&shim_cjs, "// shim bundle").unwrap();
+        std::fs::write(root.join("release-tag"), "v4.0.1\n").unwrap();
+        let shim = home.join("bin/zcode");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::write(
+            &shim,
+            format!("#!/bin/sh\n# Installed by VelaTerm.\nroot='{}'\nexec node \"$root/glm/zcode.cjs\" \"$@\"\n", root.display()),
+        ).unwrap();
+        assert_eq!(version_stamp_target(&shim), Some(shim_cjs));
+        assert_eq!(installed_release_version(&shim).as_deref(), Some("4.0.1"));
+
+        // External source-built CLI has no desktop release version.
+        let external = home.join("bin/custom-zcode");
+        std::fs::write(&external, "#!/bin/sh\necho 0.17.1\n").unwrap();
+        assert_eq!(version_stamp_target(&external), None);
+        assert_eq!(installed_release_version(&external), None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

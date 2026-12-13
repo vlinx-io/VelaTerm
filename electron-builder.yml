@@ -59,17 +59,41 @@ mac:
   category: public.app-category.developer-tools
   icon: src-tauri/icons/icon.icns
   hardenedRuntime: true
+  # Share the version-controlled Hardened Runtime entitlements with the Tauri build so the main app,
+  # Electron helpers, and bundled velaterm sidecar all permit terminal-launched subprocess TCC prompts.
+  entitlements: src-tauri/Entitlements.plist
+  entitlementsInherit: src-tauri/Entitlements.plist
   extendInfo:
     # Keep VelaTerm responsive when its window is hidden or the display sleeps while hosting
     # active terminals, agents, and remote WebSocket clients.
     NSAppSleepDisabled: true
+    # Usage descriptions for macOS TCC prompts triggered by programs running inside VelaTerm terminals.
+    NSCameraUsageDescription: A program running in VelaTerm wants to access your camera.
+    NSMicrophoneUsageDescription: A program running in VelaTerm wants to access your microphone.
+    NSAudioCaptureUsageDescription: A program running in VelaTerm wants to capture system audio.
+    NSBluetoothAlwaysUsageDescription: A program running in VelaTerm wants to use Bluetooth.
+    NSBluetoothPeripheralUsageDescription: A program running in VelaTerm wants to access Bluetooth peripherals.
+    NSAppleEventsUsageDescription: A program running in VelaTerm wants to control another application using Apple Events.
+    NSLocalNetworkUsageDescription: A program running in VelaTerm wants to access devices and services on your local network.
+    NSDesktopFolderUsageDescription: A program running in VelaTerm wants to access files in your Desktop folder.
+    NSDocumentsFolderUsageDescription: A program running in VelaTerm wants to access files in your Documents folder.
+    NSDownloadsFolderUsageDescription: A program running in VelaTerm wants to access files in your Downloads folder.
+    NSRemovableVolumesUsageDescription: A program running in VelaTerm wants to access files on a removable volume.
+    NSNetworkVolumesUsageDescription: A program running in VelaTerm wants to access files on a network volume.
+    NSLocationUsageDescription: A program running in VelaTerm wants to access your location.
+    NSContactsUsageDescription: A program running in VelaTerm wants to access your contacts.
+    NSCalendarsUsageDescription: A program running in VelaTerm wants to access your calendars.
+    NSCalendarsFullAccessUsageDescription: A program running in VelaTerm wants full access to your calendars.
+    NSRemindersUsageDescription: A program running in VelaTerm wants to access your reminders.
+    NSRemindersFullAccessUsageDescription: A program running in VelaTerm wants full access to your reminders.
+    NSPhotoLibraryUsageDescription: A program running in VelaTerm wants to access your Photo Library.
   target:
     - dmg
     - zip
   # scripts/release.sh controls the signing identity; do not hard-code it here:
-  #   · With a configured Developer ID (and the sign command available), the script passes the certificate
-  #     name through -c.mac.identity. electron-builder then deep-signs every nested Helper/Framework and the
-  #     sidecar binary inside the .app, which a single raw codesign invocation cannot do.
+  #   · With a configured Developer ID in the keychain, the script passes the certificate name through
+  #     -c.mac.identity. electron-builder then deep-signs every nested Helper/Framework and the sidecar
+  #     binary inside the .app using the entitlements configured above.
   #   · Without a certificate, the script sets CSC_IDENTITY_AUTO_DISCOVERY=false to retain the existing
   #     unsigned-package behavior.
   # Notarization remains release follow-up work. Signing alone enables native UNUserNotificationCenter alerts.

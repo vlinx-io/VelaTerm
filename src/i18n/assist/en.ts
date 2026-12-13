@@ -47,6 +47,10 @@ export default {
   "assist.field.review": "Independent review",
   "assist.field.splitTasks": "Task splitting",
   "assist.field.worktree": "Worktree",
+  "assist.field.model": "Model",
+  "assist.field.effort": "Reasoning effort",
+  "assist.field.permission": "Permission mode",
+  "assist.field.prompt": "Task instructions",
 
   "assist.value.system": "System",
   "assist.value.dark": "Dark",
@@ -71,6 +75,7 @@ export default {
   "assist.projects.moveToCollection": (project: string, collection: string) => `Move “${project}” into “${collection}”`,
   "assist.projects.createGroup": (name: string, where: string) => `Create the group “${name}” in “${where}”`,
   "assist.projects.insideGroup": (name: string) => `In the group “${name}”`,
+  "assist.projects.underSession": (name: string) => `Under the session “${name}”`,
   "assist.projects.newSession": (kind: string, project: string) => `Start a new ${kind} session in “${project}”`,
   "assist.projects.openSession": (name: string) => `Open the session “${name}”`,
   "assist.projects.revealProject": (name: string) => `Show “${name}” in the project list`,

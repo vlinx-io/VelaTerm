@@ -288,4 +288,16 @@ describe("ProjectTree drag and drop", () => {
     expect(gamma.style.borderTop).toBe("");
     expect(storeState.moveNode).not.toHaveBeenCalled();
   });
+
+  it("refuses dropping a session directly onto a user collection row", () => {
+    storeState.projects.push({ id: "pk", name: "Kit", rootPath: "", sortOrder: 1500, collapsed: true, createdAt: 0 });
+    try {
+      render(<ProjectTree {...handlers} />);
+      const result = dragTo(rowOf("Shell"), rowOf("Kit"), ROW_HEIGHT / 2);
+      expect(result.highlighted).toBe(false);
+      expect(storeState.moveNode).not.toHaveBeenCalled();
+    } finally {
+      storeState.projects.pop();
+    }
+  });
 });

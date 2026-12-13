@@ -48,7 +48,7 @@ export function supportsChatEngine(kind: SessionKind): boolean {
 }
 
 /** Agent kinds that support the Plan/Execute workflow protocol. */
-export const PLAN_EXECUTE_KINDS: SessionKind[] = ["claude", "codex", "antigravity", "opencode", "pi", "omp"];
+export const PLAN_EXECUTE_KINDS: SessionKind[] = ["claude", "codex", "antigravity", "opencode", "pi", "omp", "zcode"];
 export function supportsPlanExecute(kind: SessionKind): boolean {
   return PLAN_EXECUTE_KINDS.includes(kind);
 }
@@ -88,8 +88,8 @@ export function rewindsLatestByEditing(kind: SessionKind): boolean {
 /** Agents that open their native session before they read the first message. Their first message can wait
  * for the `session` event and then go out as an ordinary turn instead of waiting in the engine's startup
  * queue, which is what kept it from jumping into the pending queue and back. Claude reports its session
- * only after that first message, ZCode creates a new one from it, and Antigravity accepts the first turn
- * onto its timeline immediately while `agy acp` completes its handshake in the background. */
+ * only after that first message, while Antigravity and ZCode accept the first turn onto their timeline
+ * immediately while completing their handshake/subscription in the background. */
 export const SESSION_BEFORE_INPUT_KINDS: SessionKind[] = [
   "codex",
   "opencode",
@@ -115,10 +115,21 @@ export type AgentState = "working" | "asking" | "waiting" | "background";
 export const AGENT_STATES: readonly AgentState[] = ["working", "asking", "waiting", "background"];
 
 /** Whether an active workflow session is waiting on another workflow session rather than the user. */
-export type WorkflowWait = "parent" | "children";
+export type WorkflowWait = "parent" | "children" | "exec_standby" | "exec_active" | "reviewer";
+
+/** Whether `wait` identifies an active v2 centralized worker (`exec_standby`, `exec_active`, or `reviewer`). */
+export function isV2WorkerWait(wait: WorkflowWait | null | undefined): boolean {
+  return wait === "exec_standby" || wait === "exec_active" || wait === "reviewer";
+}
 
 /** Every value a status indicator may display: lifecycle ∪ agent activity states ∪ workflow wait ∪ unavailable hook state. */
-export type DisplayStatus = SessionStatus | AgentState | "awaiting_parent" | "awaiting_children" | "unavailable";
+export type DisplayStatus =
+  | SessionStatus
+  | AgentState
+  | "awaiting_parent"
+  | "awaiting_children"
+  | "reported"
+  | "unavailable";
 
 /** Node kind used by rename, delete, and move operations. */
 export type NodeKind = "project" | "group" | "session";
@@ -225,6 +236,78 @@ export interface Group {
   worktreeBaseRef?: string | null;
   /** Optional emoji marker shown before the name in the sidebar; see `Session.mark`. */
   mark?: string | null;
+  /** Directory project the group works in when it sits under a collection or another project. Nested groups
+   *  inherit it; resolve it with `groupBoundProject`. Moving a group out of its project sets it automatically. */
+  boundProjectId?: string | null;
+}
+
+/** The group whose binding applies at `groupId` (that group or its nearest bound ancestor) with its directory
+ *  project. A binding to a removed project or a collection is skipped, so the next ancestor's binding (or none)
+ *  applies. Mirrors the backend `Tree::bound_project`. */
+export function groupBinding(
+  groups: Group[],
+  projects: Project[],
+  groupId: string | null | undefined,
+): { group: Group; project: Project } | null {
+  const seen = new Set<string>();
+  for (let id = groupId; id && !seen.has(id); ) {
+    seen.add(id);
+    const g = groups.find((x) => x.id === id);
+    if (!g) return null;
+    const bound = g.boundProjectId ? projects.find((p) => p.id === g.boundProjectId) : null;
+    if (bound && projectRoot(bound)) return { group: g, project: bound };
+    id = g.parentGroupId;
+  }
+  return null;
+}
+
+/** The directory project bound on `groupId` or its nearest ancestor group; see `groupBinding`. */
+export function groupBoundProject(
+  groups: Group[],
+  projects: Project[],
+  groupId: string | null | undefined,
+): Project | null {
+  return groupBinding(groups, projects, groupId)?.project ?? null;
+}
+
+/** Root of the directory project bound at `groupId`, or null; callers fall back to the group's own project. */
+export function groupBoundRoot(
+  groups: Group[],
+  projects: Project[],
+  groupId: string | null | undefined,
+): string | null {
+  return projectRoot(groupBoundProject(groups, projects, groupId));
+}
+
+/** Project that work filed at `projectId`/`groupId` belongs to: that project when it has a directory, else the
+ *  project bound on the group or its nearest ancestor, else the project itself. Mirrors `Tree::workspace_project`. */
+export function workspaceProject(
+  projects: Project[],
+  groups: Group[],
+  projectId: string | null | undefined,
+  groupId: string | null | undefined,
+): Project | null {
+  const located = projects.find((p) => p.id === projectId) ?? null;
+  if (projectRoot(located)) return located;
+  return groupBoundProject(groups, projects, groupId) ?? located;
+}
+
+/** Directory a session falls back to without a working directory of its own: its project's root, or for a session
+ *  under a collection, the root of the project its group is bound to, else the collection's bound directory. Mirrors
+ *  the backend `repo::session_root`. */
+export function sessionRoot(
+  projects: Project[],
+  groups: Group[],
+  session: { projectId: string; groupId?: string | null } | null | undefined,
+): string | null {
+  if (!session) return null;
+  const located = projects.find((p) => p.id === session.projectId);
+  return (
+    projectRoot(located) ??
+    groupBoundRoot(groups, projects, session.groupId) ??
+    resolveCollectionPath(projects, located)?.path ??
+    null
+  );
 }
 
 /** The group whose worktree applies at `groupId`: that group or its nearest ancestor with a binding. A nested group
@@ -239,6 +322,22 @@ export function worktreeGroup(groups: Group[], groupId: string | null | undefine
     id = g.parentGroupId;
   }
   return null;
+}
+
+/** Checkout new work at `projectId`/`groupId` under `parentCwd` starts from, and which new worktrees fork: the parent
+ *  session's directory, the worktree of the group or its nearest ancestor with one, then `sessionRoot`. Mirrors the
+ *  backend agent placement, so every launch path in one group uses the same repository. */
+export function worktreeRepoRoot(
+  projects: Project[],
+  groups: Group[],
+  location: { projectId: string; groupId: string | null; parentCwd?: string | null },
+): string | null {
+  return (
+    location.parentCwd ||
+    worktreeGroup(groups, location.groupId)?.worktreePath ||
+    sessionRoot(projects, groups, location) ||
+    null
+  );
 }
 
 /** A reusable agent launch configuration shown in the new-session menu.
@@ -313,6 +412,8 @@ export interface Session {
   mark?: string | null;
   /** Additional root directories attached to this session when it lives in a collection rather than a folder project. */
   extraRoots?: string[];
+  /** Primary orchestration workflow role when this session participates in any Plan/Execute workflow; absent for ordinary sessions. */
+  orchestrationRole?: "planner" | "reviewer" | "executor" | "owner" | null;
   sortOrder: number;
   createdAt: number;
 }
@@ -432,6 +533,31 @@ export interface SessionRuntime {
  */
 export function effectiveStatus(rt: SessionRuntime | undefined): DisplayStatus {
   if (!rt) return "idle";
+  if (rt.workflowWait === "exec_standby") {
+    if (
+      rt.status !== "exited" &&
+      rt.status !== "error" &&
+      (rt.agentState === "working" || rt.agentState === "background" || rt.agentState === "asking")
+    ) {
+      return "working";
+    }
+    return "awaiting_parent";
+  }
+  if (rt.workflowWait === "exec_active") {
+    if (
+      rt.status !== "exited" &&
+      rt.status !== "error" &&
+      (rt.agentState === "working" || rt.agentState === "background" || rt.agentState === "asking")
+    ) {
+      return "working";
+    }
+    return "reported";
+  }
+  if (rt.workflowWait === "reviewer") {
+    if (rt.status === "exited" || rt.status === "error") return rt.status;
+    if (rt.agentState === "asking") return "working";
+    if (rt.agentState === "waiting") return "awaiting_parent";
+  }
   if (rt.status === "exited" || rt.status === "error") return rt.status;
   if (rt.agent && rt.agentState) {
     if (rt.agentState === "waiting" && rt.workflowWait === "parent") return "awaiting_parent";
@@ -460,8 +586,12 @@ export function matchesAgentState(
   category: AgentState,
   st: DisplayStatus,
   unread: boolean,
+  workflowWait?: WorkflowWait | null,
 ): boolean {
-  if (category === "asking") return st === "asking" || unread;
+  if (category === "asking") {
+    if (isV2WorkerWait(workflowWait)) return false;
+    return st === "asking" || unread;
+  }
   if (category === "waiting") return st === "waiting" && !unread;
   if (category === "background") return st === "background" && !unread;
   return st === category;
@@ -480,10 +610,11 @@ export function countByAgentState(
 ): Record<AgentState, number> {
   const c: Record<AgentState, number> = { working: 0, asking: 0, waiting: 0, background: 0 };
   for (const s of sessions) {
-    const st = effectiveStatus(runtimes[s.id]);
-    const unread = s.id in notifications;
+    const rt = runtimes[s.id];
+    const st = effectiveStatus(rt);
+    const unread = !isV2WorkerWait(rt?.workflowWait) && s.id in notifications;
     for (const k of AGENT_STATES) {
-      if (matchesAgentState(k, st, unread)) c[k]++;
+      if (matchesAgentState(k, st, unread, rt?.workflowWait)) c[k]++;
     }
   }
   return c;

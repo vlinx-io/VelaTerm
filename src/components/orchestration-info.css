@@ -1,0 +1,336 @@
+/* Layout and cards for the read-only Orchestration Details dialog. */
+.orch-info-dialog {
+  width: min(700px, calc(100vw - 32px));
+}
+
+.orch-info-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.orch-info-title-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  flex: none;
+}
+
+.orch-info-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.orch-info-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 8px);
+  background: var(--bg-app);
+  color: var(--text-secondary);
+  font-size: var(--ui-fs-sm);
+  cursor: pointer;
+}
+
+.orch-info-tab:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.orch-info-tab.is-selected {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: 550;
+}
+
+.orch-info-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orch-info-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.orch-info-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.orch-info-pill.is-accent {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.orch-info-pill.is-success {
+  border-color: color-mix(in srgb, var(--green) 40%, var(--border));
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  color: var(--green);
+  font-weight: 550;
+}
+
+.orch-info-pill.is-warning {
+  border-color: color-mix(in srgb, var(--yellow) 45%, var(--border));
+  background: color-mix(in srgb, var(--yellow) 12%, transparent);
+  color: var(--yellow);
+  font-weight: 550;
+}
+
+.orch-info-pill.is-danger {
+  border-color: color-mix(in srgb, var(--red) 40%, var(--border));
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: var(--red);
+  font-weight: 550;
+}
+
+.orch-info-id-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.orch-info-id-label {
+  flex: none;
+  font-size: var(--ui-fs-xs);
+  color: var(--text-muted);
+}
+
+.orch-info-id-value {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--ui-fs-xs);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.orch-info-role-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.orch-info-role-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.orch-info-role-title {
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.orch-info-role-count {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.orch-info-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.orch-info-session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 8px);
+  background: var(--bg-panel);
+}
+
+.orch-info-session-card.is-current {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--bg-panel));
+}
+
+.orch-info-session-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.orch-info-session-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  flex: none;
+  color: var(--text-primary);
+}
+
+.orch-info-session-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.orch-info-session-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.orch-info-session-name {
+  font-size: var(--ui-fs);
+  font-weight: 550;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.orch-info-session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: var(--ui-fs-xs);
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.orch-info-session-path {
+  font-family: var(--font-mono);
+  font-size: var(--ui-fs-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.orch-info-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.orch-info-open-btn {
+  padding: 3px 9px;
+  font-size: var(--ui-fs-xs);
+  min-height: 26px;
+}
+
+.orch-info-task-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.orch-info-task-name {
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.orch-info-task-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.orch-info-placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md, 8px);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: var(--ui-fs-sm);
+}
+
+.orch-info-placeholder-spec {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+}
+
+.orch-info-text-block {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 8px);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 140px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.orch-info-state-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 8px);
+  background: var(--bg-app);
+  color: var(--text-secondary);
+  font-size: var(--ui-fs-sm);
+}
+
+@media (max-width: 560px) {
+  .orch-info-session-main {
+    flex-wrap: wrap;
+  }
+  .orch-info-session-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

@@ -1394,9 +1394,10 @@ pub fn prepare_with_args_capabilities(
             // Amp CLI: `amp [threads continue <id>] [--dangerously-allow-all + custom args]`. A resume
             // runs `amp threads continue <id>`; Amp's interactive TUI takes no initial-prompt argument
             // (a bare prompt or `-x` runs non-interactively), so spawned tasks are not submitted automatically.
+            // `amp-acp` stores its own ACP session id (`S-…`), which `amp threads continue` does not accept.
             let _ = init_prompt;
             let mut args: Vec<String> = Vec::new();
-            if let Some(rid) = resume {
+            if let Some(rid) = resume.filter(|id| crate::agent::usage::is_amp_thread_id(id)) {
                 args.push(format!("threads continue {rid}"));
             }
             if let Some(extra) = normalize_extra_args(extra_args) {
@@ -1514,6 +1515,8 @@ pub fn prepare_with_args_capabilities(
             | SessionKind::Kimi
             | SessionKind::Kiro
             | SessionKind::Grok
+            | SessionKind::Droid
+            | SessionKind::Amp
             | SessionKind::Zoo
     ) {
         spawn
@@ -3734,5 +3737,46 @@ mod tests {
         let cmd = resumed.launch.unwrap();
         assert!(cmd.contains("--conversation=conv-123"));
         assert!(!cmd.contains("--prompt-interactive"));
+    }
+
+    #[test]
+    fn droid_and_amp_set_notfound_url_and_amp_skips_non_thread_resume_ids() {
+        let endpoint = ep();
+        let droid = prepare(
+            SessionKind::Droid,
+            "/bin/zsh",
+            "/usr/local/bin/droid",
+            &endpoint,
+            "sid-droid",
+            None,
+            false,
+            None,
+        );
+        assert!(droid.env.iter().any(|(k, _)| k == NOTFOUND_URL_ENV));
+
+        let amp_thread = prepare(
+            SessionKind::Amp,
+            "/bin/zsh",
+            "/usr/local/bin/amp",
+            &endpoint,
+            "sid-amp",
+            Some("T-019d3e88-0000-7000-8000-000000000001"),
+            false,
+            None,
+        );
+        assert!(amp_thread.env.iter().any(|(k, _)| k == NOTFOUND_URL_ENV));
+        assert!(amp_thread.launch.unwrap().contains("threads continue T-019d3e88-0000-7000-8000-000000000001"));
+
+        let amp_acp_id = prepare(
+            SessionKind::Amp,
+            "/bin/zsh",
+            "/usr/local/bin/amp",
+            &endpoint,
+            "sid-amp",
+            Some("S-acp-session-123"),
+            false,
+            None,
+        );
+        assert!(!amp_acp_id.launch.unwrap().contains("threads continue"));
     }
 }

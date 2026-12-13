@@ -12,6 +12,7 @@ const COLOR: Record<DisplayStatus, string> = {
   waiting: "var(--status-waiting)",
   awaiting_parent: "var(--status-workflow-wait)",
   awaiting_children: "var(--status-workflow-wait)",
+  reported: "var(--status-workflow-wait)",
   background: "var(--status-background)",
   unavailable: "var(--text-faint)",
 };
@@ -23,7 +24,8 @@ export function StatusDot({
   status: DisplayStatus;
   size?: number;
 }) {
-  const hollow = status === "awaiting_parent" || status === "awaiting_children";
+  const hollow =
+    status === "awaiting_parent" || status === "awaiting_children" || status === "reported";
   return (
     <span
       // Use a breathing animation for working and awaiting-action states so active work and user waits are recognizable

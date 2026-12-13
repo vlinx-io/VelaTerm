@@ -249,6 +249,11 @@ impl PtyManager {
         self.sessions.lock().unwrap().contains_key(sid)
     }
 
+    /// Number of currently live PTY sessions owned by this manager.
+    pub fn active_count(&self) -> usize {
+        self.sessions.lock().unwrap().len()
+    }
+
     pub fn launch_permission_mode(&self, sid: &str) -> Option<Option<String>> {
         self.sessions.lock().unwrap().get(sid).map(|session| session.launch_permission_mode.clone())
     }

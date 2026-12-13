@@ -53,6 +53,7 @@ import { isArtifactPath, noteArtifactWriter, openBesideSession } from "./layout/
 import { startUsageSync } from "./store/usageSync";
 import { watchSystemTheme } from "./theme";
 import { memoryRouteHidesRightPanel, useMemoryLocation } from "./layout/Memory/navigation";
+import { schedulerRouteHidesRightPanel, useSchedulerLocation } from "./layout/Scheduler/navigation";
 import { readMobileAppRoute, useMobileAppLocation } from "./layout/MobileApp/navigation";
 import { useOnboardingGate } from "./layout/Onboarding/useOnboardingGate";
 import { initPluginHost, pluginRouteHidesRightPanel } from "./plugins/host";
@@ -74,6 +75,9 @@ const SplitTaskConfirmModal = lazy(() =>
 );
 const BindPlanExecuteModal = lazy(() =>
   import("./components/BindPlanExecuteModal").then((m) => ({ default: m.BindPlanExecuteModal })),
+);
+const OrchestrationInfoModal = lazy(() =>
+  import("./components/OrchestrationInfoModal").then((m) => ({ default: m.OrchestrationInfoModal })),
 );
 const MergeModal = lazy(() => import("./components/MergeModal").then((m) => ({ default: m.MergeModal })));
 // The update dialog renders release notes with the Markdown engine; load it only when it is shown.
@@ -121,12 +125,14 @@ function App() {
   const leftCollapsed = useTermStore((s) => s.leftCollapsed);
   const rightCollapsed = useTermStore((s) => s.rightCollapsed);
   const memoryLocation = useMemoryLocation();
+  const schedulerLocation = useSchedulerLocation();
   const pluginLocation = usePluginLocation();
   const mobileAppLocation = useMobileAppLocation();
   const mobileAppOpen = !isShareSurface && !!readMobileAppRoute(mobileAppLocation);
   const onboarding = useOnboardingGate();
   const noRightPanel =
     memoryRouteHidesRightPanel(memoryLocation) ||
+    schedulerRouteHidesRightPanel(schedulerLocation) ||
     pluginRouteHidesRightPanel(pluginLocation);
   const resizeLeft = useTermStore((s) => s.resizeLeft);
   const resizeRight = useTermStore((s) => s.resizeRight);
@@ -370,6 +376,7 @@ function App() {
         <SpawnConfirmModal />
         {!isShareSurface && <SplitTaskConfirmModal />}
         {!isShareSurface && <BindPlanExecuteModal />}
+        {!isShareSurface && <OrchestrationInfoModal />}
       </Suspense>
       <QuitConfirmModal />
       <Suspense fallback={null}>

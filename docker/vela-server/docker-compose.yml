@@ -1,0 +1,43 @@
+# VelaTerm Server Docker Compose example.
+#
+# Persist /home/vela as a named volume so SQLite state, managed runtimes, and AI coding agent
+# credentials/hooks (Claude ~/.claude, Codex ~/.codex, Antigravity ~/.gemini/config/hooks.json,
+# ~/.agents/skills, and ~/.ssh) survive image upgrades without signing in again.
+#
+# Quick start (Mode A — Account Relay, zero inbound firewall ports):
+#   1. docker compose up -d
+#   2. docker exec -it vela-server vela-server link
+#
+# Direct Browser HTTPS / E2EE mode (Mode B — Web or Both):
+#   1. Create a 0600 password file:
+#        umask 077 && printf 'replace-with-strong-password\n' > ./vela-password.txt
+#   2. Uncomment VELA_MODE=both, ports, and the vela-password.txt volume mount below.
+#   3. docker compose up -d && docker logs vela-server
+#
+# Pre-installing AI coding agent CLIs in a custom image:
+#   Extend ghcr.io/vlinx-io/vela-server:latest with Node.js / Python / vendor CLIs (Claude Code,
+#   Codex, Antigravity `agy`, etc.), or sign in interactively inside the container — anything
+#   installed under /home/vela persists across container upgrades automatically.
+
+services:
+  vela-server:
+    image: ghcr.io/vlinx-io/vela-server:latest
+    container_name: vela-server
+    restart: unless-stopped
+    environment:
+      VELA_MODE: relay
+      # VELA_MODE: both
+      # VELA_PORT: "8799"
+      # VELA_BIND: "0.0.0.0"
+      # VELA_PAIRING_HOST: "devbox.example.com"
+      # VELA_REGION: "global"
+      # VELA_PASSWORD_FILE: "/run/secrets/vela-password"
+    # ports:
+    #   - "8799:8799"
+    volumes:
+      - vela-home:/home/vela
+      - ./workspace:/workspace
+      # - ./vela-password.txt:/run/secrets/vela-password:ro
+
+volumes:
+  vela-home:

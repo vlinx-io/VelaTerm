@@ -179,12 +179,12 @@ const SPAWN_USAGE: &str =
     --model <name>    model for the child session, such as opus or gpt-5.5; names are agent specific\n\
     --effort <level>  reasoning effort for agents that offer one, such as low, medium, or high";
 const VIEW_USAGE: &str = "usage: vopen <file|url>...   (relative paths resolve against the current dir; opens multiple at once)\n\
-    opens by type: markdown editor / image viewer / code editor (syntax highlight)\n\
+    opens by type: markdown editor / image viewer / video & audio player / PDF viewer / code editor (syntax highlight)\n\
     html pages open as a live preview tab; use vartifact to open a file beside the conversation instead\n\
     http/https urls open in an in-app browser tab (desktop only); Claude artifact links open in the system browser";
 const ARTIFACT_USAGE: &str = "usage: vartifact <file|url>...   (relative paths resolve against the current dir)\n\
     like vopen, but files open in the panel beside this conversation instead of a tab\n\
-    html pages show a live preview there; markdown, images and code open in the same views as vopen\n\
+    html pages show a live preview there; markdown, images, media, PDFs and code open in the same views as vopen\n\
     when the conversation is not on screen (terminal session, hidden pane, phone) files open as tabs; urls always open a browser tab";
 
 /// Read the three session environment variables and return a user-facing error if any is missing.
@@ -401,6 +401,7 @@ fn parse_spawn_args(rest: &[String]) -> SpawnParse {
         return SpawnParse::Err("vspawn: role options, review options, --split-tasks and --worktree-mode require --plan-execute".into());
     }
     if workflow {
+        flow_config.protocol_version = Some(2);
         flow_config.review_enabled = Some(flow_config.review_enabled.unwrap_or(false));
         if let Some(mode) = flow_config.worktree_mode {
             worktree = mode != super::plan_execute::WorktreeMode::None;
@@ -963,6 +964,9 @@ fn build_stat_body(sid: &str, args: &StatArgs, since: Option<u64>) -> String {
     }
     if let Some(t) = args.timeout {
         obj.insert("timeout".into(), serde_json::json!(t));
+    }
+    if args.follow {
+        obj.insert("follow".into(), serde_json::json!(true));
     }
     serde_json::Value::Object(obj).to_string()
 }

@@ -71,7 +71,7 @@ export function useMemoryLocation() { return useSyncExternalStore(subscribe, () 
 export function memoryUrl(route = "library", values: Record<string, string | number | null> = {}) {
   const url = new URL(window.location.href);
   if (route) {
-    [...url.searchParams.keys()].filter((key) => key.startsWith("knowledge") || key.startsWith("explorer") || key.startsWith("git")).forEach((key) => url.searchParams.delete(key));
+    [...url.searchParams.keys()].filter((key) => key.startsWith("knowledge") || key.startsWith("explorer") || key.startsWith("git") || key.startsWith("scheduler")).forEach((key) => url.searchParams.delete(key));
     url.searchParams.delete("plugin");
     url.searchParams.delete("pluginRoute");
   }

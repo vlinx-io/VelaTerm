@@ -18,6 +18,18 @@ describe("detectAmp", () => {
     expect(result.state).toBe("waiting");
     expect(result.visibleIdle).toBe(true);
   });
+  it("ignores tree glyphs and earlier borders above an idle bottom prompt box", () => {
+    const screen = [
+      "├─ src/lib.rs",
+      "╰─ src/main.rs",
+      "╰ subagent output",
+      box("╰ ∼ Streaming ───────────────── /tmp/project (master) ─╯"),
+      box("╰───────────────────────────── /tmp/project (master) ─╯"),
+    ].join("\n");
+    const result = detectAmp(screen);
+    expect(result.state).toBe("waiting");
+    expect(result.visibleIdle).toBe(true);
+  });
   it("stays neutral on a screen it does not recognise", () => {
     const result = detectAmp("some other screen");
     expect(result).toMatchObject({ state: "working", visibleWorking: false, visibleIdle: false, visibleBlocker: false });

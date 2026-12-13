@@ -455,7 +455,8 @@ export function BindPlanExecuteModal() {
                     <strong>
                       {t(
                         "bindPlanExecute.activeWorkflowNotice",
-                        selectedPlanner.existingRun.taskCount,
+                        selectedPlanner.existingRun.activeTaskCount ??
+                          selectedPlanner.existingRun.taskCount,
                         selectedPlanner.existingRun.remainingSlots,
                       )}
                     </strong>

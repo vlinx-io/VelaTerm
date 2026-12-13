@@ -39,6 +39,10 @@ static LINKING: OnceLock<Mutex<HashMap<PathBuf, Linking>>> = OnceLock::new();
 static RUNNING: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 const CONFIG: &str = "vlx-public-sharing.json";
+const DEFAULT_ORIGIN: &str = "https://velaterm.com";
+// 30 unambiguous uppercase alphanumeric characters (excludes 0, 1, I, L, O, U).
+const AUTH_CODE_ALPHABET: &str = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
+const AUTH_CODE_LEN: usize = 12;
 
 fn random() -> String {
     format!(
@@ -111,6 +115,202 @@ fn request_method(
         return Ok(Value::Null);
     }
     serde_json::from_slice(&bytes).map_err(|_| "Invalid public account service response".into())
+}
+
+/// Sends an HTTP request to the account service and maps failures to stable machine-readable error
+/// codes so callers never expose raw HTTP status codes or upstream text to users.
+fn request_classified(
+    origin: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&Value>,
+    method: &str,
+) -> Result<Value, String> {
+    use std::io::Read;
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(40))
+        .redirects(0)
+        .build();
+    let mut req = agent
+        .request(method, &format!("{origin}{path}"))
+        .set("Origin", origin);
+    if let Some(token) = token {
+        req = req.set("Authorization", &format!("Bearer {token}"));
+    }
+    let response = match if let Some(body) = body {
+        req.set("Content-Type", "application/json")
+            .send_string(&body.to_string())
+    } else {
+        req.call()
+    } {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(status, response)) => {
+            if status == 429 {
+                return Err("account_auth_code_rate_limited".into());
+            }
+            if status == 401 {
+                return Err("account_auth_required".into());
+            }
+            if status == 400 {
+                let mut err_bytes = Vec::new();
+                let _ = response
+                    .into_reader()
+                    .take(64 * 1024)
+                    .read_to_end(&mut err_bytes);
+                if let Ok(parsed) = serde_json::from_slice::<Value>(&err_bytes) {
+                    match parsed["code"].as_str() {
+                        Some("invalid_or_expired_code") => {
+                            return Err("account_auth_code_invalid".into());
+                        }
+                        Some("invalid_request") => {
+                            return Err("account_auth_code_invalid_request".into());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            return Err("account_service_unavailable".into());
+        }
+        Err(ureq::Error::Transport(_)) => return Err("account_service_unavailable".into()),
+    };
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(3 * 1024 * 1024)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "account_service_unavailable")?;
+    if bytes.is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "account_service_unavailable".into())
+}
+
+/// Normalizes a user-supplied one-time authorization code by removing whitespace and hyphens,
+/// uppercasing ASCII letters, and validating its 12-character unambiguous alphabet.
+pub fn normalize_auth_code(raw: &str) -> Result<String, String> {
+    let mut cleaned = String::with_capacity(AUTH_CODE_LEN);
+    for ch in raw.chars() {
+        if ch.is_whitespace() || ch == '-' {
+            continue;
+        }
+        let upper = ch.to_ascii_uppercase();
+        if !AUTH_CODE_ALPHABET.contains(upper) || cleaned.len() >= AUTH_CODE_LEN {
+            return Err("account_auth_code_invalid".into());
+        }
+        cleaned.push(upper);
+    }
+    if cleaned.len() != AUTH_CODE_LEN {
+        return Err("account_auth_code_invalid".into());
+    }
+    Ok(cleaned)
+}
+
+/// Generates a one-time short-lived authorization code for the currently linked account.
+pub fn create_auth_code(app: &AppCtx) -> Result<Value, String> {
+    let config = load(app).map_err(|_| "account_auth_required")?;
+    request_classified(
+        &config.origin,
+        "/api/device-link/host/auth-code",
+        Some(&config.token),
+        Some(&json!({})),
+        "POST",
+    )
+}
+
+/// Revokes a previously generated authorization code owned by the currently linked account.
+pub fn revoke_auth_code(app: &AppCtx, id: &str) -> Result<(), String> {
+    if uuid::Uuid::parse_str(id).is_err() {
+        return Err("account_auth_code_invalid_request".into());
+    }
+    let config = load(app).map_err(|_| "account_auth_required")?;
+    request_classified(
+        &config.origin,
+        &format!("/api/device-link/host/auth-code/{id}"),
+        Some(&config.token),
+        None,
+        "DELETE",
+    )?;
+    Ok(())
+}
+
+/// Redeems a one-time authorization code against the default VelaTerm account service and persists
+/// the newly issued independent device credential.
+pub fn redeem_auth_code(app: &AppCtx, raw_code: &str, name: Option<&str>) -> Result<Value, String> {
+    redeem_auth_code_with_origin(app, DEFAULT_ORIGIN, raw_code, name)
+}
+
+fn redeem_auth_code_with_origin(
+    app: &AppCtx,
+    origin: &str,
+    raw_code: &str,
+    name: Option<&str>,
+) -> Result<Value, String> {
+    let normalized = normalize_auth_code(raw_code)?;
+    // Avoid consuming a valid one-time code when this host is already actively linked.
+    if let Ok(existing) = load(app) {
+        let status = request_classified(
+            &existing.origin,
+            "/api/device-link/host/status",
+            Some(&existing.token),
+            None,
+            "GET",
+        )?;
+        if status["linked"] == true {
+            return Err("account_already_linked".into());
+        }
+    }
+    let dir = app.data_dir()?;
+    let keys = ServerKeys::load_or_create(&dir)?;
+    let device_name: String = name
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            sysinfo::System::host_name()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        })
+        .unwrap_or_else(|| "VelaTerm".into())
+        .chars()
+        .take(120)
+        .collect();
+    let result = request_classified(
+        origin,
+        "/api/device-link/redeem-code",
+        None,
+        Some(&json!({
+            "code": normalized,
+            "name": device_name,
+            "publicKey": keys.public_key_b64(),
+        })),
+        "POST",
+    )?;
+    let device_id = result["device"]["id"]
+        .as_str()
+        .ok_or("account_service_unavailable")?
+        .to_string();
+    let token = result["token"]
+        .as_str()
+        .ok_or("account_service_unavailable")?
+        .to_string();
+    let config = Config {
+        origin: origin.to_string(),
+        device_id: device_id.clone(),
+        token,
+        shares: HashMap::new(),
+    };
+    let _lock = FILE_LOCK
+        .lock()
+        .map_err(|_| "account_service_unavailable")?;
+    save(app, &config).map_err(|_| "account_service_unavailable")?;
+    if let Ok(mut attempts) = LINKING.get_or_init(Default::default).lock() {
+        attempts.remove(&dir);
+    }
+    Ok(json!({
+        "linked": true,
+        "deviceId": device_id,
+        "account": result["account"],
+    }))
 }
 
 /// Device token of the current account link. The tunnel uses it to notice that the account was unlinked or
@@ -242,6 +442,23 @@ pub fn dispatch(app: &AppCtx, cmd: &str, args: &Value) -> Result<Value, String> 
             }
             start(app)?;
             Ok(json!({"linked":true}))
+        }
+        "public_account_auth_code_create" => create_auth_code(app),
+        "public_account_auth_code_revoke" => {
+            let id = args["id"]
+                .as_str()
+                .ok_or_else(|| "account_auth_code_invalid_request".to_string())?;
+            revoke_auth_code(app, id)?;
+            Ok(Value::Null)
+        }
+        "public_account_redeem_code" => {
+            let code = args["code"]
+                .as_str()
+                .ok_or_else(|| "account_auth_code_invalid".to_string())?;
+            let name = args["name"].as_str();
+            let result = redeem_auth_code(app, code, name)?;
+            start(app)?;
+            Ok(result)
         }
         "public_account_remote_enable" => {
             let scope: ShareScope =
@@ -377,12 +594,100 @@ pub fn unlink(app: &AppCtx) -> Result<(), String> {
     let _lock = FILE_LOCK
         .lock()
         .map_err(|_| "Sharing configuration unavailable")?;
-    std::fs::remove_file(app.data_dir()?.join(CONFIG))
+    let dir = app.data_dir()?;
+    std::fs::remove_file(dir.join(CONFIG))
         .map_err(|_| "Cannot remove device credential")?;
+    if let Ok(mut running) = RUNNING.get_or_init(Default::default).lock() {
+        running.remove(&dir);
+    }
     // The tunnel notices the missing configuration and stops; the loopback share server is closed here
     // so a logged-out device keeps no share surface listening.
     super::share_server::stop();
     Ok(())
+}
+
+/// Local summary read directly from `vlx-public-sharing.json` without network I/O.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalRelaySummary {
+    pub origin: String,
+    pub device_id: String,
+    pub shares: Vec<String>,
+}
+
+/// Returns the local account-link summary without contacting the remote account service.
+pub fn local_summary(app: &AppCtx) -> Option<LocalRelaySummary> {
+    let config = load(app).ok()?;
+    Some(LocalRelaySummary {
+        origin: config.origin,
+        device_id: config.device_id,
+        shares: config.shares.values().map(|s| s.scope.scope.clone()).collect(),
+    })
+}
+
+/// Whether the outbound account relay tunnel currently holds a live WebSocket connection.
+pub fn is_tunnel_online(app: &AppCtx) -> bool {
+    app.data_dir()
+        .ok()
+        .is_some_and(|dir| super::share_tunnel::is_connected(&dir))
+}
+
+/// Stops the local share surface and clears the running guard when `vlx-public-sharing.json` was removed
+/// out-of-process (for example by `vela-server unlink` while the daemon is running).
+pub fn stop_if_unlinked(app: &AppCtx) {
+    if load(app).is_err() {
+        if let Ok(dir) = app.data_dir() {
+            if let Ok(mut running) = RUNNING.get_or_init(Default::default).lock() {
+                running.remove(&dir);
+            }
+        }
+        super::share_server::stop();
+    }
+}
+
+/// Account link state queried with a bounded timeout so `vela-server status` and container health checks
+/// never stall when offline. Falls back to the persisted local credential summary on transient network errors.
+pub fn link_status_fast(app: &AppCtx, timeout: Duration) -> Result<Option<Value>, String> {
+    let Ok(config) = load(app) else { return Ok(None) };
+    let shares: Vec<String> = config.shares.values().map(|s| s.scope.scope.clone()).collect();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(timeout)
+        .redirects(0)
+        .build();
+    let url = format!("{}/api/device-link/host/status", config.origin);
+    let resp = agent
+        .get(&url)
+        .set("Origin", &config.origin)
+        .set("Authorization", &format!("Bearer {}", config.token))
+        .call();
+    match resp {
+        Ok(response) => {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            let _ = response.into_reader().take(3 * 1024 * 1024).read_to_end(&mut bytes);
+            if let Ok(mut status) = serde_json::from_slice::<Value>(&bytes) {
+                status["deviceId"] = json!(config.device_id);
+                status["shares"] = json!(shares);
+                return Ok(Some(status));
+            }
+        }
+        Err(ureq::Error::Status(401, _)) => {
+            return Ok(Some(json!({
+                "linked": false,
+                "origin": config.origin,
+                "deviceId": config.device_id,
+                "shares": shares,
+            })));
+        }
+        Err(_) => {}
+    }
+    Ok(Some(json!({
+        "linked": true,
+        "offline": true,
+        "origin": config.origin,
+        "deviceId": config.device_id,
+        "shares": shares,
+    })))
 }
 
 /// Account link state without starting any service: `None` when this device was never linked, otherwise
@@ -726,6 +1031,125 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
         assert!(retained, "an older grant snapshot erased the newly enabled grant");
         assert!(!write_finished_before_snapshot, "grant mutations must wait for the complete synchronization");
+    }
+
+    #[test]
+    fn normalize_auth_code_accepts_flexible_formatting_and_rejects_ambiguous_chars() {
+        assert_eq!(normalize_auth_code("k7m9-p2q4 r8t3").unwrap(), "K7M9P2Q4R8T3");
+        assert_eq!(normalize_auth_code("  K7M9P2Q4R8T3\n").unwrap(), "K7M9P2Q4R8T3");
+        assert_eq!(AUTH_CODE_ALPHABET.len(), 30);
+        for bad in [
+            "K7M9-P2Q4-R8T0",
+            "K7M9-P2Q4-R8T1",
+            "K7M9-P2Q4-R8TI",
+            "K7M9-P2Q4-R8TL",
+            "K7M9-P2Q4-R8TO",
+            "K7M9-P2Q4-R8TU",
+            "K7M9-P2Q4",
+            "K7M9-P2Q4-R8T3-A",
+            "",
+        ] {
+            assert_eq!(normalize_auth_code(bad).unwrap_err(), "account_auth_code_invalid");
+        }
+    }
+
+    #[test]
+    fn auth_code_create_revoke_and_redeem_lifecycle_and_error_mapping() {
+        use std::thread;
+        let dir = std::env::temp_dir().join(format!("vlx-auth-code-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = loop {
+            let port = 10000 + (uuid::Uuid::new_v4().as_u128() % 39152) as u16;
+            if let Ok(server) = tiny_http::Server::http(("127.0.0.1", port)) { break server; }
+        };
+        let origin = format!("http://{}", server.server_addr());
+        let db = crate::db::Db::open(&dir.join("test.db")).unwrap();
+        let app = AppCtx::Headless(std::sync::Arc::new(HeadlessHost::new(dir.clone(), db)));
+
+        let server_thread = thread::spawn(move || {
+            // 1. Redeem invalid code -> 400 invalid_or_expired_code
+            let req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(req.method().as_str(), "POST");
+            assert_eq!(req.url(), "/api/device-link/redeem-code");
+            req.respond(
+                tiny_http::Response::from_string(r#"{"code":"invalid_or_expired_code"}"#)
+                    .with_status_code(400),
+            )
+            .unwrap();
+
+            // 2. Redeem rate limited -> 429 empty body (simulating AccountRequestLimitFilter)
+            let req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(req.url(), "/api/device-link/redeem-code");
+            req.respond(tiny_http::Response::from_string("").with_status_code(429))
+                .unwrap();
+
+            // 3. Redeem succeeds
+            let mut req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(req.url(), "/api/device-link/redeem-code");
+            let mut body = String::new();
+            req.as_reader().read_to_string(&mut body).unwrap();
+            let parsed: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(parsed["code"], "K7M9P2Q4R8T3");
+            assert_eq!(parsed["name"], "Build Box");
+            assert_eq!(parsed["publicKey"].as_str().unwrap().len(), 44);
+            req.respond(tiny_http::Response::from_string(
+                r#"{"device":{"id":"22222222-2222-2222-2222-222222222222","name":"Build Box","publicKey":"key"},"token":"new-device-token","account":{"id":"acct-1","displayName":"Alice"}}"#,
+            ))
+            .unwrap();
+
+            // 4. Subsequent redeem checks host/status -> linked=true, preventing code burn
+            let req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(req.url(), "/api/device-link/host/status");
+            req.respond(tiny_http::Response::from_string(r#"{"linked":true}"#))
+                .unwrap();
+
+            // 5. Create auth code
+            let req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(req.method().as_str(), "POST");
+            assert_eq!(req.url(), "/api/device-link/host/auth-code");
+            req.respond(tiny_http::Response::from_string(
+                r#"{"id":"33333333-3333-3333-3333-333333333333","code":"A2B3-C4D5-E6F7","expiresAt":"2026-12-10T02:05:00Z","expiresInSec":300}"#,
+            ))
+            .unwrap();
+
+            // 6. Revoke auth code -> 204 No Content
+            let req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(req.method().as_str(), "DELETE");
+            assert_eq!(
+                req.url(),
+                "/api/device-link/host/auth-code/33333333-3333-3333-3333-333333333333"
+            );
+            req.respond(tiny_http::Response::from_string("").with_status_code(204))
+                .unwrap();
+        });
+
+        assert_eq!(
+            redeem_auth_code_with_origin(&app, &origin, "k7m9-p2q4-r8t3", Some("Build Box")).unwrap_err(),
+            "account_auth_code_invalid"
+        );
+        assert_eq!(
+            redeem_auth_code_with_origin(&app, &origin, "k7m9-p2q4-r8t3", Some("Build Box")).unwrap_err(),
+            "account_auth_code_rate_limited"
+        );
+        let redeemed =
+            redeem_auth_code_with_origin(&app, &origin, "k7m9 p2q4 r8t3", Some(" Build Box ")).unwrap();
+        assert_eq!(redeemed["linked"], true);
+        assert_eq!(redeemed["deviceId"], "22222222-2222-2222-2222-222222222222");
+        assert_eq!(config_token(&app).as_deref(), Some("new-device-token"));
+
+        assert_eq!(
+            redeem_auth_code_with_origin(&app, &origin, "a2b3-c4d5-e6f7", None).unwrap_err(),
+            "account_already_linked"
+        );
+
+        let issued = create_auth_code(&app).unwrap();
+        assert_eq!(issued["code"], "A2B3-C4D5-E6F7");
+        assert_eq!(revoke_auth_code(&app, "not-a-uuid").unwrap_err(), "account_auth_code_invalid_request");
+        revoke_auth_code(&app, "33333333-3333-3333-3333-333333333333").unwrap();
+
+        server_thread.join().unwrap();
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
 }

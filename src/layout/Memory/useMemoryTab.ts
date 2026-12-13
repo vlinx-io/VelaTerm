@@ -22,7 +22,7 @@ export function useMemoryTab() {
         clearSelection();
       } else if (!open && selected) {
         selected = false;
-        if (!params.get("plugin") && !params.get("git")) {
+        if (!params.get("plugin") && !params.get("git") && !params.get("scheduler")) {
           const state = useTermStore.getState();
           const target = previous && state.openTabs.includes(previous) ? previous : state.openTabs[0];
           if (target) state.setActiveTab(target);

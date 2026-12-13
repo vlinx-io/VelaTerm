@@ -9,6 +9,7 @@ use crate::host::AppCtx;
 
 const USAGE: &str = "usage: vapp catalog [area]
        vapp session list [project] [--json]
+       vapp session create [project] [--group <group>] [--parent-session <session>] [--agent <kind|self>] [--title <name>] [--model <model>] [--effort <level>] [--permission <mode>] [--engine <chat|tui>] [--worktree] [--worktree-name <name>] [--cwd <path>] [--prompt <text>]
        vapp session create-group <project> [--parent-group <group>] <name>
        vapp session rename <item> <new name>
        vapp session move <item> [--group <group> | --root] [--parent-session <session>] [--project <project>] [--order N]
@@ -18,7 +19,7 @@ const USAGE: &str = "usage: vapp catalog [area]
        vapp do [JSON]
        vapp status <id>
 catalog  Print the actions VelaTerm can perform and the current state (collections, projects, vaults...).
-session  List or reorganize a project's groups and sessions. Each change command submits one action.
+session  List, create, or reorganize a project's groups and sessions. Each change command submits one action.
 do       Submit a JSON array of actions (as an argument or on stdin) as one request.
 status   Print the outcome of an earlier request.
 Areas: projects, files, knowledge, settings.
@@ -200,6 +201,64 @@ fn session_action(command: &str, positional: &[String], options: &[(String, Opti
     let flag = |name: &str| options.iter().any(|(n, _)| n == name);
     let usage = |line: &str| format!("usage: vapp session {line}");
     match command {
+        "create" | "new" => {
+            let mut project = match positional {
+                [] => None,
+                [p] => Some(p.clone()),
+                _ => return Err(usage("create [project] [--group <group>] [--parent-session <session>] [--agent <kind|self>] [--title <name>] [--model <model>] [--effort <level>] [--permission <mode>] [--engine <chat|tui>] [--worktree] [--worktree-name <name>] [--cwd <path>] [--prompt <text>]")),
+            };
+            let mut group: Option<String> = None;
+            let mut parent_session: Option<String> = None;
+            // Default to the calling session's agent kind so creating a session from an AI conversation stays on the same agent.
+            let mut agent: Option<String> = None;
+            let mut title: Option<String> = None;
+            let mut model: Option<String> = None;
+            let mut effort: Option<String> = None;
+            let mut permission: Option<String> = None;
+            let mut engine: Option<String> = None;
+            let mut worktree = false;
+            let mut worktree_name: Option<String> = None;
+            let mut cwd: Option<String> = None;
+            let mut prompt: Option<String> = None;
+            for (name, value) in options {
+                match name.as_str() {
+                    "project" => project = value.clone(),
+                    "group" => group = value.clone(),
+                    "parent-session" => parent_session = value.clone(),
+                    "agent" | "kind" => agent = value.clone(),
+                    "title" | "name" => title = value.clone(),
+                    "model" => model = value.clone(),
+                    "effort" => effort = value.clone(),
+                    "permission" | "permission-mode" => permission = value.clone(),
+                    "engine" => engine = value.clone(),
+                    "worktree" => worktree = true,
+                    "worktree-name" => worktree_name = value.clone(),
+                    "cwd" => cwd = value.clone(),
+                    "prompt" => prompt = value.clone(),
+                    other => return Err(format!("Unknown option: --{other}")),
+                }
+            }
+            if project.is_none() && group.is_none() && parent_session.is_none() {
+                return Err(usage("create <project> [--group <group>] [--parent-session <session>] [--agent <kind|self>] [--title <name>] [--model <model>] [--effort <level>] [--permission <mode>] [--engine <chat|tui>] [--worktree] [--worktree-name <name>] [--cwd <path>] [--prompt <text>]"));
+            }
+            let mut action = json!({
+                "kind": "newSession",
+                "sessionKind": agent.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("self"),
+            });
+            if let Some(p) = project.filter(|s| !s.trim().is_empty()) { action["projectId"] = json!(p); }
+            if let Some(g) = group.filter(|s| !s.trim().is_empty()) { action["groupId"] = json!(g); }
+            if let Some(p) = parent_session.filter(|s| !s.trim().is_empty()) { action["parentSessionId"] = json!(p); }
+            if let Some(t) = title { action["name"] = json!(t); }
+            if let Some(m) = model { action["model"] = json!(m); }
+            if let Some(e) = effort { action["effort"] = json!(e); }
+            if let Some(pm) = permission { action["permissionMode"] = json!(pm); }
+            if let Some(eng) = engine { action["engine"] = json!(eng); }
+            if worktree { action["worktree"] = json!(true); }
+            if let Some(wn) = worktree_name { action["worktreeName"] = json!(wn); }
+            if let Some(dir) = cwd { action["cwd"] = json!(dir); }
+            if let Some(text) = prompt { action["prompt"] = json!(text); }
+            Ok(action)
+        }
         "create-group" => {
             let [project, name] = positional else { return Err(usage("create-group <project> [--parent-group <group>] <name>")) };
             Ok(json!({"kind": "createGroup", "projectId": project, "parentGroupId": option("parent-group"), "name": name}))
@@ -284,12 +343,18 @@ fn session_action(command: &str, positional: &[String], options: &[(String, Opti
     }
 }
 
+fn session_flags(command: &str) -> &'static [&'static str] {
+    match command {
+        // `create` takes `--worktree` as a boolean flag, whereas `orchestrate` takes `--worktree none|each`.
+        "create" | "new" => &["worktree", "no-wait", "yes", "no-confirm"],
+        "orchestrate" | "bind-orchestration" => &["no-wait", "yes", "no-confirm", "review", "split", "no-reparent", "notify-planner", "no-notify-planner"],
+        _ => &["json", "root", "no-wait", "yes", "no-confirm"],
+    }
+}
+
 fn session(args: &[String]) -> Result<i32, String> {
     let command = args.first().map(String::as_str).unwrap_or_default().replace('_', "-");
-    let (positional, mut options) = split(
-        &args[args.len().min(1)..],
-        &["json", "root", "no-wait", "yes", "no-confirm", "review", "split", "no-reparent", "notify-planner", "no-notify-planner"],
-    )?;
+    let (positional, mut options) = split(&args[args.len().min(1)..], session_flags(command.as_str()))?;
     let flag = |options: &[(String, Option<String>)], name: &str| options.iter().any(|(n, _)| n == name);
     if command == "list" {
         let session = std::env::var("VLX_SESSION_ID").unwrap_or_default();
@@ -447,5 +512,57 @@ mod tests {
         );
         assert!(conflict.is_err());
         assert!(session_action("orchestrate", &[], &[("bogus".into(), Some("1".into()))]).unwrap_err().contains("Unknown option"));
+    }
+
+    #[test]
+    fn session_create_builds_new_session_action_and_keeps_worktree_flag_separate_from_orchestrate() {
+        let (pos, mut opts) = split(
+            &[
+                "vlx-term",
+                "--group", "0.3.10",
+                "--agent", "antigravity",
+                "--title", "Permissions",
+                "--model", "neon",
+                "--effort", "high",
+                "--permission", "bypassPermissions",
+                "--worktree",
+                "--worktree-name", "macos-perms",
+                "--prompt", "Add macOS camera entitlements",
+                "--yes",
+            ].map(String::from),
+            session_flags("create"),
+        ).unwrap();
+        let submit = submit_options(&mut opts).unwrap();
+        assert!(submit.no_confirm);
+        let action = session_action("create", &pos, &opts).unwrap();
+        assert_eq!(action, json!({
+            "kind": "newSession",
+            "projectId": "vlx-term",
+            "groupId": "0.3.10",
+            "sessionKind": "antigravity",
+            "name": "Permissions",
+            "model": "neon",
+            "effort": "high",
+            "permissionMode": "bypassPermissions",
+            "worktree": true,
+            "worktreeName": "macos-perms",
+            "prompt": "Add macOS camera entitlements",
+        }));
+
+        // Omitting `--agent` defaults to `"self"` so the host uses the calling session's agent.
+        let (pos2, opts2) = split(&["--parent-session", "self"].map(String::from), session_flags("new")).unwrap();
+        let action2 = session_action("new", &pos2, &opts2).unwrap();
+        assert_eq!(action2, json!({
+            "kind": "newSession",
+            "parentSessionId": "self",
+            "sessionKind": "self",
+        }));
+
+        // `orchestrate --worktree each` still parses `--worktree` as a value option.
+        let (_, orch_opts) = split(&["--worktree", "each"].map(String::from), session_flags("orchestrate")).unwrap();
+        assert_eq!(orch_opts, vec![("worktree".into(), Some("each".into()))]);
+
+        assert!(session_action("create", &[], &[]).is_err());
+        assert!(session_action("create", &["vlx-term".into()], &[("bogus".into(), Some("1".into()))]).unwrap_err().contains("Unknown option"));
     }
 }

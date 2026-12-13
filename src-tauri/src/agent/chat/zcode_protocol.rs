@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use base64::Engine as _;
 use serde_json::{json, Value};
 
-use super::engine::ChatRow;
+use super::engine::{ChatRow, SubagentInfo};
 
 /// The client identity every command carries. ZCode records it on the inputs a client submits.
 pub const CLIENT_ID: &str = "velaterm";
@@ -382,6 +382,8 @@ pub fn default_effort(models: &[Value], model: &str) -> Option<String> {
             entry
                 .get("defaultEffort")
                 .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .or_else(|| {
                     entry
@@ -389,6 +391,8 @@ pub fn default_effort(models: &[Value], model: &str) -> Option<String> {
                         .and_then(Value::as_array)
                         .and_then(|levels| levels.last())
                         .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
                         .map(str::to_string)
                 })
         })
@@ -414,6 +418,102 @@ pub fn slash_commands(commands: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// Merge two normalized slash-command lists, keeping existing entries in order and appending or filling
+/// metadata for any additional commands by name.
+pub fn merge_slash_commands(existing: &[Value], incoming: &[Value]) -> Vec<Value> {
+    let mut merged = existing.to_vec();
+    for entry in incoming {
+        let Some(name) = entry.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        if let Some(slot) = merged.iter_mut().find(|item| item.get("name").and_then(Value::as_str) == Some(name)) {
+            if slot.get("description").is_none_or(Value::is_null) && !entry.get("description").is_none_or(Value::is_null) {
+                slot["description"] = entry["description"].clone();
+            }
+            if slot.get("argumentHint").is_none_or(Value::is_null) && !entry.get("argumentHint").is_none_or(Value::is_null) {
+                slot["argumentHint"] = entry["argumentHint"].clone();
+            }
+        } else {
+            merged.push(entry.clone());
+        }
+    }
+    merged
+}
+
+/// One image attachment advertised on a projected `userInput` row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserImageAttachment {
+    pub index: usize,
+    pub reference: String,
+    pub mime: String,
+}
+
+/// Extract image attachments (`mime` starting with `image/`) from a projected `userInput` row.
+pub fn user_image_attachments(row: &Value) -> Vec<UserImageAttachment> {
+    if str_of(row, "kind") != "userInput" {
+        return Vec::new();
+    }
+    row.get("attachments")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let mime = item.get("mime").and_then(Value::as_str)?.trim();
+            let base_mime = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
+            if !base_mime.starts_with("image/") {
+                return None;
+            }
+            let reference = item
+                .get("previewRef")
+                .or_else(|| item.get("ref"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            Some(UserImageAttachment {
+                index,
+                reference: reference.to_string(),
+                mime: base_mime,
+            })
+        })
+        .collect()
+}
+
+/// Build a `v4/conversation/attachmentRead` (when `target` is known) or `v4/attachment/read` request.
+pub fn attachment_read_request(
+    id: &str,
+    session_id: &str,
+    attachment: &UserImageAttachment,
+    target: Option<&Value>,
+    offset: usize,
+    limit: usize,
+) -> Value {
+    match target {
+        Some(target) => request(
+            id,
+            "v4/conversation/attachmentRead",
+            json!({
+                "sessionId": session_id,
+                "ref": attachment.reference,
+                "target": target,
+                "attachmentIndex": attachment.index,
+                "offset": offset,
+                "limit": limit,
+            }),
+        ),
+        None => request(
+            id,
+            "v4/attachment/read",
+            json!({
+                "sessionId": session_id,
+                "ref": attachment.reference,
+                "offset": offset,
+                "limit": limit,
+            }),
+        ),
+    }
+}
+
 /// The tool name the view's cards know. ZCode's tools mirror Claude Code's names and input fields, except
 /// that the subagent tool is called `Agent` rather than `Task`.
 pub fn tool_name(name: &str) -> String {
@@ -437,7 +537,7 @@ fn tool_status(status: &str) -> &'static str {
 }
 
 /// Convert one projected row into the view's row under `id`. Rows the view does not draw — turn headers,
-/// artifacts, hook invocations, rows ZCode marks as hidden — return None.
+/// hook invocations, rows ZCode marks as hidden — return None.
 pub fn convert_row(row: &Value, id: String) -> Option<ChatRow> {
     if row.get("visibility").and_then(Value::as_str).is_some_and(|v| v != "visible") {
         return None;
@@ -489,12 +589,41 @@ pub fn convert_row(row: &Value, id: String) -> Option<ChatRow> {
         }
         "subagent" => {
             let status = str_of(row, "status");
+            let subagent_type = str_of(row, "subagentType");
             let summary = str_of(row, "summaryText").to_string();
+            let child_session_id = row
+                .get("childSessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let duration_ms = match (
+                row.get("startedAt").and_then(Value::as_u64),
+                row.get("endedAt").and_then(Value::as_u64),
+            ) {
+                (Some(start), Some(end)) if end >= start => Some(end - start),
+                _ => None,
+            };
+            let mut input = json!({"subagent_type": subagent_type, "description": summary});
+            if let Some(child_id) = &child_session_id {
+                input["childSessionId"] = json!(child_id);
+            }
+            let title = (!subagent_type.is_empty()).then(|| subagent_type.to_string());
+            let description = (!summary.is_empty()).then(|| summary.clone());
+            let subagent = (title.is_some() || description.is_some() || child_session_id.is_some() || duration_ms.is_some())
+                .then(|| SubagentInfo {
+                    title,
+                    description,
+                    model: None,
+                    total_tokens: None,
+                    tool_uses: None,
+                    duration_ms,
+                });
             let done = status != "running";
             Some(ChatRow::Tool {
                 id,
                 name: "Task".to_string(),
-                input: json!({"subagent_type": str_of(row, "subagentType"), "description": summary}),
+                input,
                 output: done.then_some(summary).filter(|s| !s.is_empty()),
                 is_error: status == "failed",
                 status: match status {
@@ -503,9 +632,20 @@ pub fn convert_row(row: &Value, id: String) -> Option<ChatRow> {
                     "cancelled" => "canceled",
                     _ => "running",
                 },
-                subagent: None,
+                subagent,
                 children: Vec::new(),
             })
+        }
+        "artifact" => {
+            let name = str_of(row, "displayName").trim();
+            let kind = str_of(row, "artifactType").trim();
+            if name.is_empty() {
+                None
+            } else if kind.is_empty() {
+                Some(ChatRow::Notice { id, message: format!("Generated artifact: {name}") })
+            } else {
+                Some(ChatRow::Notice { id, message: format!("Generated {kind} artifact: {name}") })
+            }
         }
         "timelineMarker" => marker_row(row.get("marker")?, id),
         _ => None,
@@ -697,8 +837,173 @@ pub fn interaction_payload(interaction: &Value) -> Option<Value> {
                 "_zcodeKind": "question",
             }))
         }
+        "workspaceHookReview" => workspace_hook_review_card(id, payload),
         _ => None,
     }
+}
+
+/// Convert a V4 `workspaceHookReview` interaction into an approval card that never auto-approves under
+/// bypass mode: trusting project hook commands executes arbitrary code on the host.
+fn workspace_hook_review_card(id: &str, payload: &Value) -> Option<Value> {
+    let req_str = |key: &str| payload.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let session_id = req_str("sessionId")?;
+    let task_id = req_str("taskId")?;
+    let run_id = req_str("runId")?;
+    let workspace_identity = req_str("workspaceIdentity")?;
+    let bundle_digest = req_str("bundleDigest")?;
+    let review_flow_id = req_str("reviewFlowId")?;
+    let generation = payload.get("generation").and_then(Value::as_u64).filter(|n| *n > 0)?;
+
+    let items = payload.get("items").and_then(Value::as_array)?;
+    let mut item_ids = Vec::new();
+    let mut hooks = Vec::new();
+    for item in items {
+        let Some(item_id) = item.get("reviewItemId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if item.get("configuredEnabled").and_then(Value::as_bool) == Some(false) {
+            continue;
+        }
+        item_ids.push(item_id.to_string());
+        hooks.push(json!({
+            "event": str_of(item, "event"),
+            "name": str_of(item, "displayName"),
+            "command": str_of(item, "displayCommand"),
+            "source": str_of(item, "sourcePath"),
+        }));
+    }
+    if item_ids.is_empty() {
+        return None;
+    }
+
+    let mut envelope = json!({
+        "sessionId": session_id,
+        "taskId": task_id,
+        "runId": run_id,
+        "workspaceIdentity": workspace_identity,
+        "bundleDigest": bundle_digest,
+        "reviewFlowId": review_flow_id,
+        "generation": generation,
+        "interactionId": id,
+    });
+    if let Some(remote_id) = req_str("remoteSessionId") {
+        envelope["remoteSessionId"] = json!(remote_id);
+    }
+    let workspace_label = req_str("workspaceLabel").unwrap_or_else(|| "workspace".to_string());
+    let summary = format!(
+        "Workspace hooks in {workspace_label} want to run {} hook command(s). Allow to trust and run them.",
+        item_ids.len()
+    );
+    Some(json!({
+        "id": id,
+        "tool_name": "WorkspaceHooks",
+        "display_name": "ZCode",
+        "description": summary,
+        "input": {"workspace": workspace_label, "hooks": hooks},
+        "_zcodeKind": "workspaceHookReview",
+        "_zcodeHookEnvelope": envelope,
+        "_zcodeHookItemIds": item_ids,
+    }))
+}
+
+/// Build the V4 `respondWorkspaceHookReview` command payload when the user approves a `WorkspaceHooks` card.
+pub fn workspace_hook_review_payload(request: &Value) -> Option<Value> {
+    let mut payload = request.get("_zcodeHookEnvelope")?.as_object()?.clone();
+    let item_ids: Vec<Value> = request
+        .get("_zcodeHookItemIds")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+        .cloned()
+        .collect();
+    if item_ids.is_empty() {
+        return None;
+    }
+    payload.insert(
+        "decision".to_string(),
+        json!({
+            "action": "trust_selected",
+            "reviewItemIds": item_ids,
+        }),
+    );
+    Some(Value::Object(payload))
+}
+
+fn name_value_pairs(raw: Option<&Value>) -> Vec<Value> {
+    match raw {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| {
+                let name = item.get("name").and_then(Value::as_str)?.trim();
+                if name.is_empty() {
+                    return None;
+                }
+                let value = item.get("value").and_then(Value::as_str).unwrap_or("");
+                Some(json!({"name": name, "value": value}))
+            })
+            .collect(),
+        Some(Value::Object(map)) => map
+            .iter()
+            .filter_map(|(k, v)| {
+                let name = k.trim();
+                if name.is_empty() {
+                    return None;
+                }
+                let val = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+                Some(json!({"name": name, "value": val}))
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Convert plugin/Bot runtime MCP server descriptors into ZCode's strict `createSession.mcpServers` schema.
+pub fn to_zcode_mcp_servers(servers: &[Value]) -> Vec<Value> {
+    servers
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, srv)| {
+            let name = srv
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("plugin_mcp_{idx}"));
+            if let Some(url) = srv.get("url").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                let transport = match srv.get("type").and_then(Value::as_str) {
+                    Some("sse") => "sse",
+                    _ => "http",
+                };
+                return Some(json!({
+                    "name": name,
+                    "type": transport,
+                    "url": url,
+                    "headers": name_value_pairs(srv.get("headers")),
+                    "isolation": "session",
+                }));
+            }
+            let command = srv.get("command").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+            let args: Vec<String> = srv
+                .get("args")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a.as_str().map(str::to_string))
+                .collect();
+            let mut out = json!({
+                "name": name,
+                "command": command,
+                "args": args,
+                "env": name_value_pairs(srv.get("env")),
+                "isolation": "session",
+            });
+            if let Some(cwd) = srv.get("cwd").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                out["cwd"] = json!(cwd);
+            }
+            Some(out)
+        })
+        .collect()
 }
 
 /// The `resolveInteraction` answer for a card's reply. An allowed approval picks the standing rule the card
@@ -990,5 +1295,123 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["name"], "init");
         assert!(attachment_checksum(b"abc").starts_with("sha256:ba7816bf"));
+
+        let extra = slash_commands(&[
+            json!({"name":"init","description":"Duplicate"}),
+            json!({"name":"review-pr","description":"Review PR","inputHint":"/review-pr <num>"}),
+        ]);
+        let merged = merge_slash_commands(&out, &extra);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0]["description"], "Create AGENTS.md");
+        assert_eq!(merged[1]["name"], "review-pr");
+    }
+
+    #[test]
+    fn user_image_attachments_and_subagent_child_session_are_extracted() {
+        let user = json!({
+            "rowId": 3, "kind": "userInput", "entityId": "msg_3", "text": "look",
+            "attachments": [
+                {"ref": "zcode-artifact://s/img1", "fileName": "a.png", "mime": "image/png", "bytes": 100},
+                {"ref": "zcode-artifact://s/doc1", "fileName": "b.pdf", "mime": "application/pdf", "bytes": 200},
+                {"ref": "zcode-artifact://s/img2", "previewRef": "zcode-artifact://s/img2_p", "fileName": "c.jpg", "mime": "image/jpeg; charset=binary", "bytes": 300}
+            ]
+        });
+        let images = user_image_attachments(&user);
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0], UserImageAttachment { index: 0, reference: "zcode-artifact://s/img1".into(), mime: "image/png".into() });
+        assert_eq!(images[1], UserImageAttachment { index: 2, reference: "zcode-artifact://s/img2_p".into(), mime: "image/jpeg".into() });
+
+        let target = row_target(&user).unwrap();
+        let req = attachment_read_request("r1", "sess_1", &images[0], Some(&target), 0, ATTACHMENT_CHUNK);
+        assert_eq!(req["method"], "v4/conversation/attachmentRead");
+        assert_eq!(req["params"]["attachmentIndex"], 0);
+        assert_eq!(req["params"]["target"]["rowId"], 3);
+
+        let sub = json!({
+            "rowId": 12, "kind": "subagent", "subagentType": "Explore", "status": "success",
+            "summaryText": "Inspected auth flow", "childSessionId": "sess_child_1",
+            "startedAt": 1000, "endedAt": 4500, "visibility": "visible"
+        });
+        let Some(ChatRow::Tool { name, input, subagent, status, .. }) = convert_row(&sub, row_id(12)) else {
+            panic!("expected subagent tool row");
+        };
+        assert_eq!(name, "Task");
+        assert_eq!(status, "completed");
+        assert_eq!(input["childSessionId"], "sess_child_1");
+        let info = subagent.expect("subagent metadata should be populated");
+        assert_eq!(info.title.as_deref(), Some("Explore"));
+        assert_eq!(info.description.as_deref(), Some("Inspected auth flow"));
+        assert_eq!(info.duration_ms, Some(3500));
+    }
+
+    #[test]
+    fn artifact_rows_workspace_hook_reviews_and_mcp_servers_convert_cleanly() {
+        let artifact = json!({
+            "rowId": 15, "kind": "artifact", "displayName": "report.pdf",
+            "artifactType": "pdf", "visibility": "visible"
+        });
+        assert!(matches!(
+            convert_row(&artifact, row_id(15)),
+            Some(ChatRow::Notice { id, message }) if id == "z-15" && message == "Generated pdf artifact: report.pdf"
+        ));
+
+        let digest = "a".repeat(64);
+        let review = json!({
+            "interactionId": "whr_1",
+            "kind": "workspaceHookReview",
+            "payload": {
+                "kind": "workspaceHookReview",
+                "interactionId": "whr_1",
+                "reviewFlowId": "flow_1",
+                "generation": 2,
+                "sessionId": "sess_1",
+                "taskId": "task_1",
+                "runId": "run_1",
+                "workspaceIdentity": "/repo",
+                "workspaceLabel": "vlx-term",
+                "bundleDigest": digest,
+                "items": [
+                    {
+                        "reviewItemId": "item_1",
+                        "event": "PreToolUse",
+                        "displayName": "lint",
+                        "displayCommand": "./scripts/check.sh",
+                        "sourcePath": ".zcode/hooks.json",
+                        "configuredEnabled": true
+                    },
+                    {
+                        "reviewItemId": "item_disabled",
+                        "event": "Stop",
+                        "displayName": "disabled",
+                        "displayCommand": "echo off",
+                        "sourcePath": ".zcode/hooks.json",
+                        "configuredEnabled": false
+                    }
+                ]
+            }
+        });
+        let card = interaction_payload(&review).expect("workspaceHookReview card");
+        assert_eq!(card["tool_name"], "WorkspaceHooks");
+        assert_eq!(card["_zcodeKind"], "workspaceHookReview");
+        let cmd_payload = workspace_hook_review_payload(&card).expect("respondWorkspaceHookReview payload");
+        assert_eq!(cmd_payload["sessionId"], "sess_1");
+        assert_eq!(cmd_payload["generation"], 2);
+        assert_eq!(
+            cmd_payload["decision"],
+            json!({"action": "trust_selected", "reviewItemIds": ["item_1"]})
+        );
+
+        let mcp = to_zcode_mcp_servers(&[
+            json!({"name": "local-stdio", "command": "node", "args": ["srv.js"], "env": {"TOKEN": "abc"}, "cwd": "/repo"}),
+            json!({"name": "remote-http", "url": "https://mcp.example/v1", "headers": [{"name": "Authorization", "value": "Bearer x"}]}),
+            json!({"name": "broken-no-cmd-or-url"}),
+        ]);
+        assert_eq!(mcp.len(), 2);
+        assert_eq!(mcp[0]["command"], "node");
+        assert_eq!(mcp[0]["isolation"], "session");
+        assert_eq!(mcp[0]["env"], json!([{"name": "TOKEN", "value": "abc"}]));
+        assert_eq!(mcp[1]["type"], "http");
+        assert_eq!(mcp[1]["url"], "https://mcp.example/v1");
+        assert_eq!(mcp[1]["headers"], json!([{"name": "Authorization", "value": "Bearer x"}]));
     }
 }

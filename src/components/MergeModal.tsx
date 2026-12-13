@@ -18,7 +18,7 @@ import {
   type MergeBranchesPreview,
 } from "../ipc/commands";
 import { useTermStore } from "../store/termStore";
-import { worktreeGroup } from "../types";
+import { projectRoot, resolveProjectPath, sessionRoot, worktreeGroup } from "../types";
 import Select from "./Select";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -32,20 +32,22 @@ export function MergeModal() {
   const projects = useTermStore((s) => s.projects);
   const close = useTermStore((s) => s.closeMerge);
 
-  // mergeTarget may identify a session or group; either can own a worktree whose directory is mergeable.
+  // mergeTarget may identify a session, group, or project whose directory is mergeable.
   const session = target ? sessions.find((s) => s.id === target) : undefined;
   const group = target && !session ? groups.find((g) => g.id === target) : undefined;
-  const entity = session ?? group;
+  const project = target && !session && !group ? projects.find((p) => p.id === target) : undefined;
+  const entity = session ?? group ?? project;
   // Resolve the repository directory from worktree first, then session cwd, then project root.
-  // A group uses the worktree bound on it or an ancestor, else the project root, matching the sidebar Git menu.
-  const projectRoot = entity
-    ? projects.find((p) => p.id === entity.projectId)?.rootPath ?? ""
-    : "";
+  // A group uses the worktree bound on it or an ancestor, else the project root, matching the sidebar Git menu. Under
+  // a collection the project root is that of the project the group is bound to.
+  const entityRoot = project
+    ? (projectRoot(project) ?? resolveProjectPath(projects, project))
+    : sessionRoot(projects, groups, session ?? (group ? { projectId: group.projectId, groupId: group.id } : null));
   const repoDir = (
     session?.worktreePath ||
     session?.cwd ||
     (group ? worktreeGroup(groups, group.id)?.worktreePath : null) ||
-    projectRoot ||
+    entityRoot ||
     ""
   ).trim();
 

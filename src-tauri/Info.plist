@@ -2,7 +2,48 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Keep VelaTerm responsive when its window is hidden or the display sleeps while hosting active terminals and agents. -->
 	<key>NSAppSleepDisabled</key>
 	<true/>
+
+	<!-- Usage descriptions for macOS TCC prompts triggered by programs running inside VelaTerm terminals. -->
+	<key>NSCameraUsageDescription</key>
+	<string>A program running in VelaTerm wants to access your camera.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A program running in VelaTerm wants to access your microphone.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>A program running in VelaTerm wants to capture system audio.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>A program running in VelaTerm wants to use Bluetooth.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>A program running in VelaTerm wants to access Bluetooth peripherals.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>A program running in VelaTerm wants to control another application using Apple Events.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>A program running in VelaTerm wants to access devices and services on your local network.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>A program running in VelaTerm wants to access files in your Desktop folder.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>A program running in VelaTerm wants to access files in your Documents folder.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>A program running in VelaTerm wants to access files in your Downloads folder.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>A program running in VelaTerm wants to access files on a removable volume.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>A program running in VelaTerm wants to access files on a network volume.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>A program running in VelaTerm wants to access your location.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>A program running in VelaTerm wants to access your contacts.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>A program running in VelaTerm wants to access your calendars.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>A program running in VelaTerm wants full access to your calendars.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>A program running in VelaTerm wants to access your reminders.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>A program running in VelaTerm wants full access to your reminders.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>A program running in VelaTerm wants to access your Photo Library.</string>
 </dict>
 </plist>

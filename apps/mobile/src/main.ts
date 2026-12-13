@@ -147,6 +147,59 @@ async function render() {
       releaseLoginView=accountLogin.subscribe(update);
       if(!pending && !accountLogin.active)accountLogin.reset();
       update();if(pending)void accountLogin.resume();
+
+      const codeSection=el('div',undefined,'auth-code-section');
+      const codeHeading=el('h3',t('mobile.authCodeTitle'));
+      const codeHint=el('p',t('mobile.authCodeHint'),'muted');
+      const codeForm=el('form',undefined,'auth-code-form');
+      const codeInput=el('input',undefined,'auth-code-input');
+      codeInput.type='text';
+      codeInput.autocomplete='one-time-code';
+      codeInput.setAttribute('autocapitalize','characters');
+      codeInput.spellcheck=false;
+      codeInput.placeholder='XXXX-XXXX-XXXX';
+      codeInput.setAttribute('aria-label',t('mobile.authCodeTitle'));
+      const codeSubmit=el('button',t('mobile.authCodeSignIn'),'primary');
+      codeSubmit.type='submit';
+      codeSubmit.disabled=true;
+      const codeStatus=el('p');
+      codeStatus.setAttribute('role','status');
+      codeStatus.setAttribute('aria-live','polite');
+      codeStatus.hidden=true;
+      let redeeming=false;
+      codeInput.oninput=()=>{
+        codeSubmit.disabled=redeeming || !codeInput.value.trim();
+        if(!codeStatus.hidden){codeStatus.textContent='';codeStatus.hidden=true;codeStatus.classList.remove('error')}
+      };
+      codeForm.onsubmit=event=>{
+        event.preventDefault();
+        const value=codeInput.value.trim();
+        if(!value || redeeming)return;
+        redeeming=true;
+        codeInput.disabled=true;
+        codeSubmit.disabled=true;
+        codeSubmit.textContent=t('mobile.authCodeSigningIn');
+        codeStatus.textContent='';codeStatus.hidden=true;codeStatus.classList.remove('error');
+        void Remote.account({action:'redeemCode',code:value}).then(()=>{
+          accountLogin.reset();
+          return render();
+        }).catch(error=>{
+          if(!codeForm.isConnected)return;
+          const message=error instanceof Error && error.message ? error.message : t('mobile.accountUnavailable');
+          codeStatus.textContent=message;
+          codeStatus.classList.add('error');
+          codeStatus.hidden=false;
+        }).finally(()=>{
+          redeeming=false;
+          if(!codeForm.isConnected)return;
+          codeInput.disabled=false;
+          codeSubmit.textContent=t('mobile.authCodeSignIn');
+          codeSubmit.disabled=!codeInput.value.trim();
+        });
+      };
+      codeForm.append(codeInput,codeSubmit,codeStatus);
+      codeSection.append(codeHeading,codeHint,codeForm);
+      panel.append(codeSection);
     }
   } else if(route.page==='list') {
     app.append(el('h1',t('mobile.workspaceTitle')),el('p',t('mobile.workspaceHint'),'muted'));

@@ -42,6 +42,8 @@ pub(super) const ASSIST_SOURCE: &str = "assist";
 const DEFAULT_DOMAIN: &str = "projects";
 /// Fields that hold item IDs, and so may hold a `$name` for an item created earlier in the request.
 const ID_FIELDS: &[&str] = &["id", "projectId", "groupId", "parentGroupId", "parentSessionId", "collectionId", "parentId", "sessionId", "plannerId"];
+/// Array fields that hold item IDs (and thus may hold `$name` references).
+const ID_ARRAY_FIELDS: &[&str] = &["ids", "executorIds"];
 
 /// A problem with one proposed action: the field at fault and a reason code.
 pub(crate) type Problem = (&'static str, &'static str);
@@ -256,25 +258,52 @@ pub(crate) fn submit(app: &AppCtx, session_id: &str, summary: &str, actions: &Va
     let summary = summary.trim().chars().take(MAX_SUMMARY).collect::<String>();
     let list = actions.as_array().filter(|a| !a.is_empty()).ok_or("Provide a non-empty JSON array of actions")?;
     if list.len() > MAX_ACTIONS { return Err(format!("Submit at most {MAX_ACTIONS} actions at a time")); }
-    // Allow `bindOrchestration` to omit `plannerId` or pass `"self"` to target the calling session.
+    // Normalize `"self"` shortcuts against the calling session before validation.
+    let caller_kind = session.as_ref()
+        .map(|s| s.kind.as_str())
+        .filter(|k| *k != "browser")
+        .unwrap_or("terminal");
+    let caller_project = session.as_ref().map(|s| s.project_id.as_str());
     let prepared: Vec<Value> = list.iter().map(|raw| {
-        if raw.is_object()
-            && raw["domain"].as_str().unwrap_or(DEFAULT_DOMAIN) == DEFAULT_DOMAIN
-            && raw["kind"].as_str() == Some("bindOrchestration")
-        {
-            let planner_missing = match &raw["plannerId"] {
-                Value::Null => true,
-                Value::String(s) => {
-                    let t = s.trim();
-                    t.is_empty() || t.eq_ignore_ascii_case("self")
+        if !raw.is_object() || raw["domain"].as_str().unwrap_or(DEFAULT_DOMAIN) != DEFAULT_DOMAIN {
+            return raw.clone();
+        }
+        match raw["kind"].as_str() {
+            Some("bindOrchestration") => {
+                let planner_missing = match &raw["plannerId"] {
+                    Value::Null => true,
+                    Value::String(s) => {
+                        let t = s.trim();
+                        t.is_empty() || t.eq_ignore_ascii_case("self")
+                    }
+                    _ => false,
+                };
+                if planner_missing {
+                    let mut cloned = raw.clone();
+                    cloned["plannerId"] = json!(session_id);
+                    return cloned;
                 }
-                _ => false,
-            };
-            if planner_missing {
-                let mut cloned = raw.clone();
-                cloned["plannerId"] = json!(session_id);
-                return cloned;
             }
+            Some("newSession") => {
+                let mut cloned = raw.clone();
+                let mut changed = false;
+                if raw["sessionKind"].as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case("self")) {
+                    cloned["sessionKind"] = json!(caller_kind);
+                    changed = true;
+                }
+                if raw["parentSessionId"].as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case("self")) {
+                    cloned["parentSessionId"] = json!(session_id);
+                    changed = true;
+                }
+                if raw["projectId"].as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case("self")) {
+                    if let Some(pid) = caller_project {
+                        cloned["projectId"] = json!(pid);
+                        changed = true;
+                    }
+                }
+                if changed { return cloned; }
+            }
+            _ => {}
         }
         raw.clone()
     }).collect();
@@ -372,8 +401,8 @@ pub(crate) fn list(app: &AppCtx, project: Option<&str>, session_id: &str) -> Res
 
 /// The `$name`s an action still refers to, i.e. items an earlier action of the request has yet to create.
 fn references(action: &Value) -> Vec<String> {
-    let ids = action["ids"].as_array().into_iter().flatten();
-    ID_FIELDS.iter().map(|key| &action[*key]).chain(ids)
+    let array_ids = ID_ARRAY_FIELDS.iter().flat_map(|key| action[*key].as_array().into_iter().flatten());
+    ID_FIELDS.iter().map(|key| &action[*key]).chain(array_ids)
         .filter_map(|v| v.as_str().filter(|s| s.starts_with('$')).map(str::to_string)).collect()
 }
 
@@ -405,7 +434,9 @@ fn link(plan: &mut Value) {
             match change {
                 Some((name, id)) => {
                     for key in ID_FIELDS { if action[*key] == name.as_str() { action[*key] = id.clone(); } }
-                    for item in action["ids"].as_array_mut().into_iter().flatten() { if *item == name.as_str() { *item = id.clone(); } }
+                    for key in ID_ARRAY_FIELDS {
+                        for item in action[*key].as_array_mut().into_iter().flatten() { if *item == name.as_str() { *item = id.clone(); } }
+                    }
                 }
                 None if action["status"] == "pending" => { action["status"] = json!("failed"); action["error"] = json!(MISSING); stranded = true; }
                 None => {}

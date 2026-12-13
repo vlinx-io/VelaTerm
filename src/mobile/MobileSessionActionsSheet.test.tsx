@@ -21,7 +21,7 @@ vi.mock("../ipc/tree", async (importOriginal) => {
 import { useTermStore } from "../store/termStore";
 import type { Session } from "../types";
 import { handleMobileBack } from "./backStack";
-import { MobileSessionActionsSheet } from "./MobileSessionActionsSheet";
+import { canForkSession, MobileSessionActionsSheet } from "./MobileSessionActionsSheet";
 
 const makeSession = (overrides: Partial<Session> = {}): Session => ({
   id: "agy-1",
@@ -133,5 +133,11 @@ describe("MobileSessionActionsSheet", () => {
       expect(useTermStore.getState().deleteNode).toHaveBeenCalledWith("session", "claude-src"),
     );
     expect(onArchived).toHaveBeenCalledWith("claude-src");
+  });
+
+  it("enables Fork for Droid terminal sessions only when a conversation ID exists", () => {
+    expect(canForkSession(makeSession({ kind: "droid", engine: "tui", agentSessionId: "d-1" }))).toBe(true);
+    expect(canForkSession(makeSession({ kind: "droid", engine: "chat", agentSessionId: "d-1" }))).toBe(false);
+    expect(canForkSession(makeSession({ kind: "droid", engine: "tui", agentSessionId: null }))).toBe(false);
   });
 });

@@ -20,6 +20,7 @@ import { navigateTranslation, translationUrl } from "../../translation/navigatio
 import { useTermStore } from "../../store/termStore";
 import { projectRoot, worktreeGroup } from "../../types";
 import { memoryNavigate, memoryUrl, useMemoryLocation } from "../Memory/navigation";
+import { schedulerNavigate, schedulerUrl } from "../Scheduler/navigation";
 import {
   clearMobileAppParams,
   mobileAppNavigate,
@@ -177,6 +178,8 @@ export function SidebarRail() {
       memoryNavigate(memoryUrl("collections", knowledgeSelection), true);
     } else if (defaultView === "knowledge") {
       memoryNavigate(memoryUrl("notebooks", knowledgeSelection), true);
+    } else if (defaultView === "schedules") {
+      schedulerNavigate(schedulerUrl("overview"), true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fixedLayout, treeLoaded, initialSettingsPending, defaultView, railPlugins]);
@@ -483,6 +486,9 @@ export function SidebarRail() {
               }
               if (id === "knowledge" && (!route || onArchive)) {
                 memoryNavigate(memoryUrl("notebooks", knowledgeSelection));
+              }
+              if (id === "schedules" && !new URLSearchParams(window.location.search).get("scheduler")) {
+                schedulerNavigate(schedulerUrl("overview"));
               }
             }}
           >

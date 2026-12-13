@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Maximum number of concurrently active execution tasks in one workflow (and per single proposal
+/// or bind batch). Completed or stopped child tasks release their concurrency slots so an
+/// orchestration workflow can run arbitrarily many waves over time.
 pub(super) const MAX_TASKS: usize = 12;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -159,7 +162,8 @@ pub fn propose(app: &AppCtx, run: &Run, req: &Request) -> Result<Value, String> 
             if state == "pending" {
                 app.emit("plan-execute://proposal", json!({"runId":run.id}));
             }
-            return Ok(json!({"proposalId":id,"state":state,"run":brief(run)}));
+            return Ok(json!({"proposalId":id,"state":state,"run":brief(run),
+                "note":"End your turn and wait for user confirmation. Do not schedule timers or proactively query child session status."}));
         }
         if state != "cancelled" {
             return Err("The existing proposal must be resolved before submitting another".into());
@@ -187,7 +191,8 @@ pub fn propose(app: &AppCtx, run: &Run, req: &Request) -> Result<Value, String> 
         json!({"runId":run.id,"taskCount":tasks.len(),"status":"pending"}),
     );
     app.emit("plan-execute://proposal", json!({"runId":run.id}));
-    Ok(json!({"proposalId":req.message_id,"state":"pending","run":brief(&get(app,&run.id)?)}))
+    Ok(json!({"proposalId":req.message_id,"state":"pending","run":brief(&get(app,&run.id)?),
+        "note":"End your turn and wait for user confirmation. Do not schedule timers or proactively query child session status."}))
 }
 
 pub fn pending(app: &AppCtx) -> Result<Value, String> {
@@ -290,7 +295,7 @@ pub fn confirm(app: &AppCtx, req: &Confirmation) -> Result<Value, String> {
             continue;
         }
         // A report or a correction round must never be replayed by a delayed confirmation response.
-        if task.round > 1 || matches!(task.state.as_str(), "completed" | "stopped" | "reviewing" | "summarizing") {
+        if task.round > 1 || matches!(task.state.as_str(), "completed" | "stopped" | "reported" | "reviewing" | "summarizing") {
             continue;
         }
         let dispatch_id: String = app
@@ -352,8 +357,14 @@ pub fn confirm(app: &AppCtx, req: &Confirmation) -> Result<Value, String> {
     } else {
         let origin =
             json!({"name":"VelaTerm","agent":"terminal","role":"system","runId":run.id,"round":1});
-        let instructions = if run.config.review_enabled.is_none() { "Review each task with dispatch and accept; perform the final audit before overall acceptance." } else { "Plan only collects progress and summarizes. Use finish for each ready task, then finish the overall workflow. When review is enabled, the shared reviewer must pass each task and integrated delivery first. Do not perform technical review." };
-        let text = format!("{instructions}\nThe user confirmed these tasks. The approved prompts and execution settings below replace your proposal. Each task has its own workflow ID and report/correction round, all addressed to this planning conversation. Use vflow status with the task workflow IDs. Do not finish the overall workflow until every task is complete and the full delivery requirements are met. Inspect blocked tasks before retrying. End your turn while executors are working; their reports will arrive here.\n{}",serde_json::to_string_pretty(&tasks(app,&run.id)?).unwrap());
+        let instructions = if run.config.review_enabled.is_none() {
+            "Review each task with dispatch and accept; perform the final audit before overall acceptance."
+        } else if run.config.is_v2() {
+            "Plan coordinates all child sessions centrally. Each task executor reports back here (`reported`). When review is enabled (or requested on demand), submit ready tasks to the shared reviewer with `vflow review` and wait for `vflow accept` before `vflow finish`; once every task is complete, run `vflow review` (when required) and `vflow finish` on the overall workflow. Do not perform technical review yourself."
+        } else {
+            "Plan only collects progress and summarizes. Use finish for each ready task, then finish the overall workflow. When review is enabled, the shared reviewer must pass each task and integrated delivery first. Do not perform technical review."
+        };
+        let text = format!("{instructions}\nThe user confirmed these tasks. The approved prompts and execution settings below replace your proposal. Each task has its own workflow ID and report/correction round, all addressed to this planning conversation. Do not finish the overall workflow until every task is complete and the full delivery requirements are met. Inspect blocked tasks before retrying. {WAIT_FOR_CHILD_REPORT_NOTE} Use each task's workflow ID when its report or blocker arrives.\n{}",serde_json::to_string_pretty(&tasks(app,&run.id)?).unwrap());
         let wire = format!("[VelaTerm message {notice_id}]\n{origin}\n\n{text}");
         app.db().conn.lock().unwrap().execute("INSERT INTO plan_execute_messages(id,run_id,sender_id,target_id,action,round,fingerprint,wire,origin) VALUES (?1,?2,?3,?3,'confirmed',1,'user',?4,?5)",params![notice_id,run.id,run.planner_id,wire,origin.to_string()]).map_err(|e|e.to_string())?;
         wire
@@ -413,7 +424,22 @@ pub fn refresh_parent(app: &AppCtx, id: &str) -> Result<(), String> {
         .all(|id| get(app, id).is_ok_and(|r| r.state == "completed"));
     let mut run = get(app,id)?;
     if matches!(run.state.as_str(),"completed"|"stopped") { return Ok(()); }
-    if all_done && run.config.review_enabled == Some(true) {
+    if run.config.is_v2() {
+        let init_rev = run.config.initial_review_status();
+        if all_done {
+            if run.state == "executing" {
+                app.db().conn.lock().unwrap().execute(
+                    "UPDATE plan_execute_runs SET state='reported', review_status=?2 WHERE id=?1 AND state='executing'",
+                    params![id, init_rev],
+                ).map_err(|e| e.to_string())?;
+            }
+        } else {
+            app.db().conn.lock().unwrap().execute(
+                "UPDATE plan_execute_runs SET state='executing', review_status=?2 WHERE id=?1 AND state!='blocked'",
+                params![id, init_rev],
+            ).map_err(|e| e.to_string())?;
+        }
+    } else if all_done && run.config.review_enabled == Some(true) {
         review::integrated(app,&mut run)?;
     } else {
         let state = if all_done { if run.config.review_enabled == Some(false) { "summarizing" } else { "reviewing" } } else { "executing" };
@@ -436,7 +462,7 @@ pub fn check_action(app: &AppCtx, run: &Run, action: &str) -> Result<(), String>
         if action == "dispatch" {
             return Err("Use vflow propose and wait for user confirmation; dispatch corrections to a task workflow ID".into());
         }
-        if matches!(action,"accept"|"finish") {
+        if matches!(action, "review" | "accept" | "reject" | "finish") {
             let ids = task_ids(app, &run.id)?;
             if ids.is_empty()
                 || !ids

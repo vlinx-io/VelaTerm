@@ -23,11 +23,17 @@ export function StatusIndicator({
   if (status === "waiting") {
     return <span className="status-dot st-waiting" title={status} />;
   }
-  if (status === "awaiting_parent" || status === "awaiting_children") {
+  if (status === "awaiting_parent" || status === "awaiting_children" || status === "reported") {
     return (
       <span
         className="status-dot st-workflow-wait"
-        title={t(status === "awaiting_parent" ? "status.awaitingParent" : "status.awaitingChildren")}
+        title={t(
+          status === "reported"
+            ? "status.reported"
+            : status === "awaiting_parent"
+              ? "status.awaitingParent"
+              : "status.awaitingChildren",
+        )}
       />
     );
   }

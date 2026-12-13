@@ -933,10 +933,24 @@ fn status_with_settings(
 
     let minimum_version = super::version::minimum_chat_version(kind);
     let outdated = !broken && super::version::is_below_minimum(kind, installed_version.as_deref());
-    let latest_version = super::version::cached_latest(kind);
+    // ZCode release tags follow desktop semver rather than CLI semver; compare only when the desktop release
+    // tag is known so a CLI version such as 0.17.1 is never compared against a desktop tag such as 4.0.0.
+    let zcode_release = (kind == SessionKind::Zcode)
+        .then(|| executable_path.as_deref().and_then(|p| super::zcode::installed_release_version(std::path::Path::new(p))))
+        .flatten();
+    let latest_version = if kind == SessionKind::Zcode && zcode_release.is_none() {
+        None
+    } else {
+        super::version::cached_latest(kind)
+    };
+    let compare_version = if kind == SessionKind::Zcode {
+        zcode_release.as_deref()
+    } else {
+        installed_version.as_deref()
+    };
     let update_available = !broken
         && (outdated
-            || super::version::is_newer_than(installed_version.as_deref(), latest_version.as_deref()));
+            || super::version::is_newer_than(compare_version, latest_version.as_deref()));
 
     let operation = job_key(kind).and_then(|key| jobs().lock().unwrap().get(key).map(|j| j.snapshot()));
 
@@ -1999,7 +2013,12 @@ fn run_recipe_install(
         }
         _ => false,
     };
-    if !usable {
+    let chat_usable = kind != SessionKind::Amp
+        || matches!(
+            super::executable::discover_amp_acp(Some(data_dir)),
+            super::executable::LaunchBinary::Path(_)
+        );
+    if !usable || !chat_usable {
         return Err(JobFailure::Code("agent_install_broken"));
     }
     job.committed.store(true, Ordering::Release);

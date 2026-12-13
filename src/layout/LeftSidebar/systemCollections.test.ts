@@ -37,7 +37,15 @@ describe("fixed collections", () => {
   it("puts Agents inside Terminals instead of giving it an activity bar button", () => {
     expect(RAIL_SECTIONS).not.toContain("agents");
     expect(RAIL_SECTIONS.map(sectionCollection)).toEqual(
-      RAIL_SECTIONS.map((s) => (s === "terminals" || s === "archive" || s === "knowledge" ? null : s === "projects" ? SYSTEM_PROJECTS : s === "tasks" ? SYSTEM_TASKS : SYSTEM_CHAT)),
+      RAIL_SECTIONS.map((s) =>
+        s === "terminals" || s === "schedules" || s === "archive" || s === "knowledge"
+          ? null
+          : s === "projects"
+            ? SYSTEM_PROJECTS
+            : s === "tasks"
+              ? SYSTEM_TASKS
+              : SYSTEM_CHAT,
+      ),
     );
   });
 
@@ -186,6 +194,27 @@ describe("fixed collections", () => {
       terminals: 3, // p-term, d-ask, d-unread (p-term-idle excluded because not running)
       tasks: 2, // t-ask, t-unread (t-archived excluded)
       chat: 1, // c-unread
+    });
+
+    // Active v2 centralized workers never increment activity-bar pending counts even if asking/unread.
+    const v2Sessions = [
+      mk("v2-plan", "loose"),
+      mk("v2-exec", "loose"),
+      mk("v2-standby", "loose"),
+      mk("v2-rev", SYSTEM_TASKS),
+    ];
+    const v2Runtimes: Record<string, SessionRuntime> = {
+      "v2-plan": { status: "running", agent: "claude", agentState: "asking", workflowWait: "children" },
+      "v2-exec": { status: "running", agent: "codex", agentState: "asking", workflowWait: "exec_active" },
+      "v2-standby": { status: "running", agent: "antigravity", agentState: "asking", workflowWait: "exec_standby" },
+      "v2-rev": { status: "running", agent: "claude", agentState: "asking", workflowWait: "reviewer" },
+    };
+    const v2Notifs = { "v2-plan": 1, "v2-exec": 1, "v2-standby": 1, "v2-rev": 1 };
+    expect(pendingCountsBySection(v2Sessions, {}, v2Runtimes, v2Notifs)).toEqual({
+      projects: 1,
+      terminals: 0,
+      tasks: 0,
+      chat: 0,
     });
   });
 });

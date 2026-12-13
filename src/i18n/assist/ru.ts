@@ -49,6 +49,10 @@ const assist: typeof en = {
   "assist.field.review": "Независимая проверка",
   "assist.field.splitTasks": "Разделение задач",
   "assist.field.worktree": "Рабочее дерево",
+  "assist.field.model": "Модель",
+  "assist.field.effort": "Уровень рассуждения",
+  "assist.field.permission": "Режим разрешений",
+  "assist.field.prompt": "Описание задачи",
 
   "assist.value.system": "Как в системе",
   "assist.value.dark": "Тёмная",
@@ -73,6 +77,7 @@ const assist: typeof en = {
   "assist.projects.moveToCollection": (project: string, collection: string) => `Переместить «${project}» в «${collection}»`,
   "assist.projects.createGroup": (name: string, where: string) => `Создать группу «${name}» в «${where}»`,
   "assist.projects.insideGroup": (name: string) => `В группе «${name}»`,
+  "assist.projects.underSession": (name: string) => `Внутри сессии «${name}»`,
   "assist.projects.newSession": (kind: string, project: string) => `Начать новую сессию ${kind} в «${project}»`,
   "assist.projects.openSession": (name: string) => `Открыть сессию «${name}»`,
   "assist.projects.revealProject": (name: string) => `Показать «${name}» в списке проектов`,

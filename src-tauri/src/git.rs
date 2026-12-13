@@ -1696,6 +1696,107 @@ pub fn branch_list(cwd: &str) -> Result<BranchList, String> {
     })
 }
 
+fn valid_branch_name(cwd: &str, name: &str) -> bool {
+    if name.is_empty() || name.starts_with('-') {
+        return false;
+    }
+    crate::host::command("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["check-ref-format", "--branch", name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn same_worktree_path(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+/// Switch the working tree at `cwd` to an existing local branch, or create and switch to a new branch.
+pub fn branch_checkout(
+    cwd: &str,
+    branch: &str,
+    create: bool,
+    start_point: Option<&str>,
+) -> Result<(), String> {
+    let cwd = cwd.trim();
+    if cwd.is_empty() {
+        return Err("Working directory is not available.".into());
+    }
+    let is_repo = run_git(cwd, &["rev-parse", "--is-inside-work-tree"])
+        .map(|s| s == "true")
+        .unwrap_or(false);
+    if !is_repo {
+        return Err("This folder is not a Git repository.".into());
+    }
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Err("Branch name cannot be empty.".into());
+    }
+    if !valid_branch_name(cwd, branch) {
+        return Err("Enter a valid Git branch name.".into());
+    }
+    let full_ref = format!("refs/heads/{branch}");
+    let exists = run_git(cwd, &["rev-parse", "--verify", "--quiet", &full_ref]).is_some();
+    let timeout = Duration::from_secs(60);
+
+    let res = if create {
+        if exists {
+            return Err(format!("Branch '{branch}' already exists."));
+        }
+        let base = start_point.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(sp) = base {
+            if sp.starts_with('-')
+                || run_git(cwd, &["rev-parse", "--verify", "--quiet", &format!("{sp}^{{commit}}")]).is_none()
+            {
+                return Err(format!("Base branch '{sp}' was not found."));
+            }
+            remote::run_headless(cwd, &["checkout", "-b", branch, sp, "--"], timeout)
+        } else {
+            remote::run_headless(cwd, &["checkout", "-b", branch], timeout)
+        }
+    } else {
+        if !exists {
+            return Err(format!("Branch '{branch}' was not found."));
+        }
+        if run_git(cwd, &["branch", "--show-current"]).as_deref() == Some(branch) {
+            return Ok(());
+        }
+        let top = run_git(cwd, &["rev-parse", "--show-toplevel"]).unwrap_or_else(|| cwd.to_string());
+        if let Some(other) = list_worktrees(cwd)
+            .into_iter()
+            .find(|e| e.branch.as_deref() == Some(full_ref.as_str()) && !same_worktree_path(&e.path, &top))
+        {
+            let _ = other;
+            return Err(format!(
+                "Branch '{branch}' is already checked out in another worktree."
+            ));
+        }
+        remote::run_headless(cwd, &["checkout", branch, "--"], timeout)
+    };
+
+    res.map(|_| ()).map_err(|err| {
+        let lower = err.to_ascii_lowercase();
+        if lower.contains("overwritten by checkout") {
+            "Uncommitted changes would be overwritten by switching branches. Commit or discard them first.".into()
+        } else if lower.contains("already used by worktree") || lower.contains("already checked out") {
+            format!("Branch '{branch}' is already checked out in another worktree.")
+        } else {
+            "Unable to switch branches right now. Check uncommitted changes or active Git operations and try again.".into()
+        }
+    })
+}
+
 /// Test whether one commit is already an ancestor of another.
 fn is_ancestor(dir: &str, ancestor: &str, descendant: &str) -> bool {
     crate::host::command("git")
@@ -3833,5 +3934,87 @@ mod discover_tests {
     fn missing_directory_yields_nothing() {
         let root = std::env::temp_dir().join(format!("vlx-discover-missing-{}", Uuid::new_v4()));
         assert!(discover_repos(&root.to_string_lossy()).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod checkout_tests {
+    use super::*;
+
+    fn setup_repo() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("vlx-checkout-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let out = crate::host::command("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Test"]);
+        std::fs::write(dir.join("README.md"), "init\n").unwrap();
+        run(&["add", "README.md"]);
+        run(&["commit", "-m", "initial"]);
+        dir
+    }
+
+    #[test]
+    fn creates_and_switches_branches_even_with_colliding_filename() {
+        let repo = setup_repo();
+        let cwd = repo.to_string_lossy().to_string();
+
+        // Create a file with the same name as the new branch to ensure `--` prevents pathspec ambiguity.
+        std::fs::write(repo.join("feature"), "same-name-file\n").unwrap();
+        stage(&cwd, &["feature".into()]).unwrap();
+        commit(&cwd, "add feature file", false).unwrap();
+
+        branch_checkout(&cwd, "feature", true, Some("main")).expect("create branch should succeed");
+        assert_eq!(branch_list(&cwd).unwrap().current.as_deref(), Some("feature"));
+
+        branch_checkout(&cwd, "main", false, None).expect("switch back to main should succeed");
+        assert_eq!(branch_list(&cwd).unwrap().current.as_deref(), Some("main"));
+
+        branch_checkout(&cwd, "feature", false, None).expect("switch to branch colliding with file name");
+        assert_eq!(branch_list(&cwd).unwrap().current.as_deref(), Some("feature"));
+
+        // Switching to the already-active branch is a no-op.
+        branch_checkout(&cwd, "feature", false, None).expect("idempotent switch");
+
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn rejects_invalid_duplicate_missing_dirty_and_worktree_locked_branches() {
+        let repo = setup_repo();
+        let cwd = repo.to_string_lossy().to_string();
+
+        assert!(branch_checkout(&cwd, "", true, None).is_err());
+        assert!(branch_checkout(&cwd, "-bad", true, None).is_err());
+        assert!(branch_checkout(&cwd, "bad..name", true, None).is_err());
+        assert!(branch_checkout(&cwd, "main", true, None).unwrap_err().contains("already exists"));
+        assert!(branch_checkout(&cwd, "nope", false, None).unwrap_err().contains("was not found"));
+        assert!(branch_checkout(&cwd, "from-missing", true, Some("ghost")).unwrap_err().contains("was not found"));
+
+        // Conflicting uncommitted edits refuse a branch switch cleanly.
+        branch_checkout(&cwd, "topic", true, None).unwrap();
+        std::fs::write(repo.join("README.md"), "topic change\n").unwrap();
+        stage(&cwd, &["README.md".into()]).unwrap();
+        commit(&cwd, "topic edit", false).unwrap();
+        branch_checkout(&cwd, "main", false, None).unwrap();
+        std::fs::write(repo.join("README.md"), "uncommitted main edit\n").unwrap();
+        let dirty_err = branch_checkout(&cwd, "topic", false, None).unwrap_err();
+        assert!(dirty_err.contains("Uncommitted changes"), "unexpected error: {dirty_err}");
+        discard(&cwd, &["README.md".into()]).unwrap();
+
+        // A branch checked out in a linked worktree cannot be checked out in the main tree.
+        let wt = worktree_add(&cwd, "linked").unwrap();
+        let locked_err = branch_checkout(&cwd, &wt.branch, false, None).unwrap_err();
+        assert!(locked_err.contains("another worktree"), "unexpected error: {locked_err}");
+        let _ = worktree_remove(&wt.path, true);
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }

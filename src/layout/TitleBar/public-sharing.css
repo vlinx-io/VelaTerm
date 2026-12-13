@@ -585,3 +585,115 @@
     transition: none;
   }
 }
+
+.public-sharing-auth-code-intro {
+  color: var(--text-dim);
+  font-size: var(--ui-fs-xs);
+  line-height: 1.55;
+}
+
+.public-sharing-inline-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--red, #d64c4c) 32%, var(--border));
+  border-radius: var(--r-md, 8px);
+  color: var(--red, #d64c4c);
+  background: color-mix(in srgb, var(--red, #d64c4c) 8%, transparent);
+  font-size: var(--ui-fs-xs);
+  line-height: 1.5;
+}
+
+.public-sharing-inline-error svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.public-sharing .public-sharing-code-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.public-sharing-code-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--bg-0);
+  font-family: var(--font-mono);
+  font-size: var(--ui-fs-sm);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.public-sharing-code-input:focus {
+  outline: 2px solid var(--accent-line, var(--accent));
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.public-sharing-auth-code-active,
+.public-sharing-auth-code-idle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.public-sharing-auth-code-display {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+}
+
+.public-sharing-auth-code-value {
+  display: inline-block;
+  padding: 8px 14px;
+  border: 1px solid var(--accent-line, var(--accent));
+  border-radius: var(--r-md, 8px);
+  color: var(--text);
+  background: var(--bg-0);
+  font-family: var(--font-mono);
+  font-size: var(--ui-fs-xl);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
+.public-sharing-auth-code-countdown,
+.public-sharing-auth-code-expired {
+  color: var(--text-mid);
+  font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.public-sharing-auth-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.public-sharing-auth-code-warning {
+  color: var(--text-dim);
+  font-size: var(--ui-fs-2xs);
+  line-height: 1.55;
+}
+
+@media (max-width: 520px) {
+  .public-sharing .public-sharing-code-form {
+    grid-template-columns: 1fr;
+  }
+
+  .public-sharing .public-sharing-code-form .public-sharing-button {
+    width: 100%;
+  }
+}

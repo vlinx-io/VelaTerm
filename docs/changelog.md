@@ -1,11 +1,28 @@
 # Changelog
 
-> Created: 2026-07-09 16:10 · Updated: 2026-12-04
+> Created: 2026-07-09 16:10 · Updated: 2026-12-13
 
 All notable changes to VelaTerm are documented here, newest first.
 v0.1.91 is the first public release; earlier version numbers were internal iterations and are not covered.
 
 ---
+
+## v0.3.10 — 2026-12-13
+
+- ⏰ Added built-in Scheduled Tasks with a dedicated activity bar workbench and `vcron` CLI to run shell commands or native AI agent sessions (including Antigravity, Claude, Codex, and all chat-capable agents) on cron, interval, or one-time schedules with missed-run catch-up.
+- 🖥️ Added standalone `vela-server` distribution with one-line install scripts, background service management, device pairing, and built-in self-update commands.
+- 🤖 Added Factory Droid (terminal and conversation views with credit and token usage) and Amp (conversation view with remaining credit and session billing in the Info panel) as supported AI agents.
+- 🧭 Upgraded orchestration workflows with centralized coordinator routing, delegated permission prompts surfacing to the coordinator, an Orchestration Details modal, and up to 12 concurrent execution slots.
+- 💬 Enhanced conversation view with an optional Markdown composer, inline and block LaTeX math formula rendering with copyable source, and one-click viewing of plan proposals in a dedicated tab.
+- 🎬 Added built-in video, audio, and PDF viewing directly in document tabs (including via `vopen`) with smooth seeking and a desktop Open with default app fallback.
+- 🔀 Added a sidebar Git submenu for projects, groups, and sessions—covering branch switching and creation, Fetch/Pull/Push, merging, and worktrees—and streamlined the New Agent Session dialog with collapsible Advanced options.
+- 🗂️ You can now convert top-level collection groups into sub-collections, bind groups to a project directory so sessions inherit its workspace and Knowledge Base, keep collections focused as containers while preserving existing sessions, and access the same sort options from the sidebar filter and footer menus.
+- ⚡ Upgraded ZCode with instant first-message display, official MCP and inline sign-in support, workspace hook review approvals, full-text history search, history images and subagent expansion, one-click updates, and Plan/Execute orchestration.
+- 🔑 Added 12-character one-time authorization codes in the Account panel to link desktop apps, `vela-server link`, and mobile devices without re-entering credentials, alongside Mobile App v0.1.3.
+- ✨ Enabled inline `/skill` autocomplete anywhere inside conversation prompts across all chat agents, added `vapp session create` for creating and chaining sessions directly, and added Antigravity support to the archived-session Knowledge Organizer.
+- 🍎 Bundled macOS Hardened Runtime entitlements and system privacy descriptions so terminal subprocesses request permissions smoothly, exposed native directory picker options to plugins, and refined CJK heading typography and dark composer contrast.
+- 🪟 Windows: fixed opening files and `vopen` paths with a leading slash before drive letters, and fixed `vela --help` and `--version` printing output reliably in Command Prompt and GUI consoles.
+- 🛠️ Preserved open terminal tabs when launching another session, skipped non-message Claude data-flow records during history indexing, and fixed Smart Rename cleanly extracting titles from nested responses.
 
 ## v0.3.9 — 2026-12-04
 

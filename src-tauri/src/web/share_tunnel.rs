@@ -24,11 +24,49 @@
 use crate::host::AppCtx;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
+
+/// Tracks data directories whose outbound relay WebSocket is currently established.
+static CONNECTED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+struct ConnectedGuard(Option<PathBuf>);
+
+impl ConnectedGuard {
+    fn enter(app: &AppCtx) -> Self {
+        let dir = app.data_dir().ok();
+        if let Some(ref d) = dir {
+            if let Ok(mut set) = CONNECTED.get_or_init(Default::default).lock() {
+                set.insert(d.clone());
+            }
+        }
+        Self(dir)
+    }
+}
+
+impl Drop for ConnectedGuard {
+    fn drop(&mut self) {
+        if let Some(ref d) = self.0 {
+            if let Ok(mut set) = CONNECTED.get_or_init(Default::default).lock() {
+                set.remove(d);
+            }
+        }
+    }
+}
+
+/// Whether the outbound account relay tunnel for `data_dir` currently holds a live WebSocket connection.
+pub fn is_connected(data_dir: &Path) -> bool {
+    CONNECTED
+        .get_or_init(Default::default)
+        .lock()
+        .map(|set| set.contains(data_dir))
+        .unwrap_or(false)
+}
 
 const TYPE_OPEN_HTTP: u8 = 1;
 const TYPE_HTTP_DATA: u8 = 2;
@@ -124,6 +162,7 @@ async fn connect_once(
     let (socket, _) = tokio_tungstenite::connect_async(request)
         .await
         .map_err(|e| format!("cannot reach the account service: {e}"))?;
+    let _connected = ConnectedGuard::enter(app);
     // Each new connection starts without shared scopes; confirm the host's current snapshot immediately.
     let sync_app = app.clone();
     if !matches!(tokio::task::spawn_blocking(move || super::public_relay::sync(&sync_app)).await, Ok(Ok(()))) {

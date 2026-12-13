@@ -442,6 +442,18 @@ class VelaRemotePlugin : Plugin() {
     }
     private class AccountFailure(val code: String, message: String) : IllegalArgumentException(message)
     private var accountAttempt: JSONObject? = null
+    private fun normalizeAuthCode(raw: String): String? {
+        // 30 unambiguous uppercase alphanumeric characters (excludes 0, 1, I, L, O, U).
+        val alphabet = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
+        val cleaned = StringBuilder(12)
+        for (ch in raw) {
+            if (ch.isWhitespace() || ch == '-') continue
+            val upper = ch.uppercaseChar()
+            if (upper !in alphabet || cleaned.length >= 12) return null
+            cleaned.append(upper)
+        }
+        return if (cleaned.length == 12) cleaned.toString() else null
+    }
     private fun accountRequest(path: String, token: String? = null, body: JSONObject? = null): Any {
         val connection = java.net.URL("https://velaterm.com$path").openConnection() as javax.net.ssl.HttpsURLConnection
         try {
@@ -449,6 +461,28 @@ class VelaRemotePlugin : Plugin() {
             token?.let {connection.setRequestProperty("Authorization","Bearer $it")}
             if(body != null) {connection.requestMethod="POST";connection.doOutput=true;connection.setRequestProperty("Content-Type","application/json");connection.outputStream.use {it.write(body.toString().toByteArray(StandardCharsets.UTF_8))}}
             val status=connection.responseCode
+            if(path == "/api/device-link/redeem-code") {
+                if(status == 429) throw AccountFailure("ACCOUNT_AUTH_CODE_RATE_LIMITED", texts.get("mobile.native.authCodeRateLimited"))
+                if(status == 400) {
+                    val errorText = try {
+                        connection.errorStream?.bufferedReader(StandardCharsets.UTF_8)?.use { reader ->
+                            val buf = CharArray(8192)
+                            val sb = StringBuilder()
+                            var total = 0
+                            while (total < 65536) {
+                                val read = reader.read(buf)
+                                if (read <= 0) break
+                                sb.append(buf, 0, minOf(read, 65536 - total))
+                                total += read
+                            }
+                            sb.toString()
+                        } ?: ""
+                    } catch (_: Exception) { "" }
+                    val errorCode = try { if (errorText.isNotBlank()) JSONObject(errorText).optString("code") else "" } catch (_: Exception) { "" }
+                    if(errorCode == "invalid_or_expired_code") throw AccountFailure("ACCOUNT_AUTH_CODE_INVALID", texts.get("mobile.native.authCodeInvalid"))
+                    if(errorCode == "invalid_request") throw AccountFailure("ACCOUNT_AUTH_CODE_INVALID_REQUEST", texts.get("mobile.native.authCodeInvalidRequest"))
+                }
+            }
             if(path.endsWith("/poll") && status in listOf(401,404)) throw AccountFailure("ACCOUNT_LOGIN_EXPIRED",texts.get("mobile.native.loginRequestExpired"))
             if(status==401) throw AccountFailure("ACCOUNT_AUTH_REQUIRED",texts.get("mobile.native.sessionExpired"))
             if(status !in 200..299) fail(texts.get("mobile.native.accountServiceUnavailable"))
@@ -484,6 +518,24 @@ class VelaRemotePlugin : Plugin() {
                 val value=accountRequest("/api/device-link/$code/poll",attempt.getString("pollToken"),JSONObject())
                 if(value is JSONObject) {store.put("accountToken",value.getString("token"));store.remove("accountAttempt");writeStore(store);accountAttempt=null;JSObject().put("linked",true)}
                 else JSObject().put("linked",false)
+            }
+            "redeemCode" -> {
+                val normalized = normalizeAuthCode(call.getString("code") ?: "")
+                    ?: throw AccountFailure("ACCOUNT_AUTH_CODE_INVALID", texts.get("mobile.native.authCodeInvalid"))
+                val key = org.bouncycastle.crypto.params.X25519PrivateKeyParameters(java.security.SecureRandom())
+                val deviceName = (android.os.Build.MODEL ?: "Android").trim().ifEmpty { "Android" }.take(120)
+                val input = JSONObject()
+                    .put("code", normalized)
+                    .put("name", deviceName)
+                    .put("publicKey", Base64.encodeToString(key.generatePublicKey().encoded, Base64.NO_WRAP))
+                val value = accountRequest("/api/device-link/redeem-code", body = input) as JSONObject
+                val credential = value.optString("token").takeIf { it.isNotBlank() }
+                    ?: fail(texts.get("mobile.native.accountServiceUnavailable"))
+                store.put("accountToken", credential)
+                store.remove("accountAttempt")
+                writeStore(store)
+                accountAttempt = null
+                JSObject().put("linked", true)
             }
             "status" -> (if(token==null) JSObject().put("linked",false) else JSObject((accountRequest("/api/device-link/host/status",token) as JSONObject).toString())).put("pending",accountAttempt!=null)
             "devices" -> JSObject().put("devices",accountRequest("/api/device-link/host/remote",token ?: fail(texts.get("mobile.native.signInFirst"))))

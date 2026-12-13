@@ -1,9 +1,25 @@
 import { act, renderHook } from "@testing-library/react";
-import { beforeEach, expect, it } from "vitest";
-import { lockGroupNavigation, navigateNewGroup, newGroupDialogUrl, readGroupDraft, readNewGroupRoute, useNewGroupRoute, writeGroupDraft } from "./groupNavigation";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  groupProjectDialogUrl,
+  lockGroupNavigation,
+  navigateGroupProject,
+  navigateNewGroup,
+  newGroupDialogUrl,
+  readGroupDraft,
+  readNewGroupRoute,
+  useNewGroupRoute,
+  writeGroupDraft,
+  writeGroupProjectDraft,
+} from "./groupNavigation";
 
 beforeEach(() => {
   lockGroupNavigation(false);
+  window.history.replaceState(null, "", "/");
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
 });
 
@@ -50,4 +66,40 @@ it("renders a URL-backed group form only in the sidebar hook owner", () => {
   const { result, unmount } = renderHook(() => useNewGroupRoute(false));
   expect(result.current).toBeNull();
   unmount();
+});
+
+it.each(["tauri://localhost", "tauri://localhost/", "http://localhost:23147/"])(
+  "clears group dialog params to full origin URL %s",
+  (base) => {
+    vi.stubGlobal("window", {
+      location: { href: `${base}?groupDialog=project&groupId=g1&groupProject=p1` },
+    });
+    expect(groupProjectDialogUrl(null)).toBe(base);
+    expect(newGroupDialogUrl(null)).toBe(base);
+  },
+);
+
+it("passes full url.href strings to history APIs on tauri://localhost", () => {
+  const pushState = vi.fn();
+  const replaceState = vi.fn();
+  const dispatchEvent = vi.fn();
+  vi.stubGlobal("window", {
+    location: {
+      href: "tauri://localhost?groupDialog=project&groupId=g1",
+      search: "?groupDialog=project&groupId=g1",
+    },
+    history: { pushState, replaceState },
+    dispatchEvent,
+  });
+
+  writeGroupProjectDraft("proj-1");
+  expect(replaceState).toHaveBeenCalledWith(
+    null,
+    "",
+    "tauri://localhost?groupDialog=project&groupId=g1&groupProject=proj-1",
+  );
+
+  navigateGroupProject(null);
+  expect(pushState).toHaveBeenCalledWith(null, "", "tauri://localhost");
+  expect(dispatchEvent).toHaveBeenCalled();
 });

@@ -175,7 +175,8 @@ fn native_kiro_readonly_structure_audit() {
         let local_id={
             let conn=ctx.db().conn.lock().unwrap();
             let project=crate::db::repo::create_virtual_project(&conn,"Native format audit").unwrap();
-            let record=crate::db::repo::create_session(&conn,&project.id,None,"Audit",crate::models::SessionKind::Kiro,None,None,None,None,None).unwrap();
+            let group=crate::db::repo::create_group(&conn,&project.id,None,"Default").unwrap();
+            let record=crate::db::repo::create_session(&conn,&project.id,Some(&group.id),"Audit",crate::models::SessionKind::Kiro,None,None,None,None,None).unwrap();
             crate::db::repo::set_agent_session_id(&conn,&record.id,&id,crate::models::SessionKind::Kiro).unwrap();record.id
         };
         let transcript=crate::command_core::read_agent_transcript(&ctx,&local_id).expect("Native transcript API must resolve");

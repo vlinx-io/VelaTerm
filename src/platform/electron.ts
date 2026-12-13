@@ -33,6 +33,7 @@ import type {
   FontCapability,
   NotifyCapability,
   OpenerCapability,
+  PickDirectoryOptions,
   PickFileOptions,
   Platform,
   QuitCapability,
@@ -55,7 +56,7 @@ import type {
 interface VlxNativeBridge {
   fontCatalog?(): Promise<FontCatalog>;
   saveFile(opts?: SaveFileOptions): Promise<string | null>;
-  pickDirectory(): Promise<string | null>;
+  pickDirectory(opts?: PickDirectoryOptions): Promise<string | null>;
   pickFile(opts?: PickFileOptions): Promise<string | null>;
   pathForFile?(file: File): string;
   openExternal(url: string): Promise<void>;
@@ -145,8 +146,8 @@ const dialog: DialogCapability = {
   async saveFile(opts) {
     return (await bridge()?.saveFile(opts)) ?? null;
   },
-  async pickDirectory() {
-    return (await bridge()?.pickDirectory()) ?? null;
+  async pickDirectory(opts) {
+    return (await bridge()?.pickDirectory(opts)) ?? null;
   },
   async pickFile(opts) {
     return (await bridge()?.pickFile(opts)) ?? null;

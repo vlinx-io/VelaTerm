@@ -45,8 +45,9 @@ fn resolve_target_index(app: &AppCtx, preferred_project_id: Option<&str>, cwd: &
     for project in &tree.projects {
         if preferred_project_id == Some(project.id.as_str()) { continue; }
         let candidate = may_contain(&project.root_path)
-            || tree.groups.iter().filter(|g| g.project_id == project.id).any(|g| g.worktree_path.as_deref().is_some_and(&may_contain))
-            || tree.sessions.iter().filter(|s| s.project_id == project.id).any(|s| {
+            || tree.groups.iter().filter(|g| tree.workspace_project(&g.project_id, Some(&g.id)) == project.id)
+                .any(|g| g.worktree_path.as_deref().is_some_and(&may_contain))
+            || tree.sessions.iter().filter(|s| tree.workspace_project(&s.project_id, s.group_id.as_deref()) == project.id).any(|s| {
                 s.worktree_path.as_deref().is_some_and(&may_contain) || s.cwd.as_deref().is_some_and(&may_contain)
             });
         if !candidate { continue; }
@@ -101,8 +102,16 @@ pub fn query(app: &AppCtx, args: &Value) -> Result<Value> {
     if !cwd.is_dir() { return Err("knowledge_invalid_directory".into()); }
     let indexable_cwd = cwd.parent().is_some()
         && crate::host::home_dir().as_deref() != Some(cwd.as_path());
+    // A session under a collection prefers the project its group is bound to.
+    let preferred = match &session {
+        Some(s) => {
+            let conn = app.db().conn.lock().map_err(|e| e.to_string())?;
+            crate::db::repo::session_workspace_project(&conn, &s.id)?.map(|(id, _)| id)
+        }
+        None => None,
+    };
     let (index, runtime) = if indexable_cwd {
-        resolve_target_index(app, session.as_ref().map(|s| s.project_id.as_str()), &cwd)?
+        resolve_target_index(app, preferred.as_deref(), &cwd)?
     } else {
         (None, super::runtime::status(app)?)
     };

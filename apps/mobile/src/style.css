@@ -105,3 +105,8 @@ button.danger{background:var(--danger-bg);border-color:var(--danger-border);colo
 .push-controls { display: flex; flex-direction: column; gap: 16px; }
 .push-controls label { margin: 0; font-size: 16px; }
 .push-controls button, .push-controls select { min-height: 48px; font-size: 16px; }
+.auth-code-section { display: flex; flex-direction: column; gap: 12px; padding-top: 20px; border-top: 1px solid var(--border); }
+.auth-code-section h3, .auth-code-section p { margin: 0; }
+.auth-code-section h3 { font-size: 17px; }
+.auth-code-form { display: flex; flex-direction: column; gap: 12px; margin-top: 0; }
+.auth-code-input { margin-top: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; letter-spacing: 0.08em; text-transform: uppercase; }

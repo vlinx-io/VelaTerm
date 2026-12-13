@@ -10,7 +10,7 @@ description: >-
   as orchestration planner with these execution sessions", or "switch to the dark theme". By default the
   user confirms every action in VelaTerm before it runs; pass `--yes` when the user authorized unattended
   execution. Available only inside VelaTerm-hosted local sessions.
-argument-hint: "catalog [area] | session list [project] | session create-group|rename|move|sort|kill|orchestrate ... [--yes] | do [--yes] '<JSON actions>' | status <id>"
+argument-hint: "catalog [area] | session list [project] | session create|create-group|rename|move|sort|kill|orchestrate ... [--yes] | do [--yes] '<JSON actions>' | status <id>"
 allowed-tools: Bash(vapp:*)
 ---
 
@@ -42,6 +42,7 @@ names are often long and similar. Other areas take ids exactly as listed.
 ## 2. One sidebar change
 
 ```bash
+vapp session create <project> [--group <group>] [--parent-session <session>] [--agent <kind|self>] [--title <name>] [--model <model>] [--effort <level>] [--permission <mode>] [--engine <chat|tui>] [--worktree] [--worktree-name <name>] [--cwd <path>] [--prompt <text>]
 vapp session create-group <project> [--parent-group <group>] <name>
 vapp session rename <item> <new name>
 vapp session move <item> --group <group>          # into a group
@@ -54,6 +55,12 @@ vapp session kill <session>                       # end a running session's proc
 vapp session orchestrate [--planner <session>] [--executor <id,...>] [--review] [--split] [--worktree none|each] [--no-reparent] [--prompt <text>]
 ```
 
+`vapp session create` (action kind `newSession`, alias `vapp session new`) creates a session directly on the host and returns its `createdId`:
+
+- Omit `--agent` (or pass `--agent self`) to match the calling session's agent kind (Antigravity, Claude, Codex, etc.); pass `--agent terminal` for a plain terminal.
+- Pass `--prompt <text>` to start a chat-capable agent session and dispatch its first task immediately on the host (for agents whose default view is terminal, `vapp` automatically selects `chat` when `--prompt` is given; TUI-only agents such as `crush`, `kiro`, `zoo` and explicit `--engine tui` cannot receive `--prompt`).
+- Use `vapp do` with `"as": "s1"` to chain `createGroup` → `newSession` → `openSession` / `rename` / `move` in one request.
+
 `sort --by name` orders numbers by value (lesson 2 before lesson 10). Sessions and subgroups are sorted
 separately. With `--order`, items you leave out keep their relative order after the listed ones.
 
@@ -63,13 +70,24 @@ extendable active workflow — without creating a new command session:
 
 - Omit `--planner` (or pass `--planner self`) to make the current session the command (planner) session.
 - Pass `--executor id1,id2` (or repeat `--executor`, or pass executor IDs positionally) to bind 1–12
-  existing execution sessions; omit executors to start a command-only workflow.
+  concurrently active execution sessions; omit executors to start a command-only workflow.
+- **Concurrency limit, not a lifetime total limit:** At most 12 execution tasks may be **concurrently active**
+  at once, with **no limit on cumulative tasks or execution sessions across the workflow's lifetime**. As soon
+  as a task completes (`vflow finish <task-workflow-id>`) or stops (`vflow stop <task-workflow-id>`), its slot
+  is released so you can create and append the next wave of execution sessions under the **same `workflowId`**
+  (including upgrading a 0- or 1-executor workflow into a multi-task workflow, or chaining `newSession` with
+  `"as": "w1"` + `bindOrchestration` with `"executorIds": ["$w1"]` in one `vapp do` request). Never fall back
+  to unbound `vspawn` merely because total stories exceed 12 — run them in waves of up to 12 concurrent
+  execution sessions within the orchestration workflow.
 - By default, execution sessions are nested under the command session in the sidebar (`--no-reparent`
   keeps their current tree position).
 - When `status` is `done`, the output includes `workflowId` (and `tasks` for multi-executor workflows)
-  so the command session can immediately continue with `vflow status` / `vflow dispatch`. When the
-  command session itself invoked `vapp` synchronously, VelaTerm records the binding without queuing a
-  redundant wake-up prompt onto it; when another session binds it, VelaTerm notifies the command session.
+  so the command session can immediately continue with `vflow dispatch` (following
+  `vspawn/references/plan-execute.md`: after dispatching, end your turn and wait for child sessions to
+  report back on their own; never schedule timers/cron tasks or proactively query child session status
+  unless the user explicitly asks). When the command session itself invoked `vapp` synchronously,
+  VelaTerm records the binding without queuing a redundant wake-up prompt onto it; when another session
+  binds it, VelaTerm notifies the command session.
 
 ## 3. Several actions at once
 
@@ -106,12 +124,12 @@ in your tool call, or run it in the background. It then prints each action's `st
 `createdId` for new items), `failed` (with `error`) or `dismissed` (the user skipped it). An action that
 needs an item the user skipped or that failed to be created fails too.
 
-Add `--yes` (aliases `-y`, `--no-confirm`) on `vapp do` or `vapp session create-group|rename|move|sort|kill|orchestrate`
+Add `--yes` (aliases `-y`, `--no-confirm`) on `vapp do` or `vapp session create|create-group|rename|move|sort|kill|orchestrate`
 when the user asked to apply the change directly without confirmation (or authorized unattended
 reorganization):
 
 - The whole request is still validated first; if any action is invalid, nothing runs.
-- Backend actions (sidebar organization, single-folder `importProject`, `killProcess`, `bindOrchestration`,
+- Backend actions (sidebar organization, `newSession`, single-folder `importProject`, `killProcess`, `bindOrchestration`,
   knowledge-base `registerVault` / `favorite`) run immediately on the host and return settled results at once.
 - Window actions (settings, opening files/sessions/forms) run automatically in the connected app window
   without stealing session focus.

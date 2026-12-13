@@ -46,6 +46,15 @@ enum Fork {
     Requested,
 }
 
+/// First user turn accepted onto the timeline while the ZCode handshake or subscription is still running.
+#[derive(Clone)]
+pub(in crate::agent::chat::engine) struct StartupPrompt {
+    pub id: String,
+    pub text: String,
+    pub images: Vec<ChatImage>,
+    pub sent_at: u64,
+}
+
 /// Everything the engine keeps about the ZCode side of one session.
 #[derive(Default)]
 pub(super) struct ZcodeState {
@@ -68,14 +77,34 @@ pub(super) struct ZcodeState {
     interactions: HashSet<String>,
     /// The latest error the server reported for the session, drawn when a turn fails.
     last_error: Option<String>,
+    /// Error row id written with the generic fallback when `turnHeader` failed before `control.lastError` arrived.
+    fallback_error_row: Option<String>,
     /// The model catalogue in the composer's shape.
     pub(super) models: Vec<Value>,
     /// Large frames arrive as fragments sharing a logical id.
     fragments: HashMap<String, Vec<Option<String>>>,
     history_requested: bool,
+    /// Whether the draft session used to fetch the model and command catalogues has been requested.
+    catalog_requested: bool,
+    /// Deferred until the parked opening turn finishes sending so the draft session never runs ahead of it.
+    catalog_deferred: bool,
+    /// User input rows whose image attachments have already been scheduled for async hydration.
+    fetched_attachment_rows: HashSet<i64>,
+    /// Hydrated image attachments by server row id so subsequent row upserts keep loaded images.
+    hydrated_images: HashMap<i64, Vec<ChatImage>>,
+    /// Hydrated child rows for ZCode `subagent` rows by server row id.
+    hydrated_subagents: HashMap<i64, Vec<ChatRow>>,
+    /// Last subagent status fetched per server row id so completion triggers a final refresh.
+    subagent_fetch_states: HashMap<i64, String>,
     /// A resumed conversation becomes ready with its first snapshot, not with the subscription's answer:
     /// the answer arrives before the history it opens, and a message drawn in between would sit above it.
     ready_on_snapshot: bool,
+    /// First message accepted onto the timeline before the process becomes ready.
+    pub(in crate::agent::chat::engine) startup_prompt: Option<StartupPrompt>,
+    /// Set once startup fails so a concurrent or later send never parks a prompt on a dead handshake.
+    pub(in crate::agent::chat::engine) startup_failed: bool,
+    /// Set once `mark_ready` consumes any `startup_prompt` and marks the process ready.
+    pub(in crate::agent::chat::engine) startup_finished: bool,
     fork: Fork,
     /// A `zcode login` the account panel started and is waiting on.
     pub(in crate::agent::chat::engine) login: Option<Arc<std::sync::Mutex<std::process::Child>>>,
@@ -126,6 +155,22 @@ fn plan_error(proc: &ChatProcess, message: String) -> String {
     }
 }
 
+/// Extract the most informative error text from a ZCode `control` object.
+fn control_error(control: &Value) -> Option<String> {
+    let last = control.get("lastError")?;
+    for key in ["message", "underlyingErrorMessage", "detail", "underlyingErrorDetail"] {
+        if let Some(message) = last
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        {
+            return Some(message.to_string());
+        }
+    }
+    None
+}
+
 fn workspace(proc: &ChatProcess) -> Result<String, String> {
     proc.cwd
         .clone()
@@ -133,9 +178,11 @@ fn workspace(proc: &ChatProcess) -> Result<String, String> {
         .ok_or_else(|| "ZCode needs a working directory for this conversation".to_string())
 }
 
-/// Send the opening requests: the saved account, without which the server holds no plan and lists no model;
-/// a capability probe that also waits out ZCode's storage start; and a draft session whose answer carries the
-/// model catalogue and slash commands without persisting anything. The server answers them in order.
+/// Send the opening requests: the saved account, without which the server holds no plan and lists no model,
+/// and a capability probe that also waits out ZCode's storage start. The draft session that fetches the
+/// model catalogue and slash commands is deferred until the conversation is ready (and after any parked
+/// first message is dispatched) so its workspace/MCP initialization never delays `v4/conversation/subscribe`
+/// or the opening turn.
 pub(super) fn bootstrap(proc: &Arc<ChatProcess>, account: Option<crate::agent::zcode_account::Account>, fork: bool) {
     let account = account.map(Arc::new);
     {
@@ -150,14 +197,108 @@ pub(super) fn bootstrap(proc: &Arc<ChatProcess>, account: Option<crate::agent::z
     }
     let id = proc.request_id("zcode_capabilities");
     let _ = proc.write(&wire::request(&id, "runtime/capabilities", json!({})));
+}
+
+fn apply_catalog_result(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, result: &Value) {
+    let available = result
+        .pointer("/settings/model/available")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let models = wire::to_chat_models(&available);
+    if !models.is_empty() {
+        proc.zcode.lock().unwrap().models = models;
+        emit(app, session_id, json!({"type":"models"}));
+    }
+    if let Some(commands) = result.get("slashCommands").and_then(Value::as_array) {
+        update_commands(app, session_id, proc, commands);
+    }
+    // The draft only existed to answer this; release it.
+    if let Some(draft) = result.pointer("/session/sessionId").and_then(Value::as_str) {
+        let id = proc.request_id("zcode_close_draft");
+        let _ = proc.write(&wire::request(&id, "session/close", json!({"sessionId": draft})));
+    }
+}
+
+fn fetch_presentation(proc: &Arc<ChatProcess>, cwd: &str) {
+    let ws = json!({"workspacePath": cwd, "workspaceKey": cwd});
+    let pres_id = proc.request_id("zcode_presentation");
+    let _ = proc.write(&wire::request(
+        &pres_id,
+        "workspace/readPresentation",
+        json!({"workspace": ws}),
+    ));
+}
+
+/// Request a throwaway draft session and workspace presentation once per process to populate the model and
+/// slash-command catalogues (including workspace custom commands and plugin skills).
+fn fetch_catalog(proc: &Arc<ChatProcess>) {
+    let should_request = {
+        let mut state = proc.zcode.lock().unwrap();
+        !std::mem::replace(&mut state.catalog_requested, true)
+    };
+    if !should_request {
+        return;
+    }
     if let Ok(cwd) = workspace(proc) {
+        let ws = json!({"workspacePath": cwd, "workspaceKey": cwd});
         let id = proc.request_id("zcode_catalog");
         let _ = proc.write(&wire::request(
             &id,
             "session/create",
-            json!({"workspace": {"workspacePath": cwd, "workspaceKey": cwd}}),
+            json!({"workspace": ws}),
         ));
+        fetch_presentation(proc, &cwd);
     }
+}
+
+/// Whether `send_turn` needs the model catalogue before building `modelSelection` so it can supply a
+/// model's required default reasoning level when the user picked a model without an explicit effort.
+fn needs_catalog_for_selection(proc: &ChatProcess) -> bool {
+    let has_model = proc.model.lock().unwrap().is_some();
+    let has_effort = proc
+        .effort
+        .lock()
+        .unwrap()
+        .as_deref()
+        .is_some_and(|e| !e.trim().is_empty());
+    has_model && !has_effort && proc.zcode.lock().unwrap().models.is_empty()
+}
+
+/// Synchronously load the model catalogue on the sending worker thread before dispatching a turn that
+/// carries a model without an explicit reasoning level.
+fn fetch_catalog_sync(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, cwd: &str) {
+    let ws = json!({"workspacePath": cwd, "workspaceKey": cwd});
+    if let Ok(result) = proc.request_and_wait("zcode_catalog_sync", |id| {
+        wire::request(id, "session/create", json!({"workspace": ws}))
+    }) {
+        apply_catalog_result(app, session_id, proc, &result);
+        let should_fetch_presentation = {
+            let mut state = proc.zcode.lock().unwrap();
+            state.catalog_deferred = false;
+            !std::mem::replace(&mut state.catalog_requested, true)
+        };
+        if should_fetch_presentation {
+            fetch_presentation(proc, cwd);
+        }
+    }
+}
+
+fn update_commands(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, raw_commands: &[Value]) {
+    let normalized = wire::slash_commands(raw_commands);
+    if normalized.is_empty() {
+        return;
+    }
+    let merged = {
+        let mut guard = proc.commands.lock().unwrap();
+        let next = wire::merge_slash_commands(&guard, &normalized);
+        if next == *guard {
+            return;
+        }
+        *guard = next.clone();
+        next
+    };
+    emit(app, session_id, json!({"type":"commands","commands":merged}));
 }
 
 // ─────────────────────────── Incoming ───────────────────────────
@@ -177,17 +318,46 @@ pub(super) fn handle_line(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess
                     // An OAuth sign-in exchanges its token with the platform first; this thread reads the
                     // agent's output and must not wait on the network.
                     Some(account) if account.runtime_headers_need_network(&params) => {
-                        let proc = proc.clone();
+                        let (app, session_id, proc) = (app.clone(), session_id.to_string(), proc.clone());
                         std::thread::spawn(move || {
-                            let _ = proc.write(&wire::reply(&id, account.runtime_headers(&params)));
+                            let outcome = account.runtime_headers_outcome(&params);
+                            if outcome.signed_out {
+                                super::auth::zcode::require(&app, &session_id, &proc);
+                            }
+                            let _ = proc.write(&wire::reply(&id, outcome.reply));
                         });
                     }
                     Some(account) => {
-                        let _ = proc.write(&wire::reply(&id, account.runtime_headers(&params)));
+                        let outcome = account.runtime_headers_outcome(&params);
+                        if outcome.signed_out {
+                            super::auth::zcode::require(app, session_id, proc);
+                        }
+                        let _ = proc.write(&wire::reply(&id, outcome.reply));
                     }
                     None => {
+                        super::auth::zcode::require(app, session_id, proc);
                         let refusal = json!({"headersApplied": false, "errorMessage": "Sign in to ZCode to use this plan."});
                         let _ = proc.write(&wire::reply(&id, refusal));
+                    }
+                }
+            }
+            // Official built-in MCP servers and plugin commands request platform auth headers from the host.
+            "interaction/requestOfficialMcpAuthHeaders" => {
+                let account = proc.zcode.lock().unwrap().account.clone();
+                match account {
+                    // An OAuth sign-in may exchange a project token over the network; keep the stdout reader
+                    // thread non-blocking by resolving it on a worker thread.
+                    Some(account) if account.official_mcp_auth_headers_need_network(&params) => {
+                        let proc = proc.clone();
+                        std::thread::spawn(move || {
+                            let _ = proc.write(&wire::reply(&id, account.official_mcp_auth_headers(&params)));
+                        });
+                    }
+                    Some(account) => {
+                        let _ = proc.write(&wire::reply(&id, account.official_mcp_auth_headers(&params)));
+                    }
+                    None => {
+                        let _ = proc.write(&wire::reply(&id, json!({"ok": false, "reason": "official_auth_unavailable"})));
                     }
                 }
             }
@@ -234,6 +404,10 @@ fn handle_response(
     }
     match kind {
         Some("zcode_capabilities") => {
+            if let Some(message) = error {
+                fail_start(app, session_id, proc, Some(&format!("ZCode could not start: {message}")));
+                return;
+            }
             let resume = proc.agent_session_id.lock().unwrap().clone();
             match resume {
                 Some(native) => subscribe(proc, &native),
@@ -249,31 +423,19 @@ fn handle_response(
         }
         Some("zcode_subscribe") => {
             if let Some(message) = error {
-                emit(app, session_id, json!({"type":"error","message":format!("ZCode could not open this conversation: {message}")}));
+                fail_start(app, session_id, proc, Some(&format!("ZCode could not open this conversation: {message}")));
                 return;
             }
             on_subscribed(proc, &result);
         }
         Some("zcode_catalog") => {
-            let available = result
-                .pointer("/settings/model/available")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let models = wire::to_chat_models(&available);
-            if !models.is_empty() {
-                proc.zcode.lock().unwrap().models = models;
-                emit(app, session_id, json!({"type":"models"}));
-            }
-            if let Some(commands) = result.get("slashCommands").and_then(Value::as_array) {
-                let normalized = wire::slash_commands(commands);
-                *proc.commands.lock().unwrap() = normalized.clone();
-                emit(app, session_id, json!({"type":"commands","commands":normalized}));
-            }
-            // The draft only existed to answer this; release it.
-            if let Some(draft) = result.pointer("/session/sessionId").and_then(Value::as_str) {
-                let id = proc.request_id("zcode_close_draft");
-                let _ = proc.write(&wire::request(&id, "session/close", json!({"sessionId": draft})));
+            apply_catalog_result(app, session_id, proc, &result);
+        }
+        Some("zcode_presentation") => {
+            if error.is_none() {
+                if let Some(commands) = result.get("slashCommands").and_then(Value::as_array) {
+                    update_commands(app, session_id, proc, commands);
+                }
             }
         }
         Some("zcode_command") => {
@@ -286,10 +448,98 @@ fn handle_response(
 }
 
 fn mark_ready(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
-    if !proc.ready.swap(true, Ordering::Relaxed) {
+    let (startup_prompt, opening) = {
+        let mut state = proc.zcode.lock().unwrap();
+        state.startup_finished = true;
+        let prompt = state.startup_prompt.take();
+        let opening = !proc.ready.swap(true, Ordering::Relaxed);
+        if opening && prompt.is_some() {
+            state.catalog_deferred = true;
+        }
+        (prompt, opening)
+    };
+    if let Some(prompt) = startup_prompt {
+        let outcome = super::claim_native_writer(app, proc)
+            .and_then(|()| dispatch(app, session_id, proc, &prompt.id, &prompt.text, &prompt.images));
+        match outcome {
+            Ok(()) => {
+                emit_state(app, session_id, AgentState::Working);
+                return;
+            }
+            Err(message) => {
+                if proc.timeline.lock().unwrap().remove_row(&prompt.id) {
+                    super::flush_timeline_now(app, session_id, proc);
+                }
+                {
+                    let mut turn = proc.turn.lock().unwrap();
+                    turn.running = false;
+                    turn.started_at = None;
+                }
+                emit(app, session_id, json!({"type":"unsent","id":prompt.id,"text":prompt.text,"images":prompt.images}));
+                emit(app, session_id, json!({"type":"error","message":message}));
+                emit(app, session_id, json!({"type":"turnCompleted"}));
+                emit_state(app, session_id, AgentState::Waiting);
+                if std::mem::take(&mut proc.zcode.lock().unwrap().catalog_deferred) {
+                    fetch_catalog(proc);
+                }
+                start_waiting_message(app, session_id, proc);
+                return;
+            }
+        }
+    }
+    if opening {
+        fetch_catalog(proc);
         emit_state(app, session_id, AgentState::Waiting);
         start_waiting_message(app, session_id, proc);
     }
+}
+
+/// Return any parked opening message to the composer when the process exits before becoming ready.
+pub(super) fn finish(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
+    let startup_prompt = {
+        let mut state = proc.zcode.lock().unwrap();
+        state.startup_failed = true;
+        state.startup_prompt.take()
+    };
+    if let Some(prompt) = startup_prompt {
+        if proc.timeline.lock().unwrap().remove_row(&prompt.id) {
+            super::flush_timeline_now(app, session_id, proc);
+        }
+        emit(app, session_id, json!({"type":"turnCompleted"}));
+        emit(app, session_id, json!({"type":"unsent","id":prompt.id,"text":prompt.text,"images":prompt.images}));
+    }
+}
+
+/// Abort a failed startup handshake: return any parked opening message to the composer and close the process
+/// so the next send starts a fresh process instead of stalling on a dead one.
+fn fail_start(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, message: Option<&str>) {
+    let startup_prompt = {
+        let mut state = proc.zcode.lock().unwrap();
+        state.startup_failed = true;
+        state.startup_prompt.take()
+    };
+    if let Some(ref prompt) = startup_prompt {
+        if proc.timeline.lock().unwrap().remove_row(&prompt.id) {
+            super::flush_timeline_now(app, session_id, proc);
+        }
+    }
+    let had_running_turn = {
+        let mut turn = proc.turn.lock().unwrap();
+        let was = turn.running || turn.started_at.is_some();
+        turn.running = false;
+        turn.started_at = None;
+        was
+    };
+    if startup_prompt.is_some() || had_running_turn {
+        emit(app, session_id, json!({"type":"turnCompleted"}));
+    }
+    if let Some(prompt) = startup_prompt {
+        emit(app, session_id, json!({"type":"unsent","id":prompt.id,"text":prompt.text,"images":prompt.images}));
+    }
+    if let Some(message) = message {
+        emit(app, session_id, json!({"type":"error","message":message}));
+    }
+    super::fail_codex_start(app, session_id, proc);
 }
 
 fn subscribe(proc: &Arc<ChatProcess>, native: &str) {
@@ -412,8 +662,7 @@ fn run_fork(
 /// in it. The session stays a pending fork, so opening it again tries again.
 fn fail_fork(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, message: &str, reason: &str) {
     crate::diagnostics::record("WARN", "zcode_fork_failed", json!({"sessionId": session_id, "reason": reason}));
-    emit(app, session_id, json!({"type":"error","message":message}));
-    super::fail_codex_start(app, session_id, proc);
+    fail_start(app, session_id, proc, Some(message));
 }
 
 /// Whether this process is in the middle of a turn, its own or one ZCode started from its queue.
@@ -463,13 +712,44 @@ fn handle_frame(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, frame: 
         }
         return;
     }
-    for delta in payload.get("deltas").and_then(Value::as_array).into_iter().flatten() {
-        apply_delta(app, session_id, proc, delta);
+    if let Some(deltas) = payload.get("deltas").and_then(Value::as_array) {
+        // ZCode's `onTurnError` emits `row.upserted` (`turnHeader`, `state: "failed"`) before
+        // `state.updated` (`control.lastError`) in the same frame; capture any non-empty error first so
+        // `turn_header` draws the actual cause instead of the generic fallback.
+        for delta in deltas {
+            if delta.get("op").and_then(Value::as_str) == Some("state.updated") {
+                if let Some(message) = delta.pointer("/patch/control").and_then(control_error) {
+                    proc.zcode.lock().unwrap().last_error = Some(message);
+                }
+            }
+        }
+        for delta in deltas {
+            apply_delta(app, session_id, proc, delta);
+        }
     }
 }
 
 fn apply_snapshot(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, snapshot: &Value) {
     apply_snapshot_rows(app, session_id, proc, snapshot);
+    // Keep any optimistically parked opening message at the tail of the replayed snapshot history.
+    let parked = proc.zcode.lock().unwrap().startup_prompt.clone();
+    if let Some(prompt) = parked {
+        let reordered = {
+            let mut timeline = proc.timeline.lock().unwrap();
+            let already_last = timeline.rows.last().is_some_and(|row| row.id() == prompt.id);
+            if !already_last {
+                let mut rows: Vec<ChatRow> = timeline.rows.iter().filter(|row| row.id() != prompt.id).cloned().collect();
+                rows.push(super::user_row(prompt.id.clone(), &prompt.text, prompt.images.clone(), Some(prompt.sent_at as i64)));
+                timeline.replace_all(rows);
+                true
+            } else {
+                false
+            }
+        };
+        if reordered {
+            emit(app, session_id, reset_event(proc));
+        }
+    }
     if std::mem::take(&mut proc.zcode.lock().unwrap().ready_on_snapshot) {
         mark_ready(app, session_id, proc);
     }
@@ -528,7 +808,7 @@ fn apply_delta(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, delta: &
                 wire::apply_delta(row, path, append);
                 row.clone()
             };
-            render(proc, &row);
+            render(app, session_id, proc, &row);
         }
         "row.removed" => {
             if let Some(from) = delta.get("fromRowId").and_then(Value::as_i64) {
@@ -550,12 +830,21 @@ fn apply_state(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, key: &st
     match key {
         "config" => apply_config(app, session_id, proc, value),
         "control" => {
-            let error = value
-                .pointer("/lastError/message")
-                .and_then(Value::as_str)
-                .filter(|m| !m.is_empty())
-                .map(str::to_string);
-            proc.zcode.lock().unwrap().last_error = error;
+            if value.get("lastError").is_some() {
+                let error = control_error(value);
+                let backfill = {
+                    let mut state = proc.zcode.lock().unwrap();
+                    state.last_error = error.clone();
+                    if error.is_some() { state.fallback_error_row.take() } else { None }
+                };
+                if let (Some(err_id), Some(message)) = (backfill, error) {
+                    proc.timeline.lock().unwrap().upsert(ChatRow::Error {
+                        id: err_id,
+                        message: plan_error(proc, message),
+                    });
+                    super::flush_timeline_now(app, session_id, proc);
+                }
+            }
         }
         "pendingInteractions" => sync_interactions(app, session_id, proc, value),
         "usage" => apply_usage(app, session_id, proc, value),
@@ -622,10 +911,35 @@ fn upsert_raw(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, row: Valu
         turn_header(app, session_id, proc, raw_id, &row);
         return;
     }
-    render(proc, &row);
+    render(app, session_id, proc, &row);
 }
 
-fn render(proc: &Arc<ChatProcess>, row: &Value) {
+fn attach_hydrated_state(proc: &ChatProcess, raw_id: i64, view: &mut ChatRow) {
+    let state = proc.zcode.lock().unwrap();
+    match view {
+        ChatRow::User { images, .. } => {
+            if images.is_empty() {
+                if let Some(loaded) = state.hydrated_images.get(&raw_id) {
+                    *images = loaded.clone();
+                }
+            }
+        }
+        ChatRow::Tool { subagent, children, .. } => {
+            if let Some(loaded) = state.hydrated_subagents.get(&raw_id) {
+                *children = loaded.clone();
+                if let Some(info) = subagent.as_mut() {
+                    let tool_count = loaded.iter().filter(|r| matches!(r, ChatRow::Tool { .. })).count() as u64;
+                    if tool_count > 0 {
+                        info.tool_uses = Some(tool_count);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn render(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, row: &Value) {
     let Some(raw_id) = row.get("rowId").and_then(Value::as_i64) else { return };
     {
         let state = proc.zcode.lock().unwrap();
@@ -641,14 +955,197 @@ fn render(proc: &Arc<ChatProcess>, row: &Value) {
             }
         }
     }
-    if let Some(view) = wire::convert_row(row, wire::row_id(raw_id)) {
+    if let Some(mut view) = wire::convert_row(row, wire::row_id(raw_id)) {
+        attach_hydrated_state(proc, raw_id, &mut view);
         proc.timeline.lock().unwrap().upsert(view);
+        maybe_hydrate_user_images(app, session_id, proc, raw_id, row);
+        maybe_hydrate_subagent(app, session_id, proc, raw_id, row);
     }
+}
+
+fn read_attachment_image(
+    proc: &Arc<ChatProcess>,
+    native: &str,
+    attachment: &wire::UserImageAttachment,
+    target: Option<&Value>,
+) -> Option<ChatImage> {
+    let mut bytes = Vec::new();
+    let mut offset = 0usize;
+    let mut media_type = attachment.mime.clone();
+    loop {
+        if !proc.alive.load(Ordering::Relaxed) {
+            return None;
+        }
+        let reply = proc
+            .request_and_wait("zcode_attachment_read", |id| {
+                wire::attachment_read_request(id, native, attachment, target, offset, wire::ATTACHMENT_CHUNK)
+            })
+            .or_else(|_| {
+                if target.is_some() {
+                    proc.request_and_wait("zcode_attachment_read", |id| {
+                        wire::attachment_read_request(id, native, attachment, None, offset, wire::ATTACHMENT_CHUNK)
+                    })
+                } else {
+                    Err("fallback unavailable".to_string())
+                }
+            })
+            .ok()?;
+        let chunk_b64 = reply.get("dataBase64").and_then(Value::as_str)?;
+        let chunk = base64::engine::general_purpose::STANDARD.decode(chunk_b64.as_bytes()).ok()?;
+        if let Some(mt) = reply.get("mediaType").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            media_type = mt.split(';').next().unwrap_or(mt).trim().to_ascii_lowercase();
+        }
+        if bytes.len().saturating_add(chunk.len()) > crate::command_core::MAX_IMAGE_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+        let next = reply.get("nextOffset").and_then(Value::as_u64).map(|n| n as usize);
+        match next {
+            Some(next_offset) if next_offset > offset => offset = next_offset,
+            _ => break,
+        }
+    }
+    if bytes.is_empty() || !media_type.starts_with("image/") {
+        return None;
+    }
+    Some(ChatImage {
+        mime_type: media_type,
+        data: base64::engine::general_purpose::STANDARD.encode(&bytes),
+    })
+}
+
+/// Hydrate image attachments on a resumed/replayed `userInput` row in the background so snapshot first paint
+/// is never blocked by attachment reads.
+fn maybe_hydrate_user_images(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, raw_id: i64, row: &Value) {
+    let attachments = wire::user_image_attachments(row);
+    if attachments.is_empty() {
+        return;
+    }
+    let Some(native) = proc.agent_session_id.lock().unwrap().clone() else { return };
+    {
+        let mut state = proc.zcode.lock().unwrap();
+        if !state.fetched_attachment_rows.insert(raw_id) {
+            return;
+        }
+    }
+    let target = wire::row_target(row);
+    let (app, session_id, proc) = (app.clone(), session_id.to_string(), proc.clone());
+    std::thread::spawn(move || {
+        let mut loaded = Vec::new();
+        for attachment in attachments.into_iter().take(crate::command_core::MAX_IMAGES_PER_MESSAGE) {
+            if let Some(image) = read_attachment_image(&proc, &native, &attachment, target.as_ref()) {
+                loaded.push(image);
+            }
+        }
+        if loaded.is_empty() || !proc.alive.load(Ordering::Relaxed) {
+            return;
+        }
+        {
+            let mut state = proc.zcode.lock().unwrap();
+            if state.pending_edit.as_ref().is_some_and(|edit| raw_id >= edit.from) {
+                return;
+            }
+            state.hydrated_images.insert(raw_id, loaded.clone());
+        }
+        let view_id = wire::row_id(raw_id);
+        let updated = {
+            let mut timeline = proc.timeline.lock().unwrap();
+            if let Some(&idx) = timeline.at.get(&view_id) {
+                if let Some(ChatRow::User { images, .. }) = timeline.rows.get_mut(idx) {
+                    if *images != loaded {
+                        *images = loaded;
+                        if !timeline.dirty.contains(&view_id) {
+                            timeline.dirty.push(view_id);
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if updated {
+            super::flush_timeline_now(&app, &session_id, &proc);
+        }
+    });
+}
+
+/// Hydrate child conversation rows for a V4 `subagent` row from ZCode's SQLite store on a background thread.
+fn maybe_hydrate_subagent(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, raw_id: i64, row: &Value) {
+    if row.get("kind").and_then(Value::as_str) != Some("subagent") {
+        return;
+    }
+    let Some(child_id) = row
+        .get("childSessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let Some(native) = proc.agent_session_id.lock().unwrap().clone() else { return };
+    let status = row.get("status").and_then(Value::as_str).unwrap_or("running").to_string();
+    {
+        let mut state = proc.zcode.lock().unwrap();
+        if state.subagent_fetch_states.get(&raw_id) == Some(&status) {
+            return;
+        }
+        state.subagent_fetch_states.insert(raw_id, status);
+    }
+    let (app, session_id, proc) = (app.clone(), session_id.to_string(), proc.clone());
+    std::thread::spawn(move || {
+        let Ok(children) = crate::agent::zcode::subagent_rows(&native, &child_id) else { return };
+        if children.is_empty() || !proc.alive.load(Ordering::Relaxed) {
+            return;
+        }
+        let tool_count = children.iter().filter(|r| matches!(r, ChatRow::Tool { .. })).count() as u64;
+        {
+            let mut state = proc.zcode.lock().unwrap();
+            if state.pending_edit.as_ref().is_some_and(|edit| raw_id >= edit.from) {
+                return;
+            }
+            state.hydrated_subagents.insert(raw_id, children.clone());
+        }
+        let view_id = wire::row_id(raw_id);
+        let updated = {
+            let mut timeline = proc.timeline.lock().unwrap();
+            if let Some(&idx) = timeline.at.get(&view_id) {
+                if let Some(ChatRow::Tool { subagent, children: slot, .. }) = timeline.rows.get_mut(idx) {
+                    *slot = children;
+                    if let Some(info) = subagent.as_mut() {
+                        if tool_count > 0 {
+                            info.tool_uses = Some(tool_count);
+                        }
+                    }
+                    if !timeline.dirty.contains(&view_id) {
+                        timeline.dirty.push(view_id);
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if updated {
+            super::flush_timeline_now(&app, &session_id, &proc);
+        }
+    });
 }
 
 fn remove_from(proc: &Arc<ChatProcess>, from: i64) {
     let mut state = proc.zcode.lock().unwrap();
     state.rows.retain(|id, _| *id < from);
+    state.fetched_attachment_rows.retain(|id| *id < from);
+    state.hydrated_images.retain(|id, _| *id < from);
+    state.hydrated_subagents.retain(|id, _| *id < from);
+    state.subagent_fetch_states.retain(|id, _| *id < from);
     drop(state);
     let mut timeline = proc.timeline.lock().unwrap();
     let kept: Vec<ChatRow> = timeline
@@ -703,9 +1200,19 @@ fn turn_header(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, raw_id: 
             state.last_error.clone()
         };
         if state_name == "failed" {
-            let message = error.unwrap_or_else(|| "The turn failed".to_string());
+            let err_id = format!("e-{}", wire::row_id(raw_id));
+            let message = match error {
+                Some(message) => {
+                    proc.zcode.lock().unwrap().fallback_error_row = None;
+                    message
+                }
+                None => {
+                    proc.zcode.lock().unwrap().fallback_error_row = Some(err_id.clone());
+                    "The turn failed".to_string()
+                }
+            };
             proc.timeline.lock().unwrap().upsert(ChatRow::Error {
-                id: format!("e-{}", wire::row_id(raw_id)),
+                id: err_id,
                 message: plan_error(proc, message),
             });
         }
@@ -750,24 +1257,32 @@ fn spawn_history(app: AppCtx, session_id: String, proc: Arc<ChatProcess>, first:
         if pages.is_empty() || !proc.alive.load(Ordering::Relaxed) {
             return;
         }
-        let rows: Vec<ChatRow> = pages
+        let raw_rows: Vec<(i64, Value)> = pages
             .into_iter()
             .rev()
             .flatten()
-            .filter_map(|row| {
-                let raw_id = row.get("rowId").and_then(Value::as_i64)?;
-                let mut view = wire::convert_row(&row, wire::row_id(raw_id))?;
+            .filter_map(|row| Some((row.get("rowId")?.as_i64()?, row)))
+            .collect();
+        let rows: Vec<ChatRow> = raw_rows
+            .iter()
+            .filter_map(|(raw_id, row)| {
+                let mut view = wire::convert_row(row, wire::row_id(*raw_id))?;
                 // A replayed row belongs to work that has finished; it cannot still be streaming.
                 match &mut view {
                     ChatRow::Assistant { streaming, .. } | ChatRow::Reasoning { streaming, .. } => *streaming = false,
                     ChatRow::Tool { status, .. } if *status == "running" => *status = "canceled",
                     _ => {}
                 }
+                attach_hydrated_state(&proc, *raw_id, &mut view);
                 Some(view)
             })
             .collect();
         if proc.timeline.lock().unwrap().restore_prefix(rows) {
             emit(&app, &session_id, reset_event(&proc));
+        }
+        for (raw_id, row) in raw_rows {
+            maybe_hydrate_user_images(&app, &session_id, &proc, raw_id, &row);
+            maybe_hydrate_subagent(&app, &session_id, &proc, raw_id, &row);
         }
     });
 }
@@ -791,7 +1306,7 @@ fn sync_interactions(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, li
     for id in &gone {
         proc.zcode.lock().unwrap().interactions.remove(id);
         if proc.permissions.lock().unwrap().remove(id).is_some() {
-            emit(app, session_id, json!({"type":"permissionResolved","id":id}));
+            super::emit_permission_resolved(app, session_id, id);
         }
     }
     let mut asked = false;
@@ -801,17 +1316,29 @@ fn sync_interactions(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, li
         if !proc.zcode.lock().unwrap().interactions.insert(id.clone()) {
             continue;
         }
+        if crate::agent::plan_execute::intercepts_user_question(
+            app,
+            session_id,
+            card.get("tool_name").and_then(Value::as_str),
+        ) {
+            let answer = wire::interaction_answer(
+                &card,
+                false,
+                None,
+                Some(crate::agent::plan_execute::ORCHESTRATED_QUESTION_DISABLED_REASON),
+                None,
+            );
+            let _ = resolve(proc, &id, answer);
+            continue;
+        }
         if bypass(proc) && card["_zcodeKind"] == "permission" {
             let _ = resolve(proc, &id, json!({"optionId": "allowOnce"}));
             continue;
         }
-        proc.permissions.lock().unwrap().insert(id, card.clone());
-        emit(app, session_id, json!({"type":"permission","request":card}));
+        super::record_permission(app, session_id, proc, id, card);
         asked = true;
     }
-    if asked {
-        emit_state(app, session_id, AgentState::Asking);
-    } else if !gone.is_empty() && proc.permissions.lock().unwrap().is_empty() {
+    if !asked && !gone.is_empty() && proc.permissions.lock().unwrap().is_empty() {
         let running = proc.turn.lock().unwrap().running;
         emit_state(app, session_id, if running { AgentState::Working } else { AgentState::Waiting });
     }
@@ -843,10 +1370,27 @@ pub(super) fn respond(
     message: Option<&str>,
     updated_permissions: Option<&Value>,
 ) -> Result<(), String> {
-    let answer = wire::interaction_answer(request, allow, updated_input, message, updated_permissions);
-    resolve(proc, request_id, answer)?;
+    if request["_zcodeKind"] == "workspaceHookReview" {
+        if allow {
+            let native = proc.agent_session_id.lock().unwrap().clone().ok_or("ZCode has not opened this conversation yet")?;
+            let payload = wire::workspace_hook_review_payload(request)
+                .ok_or("Invalid workspace hook review payload")?;
+            let id = proc.request_id("zcode_command");
+            proc.write(&wire::command(
+                &id,
+                &uuid::Uuid::new_v4().to_string(),
+                Some(&native),
+                "respondWorkspaceHookReview",
+                payload,
+                super::now_ms(),
+            ))?;
+        }
+    } else {
+        let answer = wire::interaction_answer(request, allow, updated_input, message, updated_permissions);
+        resolve(proc, request_id, answer)?;
+    }
     proc.permissions.lock().unwrap().remove(request_id);
-    emit(app, session_id, json!({"type":"permissionResolved","id":request_id}));
+    super::emit_permission_resolved(app, session_id, request_id);
     if proc.permissions.lock().unwrap().is_empty() {
         let running = proc.turn.lock().unwrap().running;
         emit_state(app, session_id, if running { AgentState::Working } else { AgentState::Waiting });
@@ -867,7 +1411,7 @@ pub(super) fn approve_pending(app: &AppCtx, session_id: &str, proc: &Arc<ChatPro
     for id in pending {
         if resolve(proc, &id, json!({"optionId": "allowOnce"})).is_ok() {
             proc.permissions.lock().unwrap().remove(&id);
-            emit(app, session_id, json!({"type":"permissionResolved","id":id}));
+            super::emit_permission_resolved(app, session_id, &id);
         }
     }
 }
@@ -906,11 +1450,29 @@ fn send_command(proc: &Arc<ChatProcess>, session: Option<&str>, kind: &str, payl
     if kind == "sendText" && answer.get("reasonCode").and_then(Value::as_str) == Some("heldQueueDispositionRequired") {
         let mut payload = payload;
         payload["heldQueueDisposition"] = json!("keepQueueAndSend");
+        let retry_id = uuid::Uuid::new_v4().to_string();
+        // Track the replacement command id so the retried turn's echo is deduplicated and its terminal
+        // `turnHeader` still ends the turn instead of looking like a foreign turn.
+        {
+            let mut state = proc.zcode.lock().unwrap();
+            if let Some(row_id) = state.own_inputs.get(command_id).cloned() {
+                state.own_inputs.insert(retry_id.clone(), row_id);
+            }
+            if state.awaiting.as_deref() == Some(command_id) {
+                state.awaiting = Some(retry_id.clone());
+            }
+        }
         let retry = proc.request_and_wait("zcode_send", |id| {
-            wire::command(id, &uuid::Uuid::new_v4().to_string(), session, kind, payload.clone(), super::now_ms())
+            wire::command(id, &retry_id, session, kind, payload.clone(), super::now_ms())
         })?;
         if wire::ack_ok(&retry) {
             return Ok(retry);
+        }
+        {
+            let mut state = proc.zcode.lock().unwrap();
+            if state.awaiting.as_deref() == Some(retry_id.as_str()) {
+                state.awaiting = None;
+            }
         }
         return Err(wire::ack_error(&retry));
     }
@@ -1092,12 +1654,19 @@ pub(super) fn dispatch(
         state.own_inputs.insert(command_id.clone(), row_id.to_string());
         state.awaiting = Some(command_id.clone());
         state.awaited_turn = None;
+        state.last_error = None;
+        state.fallback_error_row = None;
         state.pending_edit.take()
     };
     let (app, session_id, proc) = (app.clone(), session_id.to_string(), proc.clone());
     let (row_id, text, images) = (row_id.to_string(), text.to_string(), images.to_vec());
     std::thread::spawn(move || {
-        if let Err(message) = send_turn(&app, &session_id, &proc, &cwd, &command_id, &text, &images, edit.as_ref()) {
+        let outcome = send_turn(&app, &session_id, &proc, &cwd, &command_id, &text, &images, edit.as_ref());
+        // Fetch the draft model/command catalogue once the opening turn is on the wire so it never blocks it.
+        if std::mem::take(&mut proc.zcode.lock().unwrap().catalog_deferred) {
+            fetch_catalog(&proc);
+        }
+        if let Err(message) = outcome {
             let no_plan = {
                 let mut state = proc.zcode.lock().unwrap();
                 if state.awaiting.as_deref() == Some(command_id.as_str()) {
@@ -1175,6 +1744,9 @@ fn send_turn(
     edit: Option<&PendingEdit>,
 ) -> Result<(), String> {
     let mode = wire::native_mode(proc.mode.lock().unwrap().as_str());
+    if needs_catalog_for_selection(proc) {
+        fetch_catalog_sync(app, session_id, proc, cwd);
+    }
     let selection = selection(proc);
     let native = proc.agent_session_id.lock().unwrap().clone();
     let native = match native {
@@ -1187,6 +1759,10 @@ fn send_turn(
                 config["modelSelection"] = selection.clone();
             }
             let mut payload = json!({"workspaceId": cwd, "config": config});
+            let mcp = wire::to_zcode_mcp_servers(&app.chat().plugin_extra_mcp_servers(session_id));
+            if !mcp.is_empty() {
+                payload["mcpServers"] = json!(mcp);
+            }
             if images.is_empty() {
                 payload["firstInput"] = json!({"text": text, "mode": mode});
             }
@@ -1295,10 +1871,37 @@ pub(super) fn stop(proc: &Arc<ChatProcess>) -> Result<(), String> {
     proc.write(&wire::command(&id, &uuid::Uuid::new_v4().to_string(), Some(&native), "stop", json!({}), super::now_ms()))
 }
 
-pub(super) fn compact(proc: &Arc<ChatProcess>) -> Result<(), String> {
+pub(super) fn compact(proc: &Arc<ChatProcess>, instructions: Option<&str>) -> Result<(), String> {
     let native = proc.agent_session_id.lock().unwrap().clone().ok_or("There is no conversation to compact yet")?;
     let id = proc.request_id("zcode_command");
-    proc.write(&wire::command(&id, &uuid::Uuid::new_v4().to_string(), Some(&native), "compact", json!({}), super::now_ms()))
+    let selection = selection(proc);
+    let instructions = instructions.map(str::trim).filter(|s| !s.is_empty());
+    // V4 `compact` accepts only `modelSelection`. When custom compaction instructions are supplied, ZCode
+    // parses `/compact <instructions>` on the `sendText` path instead.
+    if let Some(instructions) = instructions {
+        let mode = wire::native_mode(proc.mode.lock().unwrap().as_str());
+        let mut payload = json!({
+            "text": format!("/compact {instructions}"),
+            "mode": mode,
+            "requestedDelivery": "startNow",
+        });
+        if let Some(selection) = selection {
+            payload["modelSelection"] = selection;
+        }
+        return proc.write(&wire::command(
+            &id,
+            &uuid::Uuid::new_v4().to_string(),
+            Some(&native),
+            "sendText",
+            payload,
+            super::now_ms(),
+        ));
+    }
+    let mut payload = json!({});
+    if let Some(selection) = selection {
+        payload["modelSelection"] = selection;
+    }
+    proc.write(&wire::command(&id, &uuid::Uuid::new_v4().to_string(), Some(&native), "compact", payload, super::now_ms()))
 }
 
 /// The catalogue as the composer wants it, or an empty list before the agent has answered.

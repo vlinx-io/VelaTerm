@@ -2,9 +2,11 @@
 name: vflow
 description: >-
   Query VelaTerm plan-execute workflows by session: find planner, executor and optional reviewer IDs, tasks, states,
-  rounds, delivery receipts and saved session properties. Use when a workflow ID is unknown or the
-  user asks which execute sessions belong to a plan session. Lookup is read-only; it does not dispatch,
-  message, stop or accept work.
+  rounds, delivery receipts and saved session properties. Use when a workflow ID is unknown, when handling
+  an arrived workflow report/blocker, or when the user explicitly asks about workflow or execute sessions.
+  Inside an orchestration (planner) session, do not schedule timers/cron tasks or proactively query child
+  session status without an explicit user request — wait for child sessions to report back. Lookup is
+  read-only; it does not dispatch, message, stop or accept work.
 ---
 
 # vflow
@@ -47,9 +49,15 @@ For ordinary session hierarchy or properties without workflow details, use `vsel
 
 Inside a workflow member session, `vflow status <workflow-id>` reads that workflow's detailed status.
 Unlike `list`, `status` requires the caller to be its owner, planner, executor or reviewer. Existing dispatch,
-stop, block, accept and finish commands retain their role and round checks. Read-only lookup does not authorize
-those actions. For an already authorized planning/execution handoff, read
-`../vspawn/references/plan-execute.md` and follow that protocol.
+review, reject, stop, block, accept and finish commands retain their role and round checks. Read-only lookup
+does not authorize those actions.
+
+In centralized v2 workflows (`protocolVersion = 2`, the default for new and bound orchestrations):
+
+- Only the command/planning session (`planner`) runs `vflow dispatch` and `vflow review <workflow-id> --round N --message-id msg-UUID < request.txt` (both when `reviewEnabled = true` and on demand when `reviewEnabled = false`).
+- The review session (`reviewer`) inspects execution evidence read-only via `vrefer <executor-session-id>` and `vflow read-report`, and returns its verdict exclusively to the planning session via `vflow accept`, `vflow reject <workflow-id> --round N --message-id msg-UUID < findings.txt`, or `vflow block`; `reviewer` cannot run `vflow dispatch` directly to executors.
+- In an orchestration (planner) session, do not attach timers/cron tasks to poll child sessions and do not proactively call `vflow status` or `vflow list` to check working child sessions without an explicit user request — end your turn and wait for child sessions to report back.
+- For an already authorized planning/execution handoff, read `../vspawn/references/plan-execute-v2.md` (or `../vspawn/references/plan-execute.md` for older v1 workflows).
 
 The commands require a VelaTerm-hosted session and its injected `VLX_*` environment. If `vflow list`
 reports an unknown action, the running backend predates lookup support; report the version mismatch

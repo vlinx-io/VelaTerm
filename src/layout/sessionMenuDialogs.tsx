@@ -3,20 +3,28 @@
 //! on demand, while shared helpers such as kindLabel, worktreeLabel, and InfoRow live in sessionMenuShared.
 
 import { AgentPermissionSelect } from "../components/AgentPermissionSelect";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, MessageSquare, Terminal, X } from "lucide-react";
 import { normalizeArgDashes } from "../args";
 import { Backdrop } from "../components/Backdrop";
+import { Field, FieldStack } from "../components/Field";
 import Icons from "../components/Icons";
 import AgentSelect from "../components/AgentSelect";
 import Select from "../components/Select";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { useGitBranchInfo } from "../hooks/useGitBranch";
 import { useSuspendNativeViews } from "../hooks/nativeViewSuspend";
 import { dateLocale, useT } from "../i18n";
 import {
+  type BranchList,
   type CommitInfo,
+  gitBranchList,
+  gitCheckoutBranch,
   gitRecentCommits,
   listWorktrees,
   type WorktreeEntry,
@@ -27,11 +35,14 @@ import { useTermStore } from "../store/termStore";
 import { defaultEngineFor, effectivePermissionMode } from "../store/settings";
 import {
   effectiveStatus,
+  groupBinding,
+  groupBoundRoot,
   isVirtualProject,
   projectRoot,
   resolveCollectionPath,
   resolveProjectPath,
   worktreeGroup,
+  worktreeRepoRoot,
   type NodeKind,
   type SessionEngine,
   type SessionKind,
@@ -51,7 +62,7 @@ import {
 import { kindIconEl } from "./sessionViewers/sessionMeta";
 import { fileToIconDataUrl, PresetIcon } from "./agentPresetIcon";
 import type { AgentPreset } from "../types";
-import { lockGroupNavigation, readGroupDraft, writeGroupDraft } from "./LeftSidebar/groupNavigation";
+import { lockGroupNavigation, navigateGroupProject, readGroupDraft, writeGroupDraft } from "./LeftSidebar/groupNavigation";
 import { navigateCollectionDialog } from "./LeftSidebar/collectionNavigation";
 import { isSystemCollection } from "./LeftSidebar/systemCollections";
 
@@ -470,16 +481,18 @@ export function SessionInfo({
 }
 
 /**
- * Group Information dialog using the same centered InfoRow shell as Session Information. Available only
- * for worktree groups, it shows name, branch, full worktree path, and recent commits. useGitBranchInfo
- * typically hits its path cache, while gitRecentCommits queries asynchronously on a blocking worker so the
- * dialog appears before the commit list finishes loading.
+ * Group Information dialog using the same centered InfoRow shell as Session Information. A worktree group shows
+ * its branch, full worktree path, and recent commits; a group under a collection shows the project it works in,
+ * with a shortcut to change it. useGitBranchInfo typically hits its path cache, while gitRecentCommits queries
+ * asynchronously on a blocking worker so the dialog appears before the commit list finishes loading.
  */
 export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) {
   const t = useT();
   // Suspend native browser views while the dialog is visible so they cannot cover it.
   useSuspendNativeViews();
   const group = useTermStore((s) => s.groups.find((g) => g.id === id));
+  const groups = useTermStore((s) => s.groups);
+  const projects = useTermStore((s) => s.projects);
   const worktreePath = group?.worktreePath ?? null;
   // Branch from the path-cached Git probe shared with sidebar badges.
   const branchInfo = useGitBranchInfo(worktreePath);
@@ -511,6 +524,11 @@ export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) 
 
   if (!group) return null;
   const dim = "—";
+  const inCollection = isVirtualProject(projects.find((p) => p.id === group.projectId));
+  const binding = inCollection ? groupBinding(groups, projects, group.id) : null;
+  const boundProject = binding?.project ?? null;
+  // The project comes from an ancestor group when this group has no binding of its own.
+  const inheritedFrom = binding && binding.group.id !== group.id ? binding.group : null;
 
   return (
     <div
@@ -560,20 +578,36 @@ export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) 
         </div>
 
         <InfoRow label={t("info.name")} value={group.name} />
-        <InfoRow
-          label={t("info.branch")}
-          value={branchInfo.branch || dim}
-          mono={!!branchInfo.branch}
-          copy={branchInfo.branch}
-        />
-        <InfoRow
-          label={t("info.path")}
-          value={worktreePath || dim}
-          mono={!!worktreePath}
-          copy={worktreePath}
-        />
+        {inCollection && (
+          <InfoRow
+            label={t("group.project")}
+            value={
+              boundProject
+                ? inheritedFrom
+                  ? t("group.projectInheritedFrom", boundProject.name, inheritedFrom.name)
+                  : boundProject.name
+                : t("group.projectNone")
+            }
+          />
+        )}
+        {worktreePath && (
+          <InfoRow
+            label={t("info.branch")}
+            value={branchInfo.branch || dim}
+            mono={!!branchInfo.branch}
+            copy={branchInfo.branch}
+          />
+        )}
+        {(worktreePath || boundProject) && (
+          <InfoRow
+            label={t("info.path")}
+            value={worktreePath || boundProject!.rootPath}
+            mono
+            copy={worktreePath || boundProject!.rootPath}
+          />
+        )}
 
-        <div style={{ marginTop: 14 }}>
+        {worktreePath && <div style={{ marginTop: 14 }}>
           <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)", marginBottom: 8 }}>
             {t("info.recentCommits")}
           </div>
@@ -614,9 +648,20 @@ export function GroupInfo({ id, onClose }: { id: string; onClose: () => void }) 
               ))}
             </div>
           )}
-        </div>
+        </div>}
 
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+          {inCollection && (
+            <button
+              className="vlx-btn"
+              onClick={() => {
+                onClose();
+                navigateGroupProject(group.id);
+              }}
+            >
+              {t("group.setProject")}
+            </button>
+          )}
           <button className="vlx-btn vlx-btn-primary" onClick={onClose}>
             {t("common.close")}
           </button>
@@ -845,53 +890,71 @@ export function WorktreeChoiceField({
   namePlaceholder,
   hint,
   modes = ["none", "new", "existing"],
+  className,
 }: {
   wt: WorktreeChoiceState;
   namePlaceholder?: string;
   hint?: string;
   modes?: WtMode[];
+  className?: string;
 }) {
   const t = useT();
   return (
-    <div style={{ marginBottom: 12 }}>
-      <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
-        {t("worktreeSel.label")}
-      </div>
-      <div style={{ display: "flex", gap: 6 }}>
-        {modes.map((m) => {
-          const on = wt.mode === m;
-          const label =
-            m === "none"
-              ? t("worktreeSel.modeNone")
-              : m === "new"
-                ? t("worktreeSel.modeNew")
-                : t("worktreeSel.modeExisting");
-          return (
-            <button
-              key={m}
-              type="button"
-              className="vlx-input"
-              onClick={() => wt.setMode(m)}
-              style={{
-                flex: 1,
-                cursor: "pointer",
-                textAlign: "center",
-                color: on ? "var(--accent)" : "var(--text-primary)",
-                borderColor: on ? "var(--accent)" : undefined,
-                background: on ? "var(--accent-soft)" : undefined,
-              }}
-            >
-              {label}
-            </button>
-          );
-        })}
+    <div className={cn("flex flex-col gap-2", className)}>
+      <div className="flex flex-col gap-1">
+        <div className="text-ui-xs font-medium text-muted-foreground">
+          {t("worktreeSel.label")}
+        </div>
+        <div
+          role="radiogroup"
+          aria-label={t("worktreeSel.label")}
+          className={cn(
+            "grid w-full gap-0.5 rounded-md border border-border bg-muted p-0.5",
+            modes.length === 2 ? "grid-cols-2" : "grid-cols-3",
+          )}
+        >
+          {modes.map((m) => {
+            const on = wt.mode === m;
+            const label =
+              m === "none"
+                ? t("worktreeSel.modeNone")
+                : m === "new"
+                  ? t("worktreeSel.modeNew")
+                  : t("worktreeSel.modeExisting");
+            return (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => wt.setMode(m)}
+                className={cn(
+                  "inline-flex min-h-[calc(var(--sh-ctrl-h,34px)-6px)] cursor-pointer items-center justify-center rounded-sm px-2.5 py-1 text-ui-sm transition-[background-color,color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/45",
+                  on
+                    ? "bg-card font-medium text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Create mode: the worktree name, used for both directory and branch. It follows the dialog's own name by default and can be changed separately. */}
       {wt.mode === "new" && (
-        <label style={{ display: "block", marginTop: 10 }}>
-          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
-            {t("worktree.worktreeNameLabel")}
+        <label className="flex flex-col gap-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="shrink-0 text-ui-xs font-medium text-muted-foreground">
+              {t("worktree.worktreeNameLabel")}
+            </span>
+            <span
+              className="truncate text-ui-xs text-muted-foreground/80"
+              title={t("worktree.worktreeNameHint")}
+            >
+              {t("worktree.worktreeNameHint")}
+            </span>
           </div>
           <Input
             autoCapitalize="none"
@@ -899,24 +962,14 @@ export function WorktreeChoiceField({
             value={wt.name}
             onChange={(e) => wt.setName(e.target.value)}
           />
-          <div
-            style={{
-              fontSize: "var(--ui-fs-xs)",
-              color: "var(--text-muted)",
-              lineHeight: 1.5,
-              marginTop: 4,
-            }}
-          >
-            {t("worktree.worktreeNameHint")}
-          </div>
         </label>
       )}
 
       {/* Attach mode: list the worktrees that already exist in the repository, excluding the main working tree and bare repositories. */}
       {wt.mode === "existing" && (
-        <div style={{ marginTop: 10 }}>
+        <div>
           {wt.loading ? (
-            <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)" }}>
+            <div className="text-ui-sm text-muted-foreground">
               {t("worktreeSel.loading")}
             </div>
           ) : wt.existing && wt.existing.length > 0 ? (
@@ -925,10 +978,11 @@ export function WorktreeChoiceField({
               onChange={wt.setSelected}
               options={wt.existing.map((w) => ({ value: w.path, label: worktreeLabel(w) }))}
               width="100%"
+              menuPortal
               ariaLabel={t("worktreeSel.label")}
             />
           ) : (
-            <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)", lineHeight: 1.5 }}>
+            <div className="text-ui-sm leading-relaxed text-muted-foreground">
               {wt.loadError ? t("worktreeSel.loadFailed") : t("worktreeSel.empty")}
             </div>
           )}
@@ -936,14 +990,7 @@ export function WorktreeChoiceField({
       )}
 
       {hint && wt.mode !== "none" && (
-        <div
-          style={{
-            fontSize: "var(--ui-fs-xs)",
-            color: "var(--text-muted)",
-            lineHeight: 1.5,
-            marginTop: 8,
-          }}
-        >
+        <div className="text-ui-xs leading-relaxed text-muted-foreground">
           {hint}
         </div>
       )}
@@ -977,11 +1024,17 @@ export function NewGroup({
     return () => { window.removeEventListener("popstate", update); lockGroupNavigation(false); };
   }, [urlBacked]);
 
-  // Resolve repository root once from the worktree bound on the parent group or an ancestor, or the project root.
+  // Resolve repository root once from the worktree or project bound on the parent group or an ancestor, or the
+  // project root.
   const [repoRoot] = useState<string | null>(() => {
     const st = useTermStore.getState();
     const project = st.projects.find((p) => p.id === projectId);
-    return worktreeGroup(st.groups, parentGroupId)?.worktreePath || resolveProjectPath(st.projects, project) || null;
+    return (
+      worktreeGroup(st.groups, parentGroupId)?.worktreePath ||
+      groupBoundRoot(st.groups, st.projects, parentGroupId) ||
+      resolveProjectPath(st.projects, project) ||
+      null
+    );
   });
   const wt = useWorktreeChoice(repoRoot);
 
@@ -1067,6 +1120,7 @@ export function NewGroup({
             wt={wt}
             namePlaceholder={name.trim() || undefined}
             hint={t("group.worktreeHint")}
+            className="mb-3"
           />
         )}
 
@@ -1133,13 +1187,19 @@ export function MoveGroupToWorktree({
   const t = useT();
   const group = useTermStore((s) => s.groups.find((g) => g.id === groupId)) ?? null;
 
-  // Repository root comes from the worktree bound on an ancestor group or the project root, never from this group's
-  // own binding: re-pointing a worktree group must still resolve against the repository it lives in.
+  // Repository root comes from the worktree bound on an ancestor group, never from this group's own worktree:
+  // re-pointing a worktree group must still resolve against the repository it lives in. Without one it is the project
+  // the group is bound to, then the project it sits in.
   const [repoRoot] = useState<string | null>(() => {
     const st = useTermStore.getState();
     const g = st.groups.find((x) => x.id === groupId);
     const project = st.projects.find((p) => p.id === g?.projectId);
-    return worktreeGroup(st.groups, g?.parentGroupId)?.worktreePath || resolveProjectPath(st.projects, project) || null;
+    return (
+      worktreeGroup(st.groups, g?.parentGroupId)?.worktreePath ||
+      groupBoundRoot(st.groups, st.projects, groupId) ||
+      resolveProjectPath(st.projects, project) ||
+      null
+    );
   });
   const wt = useWorktreeChoice(repoRoot, "new");
 
@@ -1193,6 +1253,7 @@ export function MoveGroupToWorktree({
           namePlaceholder={group?.name || undefined}
           hint={t("worktree.moveGroupHint")}
           modes={["new", "existing"]}
+          className="mb-3"
         />
 
         {/* Worktree creation failure: a localised title plus the backend's raw detail. */}
@@ -1248,12 +1309,15 @@ export function MoveGroupToWorktree({
  */
 export function NewAgentSession({
   projectId,
+  groupId = null,
   parentSessionId,
   initialWtMode = "none",
   onConfirm,
   onCancel,
 }: {
   projectId: string;
+  /** Group the session is created in; a group bound to a project supplies that project's root. */
+  groupId?: string | null;
   parentSessionId: string | null;
   initialWtMode?: "none" | "new" | "existing";
   onConfirm: (opts: {
@@ -1309,20 +1373,21 @@ export function NewAgentSession({
 
   // ── Worktree selection: none at project root, create new, or attach existing. initialWtMode distinguishes
   // custom-argument creation's default none from New Worktree Session's new mode. ──
-  // Resolve repository root once from the parent session directory first, otherwise project root.
+  // Resolve repository root once the way new worktree sessions do: the parent session directory first, then the
+  // group's worktree, then the project root, or under a collection the root of the project the group is bound to.
   const [repoRoot] = useState<string | null>(() => {
     const st = useTermStore.getState();
     const parent = parentSessionId
       ? st.sessions.find((s) => s.id === parentSessionId)
       : null;
-    const project = st.projects.find((p) => p.id === projectId);
-    return parent?.cwd || resolveProjectPath(st.projects, project) || null;
+    return worktreeRepoRoot(st.projects, st.groups, { projectId, groupId, parentCwd: parent?.cwd });
   });
   const wt = useWorktreeChoice(repoRoot, initialWtMode);
 
-  // Working directory for this session. It starts at the repository above it — the parent session's directory or
-  // the project root — and falls back to the home directory inside a collection, which has no folder. The user can
-  // point it anywhere; worktree modes override it with the worktree path, so the field hides in those modes.
+  // Working directory for this session. It starts at the repository above it — the parent session's directory, the
+  // group's worktree, the project root or the bound project's root — and falls back to the home directory inside a collection with none of
+  // them. The user can point it anywhere; worktree modes override it with the worktree path, so the field hides in
+  // those modes.
   const [cwd, setCwd] = useState(repoRoot ?? "");
   useEffect(() => {
     if (repoRoot) return;
@@ -1406,9 +1471,28 @@ export function NewAgentSession({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Keep worktree-focused creation compact by collapsing rarely-used launch overrides under Advanced,
+  // while opening Advanced by default when entered via "New with launch args…".
+  const [advancedOpen, setAdvancedOpen] = useState(() => initialWtMode === "none");
+  const iconInputRef = useRef<HTMLInputElement>(null);
+  const titleId = useId();
+  const descId = useId();
+  const advancedSectionId = useId();
 
   // New mode always confirms because an empty worktree name falls back; existing requires a selection.
   const canSubmit = !busy && wt.ready;
+  const catalogPermission = ["claude", "codex", "opencode", "antigravity"].includes(kind);
+  const permissionFallbackHint = permSupported
+    ? t("tree.permissionSkipHint")
+    : kind === "pi"
+      ? t("tree.permissionUnsupportedPi")
+      : t("tree.permissionUnsupported");
+  // Surface how many advanced overrides are active when the Advanced drawer is collapsed.
+  const advancedActiveCount =
+    (agentArgs.trim().length > 0 ? 1 : 0) +
+    (execPath.trim().length > 0 ? 1 : 0) +
+    (savePreset ? 1 : 0) +
+    (wt.mode === "none" && cwd.trim().length > 0 && cwd.trim() !== (repoRoot ?? "") ? 1 : 0);
 
   const submit = async () => {
     if (busy || !canSubmit) return;
@@ -1439,377 +1523,378 @@ export function NewAgentSession({
     }
   };
 
+  const handleClose = () => {
+    if (!busy) onCancel();
+  };
+
   return (
-    <Backdrop onClose={onCancel}>
+    <Backdrop onClose={handleClose}>
       <div
-        style={{
-          width: 400,
-          background: "var(--bg-panel)",
-          border: "1px solid var(--border)",
-          borderRadius: 10,
-          padding: 18,
-          boxShadow: "0 10px 40px rgba(0,0,0,0.5)",
-        }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        className="flex max-h-[calc(100vh-2rem)] w-[min(520px,calc(100vw-32px))] flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-[var(--sh-shadow-md)]"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-          if (e.key === "Enter" && !e.shiftKey) void submit();
-          if (e.key === "Escape") onCancel();
+          if (e.key === "Escape" && !e.defaultPrevented) handleClose();
         }}
       >
-        <div
-          style={{
-            fontSize: "var(--ui-fs-lg)",
-            fontWeight: 600,
-            color: "var(--text-primary)",
-            marginBottom: 4,
+        <div className="flex items-center justify-between gap-3 border-b border-border/60 px-5 py-3.5">
+          <h2
+            id={titleId}
+            className="text-ui-lg font-semibold leading-snug tracking-tight text-foreground"
+          >
+            {t("tree.newAgentSessionGroup")}
+          </h2>
+          <p id={descId} className="sr-only">
+            {t("newAgent.desc")}
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("common.cancel")}
+            disabled={busy}
+            onClick={handleClose}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+          onKeyDown={(e) => {
+            // Prevent Enter from submitting while an IME composition session is active.
+            if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+              e.preventDefault();
+            }
           }}
         >
-          {t("tree.newAgentSessionGroup")}
-        </div>
-        <div
-          style={{
-            fontSize: "var(--ui-fs-sm)",
-            color: "var(--text-muted)",
-            lineHeight: 1.6,
-            marginBottom: 14,
-          }}
-        >
-          {t("newAgent.desc")}
-        </div>
-
-        <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
-          {t("resume.agentType")}
-        </div>
-        {/* Built-in kinds first, then saved presets under a rule. The value carries its source so the
-            two lists can share one dropdown without their ids colliding. */}
-        <div style={{ marginBottom: 12 }}>
-          <Select
-            value={presetId ? `p:${presetId}` : `k:${kind}`}
-            onChange={(v) => {
-              if (v.startsWith("p:")) {
-                const p = presets.find((x) => x.id === v.slice(2));
-                if (p) choosePreset(p);
-              } else {
-                changeKind(v.slice(2) as SessionKind);
-              }
-            }}
-            options={[
-              ...AGENT_ARGS_KINDS.map((k) => ({ value: `k:${k}`, label: kindLabel(k), icon: <span aria-hidden="true" style={{ display: "inline-flex" }}>{kindIconEl(k, 14)}</span> })),
-              ...presets.map((p, n) => ({
-                value: `p:${p.id}`,
-                label: p.name,
-                icon: <PresetIcon preset={p} size={14} />,
-                separatorBefore: n === 0,
-              })),
-            ]}
-            width="100%"
-            ariaLabel={t("resume.agentType")}
-          />
-        </div>
-
-        {/* How the agent is driven. A terminal session runs the agent's own interface; a conversation runs
-            it as a protocol peer, with permission buttons, model switching and command completion. */}
-        {engineChoice && (
-          <div style={{ marginBottom: 12 }}>
-            <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
-              {t("tree.engineLabel")}
-            </div>
-            <Select
-              value={engine}
-              onChange={(v) => {
-                engineChosen.current = true;
-                setEngine(v as SessionEngine);
-              }}
-              options={[
-                { value: "tui", label: t("tree.engineTui") },
-                { value: "chat", label: t("tree.engineChat") },
-              ]}
-              width="100%"
-              ariaLabel={t("tree.engineLabel")}
-            />
-            <div
-              style={{
-                fontSize: "var(--ui-fs-xs)",
-                color: "var(--text-muted)",
-                lineHeight: 1.5,
-                marginTop: 4,
-              }}
-            >
-              {engine === "chat" ? t("tree.engineChatHint") : t("tree.engineTuiHint")}
-            </div>
-          </div>
-        )}
-
-        <label style={{ display: "block", marginBottom: 12 }}>
-          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
-            {t("tree.sessionNameAuto")}
-          </div>
-          <Input
-            autoCapitalize="none"
-            placeholder={`${kindLabel(kind)} N`}
-            value={name}
-            onChange={(e) => {
-              const v = e.target.value;
-              setName(v);
-              // In new-worktree mode, follow the session name until independently edited.
-              wt.follow(v);
-            }}
-          />
-        </label>
-
-        {/* Working directory. A worktree mode supplies its own directory, so the field only shows in none mode. */}
-        {wt.mode === "none" && (
-          <label style={{ display: "block", marginBottom: 12 }}>
-            <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
-              {t("tree.workingDirLabel")}
-            </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              <Input
-                autoCapitalize="none"
-                spellCheck={false}
-                placeholder={t("tree.workingDirPlaceholder")}
-                value={cwd}
-                onChange={(e) => setCwd(e.target.value)}
-                className="min-w-0 flex-1"
-              />
-              {(env.isTauri || env.isElectron) && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    void platform.dialog.pickDirectory().then((picked) => {
-                      if (picked) setCwd(picked);
-                    });
+          <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4">
+            {/* Primary row 1: agent (or saved preset) paired with its permission mode. */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex min-w-0 flex-col gap-1">
+                <div className="text-ui-xs font-medium text-muted-foreground">
+                  {t("resume.agentType")}
+                </div>
+                {/* Built-in kinds first, then saved presets under a rule. The value carries its source so the
+                    two lists can share one dropdown without their ids colliding. */}
+                <Select
+                  value={presetId ? `p:${presetId}` : `k:${kind}`}
+                  onChange={(v) => {
+                    if (v.startsWith("p:")) {
+                      const p = presets.find((x) => x.id === v.slice(2));
+                      if (p) choosePreset(p);
+                    } else {
+                      changeKind(v.slice(2) as SessionKind);
+                    }
                   }}
-                >
-                  {t("createProject.choose")}
-                </Button>
-              )}
-            </div>
-          </label>
-        )}
+                  options={[
+                    ...AGENT_ARGS_KINDS.map((k) => ({
+                      value: `k:${k}`,
+                      label: kindLabel(k),
+                      icon: (
+                        <span aria-hidden="true" className="inline-flex">
+                          {kindIconEl(k, 14)}
+                        </span>
+                      ),
+                    })),
+                    ...presets.map((p, n) => ({
+                      value: `p:${p.id}`,
+                      label: p.name,
+                      icon: <PresetIcon preset={p} size={14} />,
+                      separatorBefore: n === 0,
+                    })),
+                  ]}
+                  width="100%"
+                  searchable
+                  menuPortal
+                  ariaLabel={t("resume.agentType")}
+                />
+              </div>
 
-        {/* No repository above this session (a collection) means no worktree to create or bind. */}
-        {repoRoot && <WorktreeChoiceField wt={wt} namePlaceholder={autoName(kind)} />}
-
-        <label style={{ display: "block" }}>
-          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
-            {t("tree.agentArgsLabel")}
-          </div>
-          <Input
-            autoFocus
-            autoCapitalize="none"
-            placeholder="--model opus"
-            value={agentArgs}
-            onChange={(e) => setAgentArgs(e.target.value)}
-          />
-        </label>
-
-        <label style={{ display: "block", marginTop: 12 }}>
-          <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-muted)", marginBottom: 4 }}>
-            {t("preset.execPathLabel")}
-          </div>
-          <Input
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder={t("preset.execPathPlaceholder")}
-            value={execPath}
-            onChange={(e) => setExecPath(e.target.value)}
-          />
-          <div
-            style={{
-              fontSize: "var(--ui-fs-xs)",
-              color: "var(--text-muted)",
-              lineHeight: 1.5,
-              marginTop: 4,
-            }}
-          >
-            {t("preset.execPathHint")}
-          </div>
-        </label>
-
-        {/* Keep this configuration for reuse. Saving is what turns a one-off launch into a menu entry. */}
-        <div style={{ marginTop: 12 }}>
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              fontSize: "var(--ui-fs)",
-              color: "var(--text-primary)",
-              cursor: "pointer",
-            }}
-          >
-            <Checkbox
-              checked={savePreset}
-              onCheckedChange={(next) => setSavePreset(next === true)}
-            />
-            {t("preset.saveLabel")}
-          </label>
-          {savePreset && (
-            <div style={{ marginTop: 8, marginLeft: 24 }}>
-              <Input
-                autoCapitalize="none"
-                placeholder={name.trim() || t("preset.namePlaceholder")}
-                value={presetName}
-                onChange={(e) => setPresetName(e.target.value)}
-              />
-              <div
-                style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}
-              >
-                {presetIcon ? (
-                  <img
-                    src={presetIcon}
-                    alt=""
-                    style={{ width: 20, height: 20, borderRadius: 4, flex: "none" }}
+              <div className="flex min-w-0 flex-col gap-1" role="group" aria-label={t("info.permission")}>
+                <div className="text-ui-xs font-medium text-muted-foreground">
+                  {t("info.permission")}
+                </div>
+                {catalogPermission ? (
+                  <AgentPermissionSelect
+                    key={kind}
+                    kind={kind}
+                    value={permissionMode}
+                    onChange={setPermissionMode}
+                    width="100%"
                   />
                 ) : (
-                  <span style={{ flex: "none" }}>{kindIconEl(kind)}</span>
-                )}
-                <label
-                  className="vlx-input"
-                  style={{
-                    flex: "none",
-                    width: "auto",
-                    padding: "3px 10px",
-                    fontSize: "var(--ui-fs-sm)",
-                    cursor: "pointer",
-                  }}
-                >
-                  {t("preset.iconChoose")}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    style={{ display: "none" }}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      // Clear the input so choosing the same file twice fires change again.
-                      e.target.value = "";
-                      if (f) void pickIcon(f);
-                    }}
-                  />
-                </label>
-                {presetIcon && (
-                  <button
-                    type="button"
-                    className="vlx-input"
-                    style={{
-                      flex: "none",
-                      width: "auto",
-                      padding: "3px 10px",
-                      fontSize: "var(--ui-fs-sm)",
-                      cursor: "pointer",
-                    }}
-                    onClick={() => {
-                      setPresetIcon(null);
-                      setIconError(null);
-                    }}
+                  <label
+                    title={permissionFallbackHint}
+                    className={cn(
+                      "flex min-h-[var(--sh-ctrl-h,34px)] items-center gap-2 rounded-md border border-input bg-card px-2.5 text-ui-sm shadow-xs",
+                      permSupported
+                        ? "cursor-pointer text-foreground"
+                        : "cursor-not-allowed text-muted-foreground opacity-60",
+                    )}
                   >
-                    {t("preset.iconClear")}
-                  </button>
+                    <Checkbox
+                      disabled={!permSupported}
+                      checked={permSupported && permissionMode === "skip"}
+                      onCheckedChange={(next) => setPermissionMode(next === true ? "skip" : "default")}
+                    />
+                    <span className="truncate">{t("tree.permissionSkipLabel")}</span>
+                  </label>
                 )}
-              </div>
-              <div
-                style={{
-                  fontSize: "var(--ui-fs-xs)",
-                  color: iconError ? "var(--status-error)" : "var(--text-muted)",
-                  lineHeight: 1.5,
-                  marginTop: 4,
-                }}
-              >
-                {iconError ?? t("preset.iconHint")}
               </div>
             </div>
-          )}
-        </div>
 
-        {/* Supported agents use the backend permission catalogue; other agents retain the bypass switch. */}
-        <div style={{ marginTop: 12 }}>
-          <div role="group" aria-label={t("info.permission")}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              fontSize: "var(--ui-fs)",
-              color: permSupported ? "var(--text-primary)" : "var(--text-muted)",
-              cursor: permSupported ? "pointer" : "default",
-            }}
-          >
-            {["claude", "codex", "opencode", "antigravity"].includes(kind) ? (
-              <>
-                {t("info.permission")}
-                <AgentPermissionSelect key={kind} kind={kind} value={permissionMode} onChange={setPermissionMode} />
-              </>
-            ) : (
-              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <Checkbox
-                  disabled={!permSupported}
-                  checked={permSupported && permissionMode === "skip"}
-                  onCheckedChange={(next) => setPermissionMode(next === true ? "skip" : "default")}
+            {/* Primary row 2: session name paired with conversation/terminal view when the agent supports both. */}
+            <div className={cn("grid grid-cols-1 gap-3", engineChoice && "sm:grid-cols-2")}>
+              <label className="flex min-w-0 flex-col gap-1">
+                <span className="text-ui-xs font-medium text-muted-foreground">
+                  {t("tree.sessionNameAuto")}
+                </span>
+                <Input
+                  autoFocus={initialWtMode !== "none"}
+                  autoCapitalize="none"
+                  placeholder={`${kindLabel(kind)} N`}
+                  value={name}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setName(v);
+                    // In new-worktree mode, follow the session name until independently edited.
+                    wt.follow(v);
+                  }}
                 />
-                {t("tree.permissionSkipLabel")}
               </label>
+
+              {engineChoice && (
+                <div className="flex min-w-0 flex-col gap-1">
+                  <div className="text-ui-xs font-medium text-muted-foreground">
+                    {t("tree.engineLabel")}
+                  </div>
+                  <Select
+                    value={engine}
+                    onChange={(v) => {
+                      engineChosen.current = true;
+                      setEngine(v as SessionEngine);
+                    }}
+                    options={[
+                      {
+                        value: "chat",
+                        label: t("tree.engineChat"),
+                        description: t("tree.engineChatHint"),
+                        icon: <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />,
+                      },
+                      {
+                        value: "tui",
+                        label: t("tree.engineTui"),
+                        description: t("tree.engineTuiHint"),
+                        icon: <Terminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />,
+                      },
+                    ]}
+                    width="100%"
+                    menuPortal
+                    title={engine === "chat" ? t("tree.engineChatHint") : t("tree.engineTuiHint")}
+                    ariaLabel={t("tree.engineLabel")}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* No repository above this session (a collection) means no worktree to create or bind. */}
+            {repoRoot && <WorktreeChoiceField wt={wt} namePlaceholder={autoName(kind)} />}
+
+            {/* Progressive disclosure for custom launch overrides and preset saving. */}
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                aria-expanded={advancedOpen}
+                aria-controls={advancedSectionId}
+                onClick={() => setAdvancedOpen((cur) => !cur)}
+                className="-ml-1.5 inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-ui-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/45"
+              >
+                <span>{t("settings.catAdvanced")}</span>
+                {!advancedOpen && advancedActiveCount > 0 && (
+                  <Badge variant="secondary" className="px-1.5 py-0 text-ui-2xs tabular-nums">
+                    {advancedActiveCount}
+                  </Badge>
+                )}
+                <ChevronDown
+                  className={cn("size-3.5 transition-transform duration-150", advancedOpen && "rotate-180")}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {advancedOpen && (
+                <div
+                  id={advancedSectionId}
+                  className="flex flex-col gap-3 rounded-md border border-border/70 bg-muted/25 p-3"
+                >
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="flex min-w-0 flex-col gap-1">
+                      <span className="text-ui-xs font-medium text-muted-foreground">
+                        {t("tree.agentArgsLabel")}
+                      </span>
+                      <Input
+                        autoFocus={initialWtMode === "none"}
+                        autoCapitalize="none"
+                        placeholder="--model opus"
+                        value={agentArgs}
+                        onChange={(e) => setAgentArgs(e.target.value)}
+                        className="font-[family-name:var(--font-mono)]"
+                      />
+                    </label>
+
+                    <label className="flex min-w-0 flex-col gap-1">
+                      <span
+                        className="text-ui-xs font-medium text-muted-foreground"
+                        title={t("preset.execPathHint")}
+                      >
+                        {t("preset.execPathLabel")}
+                      </span>
+                      <Input
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        placeholder={t("preset.execPathPlaceholder")}
+                        title={t("preset.execPathHint")}
+                        value={execPath}
+                        onChange={(e) => setExecPath(e.target.value)}
+                        className="font-[family-name:var(--font-mono)]"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Working directory. A worktree mode supplies its own directory, so the field only shows in none mode. */}
+                  {wt.mode === "none" && (
+                    <label className="flex flex-col gap-1">
+                      <span className="text-ui-xs font-medium text-muted-foreground">
+                        {t("tree.workingDirLabel")}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          placeholder={t("tree.workingDirPlaceholder")}
+                          value={cwd}
+                          onChange={(e) => setCwd(e.target.value)}
+                          className="min-w-0 flex-1 font-[family-name:var(--font-mono)]"
+                        />
+                        {(env.isTauri || env.isElectron) && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              void platform.dialog.pickDirectory().then((picked) => {
+                                if (picked) setCwd(picked);
+                              });
+                            }}
+                          >
+                            {t("createProject.choose")}
+                          </Button>
+                        )}
+                      </div>
+                    </label>
+                  )}
+
+                  {/* Keep this configuration for reuse. Saving turns a one-off launch into a menu entry. */}
+                  <div className="flex flex-col gap-2">
+                    <label className="inline-flex w-fit cursor-pointer items-center gap-2 text-ui-sm text-foreground">
+                      <Checkbox
+                        checked={savePreset}
+                        onCheckedChange={(next) => setSavePreset(next === true)}
+                      />
+                      <span>{t("preset.saveLabel")}</span>
+                    </label>
+                    {savePreset && (
+                      <div className="flex flex-col gap-1.5 pl-6">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Input
+                            autoCapitalize="none"
+                            placeholder={name.trim() || t("preset.namePlaceholder")}
+                            value={presetName}
+                            onChange={(e) => setPresetName(e.target.value)}
+                            className="min-w-[160px] flex-1"
+                          />
+                          {presetIcon ? (
+                            <img
+                              src={presetIcon}
+                              alt=""
+                              className="size-5 shrink-0 rounded-[4px]"
+                            />
+                          ) : (
+                            <span className="inline-flex shrink-0">{kindIconEl(kind, 16)}</span>
+                          )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            title={t("preset.iconHint")}
+                            onClick={() => iconInputRef.current?.click()}
+                          >
+                            {t("preset.iconChoose")}
+                          </Button>
+                          <input
+                            ref={iconInputRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              // Clear the input so choosing the same file twice fires change again.
+                              e.target.value = "";
+                              if (f) void pickIcon(f);
+                            }}
+                          />
+                          {presetIcon && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setPresetIcon(null);
+                                setIconError(null);
+                              }}
+                            >
+                              {t("preset.iconClear")}
+                            </Button>
+                          )}
+                        </div>
+                        {iconError && (
+                          <div className="text-ui-xs text-destructive">{iconError}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Failure to create or attach a worktree: a localised title plus the backend's raw detail. */}
+            {error && (
+              <Alert variant="destructive" className="flex-col gap-1">
+                <AlertTitle className="text-ui-sm">{t("worktree.createFailed")}</AlertTitle>
+                <AlertDescription className="break-all font-[family-name:var(--font-mono)] text-ui-xs text-destructive/90">
+                  {error}
+                </AlertDescription>
+              </Alert>
             )}
           </div>
-          <div
-            style={{
-              fontSize: "var(--ui-fs-xs)",
-              color: "var(--text-muted)",
-              lineHeight: 1.5,
-              marginTop: 4,
-              marginLeft: 24,
-            }}
-          >
-            {["claude", "codex", "opencode", "antigravity"].includes(kind) ? null : permSupported
-              ? t("tree.permissionSkipHint")
-              : kind === "pi"
-                ? t("tree.permissionUnsupportedPi")
-                : t("tree.permissionUnsupported")}
-          </div>
-        </div>
 
-        {/* Failure to create or attach a worktree: a localised title plus the backend's raw detail. */}
-        {error && (
-          <div
-            style={{
-              marginTop: 14,
-              padding: "8px 10px",
-              borderRadius: 6,
-              background: "var(--bg-app)",
-              border: "1px solid var(--status-error)",
-            }}
-          >
-            <div style={{ fontSize: "var(--ui-fs-sm)", fontWeight: 600, color: "var(--status-error)" }}>
-              {t("worktree.createFailed")}
-            </div>
-            <div
-              style={{
-                fontSize: "var(--ui-fs-sm)",
-                color: "var(--text-secondary)",
-                lineHeight: 1.5,
-                marginTop: 3,
-                fontFamily: "var(--font-mono)",
-                wordBreak: "break-all",
-              }}
-            >
-              {error}
-            </div>
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-5 py-3">
+            <Button type="button" variant="outline" size="sm" onClick={handleClose} disabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" variant="default" size="sm" disabled={!canSubmit}>
+              {t("common.create")}
+            </Button>
           </div>
-        )}
-
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
-          <button className="vlx-btn" onClick={onCancel}>
-            {t("common.cancel")}
-          </button>
-          <button
-            className="vlx-btn vlx-btn-primary"
-            onClick={() => void submit()}
-            disabled={!canSubmit}
-          >
-            {t("common.create")}
-          </button>
-        </div>
+        </form>
       </div>
     </Backdrop>
   );
@@ -2023,5 +2108,398 @@ export function ResumeSession({
         </div>
       </div>
     </Backdrop>
+  );
+}
+
+function normGitPath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+function mapBranchError(
+  t: ReturnType<typeof useT>,
+  raw: unknown,
+  branch: string,
+): string {
+  const msg = (raw instanceof Error ? raw.message : String(raw ?? "")).toLowerCase();
+  if (msg.includes("already exists")) return t("tree.gitBranchExists", branch);
+  if (msg.includes("another worktree") || msg.includes("already checked out")) {
+    return t("tree.gitBranchInOtherWorktree", branch);
+  }
+  if (msg.includes("uncommitted changes") || msg.includes("overwritten")) {
+    return t("tree.gitBranchDirtyError");
+  }
+  if (msg.includes("valid git branch name") || msg.includes("cannot be empty")) {
+    return t("tree.gitBranchInvalidName");
+  }
+  if (msg.includes("not a git repository")) return t("merge.notRepo");
+  if (msg.includes("was not found")) return t("tree.gitBranchNotFound");
+  return t("tree.gitBranchSwitchFailed");
+}
+
+/**
+ * Switch to an existing local branch or create and check out a new branch in `repoDir`.
+ */
+export function SwitchBranchDialog({
+  repoDir,
+  displayName,
+  onSwitched,
+  onCancel,
+}: {
+  repoDir: string;
+  displayName?: string;
+  onSwitched: () => void;
+  onCancel: () => void;
+}) {
+  const t = useT();
+  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<BranchList | null>(null);
+  const [mode, setMode] = useState<"switch" | "create">("switch");
+  const [targetBranch, setTargetBranch] = useState("");
+  const [newBranch, setNewBranch] = useState("");
+  const [baseBranch, setBaseBranch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    gitBranchList(repoDir)
+      .then((res) => {
+        if (!alive) return;
+        setData(res);
+        const currentCheckout =
+          res.branches.find((b) => b.name === res.current)?.checkoutDir ?? repoDir;
+        const normCurrent = normGitPath(currentCheckout);
+        const switchable = res.branches.filter(
+          (b) =>
+            b.name !== res.current &&
+            (!b.checkoutDir || normGitPath(b.checkoutDir) === normCurrent),
+        );
+        if (switchable.length > 0) {
+          setMode("switch");
+          setTargetBranch(switchable[0].name);
+        } else {
+          setMode("create");
+          setTargetBranch("");
+        }
+        setBaseBranch(res.current ?? res.branches[0]?.name ?? "");
+      })
+      .catch(() => {
+        if (!alive) return;
+        setData({ isRepo: false, current: null, branches: [] });
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [repoDir]);
+
+  const currentCheckout =
+    data?.branches.find((b) => b.name === data.current)?.checkoutDir ?? repoDir;
+  const normCurrent = normGitPath(currentCheckout);
+
+  const switchOptions = (data?.branches ?? []).map((b) => {
+    const isCurrent = b.name === data?.current;
+    const inOtherWorktree =
+      !isCurrent && Boolean(b.checkoutDir && normGitPath(b.checkoutDir) !== normCurrent);
+    return {
+      value: b.name,
+      label: b.name,
+      disabled: isCurrent || inOtherWorktree,
+      tag: isCurrent
+        ? t("tree.gitBranchCurrentTag")
+        : inOtherWorktree
+          ? t("tree.gitBranchWorktreeTag")
+          : undefined,
+    };
+  });
+
+  const baseOptions = (data?.branches ?? []).map((b) => ({
+    value: b.name,
+    label: b.name,
+    tag: b.name === data?.current ? t("tree.gitBranchCurrentTag") : undefined,
+  }));
+
+  const canSubmit =
+    !busy &&
+    !loading &&
+    Boolean(data?.isRepo) &&
+    (mode === "switch" ? targetBranch.trim().length > 0 : newBranch.trim().length > 0);
+
+  const submit = async () => {
+    if (!canSubmit) return;
+    const chosen = mode === "switch" ? targetBranch.trim() : newBranch.trim();
+    setBusy(true);
+    setError(null);
+    try {
+      await gitCheckoutBranch(
+        repoDir,
+        chosen,
+        mode === "create",
+        mode === "create" ? baseBranch || null : null,
+      );
+      setBusy(false);
+      onSwitched();
+    } catch (err) {
+      setError(mapBranchError(t, err, chosen));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Backdrop onClose={() => { if (!busy) onCancel(); }}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("tree.gitSwitchBranchTitle")}
+        style={{
+          width: 420,
+          maxWidth: "calc(100vw - 24px)",
+          background: "var(--bg-panel)",
+          border: "1px solid var(--border)",
+          borderRadius: 10,
+          padding: 18,
+          boxShadow: "0 10px 40px rgba(0,0,0,0.5)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 14,
+        }}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.defaultPrevented && !busy) {
+            e.stopPropagation();
+            onCancel();
+          }
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text-primary)" }}>
+            {t("tree.gitSwitchBranchTitle")}
+          </div>
+          <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-secondary)" }}>
+            {displayName ? `${displayName} · ` : ""}
+            {data?.current
+              ? t("tree.gitCurrentBranch", data.current)
+              : t("tree.gitDetachedHead")}
+          </div>
+        </div>
+
+        {loading ? (
+          <div role="status" style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)" }}>
+            {t("common.loading")}
+          </div>
+        ) : !data?.isRepo ? (
+          <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-secondary)" }}>
+            {t("merge.notRepo")}
+          </div>
+        ) : (
+          <>
+            <div style={{ display: "flex", gap: 6 }} role="tablist">
+              {(
+                [
+                  ["switch", t("tree.gitSwitchTab")],
+                  ["create", t("tree.gitCreateBranchTab")],
+                ] as const
+              ).map(([key, label]) => {
+                const on = mode === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    className="vlx-btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setMode(key);
+                      setError(null);
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: "6px 8px",
+                      fontSize: "var(--ui-fs-sm)",
+                      textAlign: "center",
+                      color: on ? "var(--accent)" : "var(--text-primary)",
+                      borderColor: on ? "var(--accent)" : undefined,
+                      background: on ? "var(--accent-soft)" : undefined,
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {mode === "switch" ? (
+              switchOptions.some((o) => !o.disabled) ? (
+                <Field label={t("tree.gitTargetBranchLabel")} as="div">
+                  <Select
+                    value={targetBranch}
+                    onChange={(v) => {
+                      setTargetBranch(v);
+                      setError(null);
+                    }}
+                    options={switchOptions}
+                    searchable
+                    menuPortal
+                    disabled={busy}
+                    width="100%"
+                    ariaLabel={t("tree.gitTargetBranchLabel")}
+                  />
+                </Field>
+              ) : (
+                <div style={{ fontSize: "var(--ui-fs-sm)", color: "var(--text-muted)", lineHeight: 1.5 }}>
+                  {t("tree.gitNoOtherBranches")}
+                </div>
+              )
+            ) : (
+              <FieldStack>
+                <Field label={t("tree.gitNewBranchNameLabel")} required>
+                  <Input
+                    autoFocus
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    disabled={busy}
+                    placeholder="feat/my-change"
+                    value={newBranch}
+                    onChange={(e) => {
+                      setNewBranch(e.target.value);
+                      setError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && canSubmit) {
+                        e.preventDefault();
+                        void submit();
+                      }
+                    }}
+                  />
+                </Field>
+                {baseOptions.length > 0 && (
+                  <Field label={t("tree.gitBaseBranchLabel")} as="div">
+                    <Select
+                      value={baseBranch}
+                      onChange={setBaseBranch}
+                      options={baseOptions}
+                      searchable
+                      menuPortal
+                      disabled={busy}
+                      width="100%"
+                      ariaLabel={t("tree.gitBaseBranchLabel")}
+                    />
+                  </Field>
+                )}
+              </FieldStack>
+            )}
+          </>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            style={{
+              padding: "8px 10px",
+              borderRadius: 6,
+              background: "var(--bg-app)",
+              border: "1px solid var(--status-error)",
+              fontSize: "var(--ui-fs-sm)",
+              color: "var(--text-secondary)",
+              lineHeight: 1.5,
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+          <button type="button" className="vlx-btn" disabled={busy} onClick={onCancel}>
+            {t("common.cancel")}
+          </button>
+          <button
+            type="button"
+            className="vlx-btn vlx-btn-primary"
+            disabled={!canSubmit}
+            onClick={() => void submit()}
+          >
+            {busy
+              ? t("common.loading")
+              : mode === "switch"
+                ? t("tree.gitSwitchConfirm")
+                : t("tree.gitCreateBranchConfirm")}
+          </button>
+        </div>
+      </div>
+    </Backdrop>
+  );
+}
+
+export interface GitMenuSyncState {
+  phase: "running" | "done" | "error";
+  message: string;
+  onOpenPanel?: () => void;
+}
+
+/** Floating status pill for background Fetch / Pull / Push actions triggered from context menus. */
+export function GitSyncNotice({
+  state,
+  onDismiss,
+}: {
+  state: GitMenuSyncState;
+  onDismiss: () => void;
+}) {
+  const t = useT();
+  const isError = state.phase === "error";
+  return (
+    <div
+      role={isError ? "alert" : "status"}
+      aria-live="polite"
+      style={{
+        position: "fixed",
+        top: 44,
+        left: "50%",
+        transform: "translateX(-50%)",
+        zIndex: 9999,
+        maxWidth: "min(520px, calc(100vw - 24px))",
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        padding: "8px 12px",
+        borderRadius: 8,
+        background: "var(--bg-panel)",
+        border: `1px solid ${isError ? "var(--status-error)" : "var(--border-strong)"}`,
+        boxShadow: "var(--sh-shadow-md)",
+        fontSize: "var(--ui-fs-sm)",
+        color: "var(--text-primary)",
+      }}
+    >
+      <span style={{ flex: 1, lineHeight: 1.4 }}>{state.message}</span>
+      {isError && state.onOpenPanel && (
+        <button
+          type="button"
+          className="vlx-btn"
+          style={{ padding: "3px 8px", fontSize: "var(--ui-fs-xs)" }}
+          onClick={() => {
+            state.onOpenPanel?.();
+            onDismiss();
+          }}
+        >
+          {t("tree.gitOpenPanel")}
+        </button>
+      )}
+      {state.phase !== "running" && (
+        <button
+          type="button"
+          className="vlx-btn"
+          aria-label={t("common.close")}
+          style={{ padding: "3px 7px", fontSize: "var(--ui-fs-xs)" }}
+          onClick={onDismiss}
+        >
+          {t("common.close")}
+        </button>
+      )}
+    </div>
   );
 }

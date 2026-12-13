@@ -1,3 +1,20 @@
+## v0.3.10 — 2026-12-13
+
+- ⏰ Adicionadas tarefas agendadas integradas com área dedicada na barra de atividades e CLI `vcron` para executar comandos shell ou sessões nativas de agentes de IA (incluindo Antigravity, Claude, Codex e todos os agentes com visualização de conversa) em agendamentos cron, por intervalo ou únicos, com compensação de execuções perdidas.
+- 🖥️ Adicionada a distribuição independente do `vela-server` com scripts de instalação em uma linha, gerenciamento de serviço em segundo plano, pareamento de dispositivos e comandos integrados de autoatualização.
+- 🤖 Adicionados Factory Droid (visualizações de terminal e conversa com uso de créditos e tokens) e Amp (visualização de conversa com saldo restante e faturamento da sessão no painel Info) como agentes de IA suportados.
+- 🧭 Atualizados os fluxos de orquestração com roteamento centralizado pelo coordenador, delegação de solicitações de permissão para o coordenador, um modal de Detalhes da Orquestração e até 12 slots de execução simultâneos.
+- 💬 Aprimorada a visualização de conversa com um editor Markdown opcional, renderização de fórmulas matemáticas LaTeX em linha e em bloco com cópia do código-fonte e abertura em um clique de propostas de plano em uma aba dedicada.
+- 🎬 Adicionada reprodução e visualização integradas de vídeo, áudio e PDF diretamente nas abas de documento (inclusive via `vopen`), com navegação suave na linha do tempo e opção de abrir no aplicativo padrão no desktop.
+- 🔀 Adicionado um submenu Git na barra lateral para projetos, grupos e sessões (troca e criação de branches, Fetch/Pull/Push, mesclagem e worktrees) e simplificada a caixa de diálogo Nova Sessão de Agente com opções avançadas recolhíveis.
+- 🗂️ Agora é possível converter grupos de nível superior de coleções em subcoleções, vincular grupos a um diretório de projeto para herdar seu espaço de trabalho e Base de Conhecimento, manter coleções focadas como contêineres preservando sessões existentes e compartilhar as mesmas opções de ordenação entre os menus de filtro e rodapé da barra lateral.
+- ⚡ ZCode aprimorado com exibição instantânea da primeira mensagem, suporte a MCP oficial e login integrado, cartões de aprovação de hooks do espaço de trabalho, busca em texto completo no histórico, imagens de histórico e expansão de subagentes, atualizações em um clique e orquestração Plan/Execute.
+- 🔑 Adicionados códigos de autorização de uso único de 12 caracteres no painel Conta para vincular aplicativos desktop, `vela-server link` e dispositivos móveis sem reinserir credenciais, junto com o aplicativo móvel v0.1.3.
+- ✨ Habilitado o preenchimento automático em linha de `/skill` em qualquer trecho do prompt para todos os agentes de conversa, adicionado `vapp session create` para criar e encadear sessões diretamente e adicionado suporte ao Antigravity no organizador de conhecimento de sessões arquivadas.
+- 🍎 Incluídos os direitos de Hardened Runtime do macOS e as descrições de privacidade do sistema para que subprocessos de terminal solicitem permissões sem obstáculos, expostas opções do seletor nativo de diretórios aos plugins e refinados a tipografia de títulos CJK e o contraste do compositor no tema escuro.
+- 🪟 Windows: corrigida a abertura de arquivos e caminhos do `vopen` com uma barra inicial antes da letra da unidade, e corrigida a saída confiável de `vela --help` e `--version` no Prompt de Comando e em consoles gráficos.
+- 🛠️ Preservadas as abas de terminal abertas ao iniciar outra sessão, ignorados registros de fluxo de dados que não são mensagens do Claude durante a indexação do histórico e corrigida a renomeação inteligente para extrair títulos com precisão de respostas aninhadas.
+
 ## v0.3.9 — 2026-12-04
 
 - 🚀 Adicionado um assistente de configuração em 4 etapas para novos espaços de trabalho que permite escolher tema e cores de destaque, ajustar fontes e tamanhos, descobrir e importar em lote projetos e sessões de agentes de IA existentes e começar imediatamente (reabertura a qualquer momento em Configurações ▸ Geral), com o modo escuro como novo tema padrão.

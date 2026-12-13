@@ -35,19 +35,34 @@ pub fn for_session(app: &AppCtx, id: &str, check_updates: bool) -> Result<AgentV
         crate::db::repo::get_session(&conn, id)?.ok_or("Session not found")?
     };
     if !session.kind.supports_chat() { return Err("This agent does not support conversation view".into()); }
+    let bin = super::executable::for_session(app, &session);
     let live = app.chat().agent_version(id);
     let running = live.is_some();
-    let version = live.unwrap_or_else(|| installed(&super::executable::for_session(app, &session)));
-    let opencode_v2=session.kind.uses_opencode() && super::opencode::is_v2_version(version.as_deref());
-    let latest = if opencode_v2 {latest_opencode_v2(check_updates)} else {latest(session.kind, check_updates)};
-    let update_available = if opencode_v2 {newer_opencode_v2(version.as_deref(),latest.version.as_deref())}
-        else {newer(version.as_deref(), latest.version.as_deref())};
+    let cli_version = live.unwrap_or_else(|| installed(&bin));
+    let opencode_v2 = session.kind.uses_opencode() && super::opencode::is_v2_version(cli_version.as_deref());
+    // ZCode's GitHub releases use desktop version tags (e.g. 3.15.x / 4.0.x), while `zcode --version` reports
+    // the bundled CLI version (e.g. 0.17.1). Only compare desktop release versions on the same scale so a
+    // source-built CLI or legacy shim never triggers a false update prompt.
+    let (version, latest, update_available) = if session.kind == SessionKind::Zcode {
+        if let Some(release_ver) = super::zcode::installed_release_version(std::path::Path::new(&bin)) {
+            let latest = latest(SessionKind::Zcode, check_updates);
+            let update = newer(Some(&release_ver), latest.version.as_deref());
+            (Some(release_ver), latest, update)
+        } else {
+            (cli_version, Latest::default(), false)
+        }
+    } else {
+        let latest = if opencode_v2 { latest_opencode_v2(check_updates) } else { latest(session.kind, check_updates) };
+        let update = if opencode_v2 { newer_opencode_v2(cli_version.as_deref(), latest.version.as_deref()) }
+            else { newer(cli_version.as_deref(), latest.version.as_deref()) };
+        (cli_version, latest, update)
+    };
     let check_status = if latest.checked_at.is_none() { "unchecked" }
         else if latest.version.is_some() { "checked" } else { "failed" };
     let update_command = if update_available { super::update::command_for(app, &session, version.as_deref()) } else { None };
     Ok(AgentVersion {
         version, running, latest_version: latest.version, update_available, check_status,
-        docs_url: super::install::install_recipe(session.kind.as_str()).map(|r|r.docs_url), update_command,
+        docs_url: super::install::install_recipe(session.kind.as_str()).map(|r| r.docs_url), update_command,
     })
 }
 
@@ -59,7 +74,9 @@ fn installed_cache() -> &'static InstalledCache {
 }
 
 fn binary_stamp(bin: &str) -> Option<(u64, std::time::SystemTime)> {
-    let resolved = std::fs::canonicalize(bin).ok()?;
+    let target = super::zcode::version_stamp_target(std::path::Path::new(bin))
+        .unwrap_or_else(|| std::path::PathBuf::from(bin));
+    let resolved = std::fs::canonicalize(&target).ok()?;
     let meta = std::fs::metadata(resolved).ok()?;
     Some((meta.len(), meta.modified().ok()?))
 }
@@ -100,6 +117,7 @@ pub fn minimum_chat_version(kind: SessionKind) -> Option<&'static str> {
         SessionKind::Pi => Some("0.50.0"),
         SessionKind::Omp => Some("10.0.0"),
         SessionKind::Cline => Some("1.0.0"),
+        SessionKind::Zcode => Some("0.16.0"),
         _ => None,
     }
 }
@@ -237,6 +255,9 @@ fn source(kind: SessionKind) -> Option<(String, &'static str)> {
     if let Some(package) = package { return Some((format!("https://registry.npmjs.org/{package}/latest"), "version")); }
     if kind == SessionKind::Omp {
         return Some(("https://api.github.com/repos/can1357/oh-my-pi/releases/latest".into(), "tag_name"));
+    }
+    if kind == SessionKind::Zcode {
+        return Some(("https://api.github.com/repos/zai-org/ZCode/releases/latest".into(), "tag_name"));
     }
     if kind == SessionKind::Kimi {
         return Some(("https://code.kimi.com/kimi-code/latest".into(), "_plain_text"));
@@ -378,6 +399,7 @@ mod tests {
             SessionKind::Grok,
             SessionKind::Kimi,
             SessionKind::Cursor,
+            SessionKind::Zcode,
         ] {
             assert!(source(kind).is_some(), "{kind:?} should have an official release source");
         }
@@ -423,9 +445,82 @@ mod tests {
         assert!(!is_below_minimum(SessionKind::Codex, Some("0.100.0")));
         assert!(is_below_minimum(SessionKind::Cursor, Some("2025.12.15-abcdef1")));
         assert!(!is_below_minimum(SessionKind::Cursor, Some("2026.07.01-41b2de7")));
+        assert!(is_below_minimum(SessionKind::Zcode, Some("0.15.9")));
+        assert!(!is_below_minimum(SessionKind::Zcode, Some("0.17.1")));
         // OpenCode v2 preview builds must never be flagged as outdated.
         assert!(!is_below_minimum(SessionKind::Opencode, Some("0.0.0-beta-19271")));
         assert!(!is_below_minimum(SessionKind::Deepseek, Some("0.0.0-beta-19271")));
         assert!(!is_below_minimum(SessionKind::Terminal, Some("0.0.1")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zcode_version_stamp_tracks_bundle_and_avoids_cross_scale_updates() {
+        use std::os::unix::fs::PermissionsExt;
+        use crate::{db::{Db, repo}, host::HeadlessHost};
+        let dir = std::env::temp_dir().join(format!("vlx-zcode-version-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("agent");
+        let cjs = root.join("glm/zcode.cjs");
+        std::fs::create_dir_all(cjs.parent().unwrap()).unwrap();
+        std::fs::write(&cjs, "// v1").unwrap();
+        let shim = dir.join("zcode");
+        // The shim prints the CLI version from the bundle content without changing the shim file itself.
+        std::fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\n# Installed by VelaTerm.\nroot='{}'\nif grep -q 'v2' \"$root/glm/zcode.cjs\"; then echo 0.18.0; else echo 0.17.1; fi\n",
+                root.display()
+            ),
+        ).unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let shim_str = shim.to_str().unwrap();
+        assert_eq!(installed(shim_str).as_deref(), Some("0.17.1"));
+        // Updating the underlying `glm/zcode.cjs` changes its stamp (size/mtime) even though the shim is unchanged.
+        std::fs::write(&cjs, "// v2 updated bundle payload").unwrap();
+        assert_eq!(installed(shim_str).as_deref(), Some("0.18.0"));
+
+        // Seed the GitHub desktop release cache with a desktop tag (4.0.0).
+        {
+            let cache = RELEASES.get_or_init(|| Mutex::new(HashMap::new()));
+            let entry = cache.lock().unwrap().entry(SessionKind::Zcode.as_str().into()).or_default().clone();
+            let mut guard = entry.lock().unwrap();
+            guard.version = Some("4.0.0".to_string());
+            guard.checked_at = Some(Instant::now());
+        }
+
+        let db = Db::open(&dir.join("test.db")).unwrap();
+        let session = {
+            let conn = db.conn.lock().unwrap();
+            let project = repo::import_project(&conn, dir.to_str().unwrap()).unwrap();
+            repo::create_session_full(&conn, &project.id, None, "ZCode", SessionKind::Zcode,
+                None, None, None, None, None, None, None, None, None, Some(shim_str), Some("chat")).unwrap()
+        };
+        let app = AppCtx::Headless(Arc::new(HeadlessHost::new(dir.clone(), db)));
+
+        // Without `release-tag`, CLI version 0.18.0 must NEVER be compared against desktop release 4.0.0.
+        let without_tag = for_session(&app, &session.id, false).unwrap();
+        assert_eq!(without_tag.version.as_deref(), Some("0.18.0"));
+        assert!(!without_tag.update_available);
+        assert_eq!(without_tag.latest_version, None);
+
+        // With `release-tag` at 3.15.3, desktop release 4.0.0 is compared on the same scale and offers update.
+        std::fs::write(root.join("release-tag"), "v3.15.3\n").unwrap();
+        let with_tag = for_session(&app, &session.id, false).unwrap();
+        assert_eq!(with_tag.version.as_deref(), Some("3.15.3"));
+        assert_eq!(with_tag.latest_version.as_deref(), Some("4.0.0"));
+        assert!(with_tag.update_available);
+        if cfg!(target_os = "macos") {
+            assert!(with_tag.update_command.is_some());
+        }
+
+        // Once upgraded to 4.0.0, update_available clears.
+        std::fs::write(root.join("release-tag"), "v4.0.0\n").unwrap();
+        let current = for_session(&app, &session.id, false).unwrap();
+        assert_eq!(current.version.as_deref(), Some("4.0.0"));
+        assert!(!current.update_available);
+
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

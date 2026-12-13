@@ -258,12 +258,8 @@ struct Launch {
     selection: session_settings::Selection,
 }
 
-fn launch_defaults(app: &AppCtx, conn: &Connection, parent: Option<&Session>, kind: SessionKind) -> Result<(Option<String>, Option<String>, String), String> {
+pub(crate) fn default_session_engine(conn: &Connection, parent: Option<&Session>, kind: SessionKind) -> Result<String, String> {
     let prefs = settings(conn)?;
-    let same = parent.filter(|p| p.kind == kind);
-    let args = same.and_then(|p| p.agent_args.clone()).or_else(|| prefs["agentDefaults"][kind.as_str()]["args"].as_str().map(str::to_owned));
-    let permission = permission_catalog::effective(conn, kind, same.and_then(|p| p.permission_mode.as_deref()))?;
-    permission_catalog::validate(kind, permission.as_deref())?;
     let engine = if !kind.supports_chat() { "tui" }
         else if !kind.has_terminal_interface() { "chat" }
         else if let Some(parent) = parent.filter(|p| p.kind.supports_chat()) {
@@ -280,9 +276,19 @@ fn launch_defaults(app: &AppCtx, conn: &Connection, parent: Option<&Session>, ki
                 .filter(|s| !s.is_empty())
                 .unwrap_or(if matches!(kind, SessionKind::Claude | SessionKind::Codex | SessionKind::Antigravity) { "chat" } else { "tui" })
         };
-    let _ = app;
     if !matches!(engine, "tui" | "chat") { return Err("Invalid default session engine".into()); }
-    Ok((args, permission, engine.into()))
+    Ok(engine.into())
+}
+
+fn launch_defaults(app: &AppCtx, conn: &Connection, parent: Option<&Session>, kind: SessionKind) -> Result<(Option<String>, Option<String>, String), String> {
+    let prefs = settings(conn)?;
+    let same = parent.filter(|p| p.kind == kind);
+    let args = same.and_then(|p| p.agent_args.clone()).or_else(|| prefs["agentDefaults"][kind.as_str()]["args"].as_str().map(str::to_owned));
+    let permission = permission_catalog::effective(conn, kind, same.and_then(|p| p.permission_mode.as_deref()))?;
+    permission_catalog::validate(kind, permission.as_deref())?;
+    let engine = default_session_engine(conn, parent, kind)?;
+    let _ = app;
+    Ok((args, permission, engine))
 }
 
 pub(crate) fn default_selection(conn: &Connection, kind: SessionKind, args: Option<&str>) -> Result<session_settings::Selection, String> {
@@ -596,10 +602,13 @@ fn agent_location(conn: &Connection, context: &AgentSessionContext) -> Result<Lo
     let parent_id = active.as_ref().and_then(|s| match context.placement { Placement::Sibling => s.parent_session_id.clone(), Placement::Child => Some(s.id.clone()) });
     let parent = parent_id.as_deref().map(|id| active_session(conn, id)).transpose()?;
     if parent.as_ref().is_some_and(|p| p.project_id != project_id || p.group_id != group_id) { return Err("The parent session has moved; refresh the creation location".into()); }
+    repo::guard_direct_session_container(conn, project_id, group_id.as_deref(), parent_id.as_deref())?;
     let bound = tree.worktree_group(group_id.as_deref());
     let worktree = active.as_ref().and_then(|s| s.worktree_path.clone()).or_else(|| bound.and_then(|g| g.worktree_path.clone()));
     let base = active.as_ref().and_then(|s| s.worktree_base_ref.clone()).or_else(|| bound.and_then(|g| g.worktree_base_ref.clone()));
-    let cwd = active.as_ref().and_then(|s| s.cwd.clone()).or(worktree.clone()).or_else(|| tree.effective_project_dir(project_id));
+    let cwd = active.as_ref().and_then(|s| s.cwd.clone()).or(worktree.clone())
+        .or_else(|| tree.bound_project(group_id.as_deref()).map(|p| p.root_path.clone()))
+        .or_else(|| tree.effective_project_dir(project_id));
     let mut names = vec![project.name.clone()];
     if let Some(group) = group { names.push(group.name.clone()); }
     if let Some(parent) = parent { names.push(parent.name); }

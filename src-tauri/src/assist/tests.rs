@@ -13,14 +13,18 @@ impl Fixture {
         let dir = std::env::temp_dir().join(format!("vlx-assist-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = crate::db::Db::open(&dir.join("test.db")).unwrap();
-        Fixture { app: AppCtx::Headless(Arc::new(HeadlessHost::new(dir.clone(), db))), dir }
+        let host = Arc::new(HeadlessHost::new(dir.clone(), db));
+        host.set_hooks(crate::agent::server::HookServer { port: 0, token: "fixture".into() });
+        Fixture { app: AppCtx::Headless(host), dir }
     }
     fn local(&self, cmd: &str, args: Value) -> Result<Value> { call(&self.app, cmd, args, CallOrigin::Local) }
     fn command(&self, cmd: &str, args: Value) -> Result<Value> { dispatch(&self.app, cmd, &args, CallOrigin::Local) }
     fn session(&self) -> String {
         let conn = self.app.db().conn.lock().unwrap();
-        // Collection names are unique, and a test may submit from several sessions.
-        let project = repo::create_virtual_project(&conn, &format!("Work {}", uuid::Uuid::new_v4())).unwrap();
+        // Use a folder project per caller so sessions can live at project root without colliding.
+        let path = self.dir.join(format!("work-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        let project = repo::import_project(&conn, path.to_str().unwrap()).unwrap();
         repo::create_session(&conn, &project.id, None, "Planner", SessionKind::Codex, None, None, None, None, None).unwrap().id
     }
     /// Submits as a fresh session and returns the stored plan, or the refusal when any action is invalid.
@@ -40,10 +44,12 @@ impl Fixture {
         tree["projects"].as_array().unwrap().iter().find(|p| p["id"] == *id).map(|p| p["name"].clone()).unwrap_or(Value::Null)
     }
     fn tree(&self) -> crate::models::Tree { repo::list_tree(&self.app.db().conn.lock().unwrap()).unwrap() }
-    /// A collection named Course with three loose sessions, in the order Lesson 10, Lesson 2, Notes.
+    /// A project named Course with three loose sessions, in the order Lesson 10, Lesson 2, Notes.
     fn course(&self) -> (String, Vec<String>) {
         let conn = self.app.db().conn.lock().unwrap();
-        let project = repo::create_virtual_project(&conn, "Course").unwrap();
+        let path = self.dir.join("Course");
+        std::fs::create_dir_all(&path).unwrap();
+        let project = repo::import_project(&conn, path.to_str().unwrap()).unwrap();
         let sessions = ["Lesson 10 make the Taiwan edition", "Lesson 2 make the Taiwan edition", "Notes"].iter()
             .map(|name| repo::create_session(&conn, &project.id, None, name, SessionKind::Claude, None, None, None, None, None).unwrap().id)
             .collect();
@@ -569,7 +575,9 @@ fn bind_orchestration_validates_binds_extends_and_supports_antigravity_first_cla
     let fixture = Fixture::new();
     let (project, agy_plan, agy_exec1, agy_exec2, claude_exec, tui_session, term_session) = {
         let conn = fixture.app.db().conn.lock().unwrap();
-        let project = repo::create_virtual_project(&conn, "Orchestration").unwrap().id;
+        let orch_dir = fixture.dir.join("Orchestration");
+        std::fs::create_dir_all(&orch_dir).unwrap();
+        let project = repo::import_project(&conn, orch_dir.to_str().unwrap()).unwrap().id;
         let create_chat = |name: &str, kind: SessionKind| {
             let s = repo::create_session(&conn, &project, None, name, kind, None, Some("/tmp"), None, None, None).unwrap();
             conn.execute("UPDATE sessions SET engine = 'chat' WHERE id = ?1", [&s.id]).unwrap();
@@ -647,8 +655,8 @@ fn bind_orchestration_validates_binds_extends_and_supports_antigravity_first_cla
     assert_eq!(e2.parent_session_id.as_deref(), Some(agy_plan.as_str()));
     assert!(e1.sort_order < e2.sort_order, "chained sort ordered Agy Exec 1 before Agy Exec 2");
     let states = crate::session_state::snapshot();
-    assert_eq!(states[&agy_exec1].workflow_wait.as_deref(), Some("parent"));
-    assert_eq!(states[&agy_exec2].workflow_wait.as_deref(), Some("parent"));
+    assert_eq!(states[&agy_exec1].workflow_wait.as_deref(), Some("exec_standby"));
+    assert_eq!(states[&agy_exec2].workflow_wait.as_deref(), Some("exec_standby"));
 
     // An executor already bound to an active workflow is rejected with `conflict`.
     let conflict = submit(
@@ -678,5 +686,175 @@ fn bind_orchestration_validates_binds_extends_and_supports_antigravity_first_cla
     assert_eq!(cross["settled"], true);
     assert_eq!(cross["actions"][0]["status"], "done");
     assert_eq!(cross["actions"][0]["delivery"], "sent");
+
+    // Chaining `newSession` (`"as": "w1"`) + `bindOrchestration` (`"executorIds": ["$w1"]`) in a single
+    // `vapp do --yes` creates a clean chat execution session and appends it to the active workflow atomically.
+    {
+        let conn = fixture.app.db().conn.lock().unwrap();
+        repo::set_app_settings(&conn, &std::collections::HashMap::from([(
+            "vlx-settings".into(),
+            json!({"agentDefaults": {"antigravity": {"path": "/nonexistent/agy"}}}).to_string(),
+        )])).unwrap();
+    }
+    let chained = submit(
+        &fixture.app,
+        &agy_plan,
+        "Create and bind wave worker",
+        &json!([
+            {"kind": "newSession", "projectId": "self", "parentSessionId": "self", "sessionKind": "antigravity", "engine": "chat", "name": "Wave Worker 3", "as": "w3"},
+            {"kind": "bindOrchestration", "plannerId": "self", "executorIds": ["$w3"], "notifyPlanner": false},
+        ]),
+        true,
+    ).unwrap();
+    assert_eq!(chained["accepted"], true);
+    assert_eq!(chained["settled"], true);
+    assert_eq!(chained["actions"][0]["status"], "done");
+    let created_worker = chained["actions"][0]["createdId"].as_str().unwrap();
+    assert_eq!(chained["actions"][1]["status"], "done");
+    assert_eq!(chained["actions"][1]["workflowId"], root_workflow_id);
+    assert_eq!(chained["actions"][1]["tasks"].as_array().unwrap().len(), 3);
+    assert_eq!(chained["actions"][1]["tasks"][2]["run"]["executorId"], created_worker);
+
+    crate::agent::chat::engine::stop_all_test_peers(&fixture.app);
+}
+
+#[test]
+fn new_session_creates_ai_and_terminal_sessions_directly_on_host() {
+    let fixture = Fixture::new();
+    let repo_a = fixture.dir.join("repo-a");
+    let repo_b = fixture.dir.join("repo-b");
+    std::fs::create_dir_all(&repo_a).unwrap();
+    std::fs::create_dir_all(&repo_b).unwrap();
+    let proj_a = fixture.local("import_project", json!({"rootPath": repo_a})).unwrap()["id"].as_str().unwrap().to_string();
+    let proj_b = fixture.local("import_project", json!({"rootPath": repo_b})).unwrap()["id"].as_str().unwrap().to_string();
+    let group_a = fixture.local("create_group", json!({"projectId": proj_a, "name": "0.3.10"})).unwrap()["id"].as_str().unwrap().to_string();
+    let _group_b = fixture.local("create_group", json!({"projectId": proj_b, "name": "0.3.10"})).unwrap()["id"].as_str().unwrap().to_string();
+
+    // Point Antigravity and Claude to non-existent executables so chat_start fails fast without spawning real CLIs,
+    // while create_agent_session still persists the session and queues the first message in `chat_submissions`.
+    let caller = {
+        let conn = fixture.app.db().conn.lock().unwrap();
+        crate::db::system_collections::ensure(&conn).unwrap();
+        repo::set_app_settings(&conn, &std::collections::HashMap::from([(
+            "vlx-settings".into(),
+            json!({"agentDefaults": {
+                "antigravity": {"path": "/nonexistent/agy"},
+                "claude": {"path": "/nonexistent/claude"},
+                "opencode": {"path": "/nonexistent/opencode"},
+            }}).to_string(),
+        )])).unwrap();
+        repo::create_session(&conn, &proj_a, Some(&group_a), "Caller Agy", SessionKind::Antigravity, None, None, None, None, None).unwrap().id
+    };
+
+    // Validation catches unsupported prompts, invalid permissions, non-git worktrees, and terminal-only mismatches.
+    let refused = submit(
+        &fixture.app,
+        &caller,
+        "Invalid new sessions",
+        &json!([
+            {"kind": "newSession", "projectId": proj_a, "sessionKind": "terminal", "prompt": "hi"},
+            {"kind": "newSession", "projectId": proj_a, "sessionKind": "kiro", "prompt": "hi"},
+            {"kind": "newSession", "projectId": proj_a, "sessionKind": "antigravity", "engine": "tui", "prompt": "hi"},
+            {"kind": "newSession", "projectId": proj_a, "sessionKind": "antigravity", "permissionMode": "bogus"},
+            {"kind": "newSession", "projectId": proj_a, "sessionKind": "pi", "permissionMode": "default"},
+            {"kind": "newSession", "projectId": proj_a, "sessionKind": "antigravity", "worktree": true},
+            {"kind": "newSession", "projectId": crate::db::system_collections::CHAT, "sessionKind": "terminal"},
+        ]),
+        false,
+    ).unwrap();
+    assert_eq!(reasons(&refused), ["unsupported", "unsupported", "unsupported", "invalid", "unsupported", "notRepository", "invalid"]);
+
+    // `--yes` with `"sessionKind": "self"` creates an Antigravity session in the target group even when
+    // another project also has a group named `"0.3.10"`, saves model/effort/permissions, and queues the prompt.
+    let created = submit(
+        &fixture.app,
+        &caller,
+        "Create Antigravity task session",
+        &json!([
+            {
+                "kind": "newSession",
+                "projectId": "repo-a",
+                "groupId": "0.3.10",
+                "sessionKind": "self",
+                "title": "macOS permissions",
+                "model": "neon",
+                "effort": "high",
+                "permissionMode": "acceptEdits",
+                "prompt": "Add camera entitlement",
+                "as": "task1",
+            },
+            {
+                "kind": "rename",
+                "id": "$task1",
+                "name": "macOS TCC permissions",
+            },
+        ]),
+        true,
+    ).unwrap();
+    assert_eq!(created["accepted"], true, "{created}");
+    assert_eq!(created["settled"], true, "{created}");
+    assert_eq!(created["actions"][0]["status"], "done");
+    assert_eq!(created["actions"][1]["status"], "done");
+    let agy_id = created["actions"][0]["createdId"].as_str().unwrap().to_string();
+
+    let agy = {
+        let conn = fixture.app.db().conn.lock().unwrap();
+        let session = repo::get_session(&conn, &agy_id).unwrap().unwrap();
+        let saved_req: String = conn.query_row(
+            "SELECT request FROM agent_session_creations WHERE session_id=?1",
+            [&agy_id],
+            |r| r.get(0),
+        ).unwrap();
+        assert!(saved_req.contains("Add camera entitlement"), "saved creation request: {saved_req}");
+        session
+    };
+    assert_eq!(agy.project_id, proj_a);
+    assert_eq!(agy.group_id.as_deref(), Some(group_a.as_str()));
+    assert_eq!(agy.kind, SessionKind::Antigravity);
+    assert_eq!(agy.engine, "chat");
+    assert_eq!(agy.name, "macOS TCC permissions");
+    assert_eq!(agy.permission_mode.as_deref(), Some("acceptEdits"));
+    assert_eq!(agy.collaboration_mode.as_deref(), Some("accept-edits"));
+    let selection = crate::agent::session_settings::resolve(&fixture.app, &agy).unwrap();
+    assert_eq!(selection.model.as_deref(), Some("neon"));
+    assert_eq!(selection.effort.as_deref(), Some("high"));
+
+    // Chat-capable agents whose default engine is TUI (like OpenCode) default to `chat` when given a prompt.
+    let opencode = submit(
+        &fixture.app,
+        &caller,
+        "Create OpenCode task session",
+        &json!([{"kind": "newSession", "projectId": proj_a, "sessionKind": "opencode", "prompt": "Audit deps"}]),
+        true,
+    ).unwrap();
+    assert_eq!(opencode["actions"][0]["status"], "done");
+    let oc_id = opencode["actions"][0]["createdId"].as_str().unwrap();
+    let oc = repo::get_session(&fixture.app.db().conn.lock().unwrap(), oc_id).unwrap().unwrap();
+    assert_eq!(oc.kind, SessionKind::Opencode);
+    assert_eq!(oc.engine, "chat");
+
+    // Confirmation-card flow chains `createGroup` -> `newSession` (terminal) -> `openSession` with `$name` references.
+    let chained = submit(
+        &fixture.app,
+        &caller,
+        "Create group, terminal and open",
+        &json!([
+            {"kind": "createGroup", "projectId": proj_a, "name": "Ops", "as": "ops"},
+            {"kind": "newSession", "projectId": proj_a, "groupId": "$ops", "sessionKind": "terminal", "name": "Build Shell", "as": "shell"},
+            {"kind": "openSession", "sessionId": "$shell"},
+        ]),
+        false,
+    ).unwrap();
+    assert_eq!(chained["accepted"], true);
+    let stored = fixture.command("assist_get", json!({"id": chained["id"]})).unwrap();
+    assert_eq!(stored["actions"][1]["backend"], true);
+    let applied = fixture.run_all(&stored, &[0, 1]);
+    assert_eq!(statuses(&applied), ["done", "done", "pending"]);
+    let term_id = applied["actions"][1]["createdId"].as_str().unwrap();
+    assert_eq!(applied["actions"][2]["sessionId"], term_id);
+    let term = repo::get_session(&fixture.app.db().conn.lock().unwrap(), term_id).unwrap().unwrap();
+    assert_eq!(term.kind, SessionKind::Terminal);
+    assert_eq!(term.name, "Build Shell");
+    assert_eq!(term.group_id.as_deref(), applied["actions"][0]["createdId"].as_str());
     crate::agent::chat::engine::stop_all_test_peers(&fixture.app);
 }

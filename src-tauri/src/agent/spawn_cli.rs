@@ -34,6 +34,7 @@ const SHIMS: &[(&str, &str)] = &[
     ("vtell", "--tell"),
     ("vrun", "--run"),
     ("vapp", "--app"),
+    ("vcron", "--cron"),
 ];
 
 #[cfg(feature = "gui")]
@@ -76,6 +77,7 @@ const SKILLS: &[(&str, &str)] = &[
     ("vtell", include_str!("../../../skills/vtell/SKILL.md")),
     ("vkb", include_str!("../../../skills/vkb/SKILL.md")),
     ("vapp", include_str!("../../../skills/vapp/SKILL.md")),
+    ("vcron", include_str!("../../../skills/vcron/SKILL.md")),
 ];
 
 /// Bin directory prepended to session PATH: `<data_dir>/bin`.
@@ -421,6 +423,17 @@ fn is_safe_user_bin_dir(dir: &Path) -> bool {
     )
 }
 
+#[cfg(all(feature = "gui", any(windows, test)))]
+fn render_user_cli_windows(exe: &Path) -> String {
+    // Print usage directly from the batch wrapper so `vela -h` / `vela --help` works synchronously
+    // in Command Prompt, PowerShell, and redirected streams even though the GUI binary uses
+    // `windows_subsystem = "windows"`. Angle brackets are escaped with `^` for cmd.exe.
+    format!(
+        "@REM {VELA_SHIM_MARKER}\r\n@IF \"%~1\"==\"-h\" GOTO help\r\n@IF \"%~1\"==\"--help\" GOTO help\r\n@\"{}\" --open-project %*\r\n@EXIT /B %ERRORLEVEL%\r\n:help\r\n@echo usage: vela ^<project-path^>\r\n@echo.\r\n@echo Open a project in VelaTerm, or switch to it if it is already open.\r\n@EXIT /B 0\r\n",
+        exe.display()
+    )
+}
+
 #[cfg(feature = "gui")]
 fn render_user_cli(exe: &Path) -> String {
     #[cfg(unix)]
@@ -432,10 +445,7 @@ fn render_user_cli(exe: &Path) -> String {
     }
     #[cfg(windows)]
     {
-        format!(
-            "@REM {VELA_SHIM_MARKER}\r\n@IF \"%~1\"==\"-h\" GOTO help\r\n@IF \"%~1\"==\"--help\" GOTO help\r\n@\"{}\" --open-project %*\r\n@EXIT /B %ERRORLEVEL%\r\n:help\r\n@\"{}\" --vela-help\r\n",
-            exe.display(), exe.display()
-        )
+        render_user_cli_windows(exe)
     }
 }
 
@@ -545,6 +555,7 @@ fn write_skills(dir: &Path, for_agents: bool) -> std::io::Result<()> {
         if *name == "vspawn" {
             std::fs::create_dir_all(dest.join("references"))?;
             std::fs::write(dest.join("references/plan-execute.md"), include_str!("../../../skills/vspawn/references/plan-execute.md"))?;
+            std::fs::write(dest.join("references/plan-execute-v2.md"), include_str!("../../../skills/vspawn/references/plan-execute-v2.md"))?;
         }
         if for_agents {
             std::fs::write(dest.join("SKILL.md"), agents_skill_content(content))?;
@@ -878,6 +889,17 @@ mod tests {
         assert!(rendered.contains("\"$@\""));
         #[cfg(windows)]
         assert!(rendered.contains("%*"));
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn windows_user_cli_prints_help_synchronously_without_invoking_gui_binary() {
+        let rendered = render_user_cli_windows(Path::new(r"C:\Users\demo\AppData\Local\VelaTerm\velaterm.exe"));
+        assert!(rendered.contains(VELA_SHIM_MARKER));
+        assert!(rendered.contains("--open-project %*"));
+        assert!(rendered.contains("@echo usage: vela ^<project-path^>"));
+        assert!(rendered.contains("@echo Open a project in VelaTerm, or switch to it if it is already open."));
+        assert!(!rendered.contains("--vela-help"));
     }
 
     #[cfg(all(feature = "gui", unix))]

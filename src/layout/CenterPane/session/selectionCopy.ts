@@ -14,6 +14,7 @@ import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 
 export const COPY_MATH_ATTRIBUTE = "data-sv-markdown-math";
+export const COPY_MATH_TEXT_ATTRIBUTE = "data-sv-markdown-math-text";
 export const COPY_TAG_ATTRIBUTE = "data-sv-markdown-tag";
 export const COPY_IGNORE_ATTRIBUTE = "data-sv-markdown-ignore";
 export const COPY_LIST_MARKER_ATTRIBUTE = "data-sv-markdown-list-marker";
@@ -141,6 +142,16 @@ turndown.addRule("compactListItem", {
 const displayText = new TurndownService();
 // Visible text needs no protection from Markdown parsers.
 displayText.escape = (text) => text;
+displayText.addRule("plainMath", {
+  filter: (node) => node.hasAttribute(COPY_MATH_ATTRIBUTE),
+  replacement: (content, node) => {
+    const text =
+      node.getAttribute(COPY_MATH_TEXT_ATTRIBUTE) ??
+      node.getAttribute(COPY_MATH_ATTRIBUTE) ??
+      content;
+    return node.nodeName === "DIV" ? `\n\n${text}\n\n` : text;
+  },
+});
 displayText.addRule("plainBlock", {
   filter: ["h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "hr"],
   replacement: (content) => `\n\n${content}\n\n`,

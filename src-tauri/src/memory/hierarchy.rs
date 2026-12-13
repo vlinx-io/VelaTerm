@@ -50,14 +50,9 @@ fn migrate(conn: &Connection) -> Result<(), String> {
 
 pub fn snapshot(conn: &Connection, id: &str, name: &str) -> Result<(), String> {
     let live_tables: bool = conn.query_row("SELECT count(*)=2 FROM sqlite_master WHERE type='table' AND name IN ('projects','sessions')", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    // A session filed under a collection but bound through its group to a project counts as that project's work.
     let project: Option<(String, String)> = if live_tables {
-        conn.query_row(
-            "SELECT p.id,p.name FROM sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
+        crate::db::repo::session_workspace_project(conn, id)?
     } else {
         None
     };

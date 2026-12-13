@@ -33,16 +33,45 @@ pub(crate) fn is_amp_acp(bin: &str) -> bool {
 }
 
 /// Like `resolve_launch_binary`, for the executable the conversation view starts. Amp's adapter is found on
-/// `PATH` or through the login shell; the session's configured agent path names the terminal `amp`, so it
-/// never applies to the adapter.
+/// `PATH`, in cached npm prefixes / VelaTerm's managed Node runtime, or through the login shell; the session's
+/// configured agent path names the terminal `amp`, so it never applies to the adapter.
 pub fn resolve_chat_launch_binary(app: &AppCtx, id: &str, kind: SessionKind) -> Result<LaunchBinary, String> {
     if kind != SessionKind::Amp {
         return resolve_launch_binary(app, id, kind);
     }
-    let name = chat_command_name(kind);
-    Ok(find_on_path(name)
-        .or_else(|| find_in_shell(name))
-        .map_or(LaunchBinary::Unresolved, LaunchBinary::Path))
+    let data_dir = app.data_dir().ok();
+    Ok(discover_amp_acp(data_dir.as_deref()))
+}
+
+pub(crate) fn discover_amp_acp(data_dir: Option<&Path>) -> LaunchBinary {
+    resolve_amp_acp_binary(
+        chat_command_name(SessionKind::Amp),
+        data_dir,
+        find_on_path,
+        super::install::locate_npm_bin_cached,
+        find_in_shell,
+    )
+}
+
+fn resolve_amp_acp_binary(
+    name: &str,
+    data_dir: Option<&Path>,
+    path_find: impl FnOnce(&str) -> Option<String>,
+    locate_npm: impl FnOnce(&str) -> Option<String>,
+    shell_find: impl FnOnce(&str) -> Option<String>,
+) -> LaunchBinary {
+    if let Some(path) = path_find(name).or_else(|| locate_npm(name)) {
+        return LaunchBinary::Path(path);
+    }
+    if let Some(node_dir) = data_dir.and_then(super::node_runtime::installed_bin_dir) {
+        for exe in exe_names(name) {
+            let candidate = node_dir.join(exe);
+            if is_executable_file(&candidate) {
+                return LaunchBinary::Path(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    shell_find(name).map_or(LaunchBinary::Unresolved, LaunchBinary::Path)
 }
 
 /// The executable string the conversation view starts for `session`.
@@ -1189,6 +1218,18 @@ mod tests {
         assert!(is_amp_acp("/opt/homebrew/bin/amp-acp"));
         assert!(is_amp_acp("amp-acp.cmd"));
         assert!(!is_amp_acp("/home/u/.local/bin/amp"));
+
+        // `resolve_amp_acp_binary` consults PATH first, then cached npm discovery before spawning a login shell.
+        assert_eq!(
+            resolve_amp_acp_binary(
+                "amp-acp",
+                None,
+                |_| None,
+                |_| Some("/Users/u/.npm-global/bin/amp-acp".into()),
+                |_| panic!("cached npm discovery should prevent an interactive shell probe"),
+            ),
+            LaunchBinary::Path("/Users/u/.npm-global/bin/amp-acp".into())
+        );
     }
 
     use super::*;
@@ -1301,10 +1342,12 @@ mod tests {
             let conn = app.db().conn.lock().unwrap();
             let project =
                 crate::db::repo::create_virtual_project(&conn, "Executable test").unwrap();
+            let group =
+                crate::db::repo::create_group(&conn, &project.id, None, "Default").unwrap();
             crate::db::repo::create_session(
                 &conn,
                 &project.id,
-                None,
+                Some(&group.id),
                 "Codex",
                 SessionKind::Codex,
                 None,

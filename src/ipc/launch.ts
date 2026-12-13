@@ -51,6 +51,7 @@ export interface BindExistingRunSummary {
   round: number;
   splitTasks: boolean;
   taskCount: number;
+  activeTaskCount?: number;
   remainingSlots: number;
   reviewEnabled: boolean | null;
   reviewStatus: string;
@@ -109,6 +110,63 @@ export const preparePlanExecuteBind = (
 
 export const bindPlanExecute = (request: PlanExecuteBindRequest) =>
   invoke<PlanExecuteBindResult>("plan_execute_bind", { request });
+
+export type OrchestrationRole = "planner" | "reviewer" | "executor" | "owner";
+
+export interface OrchestrationSessionSummary {
+  id: string;
+  name: string;
+  kind: import("../types").SessionKind;
+  engine: import("../types").SessionEngine;
+  cwd: string | null;
+  worktreePath: string | null;
+  archived: boolean;
+  model: string | null;
+  effort: string | null;
+  running: boolean;
+  agentState: import("../types").AgentState | null;
+  permissionPending: boolean;
+  queued: number;
+}
+
+export interface OrchestrationTaskInfo {
+  runId: string;
+  name: string;
+  state: string;
+  round: number;
+  reviewStatus: string;
+  summary: string;
+  summaryTruncated: boolean;
+  executor: OrchestrationSessionSummary | null;
+}
+
+export interface OrchestrationWorkflowInfo {
+  id: string;
+  state: string;
+  round: number;
+  reviewEnabled: boolean | null;
+  reviewStatus: string;
+  splitTasks: boolean;
+  worktreeMode: "none" | "shared" | "each" | null;
+  task: string;
+  summary: string;
+  summaryTruncated: boolean;
+  config: PlanExecuteConfig;
+  currentRoles: OrchestrationRole[];
+  planner: OrchestrationSessionSummary | null;
+  reviewer: OrchestrationSessionSummary | null;
+  owner: OrchestrationSessionSummary | null;
+  executor: OrchestrationSessionSummary | null;
+  tasks: OrchestrationTaskInfo[];
+}
+
+export interface OrchestrationInfoResult {
+  sessionId: string;
+  workflows: OrchestrationWorkflowInfo[];
+}
+
+export const planExecuteInfo = (sessionId: string) =>
+  invoke<OrchestrationInfoResult>("plan_execute_info", { sessionId });
 
 export const createPlanExecute = (request: {
   requestId: string; context: PlanExecuteContext; prompt: string; cwd: string | null;

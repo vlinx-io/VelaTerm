@@ -49,6 +49,10 @@ const assist: typeof en = {
   "assist.field.review": "独立审核",
   "assist.field.splitTasks": "自动拆分任务",
   "assist.field.worktree": "工作树",
+  "assist.field.model": "模型",
+  "assist.field.effort": "推理强度",
+  "assist.field.permission": "权限模式",
+  "assist.field.prompt": "任务说明",
 
   "assist.value.system": "跟随系统",
   "assist.value.dark": "深色",
@@ -73,6 +77,7 @@ const assist: typeof en = {
   "assist.projects.moveToCollection": (project: string, collection: string) => `将“${project}”移入“${collection}”`,
   "assist.projects.createGroup": (name: string, where: string) => `在“${where}”中新建分组“${name}”`,
   "assist.projects.insideGroup": (name: string) => `位于分组“${name}”`,
+  "assist.projects.underSession": (name: string) => `位于会话“${name}”下`,
   "assist.projects.newSession": (kind: string, project: string) => `在“${project}”中新建 ${kind} 会话`,
   "assist.projects.openSession": (name: string) => `打开会话“${name}”`,
   "assist.projects.revealProject": (name: string) => `在项目列表中显示“${name}”`,

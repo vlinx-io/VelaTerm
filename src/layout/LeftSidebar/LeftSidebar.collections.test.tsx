@@ -1,9 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import type { Project } from "../../types";
+import type { Group, Project } from "../../types";
 
-const mocks = vi.hoisted(() => ({ setProjectCollection: vi.fn(), openDialog: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  setProjectCollection: vi.fn(),
+  openDialog: vi.fn(),
+  newSessionItems: vi.fn(() => [{ label: "tree.newSession" }]),
+}));
 
 const storeState = vi.hoisted(() => ({
   leftWidth: 280,
@@ -13,6 +17,7 @@ const storeState = vi.hoisted(() => ({
   renameNode: vi.fn(),
   addVirtualProject: vi.fn(),
   setCollectionWorkingDir: vi.fn(),
+  convertGroupToCollection: vi.fn(),
   openSession: vi.fn(),
   treeFilter: "",
   setTreeFilter: vi.fn(),
@@ -47,7 +52,7 @@ const storeState = vi.hoisted(() => ({
   deleteSidebarTreeView: vi.fn(),
   setActiveSidebarTreeView: vi.fn(),
   resizeSidebarTreeSplit: vi.fn(),
-  groups: [],
+  groups: [] as Group[],
   projects: [] as Project[],
   treeLoaded: true,
 }));
@@ -102,7 +107,7 @@ vi.mock("../../components/ContextMenu", () => {
 });
 vi.mock("../sessionMenu", () => ({
   useSessionMenu: () => ({
-    newSessionItems: vi.fn(() => []),
+    newSessionItems: mocks.newSessionItems,
     buildSessionItems: vi.fn(() => []),
     buildScratchItems: vi.fn(() => []),
     buildMoveToMany: vi.fn(() => null),
@@ -122,6 +127,12 @@ vi.mock("./ProjectTree", () => ({
       }}>{p.name}</button>
       <button onClick={() => onAddSession({ kind: "project", id: p.id, name: p.name, projectId: p.id, groupId: null }, 10, 10)}>add-{p.name}</button>
     </div>)}
+    {storeState.groups.map(g => <div key={g.id}>
+      <button onContextMenu={event => {
+        event.preventDefault();
+        onContext({ kind: "group", id: g.id, name: g.name, projectId: g.projectId, groupId: g.parentGroupId ?? null }, 10, 10);
+      }}>{g.name}</button>
+    </div>)}
   </div>,
 }));
 vi.mock("../GlobalSearch/GlobalSearch", () => ({ GlobalSearch: () => null }));
@@ -131,14 +142,19 @@ import { LeftSidebar } from "./LeftSidebar";
 const project = (id: string, name: string, rootPath: string, collectionId: string | null = null): Project => ({
   id, name, rootPath, collectionId, collapsed: false, sortOrder: 0, createdAt: 0,
 });
+const group = (id: string, projectId: string, name: string, parentGroupId: string | null = null): Group => ({
+  id, projectId, parentGroupId, name, collapsed: false, sortOrder: 0, createdAt: 0,
+});
 beforeEach(() => {
   vi.clearAllMocks();
   window.history.replaceState(null, "", "/");
   mocks.setProjectCollection.mockResolvedValue(undefined);
   storeState.addVirtualProject.mockResolvedValue(undefined);
   storeState.setCollectionWorkingDir.mockResolvedValue(undefined);
+  storeState.convertGroupToCollection.mockResolvedValue(project("c-converted", "Converted", "", "c1"));
   storeState.renameNode.mockResolvedValue(undefined);
   storeState.projects = [project("project-1", "payments-web", "/tmp/project"), project("c1", "Payments", "")];
+  storeState.groups = [];
   storeState.sessions = [];
 });
 
@@ -273,17 +289,93 @@ it("sets and clears a collection working directory from its menu and shows paren
 
 it("clears collection dialog query parameters on tauri://localhost without returning an empty string", async () => {
   const { collectionDialogUrl } = await import("./collectionNavigation");
-  const prev = window.location.href;
+  const prevLocation = window.location;
   Object.defineProperty(window, "location", {
     configurable: true,
     value: new URL("tauri://localhost?collectionDialog=path&collectionId=c1&collectionPath=%2Ftmp"),
   });
   try {
     expect(collectionDialogUrl(null)).toBe("tauri://localhost");
+    expect(collectionDialogUrl("convert", "g1")).toBe("tauri://localhost?collectionDialog=convert&collectionId=g1");
   } finally {
     Object.defineProperty(window, "location", {
       configurable: true,
-      value: new URL(prev),
+      value: prevLocation,
     });
   }
+});
+
+it("offers Convert to Collection only for top-level groups in non-Tasks/Chat collections and converts immediately when name is unique", async () => {
+  storeState.projects = [
+    project("vlx-system-projects", "Projects", ""),
+    project("vlx-system-tasks", "Tasks", ""),
+    project("vlx-system-chat", "Chats", ""),
+    project("c1", "Course", "", "vlx-system-projects"),
+    project("p1", "Repo", "/tmp/repo", "vlx-system-projects"),
+  ];
+  storeState.groups = [
+    group("g-top", "c1", "Product Research"),
+    group("g-nested", "c1", "Nested Folder", "g-top"),
+    group("g-repo", "p1", "Repo Group"),
+    group("g-task", "vlx-system-tasks", "Task Group"),
+    group("g-chat", "vlx-system-chat", "Chat Group"),
+  ];
+  render(<LeftSidebar />);
+
+  // Top-level group inside a collection exposes Convert to Collection and converts immediately.
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Product Research" }));
+  fireEvent.click(screen.getByRole("button", { name: "tree.convertToCollection" }));
+  await waitFor(() => expect(storeState.convertGroupToCollection).toHaveBeenCalledWith("g-top"));
+
+  // Nested subgroup, directory-project group, Tasks group, and Chat group do not offer conversion.
+  for (const label of ["Nested Folder", "Repo Group", "Task Group", "Chat Group"]) {
+    fireEvent.contextMenu(screen.getByRole("button", { name: label }));
+    expect(screen.queryByRole("button", { name: "tree.convertToCollection" })).toBeNull();
+  }
+});
+
+it("opens the collection name dialog when converting a group whose name collides with an existing collection", async () => {
+  storeState.projects = [
+    project("c1", "Course", ""),
+    project("c2", "Research", ""),
+  ];
+  storeState.groups = [group("g-dup", "c1", "Research")];
+  render(<LeftSidebar />);
+
+  fireEvent.contextMenu(screen.getAllByRole("button", { name: "Research" }).at(-1)!);
+  fireEvent.click(screen.getByRole("button", { name: "tree.convertToCollection" }));
+  expect(storeState.convertGroupToCollection).not.toHaveBeenCalled();
+
+  const input = screen.getByRole("textbox", { name: /collection.name/ }) as HTMLInputElement;
+  expect(input.value).toBe("Research");
+  expect(new URLSearchParams(window.location.search).get("collectionDialog")).toBe("convert");
+  expect(new URLSearchParams(window.location.search).get("collectionId")).toBe("g-dup");
+
+  fireEvent.change(input, { target: { value: "  Product Research  " } });
+  fireEvent.click(screen.getByRole("button", { name: "collection.convertSubmit" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(storeState.convertGroupToCollection).toHaveBeenCalledWith("g-dup", "Product Research");
+  expect(window.location.search).toBe("");
+});
+
+it("offers only container creation items in user collection menus and hover add, while folder projects keep session items", () => {
+  render(<LeftSidebar />);
+
+  // User collection context menu omits session creation items and keeps container items.
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Payments" }));
+  expect(mocks.newSessionItems).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "tree.newSession" })).toBeNull();
+  expect(screen.getByRole("button", { name: "tree.newCollection" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "tree.newGroup" })).toBeTruthy();
+
+  // Hover add on user collection also omits session items.
+  fireEvent.click(screen.getByRole("button", { name: "add-Payments" }));
+  expect(mocks.newSessionItems).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "tree.newSession" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "tree.newGroup" }).length).toBeGreaterThanOrEqual(1);
+
+  // Folder-backed project still offers session creation.
+  fireEvent.contextMenu(screen.getByRole("button", { name: "payments-web" }));
+  expect(mocks.newSessionItems).toHaveBeenCalledWith("project-1", null, null, { withBrowser: true, withTerminal: true });
+  expect(screen.getByRole("button", { name: "tree.newSession" })).toBeTruthy();
 });

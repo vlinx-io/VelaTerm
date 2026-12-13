@@ -1,3 +1,20 @@
+## v0.3.10 — 2026-12-13
+
+- ⏰ Bổ sung tác vụ hẹn giờ tích hợp kèm khu vực làm việc riêng trên thanh hoạt động và lệnh `vcron` để chạy lệnh shell hoặc phiên AI agent gốc (bao gồm Antigravity, Claude, Codex và mọi agent hỗ trợ chế độ trò chuyện) theo lịch cron, chu kỳ cố định hoặc chạy một lần kèm bù lượt bị bỏ lỡ.
+- 🖥️ Bổ sung bản phân phối độc lập của `vela-server` với tập lệnh cài đặt một dòng, quản lý dịch vụ chạy nền, ghép nối thiết bị và các lệnh tự cập nhật tích hợp.
+- 🤖 Hỗ trợ thêm các AI agent Factory Droid (cả chế độ thiết bị đầu cuối lẫn trò chuyện kèm thống kê hạn mức và token) và Amp (chế độ trò chuyện kèm hạn mức còn lại cùng chi phí phiên trong bảng Info).
+- 🧭 Nâng cấp quy trình điều phối với định tuyến tập trung qua phiên điều phối, chuyển tiếp yêu cầu cấp quyền lên phiên điều phối xử lý, hộp thoại Chi tiết điều phối và tối đa 12 luồng thực thi đồng thời.
+- 💬 Nâng cao chế độ trò chuyện với trình soạn thảo Markdown tùy chọn, hiển thị công thức toán LaTeX nội tuyến và theo khối hỗ trợ sao chép mã nguồn, cùng thao tác mở đề xuất kế hoạch trong một thẻ riêng chỉ bằng một cú nhấp.
+- 🎬 Bổ sung trình phát và xem trước video, âm thanh và PDF ngay trong thẻ tài liệu (bao gồm qua `vopen`) với thao tác tua mượt mà và tùy chọn dự phòng mở bằng ứng dụng mặc định trên máy tính.
+- 🔀 Thêm menu phụ Git trong thanh bên cho dự án, nhóm và phiên (chuyển và tạo nhánh, Fetch/Pull/Push, gộp nhánh và quản lý worktree), đồng thời tinh gọn hộp thoại Tạo phiên agent mới với mục tùy chọn nâng cao có thể thu gọn.
+- 🗂️ Giờ đây bạn có thể chuyển nhóm cấp cao trong bộ sưu tập thành bộ sưu tập con, gắn nhóm với thư mục dự án để tự động kế thừa không gian làm việc và Cơ sở tri thức, giữ bộ sưu tập đúng vai trò vùng chứa trong khi bảo toàn các phiên hiện có, đồng thời dùng chung tùy chọn sắp xếp giữa bộ lọc và menu cuối thanh bên.
+- ⚡ Nâng cấp toàn diện ZCode với hiển thị tức thì tin nhắn đầu tiên, hỗ trợ MCP chính thức và đăng nhập nội tuyến, thẻ phê duyệt hook không gian làm việc, tìm kiếm toàn văn trong lịch sử, hiển thị ảnh lịch sử cùng agent con, cập nhật một nhấp và điều phối Plan/Execute.
+- 🔑 Bổ sung mã ủy quyền dùng một lần gồm 12 ký tự trong bảng Tài khoản để liên kết ứng dụng máy tính, `vela-server link` và thiết bị di động mà không cần nhập lại thông tin đăng nhập, cùng bản cập nhật ứng dụng di động v0.1.3.
+- ✨ Bật gợi ý `/skill` nội tuyến ở bất kỳ vị trí nào trong câu lệnh cho mọi agent trò chuyện, bổ sung `vapp session create` để tạo và nối chuỗi phiên trực tiếp, đồng thời hỗ trợ Antigravity trong trình sắp xếp tri thức cho các phiên đã lưu trữ.
+- 🍎 Đóng gói đầy đủ quyền Hardened Runtime của macOS và mô tả quyền riêng tư hệ thống để tiến trình con trong thiết bị đầu cuối xin quyền suôn sẻ, mở tùy chọn bộ chọn thư mục gốc cho plugin, đồng thời tinh chỉnh kiểu chữ tiêu đề CJK và độ tương phản khung nhập liệu ở giao diện tối.
+- 🪟 Windows: sửa lỗi mở tệp và đường dẫn `vopen` có dấu gạch chéo ở đầu trước ký tự ổ đĩa, đồng thời khắc phục để `vela --help` và `--version` luôn hiển thị đầu ra ổn định trong Command Prompt và cửa sổ dòng lệnh đồ họa.
+- 🛠️ Giữ nguyên các thẻ thiết bị đầu cuối đang mở khi khởi chạy phiên khác, bỏ qua các bản ghi luồng dữ liệu không phải tin nhắn của Claude khi lập chỉ mục lịch sử và sửa đổi tên thông minh để trích xuất tiêu đề chính xác từ phản hồi lồng nhau.
+
 ## v0.3.9 — 2026-12-04
 
 - 🚀 Bổ sung Trình hướng dẫn thiết lập 4 bước cho không gian làm việc mới để chọn chủ đề và màu nhấn, điều chỉnh phông và cỡ chữ, tự động phát hiện rồi nhập hàng loạt dự án cùng phiên từ các AI agent sẵn có và bắt đầu làm việc ngay (có thể mở lại bất cứ lúc nào trong Cài đặt ▸ Chung), đồng thời đặt chế độ tối làm chủ đề mặc định mới.

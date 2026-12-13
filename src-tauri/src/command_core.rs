@@ -500,6 +500,17 @@ pub fn set_group_worktree(
     Ok(())
 }
 
+/// Binds a group to the directory project its new sessions start in, or clears the binding. Sessions already
+/// holding a working directory keep it; sessions without one receive the bound project's root. See `repo::set_group_project`.
+pub fn set_group_project(ctx: &AppCtx, id: &str, project_id: Option<&str>) -> Result<(), String> {
+    {
+        let conn = ctx.db().conn.lock().unwrap();
+        repo::set_group_project(&conn, id, empty_to_none(project_id))?;
+    }
+    ctx.emit(TREE_CHANGED, ());
+    Ok(())
+}
+
 /// Converts a node to a normal session/group after its worktree directory is deleted by clearing worktree bindings.
 /// Sessions also clear cwd so they start from project root. See `repo::clear_node_worktree`.
 pub fn clear_node_worktree(ctx: &AppCtx, kind: NodeKind, id: &str) -> Result<(), String> {
@@ -647,6 +658,20 @@ pub fn set_collection_working_dir(
     Ok(resolved)
 }
 
+/// Convert a top-level group inside a collection into a child collection and broadcast the tree update.
+pub fn convert_group_to_collection(
+    ctx: &AppCtx,
+    group_id: &str,
+    name: Option<&str>,
+) -> Result<Project, String> {
+    let project = {
+        let conn = ctx.db().conn.lock().unwrap();
+        repo::convert_group_to_collection(&conn, group_id, empty_to_none(name))?
+    };
+    ctx.emit(TREE_CHANGED, ());
+    Ok(project)
+}
+
 /// Attach an additional root directory to a project or standalone session and broadcast the tree update.
 pub fn add_extra_root(
     ctx: &AppCtx,
@@ -739,6 +764,16 @@ pub fn set_app_settings(
         Some(value) => Some(crate::server_region::Region::parse(value).ok_or("Invalid server region")?),
         None => None,
     };
+    if let Some(mode) = entries.get(SERVER_MODE_KEY) {
+        if !matches!(mode.as_str(), "relay" | "web" | "both") {
+            return Err("Invalid server mode (use relay, web, or both)".into());
+        }
+    }
+    if let Some(level) = entries.get(SERVER_LOG_LEVEL_KEY) {
+        if !matches!(level.as_str(), "error" | "warn" | "info" | "debug") {
+            return Err("Invalid server log level (use error, warn, info, or debug)".into());
+        }
+    }
     // The remote-access listen settings are validated and stored canonically, whoever writes them; an
     // invalid value rejects the whole batch (error codes are mapped to localized text by the frontend).
     if let Some(bind) = entries.get_mut(REMOTE_BIND_KEY) {
@@ -1393,9 +1428,9 @@ pub fn chat_auth_cancel(ctx: &AppCtx, session_id: &str) -> Result<(), String> {
     ctx.chat().auth_cancel(ctx, session_id)
 }
 
-/// Ask Codex to summarize the conversation now (`/compact`).
-pub fn chat_compact(ctx: &AppCtx, session_id: &str) -> Result<(), String> {
-    ctx.chat().compact(session_id)
+/// Ask the agent to summarize the conversation now (`/compact [instructions]`).
+pub fn chat_compact(ctx: &AppCtx, session_id: &str, instructions: Option<&str>) -> Result<(), String> {
+    ctx.chat().compact(session_id, instructions)
 }
 
 /// Run Codex's code review as a turn of the conversation (`/review [branch <name> | commit <sha> | <instructions>]`).
@@ -1454,7 +1489,8 @@ pub fn chat_subagent_rows(
             let content = crate::agent::antigravity::read_transcript(task_id)?;
             Ok(crate::agent::chat::antigravity_protocol::history_rows(&content))
         }
-        _ => Err("Subagent conversations are available only for Claude and Antigravity".into()),
+        SessionKind::Zcode => crate::agent::zcode::subagent_rows(&agent_id, task_id),
+        _ => Err("Subagent conversations are available only for Claude, Antigravity, and ZCode".into()),
     }
 }
 
@@ -2051,6 +2087,15 @@ pub fn chat_models(ctx: &AppCtx, session_id: &str) -> Result<serde_json::Value, 
             if let Some(models) = ctx.chat().acp_models(ctx, session_id) {
                 return Ok(serde_json::Value::Array(models));
             }
+            if kind == SessionKind::Droid {
+                let bin = crate::agent::executable::for_session(ctx, &session);
+                let text = crate::agent::model_catalog::run_list_command("droid", &bin)?;
+                let entries = crate::agent::model_catalog::parse_droid_help(&text);
+                return serde_json::to_value(entries.into_iter().map(|(id, label)| serde_json::json!({
+                    "label": label, "id": id, "description": "", "effortLevels": [],
+                })).collect::<Vec<_>>())
+                    .map_err(|e| format!("Failed to serialize model catalogue: {e}"));
+            }
             let efforts: &[&str] = if kind == SessionKind::Copilot {
                 crate::agent::chat::acp_protocol::COPILOT_EFFORTS
             } else {
@@ -2220,6 +2265,7 @@ pub fn chat_snapshot_control(
             snapshot.chrome = Some(session_settings::chrome(&conn, session_id)?);
         }
     }
+    snapshot.delegated_permissions = ctx.chat().delegated_permissions_for_planner(ctx, session_id);
     Ok(snapshot)
 }
 
@@ -2537,19 +2583,23 @@ pub fn export_session_context(
 // mode, listen address, and an Argon2id PHC hash of the password, never the plaintext. Persistence lives only
 // here in the core; the transport adapters (commands.rs / dispatch.rs) stay thin.
 
+/// app_settings key: daemon serving mode ("relay", "web", or "both").
+pub(crate) const SERVER_MODE_KEY: &str = "server.mode";
+/// app_settings key: daemon log level ("error", "warn", "info", or "debug").
+pub(crate) const SERVER_LOG_LEVEL_KEY: &str = "server.logLevel";
 /// app_settings key: "1" while remote access should auto-start on launch, "0" after a manual stop.
-const REMOTE_ENABLED_KEY: &str = "remoteAccess.enabled";
+pub(crate) const REMOTE_ENABLED_KEY: &str = "remoteAccess.enabled";
 /// app_settings key: last successfully used listening port (decimal string).
-const REMOTE_PORT_KEY: &str = "remoteAccess.port";
+pub(crate) const REMOTE_PORT_KEY: &str = "remoteAccess.port";
 /// app_settings key: "1" when the last start used plaintext LAN HTTP mode (dev only), otherwise "0".
-const REMOTE_LAN_HTTP_KEY: &str = "remoteAccess.lanHttp";
+pub(crate) const REMOTE_LAN_HTTP_KEY: &str = "remoteAccess.lanHttp";
 /// app_settings key: Argon2id PHC verifier of the access password; the only password-derived value on disk.
-const REMOTE_PASSWORD_HASH_KEY: &str = "remoteAccess.passwordHash";
+pub(crate) const REMOTE_PASSWORD_HASH_KEY: &str = "remoteAccess.passwordHash";
 
 /// app_settings key: where remote access listens, canonical `all` (absent means all), `loopback`, or an IPv4.
-const REMOTE_BIND_KEY: &str = "remoteAccess.bind";
+pub(crate) const REMOTE_BIND_KEY: &str = "remoteAccess.bind";
 /// app_settings key: host name or IP used in pairing links when listening on loopback behind a tunnel.
-const REMOTE_PAIRING_HOST_KEY: &str = "remoteAccess.pairingHost";
+pub(crate) const REMOTE_PAIRING_HOST_KEY: &str = "remoteAccess.pairingHost";
 
 /// Pure: the listen configuration from app settings. `bind_override` (the `--bind` flag of the headless CLI)
 /// replaces the stored bind choice, which is then not parsed at all. Invalid stored values are errors, never a
@@ -2705,7 +2755,7 @@ pub fn web_server_set_listen(
 }
 
 /// app_settings key: "1" (or absent, the default) while mirror mode is on, "0" once the host turns it off.
-const MIRROR_ENABLED_KEY: &str = "remoteAccess.mirror";
+pub(crate) const MIRROR_ENABLED_KEY: &str = "remoteAccess.mirror";
 
 /// Mirror mode forced by `--serve --mirror <0|1>`, set once at startup and never afterwards.
 ///
@@ -3801,10 +3851,11 @@ mod tests {
         ));
         let ctx = headless_ctx(&tmp);
         let project = super::create_virtual_project(&ctx, "P", None).unwrap();
+        let group = super::create_group(&ctx, &project.id, None, "Default", None, None).unwrap();
         let session = super::create_session(
             &ctx,
             &project.id,
-            None,
+            Some(&group.id),
             "Antigravity",
             crate::models::SessionKind::Antigravity,
             None,
@@ -3831,7 +3882,7 @@ mod tests {
         let term = super::create_session(
             &ctx,
             &project.id,
-            None,
+            Some(&group.id),
             "Terminal",
             crate::models::SessionKind::Terminal,
             None,

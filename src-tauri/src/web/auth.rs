@@ -419,7 +419,7 @@ fn new_token() -> String {
 }
 
 /// Constant-time comparison for equal-length values to avoid hash timing side channels.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(super) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

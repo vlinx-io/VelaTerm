@@ -13,6 +13,7 @@ import { env, platform } from "../../platform";
 import { knowledgeUrl } from "../Knowledge/navigation";
 import { securityUrl } from "../Security/navigation";
 import { memoryNavigate, COLLECTIONS_CHANGED, COLLECTIONS_COLLAPSE, MemoryLink } from "../Memory/navigation";
+import { SchedulerLink, schedulerNavigate, schedulerUrl } from "../Scheduler/navigation";
 import { isShareSurface } from "../../ipc/shareBase";
 import { explorerPluginUrl, isExplorerPluginActive } from "../../plugins/explorerLink";
 import { PluginLink, pluginNavigate, pluginUrl } from "../../plugins/navigation";
@@ -32,6 +33,7 @@ import {
   isVirtualProject,
   projectRoot,
   resolveProjectPath,
+  sessionRoot,
   supportsPlanExecute,
   worktreeGroup,
   type AgentState,
@@ -58,18 +60,20 @@ import {
   type SidebarViewRect,
 } from "./sidebarTreeLayout";
 import { CollectionDialog } from "./CollectionDialog";
+import { GroupProjectDialog } from "./GroupProjectDialog";
 import { collectionDialogUrl, navigateCollectionDialog, useCollectionDialog } from "./collectionNavigation";
 import { moveToCollectionItem } from "./projectCollectionMenu";
 import { setProjectCollection } from "../../store/projectCollections";
 import { projectDialogUrl } from "../../remote/dialogNavigation";
-import { newGroupDialogUrl } from "./groupNavigation";
+import { groupProjectDialogUrl, navigateGroupProject, newGroupDialogUrl, useGroupProjectRoute } from "./groupNavigation";
 import { newSessionHref, openNewSession, openNewSessionHere } from "../NewSession/navigation";
 import { navigateSmartRename, smartRenameUrl } from "../SmartRename/navigation";
 import {
   bindPlanExecuteUrl,
   navigateBindPlanExecute,
 } from "../../components/planExecuteNavigation";
-import { isSystemCollection, SYSTEM_CHAT, SYSTEM_PROJECTS, SYSTEM_TASKS, systemLabel, type RailSection } from "./systemCollections";
+import { allowsDirectSessions, isSystemCollection, SYSTEM_CHAT, SYSTEM_PROJECTS, SYSTEM_TASKS, systemLabel, type RailSection } from "./systemCollections";
+import { TreeSortMenu, TreeSortSection } from "./TreeSortMenu";
 
 /** Collect all group IDs rooted at the given group, including nested subgroups. */
 function collectGroupIds(
@@ -127,6 +131,9 @@ const KnowledgeNavigation = lazy(() =>
   import("../Notebook/KnowledgeNavigation").then((m) => ({ default: m.KnowledgeNavigation })),
 );
 const ArchiveNavigation = lazy(() => import("../Notebook/KnowledgeNavigation").then((module) => ({ default: module.ArchiveNavigation })));
+const SchedulerSidebar = lazy(() =>
+  import("../Scheduler/SchedulerSidebar").then((m) => ({ default: m.SchedulerSidebar })),
+);
 
 /** Status filters: working (pulsing green), attention (pulsing yellow), replied (magenta), and replied with
  * background work still running (pulsing cyan). */
@@ -158,10 +165,6 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
   const runtimes = useTermStore((s) => s.runtimes);
   const notifications = useTermStore((s) => s.notifications);
   const dynamicStatusFilter = useTermStore((s) => s.dynamicStatusFilter);
-  const limitSidebarSessions = useTermStore((s) => s.limitSidebarSessions);
-  const setLimitSidebarSessions = useTermStore((s) => s.setLimitSidebarSessions);
-  const newSessionsAtTop = useTermStore((s) => s.newSessionsAtTop);
-  const setNewSessionsAtTop = useTermStore((s) => s.setNewSessionsAtTop);
   const setStatusFilter = useTermStore((s) => s.setSidebarTreeViewStatusFilter);
   const appendStatusMatches = useTermStore((s) => s.appendSidebarTreeViewStatusMatches);
   const setMarkFilter = useTermStore((s) => s.setSidebarTreeViewMarkFilter);
@@ -304,26 +307,7 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
             );
           })}
           <Separator className="my-1" />
-          {/* Sidebar order preferences are global rather than per-view filters, so they do not count toward the badge. */}
-          <div className="filter-menu-title">{t("tree.sortSection")}</div>
-          <button
-            type="button"
-            aria-pressed={newSessionsAtTop}
-            className={newSessionsAtTop ? "filter-menu-item on" : "filter-menu-item"}
-            onClick={() => setNewSessionsAtTop(!newSessionsAtTop)}
-          >
-            <span className="ck">{newSessionsAtTop && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
-            <span className="lbl">{t("tree.newSessionsAtTop")}</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={limitSidebarSessions}
-            className={limitSidebarSessions ? "filter-menu-item on" : "filter-menu-item"}
-            onClick={() => setLimitSidebarSessions(!limitSidebarSessions)}
-          >
-            <span className="ck">{limitSidebarSessions && <Check className="size-3 text-primary" aria-hidden="true" />}</span>
-            <span className="lbl">{t("tree.limitSidebarSessions")}</span>
-          </button>
+          <TreeSortSection />
         </PopoverContent>
       </Popover>
     </div>
@@ -357,8 +341,6 @@ function SidebarTreePane({
   const t = useT();
   const setTreeFilter = useTermStore((s) => s.setSidebarTreeViewFilter);
   const refreshStatusMatches = useTermStore((s) => s.refreshSidebarTreeViewStatusMatches);
-  const sortByActivity = useTermStore((s) => s.sortByActivity);
-  const setSortByActivity = useTermStore((s) => s.setSortByActivity);
   const showHiddenProjectFiles = useTermStore((s) => s.showHiddenProjectFiles);
   const setShowHiddenProjectFiles = useTermStore((s) => s.setShowHiddenProjectFiles);
   // Mirror what the Dock badge counts, not just the session dots: when an unanswered spawn card is the
@@ -409,7 +391,7 @@ function SidebarTreePane({
       : activeSidebarMode === "projects"
         ? "none"
         : "sessions";
-  if (fixedLayout && (section === "knowledge" || section === "archive" || (activePluginId && !projectsOnlyPlugin))) {
+  if (fixedLayout && (section === "knowledge" || section === "archive" || section === "schedules" || (activePluginId && !projectsOnlyPlugin))) {
     return (
       <section
         className={"sidebar-tree-pane" + (split ? " split" : "") + (active ? " active" : "")}
@@ -419,6 +401,8 @@ function SidebarTreePane({
           <Suspense fallback={null}>
             {section === "archive" ? (
               <ArchiveNavigation />
+            ) : section === "schedules" ? (
+              <SchedulerSidebar />
             ) : activePluginId ? (
               <PluginSidebarHost pluginId={activePluginId} />
             ) : (
@@ -499,22 +483,7 @@ function SidebarTreePane({
       </div>
       <div className="sidebar-tree-footer">
         <div className="sidebar-tree-footer-left">
-          <button
-            type="button"
-            className={
-              "icon-btn sm sidebar-tree-sort-activity" +
-              (sortByActivity ? " on" : "")
-            }
-            title={`${t("tree.sortByActivity")}\n${t("tree.sortByActivityHint")}`}
-            aria-label={t("tree.sortByActivity")}
-            aria-pressed={sortByActivity}
-            onClick={(event) => {
-              event.stopPropagation();
-              setSortByActivity(!sortByActivity);
-            }}
-          >
-            <Icons.sortActivity size={16} />
-          </button>
+          <TreeSortMenu />
           {!projectsOnlyPlugin && hasBadges && (
             <button
               type="button"
@@ -710,6 +679,7 @@ export function LeftSidebar() {
   const newSessionLabel = t(typedRoot === SYSTEM_TASKS ? "newSession.newTask" : typedRoot === SYSTEM_CHAT ? "newSession.newChat" : "tree.newSession");
   const knowledgeSection = fixedLayout && section === "knowledge";
   const archiveSection = fixedLayout && section === "archive";
+  const schedulesSection = fixedLayout && section === "schedules";
   const pluginSectionId = fixedLayout && isPluginRailSection(section) ? pluginIdFromSection(section) : null;
   const pluginSection = Boolean(pluginSectionId);
   const pluginsList = usePlugins();
@@ -764,6 +734,7 @@ export function LeftSidebar() {
   } | null>(null);
   const [renameVal, setRenameVal] = useState("");
   const collectionDialog = useCollectionDialog();
+  const groupProjectRoute = useGroupProjectRoute();
   const treeMutationError = useTermStore(s => s.treeMutationError);
   const startRename = (node: TreeNodeRef) => {
     const viewId = menu?.viewId ?? effectiveActiveViewId;
@@ -849,16 +820,12 @@ export function LeftSidebar() {
     }
     // Put New Terminal first in every project/group/session hover-add menu, and in project/group context
     // menus, for convenient center-pane draft terminals.
-    const collection = node.kind === "project" && isVirtualProject(projects.find(p => p.id === node.id));
-    // Projects holds projects and collections only; sessions go into a project or the other fixed collections.
-    if (node.kind === "project" && node.id === SYSTEM_PROJECTS) {
+    // Projects and user collections hold projects, sub-collections and groups only; sessions go into a project or group.
+    if (node.kind === "project" && !allowsDirectSessions(projects.find((p) => p.id === node.id))) {
       setNewSessionMenu({ x, y, items: collectionCreationItems(node.id) });
       return;
     }
-    setNewSessionMenu({ x, y, items: [
-      ...(collection ? [...collectionCreationItems(node.id), { label: "", separator: true }] : []),
-      ...newSessionItems(projectId, groupId, parent, { withTerminal: true }),
-    ] });
+    setNewSessionMenu({ x, y, items: newSessionItems(projectId, groupId, parent, { withTerminal: true }) });
   };
 
   // Hover add creates top-level groups under projects or child groups under groups.
@@ -1067,6 +1034,7 @@ export function LeftSidebar() {
       const project = st.projects.find((p) => p.id === node.projectId);
       // A collection is stored as a project row but has no folder, so this menu names it a collection.
       const virtual = isVirtualProject(project);
+      const canDirectSession = allowsDirectSessions(project);
       const root = projectRoot(project);
       const effectiveDir = resolveProjectPath(st.projects, project);
       const fileBrowserHref = !isShareSurface && effectiveDir && isExplorerPluginActive()
@@ -1075,26 +1043,37 @@ export function LeftSidebar() {
       const moveToCollection = moveToCollectionItem(t, project, st.projects, (collectionId) => {
         void setProjectCollection(node.projectId, collectionId).catch(() => {});
       });
-      // Match group layout: Session section (including persistent browser/Resume), then project actions.
+      // Match group layout: Session section (including persistent browser/Resume), Git section, then project actions.
+      const gitItems = !virtual
+        ? buildGitItems({
+            repoDir: root,
+            mergeTargetId: node.projectId,
+            targetKind: "project",
+            displayName: project?.name,
+          })
+        : [];
       const pluginOpenHref = projectsPluginSection && pluginSectionId && root
         ? pluginUrl(pluginSectionId, activePlugin?.ui?.rail?.defaultRoute || "overview", { git: root })
         : null;
       return [
-        ...(projectsPluginSection
-          ? (pluginOpenHref ? [{
-              label: activePluginLabel,
-              icon: <Icons.git size={14} />,
-              href: pluginOpenHref,
-              onClick: () => pluginNavigate(pluginOpenHref),
-            }, sep] : [])
-          : [...newSessionItems(node.projectId, null, null, { withBrowser: true, withTerminal: true }), sep]),
+        ...(virtual && !canDirectSession
+          ? [...collectionCreationItems(node.id), sep]
+          : projectsPluginSection
+            ? (pluginOpenHref ? [{
+                label: activePluginLabel,
+                icon: <Icons.git size={14} />,
+                href: pluginOpenHref,
+                onClick: () => pluginNavigate(pluginOpenHref),
+              }, sep] : [])
+            : [...newSessionItems(node.projectId, null, null, { withBrowser: true, withTerminal: true }), sep]),
+        ...(gitItems.length ? [...gitItems, sep] : []),
         ...(fileBrowserHref ? [{
           label: t("files.openInBrowser"),
           icon: <Icons.folderOpen size={14} />,
           href: fileBrowserHref,
           onClick: () => pluginNavigate(fileBrowserHref),
         }] : []),
-        ...(virtual ? collectionCreationItems(node.id) : !projectsPluginSection ? [{
+        ...(!virtual && !projectsPluginSection ? [{
           label: t("tree.newGroup"),
           icon: <Icons.newGroup size={14} />,
           href: newGroupDialogUrl(node.projectId),
@@ -1102,7 +1081,7 @@ export function LeftSidebar() {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault(); openDialog({ type: "newGroup", projectId: node.projectId, parentGroupId: null });
           },
-        }] : []),
+        }] : virtual && canDirectSession ? collectionCreationItems(node.id) : []),
         buildMarkItem("project", node.id),
         ...(moveToCollection ? [moveToCollection] : []),
         {
@@ -1151,19 +1130,41 @@ export function LeftSidebar() {
       ];
     }
     if (node.kind === "group") {
-      // A group's Git directory is the worktree bound on it or its nearest ancestor, else the project root.
+      // A group's Git directory is the worktree bound on it or its nearest ancestor, else the root of the project
+      // the group is bound to, else the root of the project it sits in.
       const st = useTermStore.getState();
       const group = st.groups.find((g) => g.id === node.id);
       const inheritedWorktree = worktreeGroup(st.groups, node.id)?.worktreePath;
       const gitRepoDir =
-        inheritedWorktree || resolveProjectPath(st.projects, st.projects.find((p) => p.id === node.projectId));
+        inheritedWorktree ||
+        sessionRoot(st.projects, st.groups, { projectId: node.projectId, groupId: node.id });
       // Populate Git actions only for repository directories and pass the group ID to MergeModal. Omit
       // the entire section and separator when empty to avoid duplicate separators.
       const gitItems = buildGitItems({
         repoDir: gitRepoDir,
         worktreePath: inheritedWorktree,
         mergeTargetId: node.id,
+        targetKind: "group",
+        displayName: group?.name,
       });
+      // A group under a collection can be bound to a project: its sessions start in that project's folder and count
+      // as its work. A group inside a directory project always works in that project, so it offers no binding.
+      const parentProject = st.projects.find((p) => p.id === node.projectId);
+      const inCollection = isVirtualProject(parentProject);
+      const inTasksOrChat = (() => {
+        const seen = new Set<string>();
+        let current = parentProject;
+        while (current && !seen.has(current.id)) {
+          if (current.id === SYSTEM_TASKS || current.id === SYSTEM_CHAT) return true;
+          seen.add(current.id);
+          current = current.collectionId
+            ? st.projects.find((p) => p.id === current!.collectionId)
+            : undefined;
+        }
+        return false;
+      })();
+      const canConvertToCollection =
+        Boolean(group) && inCollection && !inTasksOrChat && !group?.parentGroupId;
       // Group section contains child creation, worktree conversion/info, rename, archive, and delete.
       const groupBlock: MenuItem[] = [
         {
@@ -1196,12 +1197,50 @@ export function LeftSidebar() {
               },
             ]
           : []),
-        // Group Info is available only for worktree groups because regular groups have no relevant details.
-        ...(group?.worktreePath
+        // Group Info shows worktree details and, under a collection, the project the group works in; a regular
+        // group inside a project has no relevant details.
+        ...(group?.worktreePath || inCollection
           ? [
               {
                 label: t("tree.groupInfo"),
                 onClick: () => openDialog({ type: "groupInfo", id: node.id }),
+              },
+            ]
+          : []),
+        ...(inCollection
+          ? [
+              {
+                label: t("group.setProject"),
+                href: groupProjectDialogUrl(node.id),
+                onClick: (event: React.MouseEvent) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault(); navigateGroupProject(node.id);
+                },
+              },
+            ]
+          : []),
+        ...(canConvertToCollection
+          ? [
+              {
+                label: t("tree.convertToCollection"),
+                icon: <Icons.collection size={14} />,
+                onClick: () => {
+                  const latest = useTermStore.getState();
+                  const target = latest.groups.find((g) => g.id === node.id);
+                  if (!target) return;
+                  if (collectionNameTaken(latest.projects, target.name)) {
+                    navigateCollectionDialog("convert", node.id);
+                    return;
+                  }
+                  void latest.convertGroupToCollection(node.id).catch((error) => {
+                    const message = error instanceof Error ? error.message : String(error);
+                    if (message.includes("A collection with this name already exists")) {
+                      navigateCollectionDialog("convert", node.id);
+                    } else {
+                      useTermStore.setState({ treeMutationError: message });
+                    }
+                  });
+                },
               },
             ]
           : []),
@@ -1325,13 +1364,26 @@ export function LeftSidebar() {
       </div>}
       {folderDropOver && <div className="sidebar-folder-drop">{t("tree.dropFoldersHint")}</div>}
       <div className="col-head">
-        {/* The Knowledge, Archive, and Plugin titles open their pages, matching the right panel heading. */}
+        {/* The Knowledge, Archive, Schedules, and Plugin titles open their pages, matching the right panel heading. */}
         {knowledgeSection || archiveSection
           ? <MemoryLink className="title" route={archiveSection ? "collections" : "notebooks"} values={knowledgeSelection}>{systemLabel(t, section)}</MemoryLink>
-          : pluginSectionId
-            ? <PluginLink className="title" pluginId={pluginSectionId} route={activePlugin?.ui?.rail?.defaultRoute || "overview"}>{activePluginLabel}</PluginLink>
-            : <span className="title">{fixedLayout ? systemLabel(t, section) : "Workspace"}</span>}
+          : schedulesSection
+            ? <SchedulerLink className="title" route="overview">{systemLabel(t, section)}</SchedulerLink>
+            : pluginSectionId
+              ? <PluginLink className="title" pluginId={pluginSectionId} route={activePlugin?.ui?.rail?.defaultRoute || "overview"}>{activePluginLabel}</PluginLink>
+              : <span className="title">{fixedLayout ? systemLabel(t, section) : "Workspace"}</span>}
         <span className="sp" />
+        {schedulesSection && (
+          <button
+            type="button"
+            className="icon-btn sm"
+            title={t("scheduler.newTask")}
+            aria-label={t("scheduler.newTask")}
+            onClick={() => schedulerNavigate(schedulerUrl("new"))}
+          >
+            <Icons.plus size={16} />
+          </button>
+        )}
         {knowledgeSection && <>
         <button className="icon-btn sm" title={t("nb.openVault")} aria-label={t("nb.openVault")} onClick={() => showVaultAction("open")}>
           <Icons.folderOpen size={16} />
@@ -1350,7 +1402,7 @@ export function LeftSidebar() {
         </button>
         </>}
         {pluginSectionId && <PluginSidebarHeaderActions pluginId={pluginSectionId} />}
-        {!knowledgeSection && !archiveSection && !pluginSection && <a
+        {!knowledgeSection && !archiveSection && !schedulesSection && !pluginSection && <a
           href={newSessionHref({ projectId: typedRoot ?? "" })}
           className="icon-btn sm"
           title={newSessionLabel}
@@ -1405,7 +1457,7 @@ export function LeftSidebar() {
           <Icons.projectClone size={16} />
         </button>
         </>}
-        {!knowledgeSection && !archiveSection && !pluginSection && <button
+        {!knowledgeSection && !archiveSection && !schedulesSection && !pluginSection && <button
           className="icon-btn sm"
           title={labelWithCombo(t("tree.globalSearch"), "globalSearch", shortcutOverrides)}
           onClick={() => setGlobalSearchOpen(true)}
@@ -1479,6 +1531,7 @@ export function LeftSidebar() {
         />
       )}
       {collectionDialog && <CollectionDialog route={collectionDialog} />}
+      {groupProjectRoute && <GroupProjectDialog route={groupProjectRoute} />}
 
       {dialogs}
     </aside>

@@ -5,6 +5,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMemoryTab } from "../Memory/useMemoryTab";
 import { useMemoryLocation } from "../Memory/navigation";
+import { useSchedulerTab } from "../Scheduler/useSchedulerTab";
+import { readSchedulerRoute, useSchedulerLocation } from "../Scheduler/navigation";
 import { readPluginRoute, usePluginLocation, usePluginTab } from "../../plugins/navigation";
 import { PluginCenterRoute } from "../../plugins/PluginViews";
 import Icons from "../../components/Icons";
@@ -44,6 +46,9 @@ import { NewSessionNavigation, openNewSessionHere } from "../NewSession/navigati
 // chunk and cancel out the split below.
 const MemoryRoute = lazy(() =>
   import("../Memory/MemoryRoute").then((m) => ({ default: m.MemoryRoute })),
+);
+const SchedulerRoute = lazy(() =>
+  import("../Scheduler/SchedulerRoute").then((m) => ({ default: m.SchedulerRoute })),
 );
 
 // Dynamically import the entire document editor. Crepe/CodeMirror plus ProseMirror exceeds 1 MB
@@ -164,12 +169,15 @@ function Divider({
 
 export function CenterPane() {
   useMemoryTab();
+  useSchedulerTab();
   usePluginTab();
   useEffect(preloadPaneViews, []);
   const memoryLocation = useMemoryLocation();
+  const schedulerLocation = useSchedulerLocation();
   const pluginLocation = usePluginLocation();
   const hasStageOverlay = Boolean(
     new URLSearchParams(memoryLocation).get("memory") ||
+      readSchedulerRoute(schedulerLocation) ||
       readPluginRoute(pluginLocation),
   );
   const t = useT();
@@ -343,6 +351,7 @@ export function CenterPane() {
       >
         <Suspense fallback={null}>
           <MemoryRoute />
+          <SchedulerRoute />
           <PluginCenterRoute />
         </Suspense>
         {searchOpen && activeSessionId && (sessionsById.get(activeSessionId) ?? ephemeralSessions[activeSessionId])?.engine !== "chat" && <SearchBar />}

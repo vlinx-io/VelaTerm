@@ -110,7 +110,7 @@ import type {
   SessionKind,
   SessionRuntime,
 } from "../types";
-import { AGENT_STATES, effectiveStatus, isVirtualProject, matchesAgentState, resolveProjectPath, worktreeGroup } from "../types";
+import { AGENT_STATES, effectiveStatus, groupBoundRoot, isV2WorkerWait, isVirtualProject, matchesAgentState, resolveProjectPath, worktreeGroup } from "../types";
 import {
   CLEAN_IMAGES_KEY,
   NOTIFY_KEY,
@@ -138,7 +138,7 @@ import {
   type ReferSummaryConfig,
   type TermRenderer,
 } from "./settings";
-import { docKindOf, makeChangesTab, makeDiffTab, makeDocTab, sameComparison, type ChangesTarget, type DocTab } from "./docTab";
+import { docKindOf, makeChangesTab, makeDiffTab, makeDocTab, normalizeDocPath, sameComparison, type ChangesTarget, type DocTab } from "./docTab";
 import { traceSplit, type SplitSource } from "./splitTrace";
 import { landingRailSection, parseRailSection, sectionStartsExpanded, SYSTEM_CHAT, SYSTEM_PROJECTS, SYSTEM_TASKS, type DefaultViewSection, type RailSection } from "../layout/LeftSidebar/systemCollections";
 import { sanitizeRailLayout, type RailLayoutEntry } from "../layout/LeftSidebar/railLayout";
@@ -751,8 +751,10 @@ function reconcileTabs(state: {
   sessions: Session[];
   ephemeralSessions: Record<string, Session>;
   openTabs: string[];
+  pinnedTabs?: string[];
   paneTrees: Record<string, PaneNode>;
   activeTabId: string | null;
+  lastActiveSessionTabId?: string | null;
   activeSessionId: string | null;
   focusedPaneId: string | null;
   liveTabs: string[];
@@ -765,9 +767,13 @@ function reconcileTabs(state: {
     ...state.sessions.map((s) => s.id),
     ...Object.keys(state.ephemeralSessions),
   ]);
-  const paneTrees: Record<string, PaneNode> = {};
-  const openTabs: string[] = [];
+  const rawOpen: Array<
+    | { kind: "meta"; tabId: string }
+    | { kind: "pane"; tabId: string; tree: PaneNode }
+  > = [];
+  const seenOpen = new Set<string>();
   for (const tabId of state.openTabs) {
+    if (seenOpen.has(tabId)) continue;
     if (
       state.docTabs[tabId] ||
       state.browserTabs[tabId] ||
@@ -783,13 +789,67 @@ function reconcileTabs(state: {
       ) {
         continue;
       }
-      openTabs.push(tabId);
+      seenOpen.add(tabId);
+      rawOpen.push({ kind: "meta", tabId });
       continue;
     }
     const t = pruneTree(state.paneTrees[tabId], valid);
     if (t) {
-      paneTrees[tabId] = t;
-      openTabs.push(tabId);
+      seenOpen.add(tabId);
+      rawOpen.push({ kind: "pane", tabId, tree: t });
+    }
+  }
+  const rawLive: Array<{ tabId: string; tree: PaneNode }> = [];
+  const seenLive = new Set<string>();
+  for (const tabId of state.liveTabs ?? []) {
+    if (seenOpen.has(tabId) || seenLive.has(tabId)) continue;
+    const t = pruneTree(state.paneTrees[tabId], valid);
+    if (t) {
+      seenLive.add(tabId);
+      rawLive.push({ tabId, tree: t });
+    }
+  }
+
+  // Reserve tab IDs that still belong to metadata tabs or pane trees containing their keying session,
+  // then re-key any surviving split tab whose keying session was archived or deleted.
+  const reservedKeys = new Set<string>();
+  for (const entry of rawOpen) {
+    if (entry.kind === "meta" || findBySession(entry.tree, entry.tabId)) {
+      reservedKeys.add(entry.tabId);
+    }
+  }
+  for (const entry of rawLive) {
+    if (findBySession(entry.tree, entry.tabId) && !reservedKeys.has(entry.tabId)) {
+      reservedKeys.add(entry.tabId);
+    }
+  }
+  const renamed = new Map<string, string>();
+  const resolvePaneTabKey = (tabId: string, tree: PaneNode): string | null => {
+    if (findBySession(tree, tabId)) {
+      if (paneTrees[tabId]) return null;
+      reservedKeys.add(tabId);
+      return tabId;
+    }
+    const next =
+      collectSessionIds(tree).find((sid) => !reservedKeys.has(sid)) ??
+      (!reservedKeys.has(tabId) ? tabId : null);
+    if (!next || paneTrees[next]) return null;
+    reservedKeys.add(next);
+    if (next !== tabId) renamed.set(tabId, next);
+    return next;
+  };
+
+  const paneTrees: Record<string, PaneNode> = {};
+  const openTabs: string[] = [];
+  for (const entry of rawOpen) {
+    if (entry.kind === "meta") {
+      openTabs.push(entry.tabId);
+      continue;
+    }
+    const key = resolvePaneTabKey(entry.tabId, entry.tree);
+    if (key) {
+      paneTrees[key] = entry.tree;
+      openTabs.push(key);
     }
   }
   // Remove orphan document/browser/task/git metadata absent from `openTabs`.
@@ -810,7 +870,10 @@ function reconcileTabs(state: {
   for (const [id, draft] of Object.entries(state.newSessionTabs)) {
     if (inOpen.has(id)) newSessionTabs[id] = draft;
   }
-  let { activeTabId, activeSessionId, focusedPaneId } = state;
+  let activeTabId = state.activeTabId
+    ? (renamed.get(state.activeTabId) ?? state.activeTabId)
+    : null;
+  let { activeSessionId, focusedPaneId } = state;
   if (!activeTabId || !openTabs.includes(activeTabId)) {
     activeTabId = openTabs[0] ?? null;
   }
@@ -836,20 +899,47 @@ function reconcileTabs(state: {
     }
   }
   // Reconcile background tabs too, dropping invalid leaves, empty trees, and visible duplicates.
-  const inTabs = new Set(openTabs);
   const liveTabs: string[] = [];
-  for (const tabId of state.liveTabs ?? []) {
-    if (inTabs.has(tabId) || paneTrees[tabId]) continue; // Already visible or collides with an existing tree.
-    const t = pruneTree(state.paneTrees[tabId], valid);
-    if (t) {
-      paneTrees[tabId] = t;
-      liveTabs.push(tabId);
+  for (const entry of rawLive) {
+    const key = resolvePaneTabKey(entry.tabId, entry.tree);
+    if (key && !inOpen.has(key)) {
+      paneTrees[key] = entry.tree;
+      liveTabs.push(key);
     }
+  }
+  const pinnedTabs =
+    state.pinnedTabs !== undefined
+      ? Array.from(
+          new Set(
+            state.pinnedTabs
+              .map((id) => renamed.get(id) ?? id)
+              .filter((id) => inOpen.has(id)),
+          ),
+        )
+      : undefined;
+  let lastActiveSessionTabId =
+    state.lastActiveSessionTabId !== undefined
+      ? state.lastActiveSessionTabId
+        ? (renamed.get(state.lastActiveSessionTabId) ?? state.lastActiveSessionTabId)
+        : null
+      : undefined;
+  if (
+    lastActiveSessionTabId !== undefined &&
+    (!lastActiveSessionTabId ||
+      !inOpen.has(lastActiveSessionTabId) ||
+      !paneTrees[lastActiveSessionTabId])
+  ) {
+    lastActiveSessionTabId =
+      activeTabId && paneTrees[activeTabId]
+        ? activeTabId
+        : (openTabs.find((id) => paneTrees[id] != null) ?? null);
   }
   return {
     paneTrees,
     openTabs,
+    ...(pinnedTabs !== undefined ? { pinnedTabs } : {}),
     activeTabId,
+    ...(lastActiveSessionTabId !== undefined ? { lastActiveSessionTabId } : {}),
     activeSessionId,
     focusedPaneId,
     liveTabs,
@@ -1339,6 +1429,8 @@ interface TermStore {
   addVirtualProject: (name: string, collectionId?: string | null, workingDir?: string | null) => Promise<void>;
   /** Binds or clears a user collection's working directory and reloads the tree. */
   setCollectionWorkingDir: (projectId: string, workingDir: string | null) => Promise<void>;
+  /** Converts a top-level group in a collection into a child collection and reloads the tree. */
+  convertGroupToCollection: (groupId: string, name?: string | null) => Promise<Project>;
   /** Attaches an additional folder root to a project or standalone session. */
   addExtraRoot: (kind: "project" | "session", id: string, path: string) => Promise<void>;
   /** Detaches an additional folder root from a project or standalone session. */
@@ -1426,6 +1518,8 @@ interface TermStore {
     worktreePath: string | null,
     worktreeBaseRef: string | null,
   ) => Promise<void>;
+  /** Binds a group to the directory project its later sessions start in, or clears it with null. */
+  setGroupProject: (id: string, projectId: string | null) => Promise<void>;
   deleteNode: (kind: NodeKind, id: string) => Promise<void>;
   deleteMany: (nodes: SelNode[]) => Promise<void>;
   /** Archives a session without deleting data, closing any visible/background tab first. */
@@ -2144,10 +2238,11 @@ function statusSnapshot(
   if (!filters?.length) return null;
   const ids: Record<string, true> = {};
   for (const session of state.sessions) {
-    const effective = effectiveStatus(state.runtimes[session.id]);
-    const unread = session.id in state.notifications;
+    const rt = state.runtimes[session.id];
+    const effective = effectiveStatus(rt);
+    const unread = !isV2WorkerWait(rt?.workflowWait) && session.id in state.notifications;
     if (
-      filters.some((filter) => matchesAgentState(filter, effective, unread))
+      filters.some((filter) => matchesAgentState(filter, effective, unread, rt?.workflowWait))
     ) {
       ids[session.id] = true;
     }
@@ -2435,8 +2530,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
               sessions: t.sessions,
               ephemeralSessions: restoredEph,
               openTabs: saved.openTabs,
+              pinnedTabs: Array.isArray(saved.pinnedTabs) ? saved.pinnedTabs : [],
               paneTrees: saved.paneTrees,
               activeTabId: saved.activeTabId,
+              lastActiveSessionTabId: state.lastActiveSessionTabId,
               activeSessionId: saved.activeSessionId,
               focusedPaneId: saved.focusedPaneId,
               liveTabs: saved.liveTabs ?? [],
@@ -2449,9 +2546,6 @@ export const useTermStore = create<TermStore>((set, get) => ({
             // Restore visible tabs, background tabs, and split trees intact.
             layoutPatch = {
               ...reconciled,
-              pinnedTabs: Array.isArray(saved.pinnedTabs)
-                ? saved.pinnedTabs.filter((id) => reconciled.openTabs.includes(id))
-                : [],
               ephemeralSessions: restoredEph,
             };
             if (dormant) {
@@ -2476,8 +2570,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
           sessions: t.sessions,
           ephemeralSessions: state.ephemeralSessions,
           openTabs: state.openTabs,
+          pinnedTabs: state.pinnedTabs,
           paneTrees: state.paneTrees,
           activeTabId: state.activeTabId,
+          lastActiveSessionTabId: state.lastActiveSessionTabId,
           activeSessionId: state.activeSessionId,
           focusedPaneId: state.focusedPaneId,
           liveTabs: state.liveTabs,
@@ -2554,6 +2650,34 @@ export const useTermStore = create<TermStore>((set, get) => ({
   setCollectionWorkingDir: async (projectId, workingDir) => {
     await tree.setCollectionWorkingDir(projectId, workingDir);
     await get().loadTree();
+  },
+
+  convertGroupToCollection: async (groupId, name) => {
+    const project = await tree.convertGroupToCollection(groupId, name);
+    set({ treeMutationError: null });
+    await get().loadTree();
+    set((state) => {
+      const nextNode: SelNode = { id: project.id, kind: "project" };
+      const hadSelected = state.selection.some((n) => n.kind === "group" && n.id === groupId);
+      const hadInspect = state.inspectTarget?.kind === "group" && state.inspectTarget.id === groupId;
+      const sidebarTreeViews = state.sidebarTreeViews.map((view) => {
+        if (!view.collapsedOverrides || !(groupId in view.collapsedOverrides)) return view;
+        const { [groupId]: collapsed, ...rest } = view.collapsedOverrides;
+        return {
+          ...view,
+          collapsedOverrides: { ...rest, [project.id]: collapsed },
+        };
+      });
+      return {
+        selection: hadSelected
+          ? state.selection.map((n) => (n.kind === "group" && n.id === groupId ? nextNode : n))
+          : [nextNode],
+        selectionAnchor: project.id,
+        sidebarTreeViews,
+        ...(hadInspect ? { inspectTarget: nextNode } : {}),
+      };
+    });
+    return project;
   },
 
   addExtraRoot: async (kind, id, path) => {
@@ -2977,6 +3101,11 @@ export const useTermStore = create<TermStore>((set, get) => ({
 
   setGroupWorktree: async (id, worktreePath, worktreeBaseRef) => {
     await tree.setGroupWorktree(id, worktreePath, worktreeBaseRef);
+    await get().loadTree();
+  },
+
+  setGroupProject: async (id, projectId) => {
+    await tree.setGroupProject(id, projectId);
     await get().loadTree();
   },
 
@@ -3470,7 +3599,8 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
 
   // ── Document tabs opened by the built-in `view` editor ──
-  openDocTab: (path) => {
+  openDocTab: (rawPath) => {
+    const path = normalizeDocPath(rawPath);
     set((state) => {
       // Focus and reload an already-open canonical path because another `view` request asks for current content.
       const existing = Object.values(state.docTabs).find(
@@ -3525,8 +3655,8 @@ export const useTermStore = create<TermStore>((set, get) => ({
     saveLayoutTick();
   },
 
-  openDockDoc: (path) => {
-    const tab = makeDocTab(path);
+  openDockDoc: (rawPath) => {
+    const tab = makeDocTab(normalizeDocPath(rawPath));
     set((state) => ({ dockDocs: { ...state.dockDocs, [tab.id]: tab } }));
     return tab.id;
   },
@@ -3679,9 +3809,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
       } } };
     }),
 
-  setDocTabPath: (id, path) =>
+  setDocTabPath: (id, rawPath) =>
     set((state) => {
-      const title = path.split("/").pop() || path;
+      const path = normalizeDocPath(rawPath);
+      const title = path.split(/[\\/]/).pop() || path;
       return patchDoc(state, id, { path, title, kind: docKindOf(path), isNew: false });
     }),
 
@@ -4511,7 +4642,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
 
   markSessionsReview: (ids, status) => {
-    const { notifications, activeSessionId } = get();
+    const { notifications, activeSessionId, runtimes } = get();
     if (status === "viewed") {
       const marked = ids.filter((id) => id in notifications);
       if (marked.length === 0) return;
@@ -4523,10 +4654,12 @@ export const useTermStore = create<TermStore>((set, get) => ({
       });
       return;
     }
+    const eligible = ids.filter((id) => !isV2WorkerWait(runtimes[id]?.workflowWait));
+    if (eligible.length === 0) return;
     // The active session holds its marker even when it was already unread: the two-second read delay
     // would otherwise clear it right after the user asked for it to stay.
-    const hold = activeSessionId && ids.includes(activeSessionId) ? { unreadHold: activeSessionId } : {};
-    const unmarked = ids.filter((id) => !(id in notifications));
+    const hold = activeSessionId && eligible.includes(activeSessionId) ? { unreadHold: activeSessionId } : {};
+    const unmarked = eligible.filter((id) => !(id in notifications));
     for (const id of unmarked) void markSessionPending(id).catch(() => {});
     const now = Date.now();
     set((state) => {
@@ -4590,7 +4723,8 @@ export const useTermStore = create<TermStore>((set, get) => ({
       }
       for (const [id, record] of Object.entries(batch)) {
         if (!record) continue;
-        if (record.unread) {
+        const effectiveWait = record.workflowWait ?? state.runtimes[id]?.workflowWait ?? null;
+        if (record.unread && !isV2WorkerWait(effectiveWait)) {
           // Keep an existing timestamp. It records when this client first saw the marker and drives the
           // two-second read delay; restarting it on every broadcast would keep pushing that delay back.
           if (!(id in notifications)) {
@@ -5152,10 +5286,11 @@ export const useTermStore = create<TermStore>((set, get) => ({
         (candidate) => candidate.id === sessionId,
       );
       if (!session) return {};
-      const effective = effectiveStatus(state.runtimes[sessionId]);
-      const unread = sessionId in state.notifications;
+      const rt = state.runtimes[sessionId];
+      const effective = effectiveStatus(rt);
+      const unread = !isV2WorkerWait(rt?.workflowWait) && sessionId in state.notifications;
       const matches = current.statusFilter.some((filter) =>
-        matchesAgentState(filter, effective, unread),
+        matchesAgentState(filter, effective, unread, rt?.workflowWait),
       );
       const previous = current.statusFilterIds ?? {};
       if (matches === sessionId in previous) return {}; // Snapshot already agrees with the live status.
@@ -5672,8 +5807,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
       }
       cwd = cwd ?? targetSession.cwd ?? null;
     }
-    // A nested group starts in the worktree bound on it or its nearest ancestor group.
+    // A nested group starts in the worktree bound on it or its nearest ancestor group. A targeted group, or the
+    // inspected group when no explicit target is given, bound to a project starts in that project's root.
     cwd = cwd ?? (targetGroup ? worktreeGroup(st.groups, targetGroup.id)?.worktreePath : null) ?? null;
+    cwd = cwd ?? groupBoundRoot(st.groups, st.projects, opts?.target ? targetGroup?.id : overrideGroup?.id);
     if (cwd == null && !opts?.target && !overrideProject && active) {
       try {
         cwd = await getSessionCwd(active.id);

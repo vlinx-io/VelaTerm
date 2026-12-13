@@ -397,6 +397,77 @@ fn hooks_json_path() -> Option<PathBuf> {
     gemini_home().map(|h| h.join("config").join("hooks.json"))
 }
 
+/// Read-only inspection summary of Antigravity's global `hooks.json` for `vela-server doctor`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HooksInspection {
+    pub path: Option<String>,
+    /// `"configured"`, `"pending_first_launch"`, `"invalid_json"`, or `"no_home"`.
+    pub status: &'static str,
+    pub detail: String,
+}
+
+/// Inspect `~/.gemini/config/hooks.json` without mutating user files.
+pub fn inspect_hooks() -> HooksInspection {
+    let Some(path) = hooks_json_path() else {
+        return HooksInspection {
+            path: None,
+            status: "no_home",
+            detail: "home directory could not be resolved".to_string(),
+        };
+    };
+    let display = path.to_string_lossy().into_owned();
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return HooksInspection {
+            path: Some(display),
+            status: "pending_first_launch",
+            detail: "hooks.json not created yet (installed automatically on first Antigravity session)".to_string(),
+        };
+    };
+    if text.trim().is_empty() {
+        return HooksInspection {
+            path: Some(display),
+            status: "pending_first_launch",
+            detail: "hooks.json is empty (populated automatically on first Antigravity session)".to_string(),
+        };
+    }
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return HooksInspection {
+            path: Some(display),
+            status: "invalid_json",
+            detail: "hooks.json contains malformed JSON; fix it so status and Stop hooks can be merged".to_string(),
+        };
+    };
+    let Some(obj) = root.as_object() else {
+        return HooksInspection {
+            path: Some(display),
+            status: "invalid_json",
+            detail: "hooks.json root is not a JSON object".to_string(),
+        };
+    };
+    let Some(group) = obj.get(GROUP).and_then(serde_json::Value::as_object) else {
+        return HooksInspection {
+            path: Some(display),
+            status: "pending_first_launch",
+            detail: "vlx-term-status group not present yet (merged automatically on first launch)".to_string(),
+        };
+    };
+    let all_events = EVENTS.iter().all(|(ev, _, _)| group.contains_key(*ev));
+    if all_events {
+        HooksInspection {
+            path: Some(display),
+            status: "configured",
+            detail: "PreInvocation, PostInvocation, and Stop hooks configured".to_string(),
+        }
+    } else {
+        HooksInspection {
+            path: Some(display),
+            status: "pending_first_launch",
+            detail: "partial hook group present (refreshed automatically on next launch)".to_string(),
+        }
+    }
+}
+
 /// Build the hooks.json command for `target`: execute the shebang script directly on Unix, or call the
 /// VelaTerm executable's native bridge on Windows. Antigravity does not document which shell runs hooks on
 /// Windows, so the bridge command uses the form cmd.exe, PowerShell, and POSIX shells all parse alike.

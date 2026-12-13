@@ -155,11 +155,17 @@ function detectOmp(_text: string): ScreenDetection {
 // detected and stays unknown rather than guessed. Anything unrecognised stays neutral so a redraw never invents
 // a state.
 export function detectAmp(text: string): ScreenDetection {
-  if (/╰[ \t]+[^─\s]/.test(text)) {
-    return { state: "working", visibleBlocker: false, visibleIdle: false, visibleWorking: true, skip: false };
-  }
-  if (/╰─/.test(text)) {
-    return { state: "waiting", visibleBlocker: false, visibleIdle: true, visibleWorking: false, skip: false };
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const trimmed = lines[i].trim();
+    if (!trimmed.startsWith("╰") || !trimmed.includes("──")) continue;
+    if (/^╰[ \t]+[^─\s]/.test(trimmed)) {
+      return { state: "working", visibleBlocker: false, visibleIdle: false, visibleWorking: true, skip: false };
+    }
+    if (trimmed.startsWith("╰─")) {
+      return { state: "waiting", visibleBlocker: false, visibleIdle: true, visibleWorking: false, skip: false };
+    }
+    break;
   }
   return { state: "working", visibleBlocker: false, visibleIdle: false, visibleWorking: false, skip: false };
 }

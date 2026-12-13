@@ -22,6 +22,7 @@ import { useInstallMobileBackBridge, useMobileBackClaim } from "./backStack";
 import { useSpawnNavigation } from "./useSpawnNavigation";
 import { SplitTaskConfirmModal } from "../components/SplitTaskConfirmModal";
 import { BindPlanExecuteModal } from "../components/BindPlanExecuteModal";
+import { OrchestrationInfoModal } from "../components/OrchestrationInfoModal";
 import { SpawnConfirmModal } from "../components/SpawnConfirmModal";
 import { useNotifications } from "../hooks/useNotifications";
 import {
@@ -238,6 +239,7 @@ function MobileApp() {
       <SpawnConfirmModal />
       {!isShareSurface && <SplitTaskConfirmModal />}
       {!isShareSurface && <BindPlanExecuteModal />}
+      {!isShareSurface && <OrchestrationInfoModal />}
       {!isShareSurface && (
         <Suspense fallback={null}>
           <NewAgentSessionRoute />

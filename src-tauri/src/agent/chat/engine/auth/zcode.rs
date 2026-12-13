@@ -141,6 +141,7 @@ pub(in crate::agent::chat::engine) fn start(
             finish(&app, &session_id, &proc, outcome);
         }
         if outcome == "success" {
+            crate::agent::zcode::invalidate_models_cache();
             restart_when_idle(&app, &session_id, &proc);
         }
     });
@@ -184,6 +185,7 @@ pub(in crate::agent::chat::engine) fn logout(app: &AppCtx, session_id: &str, pro
     crate::diagnostics::record("INFO", "zcode_logout", json!({"method":"program","sessionId":session_id,"status":if signed_out { "success" } else { "failed" },"durationMs":now_ms().saturating_sub(started)}));
     emit_extras(app, session_id, proc);
     if signed_out {
+        crate::agent::zcode::invalidate_models_cache();
         restart_when_idle(app, session_id, proc);
         Ok(())
     } else {

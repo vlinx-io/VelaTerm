@@ -26,6 +26,22 @@ fn exit_with_parent() {
     });
 }
 
+/// On Windows release GUI builds (`windows_subsystem = "windows"`), the executable starts without
+/// a console attached, so `println!` in CLI-only flags like `--vela-help` or `--version` produces
+/// no output in Command Prompt or PowerShell. Attaching to the parent console restores terminal
+/// output while preserving already-redirected stdout handles.
+#[cfg(windows)]
+fn attach_parent_console() {
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(dw_process_id: u32) -> i32;
+    }
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     // Hidden: the paste gate runs this as a helper process on every paste, so it comes first to keep
@@ -56,10 +72,14 @@ fn main() {
         args.get(1).map(String::as_str),
         Some("--version") | Some("-V")
     ) {
+        #[cfg(windows)]
+        attach_parent_console();
         velaterm_lib::print_version();
         return;
     }
     if args.get(1).map(String::as_str) == Some("--vela-help") {
+        #[cfg(windows)]
+        attach_parent_console();
         velaterm_lib::print_vela_help();
         return;
     }
@@ -86,6 +106,7 @@ fn main() {
         Some("--spawn") => velaterm_lib::run_spawn(&args),
         Some("--tell") => velaterm_lib::run_tell(&args),
         Some("--app") => velaterm_lib::run_app(&args),
+        Some("--cron") => velaterm_lib::run_cron(&args),
         Some("--run") => velaterm_lib::run_wait(&args),
         Some("--flow") => velaterm_lib::run_flow(&args),
         Some("--view") => velaterm_lib::run_view(&args),
@@ -115,15 +136,20 @@ fn main() {
     }
     // Dock and desktop launches inherit a minimal environment: no login-shell PATH, no variables a
     // startup file exports. The GUI and the vela-server host subcommands need both, so recover them
-    // before anything spawns a child process (--serve does the same inside run_serve, after its password
-    // scrub). Terminal launches already carry the shell environment and skip this.
-    #[cfg(unix)]
-    velaterm_lib::login_env::hydrate();
-    // vela-server host subcommands (link, run, devices, …); no arguments at all starts first-run linking.
+    // before anything spawns a child process. Headless vela-server scrubs VELA_SERVE_PASSWORD before and
+    // after login-shell hydration so no probe child inherits a plaintext password.
     #[cfg(not(feature = "gui"))]
-    if velaterm_lib::run_host_cli(&args) {
-        return;
+    {
+        let env_password = velaterm_lib::scrub_serve_password_env(|| {
+            #[cfg(unix)]
+            velaterm_lib::login_env::hydrate();
+        });
+        if velaterm_lib::run_host_cli(&args, env_password) {
+            return;
+        }
     }
+    #[cfg(all(feature = "gui", unix))]
+    velaterm_lib::login_env::hydrate();
     // Everything below is GUI-only. The minimal server either ran --serve above or reaches the
     // not(gui) misuse branch below when invoked without a subcommand.
     #[cfg(feature = "gui")]

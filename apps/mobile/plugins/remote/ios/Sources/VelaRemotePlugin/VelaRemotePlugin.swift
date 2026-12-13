@@ -233,6 +233,19 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
     @MainActor private var accountPollingCode: String?
     @MainActor private var accountLoginFailure: AccountFailure?
     @MainActor private var accountApprovedCode: String?
+    private func normalizeAuthCode(_ raw: String) -> String? {
+        // 30 unambiguous uppercase alphanumeric characters (excludes 0, 1, I, L, O, U).
+        let alphabet = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
+        var cleaned = ""
+        cleaned.reserveCapacity(12)
+        for ch in raw {
+            if ch.isWhitespace || ch == "-" { continue }
+            let upper = String(ch).uppercased()
+            guard upper.count == 1, let scalar = upper.first, alphabet.contains(scalar), cleaned.count < 12 else { return nil }
+            cleaned.append(scalar)
+        }
+        return cleaned.count == 12 ? cleaned : nil
+    }
     private func accountRequest(_ path: String, token: String? = nil, body: [String: Any]? = nil) async throws -> Any {
         var request = URLRequest(url: URL(string: "https://velaterm.com" + path)!)
         request.timeoutInterval = 40
@@ -243,6 +256,20 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
         }
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw RemoteFailure(MobileText.get("mobile.native.accountServiceUnavailable")) }
+        if path == "/api/device-link/redeem-code" {
+            if response.statusCode == 429 {
+                throw AccountFailure(code: "ACCOUNT_AUTH_CODE_RATE_LIMITED", message: MobileText.get("mobile.native.authCodeRateLimited"))
+            }
+            if response.statusCode == 400 {
+                let errCode = (try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any])?["code"] as? String
+                if errCode == "invalid_or_expired_code" {
+                    throw AccountFailure(code: "ACCOUNT_AUTH_CODE_INVALID", message: MobileText.get("mobile.native.authCodeInvalid"))
+                }
+                if errCode == "invalid_request" {
+                    throw AccountFailure(code: "ACCOUNT_AUTH_CODE_INVALID_REQUEST", message: MobileText.get("mobile.native.authCodeInvalidRequest"))
+                }
+            }
+        }
         if path.hasSuffix("/poll") && [401, 404].contains(response.statusCode) {
             throw AccountFailure(code: "ACCOUNT_LOGIN_EXPIRED", message: MobileText.get("mobile.native.loginRequestExpired"))
         }
@@ -355,6 +382,26 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
                     call.resolve(["linked":false])
                 case "poll":
                     call.resolve(["linked": try await pollAccountLogin()])
+                case "redeemCode":
+                    guard let normalized = normalizeAuthCode(call.getString("code") ?? "") else {
+                        throw AccountFailure(code: "ACCOUNT_AUTH_CODE_INVALID", message: MobileText.get("mobile.native.authCodeInvalid"))
+                    }
+                    let key = Curve25519.KeyAgreement.PrivateKey()
+                    let rawName = await MainActor.run { UIDevice.current.name }.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let deviceName = String((rawName.isEmpty ? "iPhone" : rawName).prefix(120))
+                    let payload: [String: Any] = [
+                        "code": normalized,
+                        "name": deviceName,
+                        "publicKey": key.publicKey.rawRepresentation.base64EncodedString(),
+                    ]
+                    guard let value = try await accountRequest("/api/device-link/redeem-code", body: payload) as? [String: Any],
+                          let credential = value["token"] as? String, !credential.isEmpty else {
+                        throw RemoteFailure(MobileText.get("mobile.native.accountServiceUnavailable"))
+                    }
+                    cancelAccountLogin()
+                    await MainActor.run { accountBrowserClosed = false }
+                    try vault.update { $0["accountToken"] = credential; $0.removeValue(forKey: "accountAttempt") }
+                    call.resolve(["linked": true])
                 case "status":
                     guard let token else {call.resolve(["linked":false,"pending":accountAttempt != nil]);return}
                     let value = try await accountRequest("/api/device-link/host/status",token:token)

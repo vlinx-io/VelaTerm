@@ -501,10 +501,12 @@ mod tests {
             let conn = db.conn.lock().unwrap();
             let project = repo::create_virtual_project(&conn, "Shared").unwrap();
             let other_project = repo::create_virtual_project(&conn, "Private").unwrap();
+            let group = repo::create_group(&conn, &project.id, None, "Visible Group").unwrap();
+            let other_group = repo::create_group(&conn, &other_project.id, None, "Private Group").unwrap();
             let session = repo::create_session(
                 &conn,
                 &project.id,
-                None,
+                Some(&group.id),
                 "Visible",
                 SessionKind::Claude,
                 None,
@@ -517,7 +519,7 @@ mod tests {
             let other = repo::create_session(
                 &conn,
                 &other_project.id,
-                None,
+                Some(&other_group.id),
                 "Hidden",
                 SessionKind::Codex,
                 None,
@@ -530,7 +532,7 @@ mod tests {
             repo::create_session(
                 &conn,
                 &project.id,
-                None,
+                Some(&group.id),
                 "Terminal",
                 SessionKind::Terminal,
                 None,
@@ -645,10 +647,11 @@ mod shared_surface_tests {
             let conn = db.conn.lock().unwrap();
             let project = repo::create_virtual_project(&conn, "Shared").unwrap();
             let _private = repo::create_virtual_project(&conn, "Private").unwrap();
+            let group = repo::create_group(&conn, &project.id, None, "Shared Group").unwrap();
             let session = repo::create_session(
                 &conn,
                 &project.id,
-                None,
+                Some(&group.id),
                 "Conversation",
                 SessionKind::Claude,
                 None,
@@ -662,7 +665,7 @@ mod shared_surface_tests {
             let terminal = repo::create_session(
                 &conn,
                 &project.id,
-                None,
+                Some(&group.id),
                 "Terminal",
                 SessionKind::Terminal,
                 None,
@@ -749,9 +752,10 @@ mod shared_surface_tests {
         let (project, tui, other) = {
             let conn = db.conn.lock().unwrap();
             let project = repo::create_virtual_project(&conn, "Shared").unwrap();
-            let tui = repo::create_session(&conn, &project.id, None, "Claude TUI", SessionKind::Claude, None, None, None, None, None).unwrap();
+            let group = repo::create_group(&conn, &project.id, None, "Shared Group").unwrap();
+            let tui = repo::create_session(&conn, &project.id, Some(&group.id), "Claude TUI", SessionKind::Claude, None, None, None, None, None).unwrap();
             repo::set_session_engine(&conn, &tui.id, "tui").unwrap();
-            let other = repo::create_session(&conn, &project.id, None, "Kiro", SessionKind::Kiro, None, None, None, None, None).unwrap();
+            let other = repo::create_session(&conn, &project.id, Some(&group.id), "Kiro", SessionKind::Kiro, None, None, None, None, None).unwrap();
             (project, tui, other)
         };
         let app = AppCtx::Headless(std::sync::Arc::new(HeadlessHost::new(dir.clone(), db)));
@@ -798,12 +802,13 @@ mod shared_surface_tests {
         let (project, tui, kiro, chat, shell) = {
             let conn = db.conn.lock().unwrap();
             let project = repo::create_virtual_project(&conn, "Shared").unwrap();
-            let tui = repo::create_session(&conn, &project.id, None, "Claude TUI", SessionKind::Claude, None, None, None, None, None).unwrap();
+            let group = repo::create_group(&conn, &project.id, None, "Shared Group").unwrap();
+            let tui = repo::create_session(&conn, &project.id, Some(&group.id), "Claude TUI", SessionKind::Claude, None, None, None, None, None).unwrap();
             repo::set_session_engine(&conn, &tui.id, "tui").unwrap();
-            let kiro = repo::create_session(&conn, &project.id, None, "Kiro", SessionKind::Kiro, None, None, None, None, None).unwrap();
-            let chat = repo::create_session(&conn, &project.id, None, "Chat", SessionKind::Claude, None, None, None, None, None).unwrap();
+            let kiro = repo::create_session(&conn, &project.id, Some(&group.id), "Kiro", SessionKind::Kiro, None, None, None, None, None).unwrap();
+            let chat = repo::create_session(&conn, &project.id, Some(&group.id), "Chat", SessionKind::Claude, None, None, None, None, None).unwrap();
             repo::set_session_engine(&conn, &chat.id, "chat").unwrap();
-            let shell = repo::create_session(&conn, &project.id, None, "Shell", SessionKind::Terminal, None, None, None, None, None).unwrap();
+            let shell = repo::create_session(&conn, &project.id, Some(&group.id), "Shell", SessionKind::Terminal, None, None, None, None, None).unwrap();
             (project, tui, kiro, chat, shell)
         };
         let config = json!({"origin":"https://example.invalid","deviceId":"d","token":"t","shares":{"g":{
@@ -870,10 +875,11 @@ mod shared_surface_tests {
             let collection = repo::create_virtual_project(&conn, "Client work").unwrap();
             repo::set_project_collection(&conn, &project.id, Some(collection.id.as_str())).unwrap();
             repo::set_collection_working_dir(&conn, &project.id, Some(dir.to_str().unwrap())).unwrap();
+            let group = repo::create_group(&conn, &project.id, None, "Shared Group").unwrap();
             let session = repo::create_session(
                 &conn,
                 &project.id,
-                None,
+                Some(&group.id),
                 "Conversation",
                 SessionKind::Claude,
                 None,
@@ -913,6 +919,15 @@ mod shared_surface_tests {
             &scope,
             "set_collection_working_dir",
             &json!({ "projectId": scope.target_id, "workingDir": null }),
+            "ws-test",
+            origin
+        )
+        .is_err());
+        assert!(dispatch_shared(
+            &app,
+            &scope,
+            "convert_group_to_collection",
+            &json!({ "groupId": "g1" }),
             "ws-test",
             origin
         )

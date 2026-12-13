@@ -9,7 +9,7 @@
 //! - `rust-embed` bundles `../dist` for offline release use.
 //! - `/ws` multiplexes invokes, events, and PTY traffic (see `ws`).
 
-mod access_store;
+pub(crate) mod access_store;
 mod auth;
 // desktop_call also uses dispatch, so expose it within the crate rather than keeping it private to web transport.
 pub(crate) mod dispatch;
@@ -36,7 +36,7 @@ pub(crate) mod public_relay;
 pub(crate) mod remote_proxy;
 mod sniff;
 mod static_assets;
-mod tls;
+pub(crate) mod tls;
 pub mod tunnel;
 mod ws;
 mod outbound;
@@ -60,6 +60,19 @@ use std::sync::Arc;
 const DEFAULT_PORT: u16 = 8799;
 
 
+/// Loopback daemon control callbacks attached only to `vela-server`'s `127.0.0.1:0` control instance.
+///
+/// Regular LAN, tunnel, Electron sidecar, and desktop local-link instances leave `Ctx::daemon_control` as
+/// `None`, so `/api/daemon/*` returns 404 there and can never be reached over network-exposed transports.
+pub(crate) struct DaemonControl {
+    pub control_password: String,
+    pub on_health: Box<dyn Fn(&AppCtx) -> serde_json::Value + Send + Sync>,
+    pub on_reload: Box<dyn Fn(&AppCtx) -> Result<serde_json::Value, String> + Send + Sync>,
+    pub on_shutdown: Box<dyn Fn() + Send + Sync>,
+    pub on_pairing:
+        Box<dyn Fn(&AppCtx, &serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>,
+}
+
 /// Context shared by axum handlers.
 #[derive(Clone)]
 pub(crate) struct Ctx {
@@ -76,6 +89,8 @@ pub(crate) struct Ctx {
     /// Per-launch secret required on every request of a `ShareTunnel` instance. The tunnel client holds it
     /// in memory and adds it as a header; local processes cannot reach the share surface without it.
     pub tunnel_secret: Option<String>,
+    /// Loopback control hooks enabled exclusively on `vela-server`'s internal `control_web` instance.
+    pub daemon_control: Option<Arc<DaemonControl>>,
 }
 
 /// Public web-service status returned to the frontend in camelCase. Carries no secrets, so Debug is safe.
@@ -419,6 +434,36 @@ impl WebServer {
         mode: ServeMode,
         listen: ListenConfig,
     ) -> Result<WebServerStatus, String> {
+        self.start_with_options(app, auth, port, mode, listen, None)
+    }
+
+    /// Starts the dedicated IPv4 loopback (`127.0.0.1:0`) daemon control listener with authenticated
+    /// `/api/daemon/{health,shutdown,reload}` routes enabled.
+    pub(crate) fn start_daemon_control(
+        &self,
+        app: AppCtx,
+        control: Arc<DaemonControl>,
+    ) -> Result<WebServerStatus, String> {
+        let auth = StartAuth::Password(control.control_password.clone());
+        self.start_with_options(
+            app,
+            auth,
+            Some(0),
+            ServeMode::LoopbackHttp,
+            ListenConfig::default(),
+            Some(control),
+        )
+    }
+
+    fn start_with_options(
+        &self,
+        app: AppCtx,
+        auth: StartAuth,
+        port: Option<u16>,
+        mode: ServeMode,
+        listen: ListenConfig,
+        daemon_control: Option<Arc<DaemonControl>>,
+    ) -> Result<WebServerStatus, String> {
         // Resolve the socket address first: an absent or invalid address must fail without touching a
         // running instance. Interfaces are only enumerated when a specific address needs checking.
         let local_v4 = match listen.bind {
@@ -457,18 +502,20 @@ impl WebServer {
             let _ = running.thread.join();
         }
 
-        let port = port.unwrap_or(DEFAULT_PORT);
-        let addr = std::net::SocketAddr::from((bind_ip, port));
-        // Synchronously preflight port availability on the exact address the server will use, release it
-        // immediately, then let axum-server bind. An address that vanished since resolution is reported as
-        // unavailable rather than as a busy port.
-        drop(std::net::TcpListener::bind(addr).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AddrNotAvailable {
-                format!("remote_bind_unavailable:{bind_ip}")
-            } else {
-                format!("Port {port} is already in use: {e}")
-            }
-        })?);
+        let requested_port = port.unwrap_or(DEFAULT_PORT);
+        let addr = std::net::SocketAddr::from((bind_ip, requested_port));
+        // For fixed ports, synchronously preflight port availability on the exact address the server will
+        // use, release it immediately, then let axum-server bind. Dynamic port 0 skips the drop-and-rebind
+        // race and reads the kernel-assigned port directly from `axum_server::Handle::listening`.
+        if requested_port != 0 {
+            drop(std::net::TcpListener::bind(addr).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AddrNotAvailable {
+                    format!("remote_bind_unavailable:{bind_ip}")
+                } else {
+                    format!("Port {requested_port} is already in use: {e}")
+                }
+            })?);
+        }
 
         let lan_ips = lan_ips();
         let hosts = advertised_hosts(&listen, lan_ips.clone());
@@ -492,7 +539,6 @@ impl WebServer {
         // pairing state in access_store.
         let _ = std::fs::remove_file(data_dir.join("vlx-devices.json"));
         let auth = Arc::new(AuthState::load_or_create(&verifier_phc, &data_dir)?);
-        let status = status_from(port, hosts.clone(), fingerprint.clone(), mode, &listen);
         let ctx = Ctx {
             app,
             auth: auth.clone(),
@@ -500,9 +546,16 @@ impl WebServer {
             mode,
             limiter: rate_limit::LoginRateLimiter::shared(&data_dir),
             tunnel_secret,
+            daemon_control,
         };
-        let handle = axum_server::Handle::new();
+        let handle: axum_server::Handle<std::net::SocketAddr> = axum_server::Handle::new();
         let handle_clone = handle.clone();
+        let (bound_tx, bound_rx) = if requested_port == 0 {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Option<u16>>(1);
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
 
         let thread = std::thread::Builder::new()
             .name("vlx-web".into())
@@ -513,11 +566,21 @@ impl WebServer {
                 {
                     Ok(rt) => rt,
                     Err(e) => {
+                        if let Some(tx) = bound_tx {
+                            let _ = tx.send(None);
+                        }
                         crate::diagnostic_warn!("failed to start Web service tokio runtime: {e}");
                         return;
                     }
                 };
                 rt.block_on(async move {
+                    if let Some(tx) = bound_tx {
+                        let waiter = handle_clone.clone();
+                        tokio::spawn(async move {
+                            let assigned = waiter.listening().await.map(|sa| sa.port());
+                            let _ = tx.send(assigned);
+                        });
+                    }
                     let router = build_router(ctx);
                     match tls_pem {
                         Some((cert_pem, key_pem)) => {
@@ -564,6 +627,19 @@ impl WebServer {
             })
             .map_err(|e| format!("Failed to start web server thread: {e}"))?;
 
+        let port = match bound_rx {
+            Some(rx) => match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                Ok(Some(assigned)) if assigned != 0 => assigned,
+                _ => {
+                    handle.shutdown();
+                    let _ = thread.join();
+                    return Err(format!("Failed to bind dynamic listener on {bind_ip}"));
+                }
+            },
+            None => requested_port,
+        };
+        let status = status_from(port, hosts.clone(), fingerprint.clone(), mode, &listen);
+
         *guard = Some(Running {
             port,
             hosts,
@@ -586,6 +662,11 @@ impl WebServer {
     /// Listen configuration of the running instance; None while stopped.
     pub fn listen_config(&self) -> Option<ListenConfig> {
         self.inner.lock().unwrap().as_ref().map(|r| r.listen.clone())
+    }
+
+    /// Argon2id verifier string of the running instance; None while stopped.
+    pub fn verifier_phc(&self) -> Option<String> {
+        self.inner.lock().unwrap().as_ref().map(|r| r.verifier_phc.clone())
     }
 
     /// Restarts the running LAN instance on a new listen configuration with the same port, mode, and password
@@ -792,6 +873,10 @@ fn build_router(ctx: Ctx) -> Router {
         .route("/api/me", get(auth::me))
         .route("/api/mode", get(mode_info))
         .route("/api/logout", post(auth::logout))
+        .route("/api/daemon/health", get(daemon_health_handler))
+        .route("/api/daemon/shutdown", post(daemon_shutdown_handler))
+        .route("/api/daemon/reload", post(daemon_reload_handler))
+        .route("/api/daemon/pairing", post(daemon_pairing_handler))
         // Image upload now invokes save_pasted_image over authenticated WS with paired E2EE. The cookie-only
         // POST /api/upload path was removed because paired sessions had no cookie and received 401.
         //
@@ -803,6 +888,8 @@ fn build_router(ctx: Ctx) -> Router {
         // Artifact previews load into a sandboxed iframe whose requests carry no credentials, so the
         // grant ID in the path is the credential, minted over the authenticated socket (see artifact.rs).
         .route("/api/artifact/*rest", get(artifact_handler))
+        // Media playback streams a single granted video or audio file with HTTP Range support (see media.rs).
+        .route("/api/media/*rest", get(media_handler).head(media_handler))
         // Inbound plugin webhooks: independent of login session; verified inside the plugin sidecar.
         .route(
             "/api/plugins/:plugin_id/webhook/:hook_id",
@@ -900,6 +987,80 @@ async fn artifact_handler(uri: Uri) -> axum::response::Response {
     res
 }
 
+/// Streams a granted local media file with HTTP byte-range support for `<video>` / `<audio>` playback.
+async fn media_handler(
+    uri: Uri,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::http::{header, HeaderValue};
+    const STREAM_CHUNK: usize = 64 * 1024;
+
+    let rest = uri.path().strip_prefix(crate::media::HTTP_PREFIX).unwrap_or("");
+    let Some(target) = crate::media::resolve(rest) else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    let meta = match tokio::fs::metadata(&target.file).await {
+        Ok(m) if m.is_file() => m,
+        _ => return (StatusCode::NOT_FOUND, "Not found").into_response(),
+    };
+    let size = meta.len();
+    let range_raw = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let range = match crate::media::parse_range(range_raw, size) {
+        Ok(r) => r,
+        Err(()) => {
+            let mut res = (StatusCode::RANGE_NOT_SATISFIABLE, "Range not satisfiable").into_response();
+            res.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+            if let Ok(v) = HeaderValue::from_str(&format!("bytes */{size}")) {
+                res.headers_mut().insert(header::CONTENT_RANGE, v);
+            }
+            return res;
+        }
+    };
+
+    let (status, start, length) = match range {
+        Some(r) => (StatusCode::PARTIAL_CONTENT, r.start, r.end - r.start + 1),
+        None => (StatusCode::OK, 0, size),
+    };
+
+    let body = if method == axum::http::Method::HEAD {
+        axum::body::Body::empty()
+    } else {
+        let mut file = match tokio::fs::File::open(&target.file).await {
+            Ok(f) => f,
+            Err(_) => return (StatusCode::NOT_FOUND, "Not found").into_response(),
+        };
+        if start > 0 {
+            use tokio::io::AsyncSeekExt;
+            if file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
+        use tokio::io::AsyncReadExt;
+        let stream = tokio_util::io::ReaderStream::with_capacity(file.take(length), STREAM_CHUNK);
+        axum::body::Body::from_stream(stream)
+    };
+
+    let mut res = axum::response::Response::new(body);
+    *res.status_mut() = status;
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(target.mime));
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("inline"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    if let Ok(v) = HeaderValue::from_str(&length.to_string()) {
+        h.insert(header::CONTENT_LENGTH, v);
+    }
+    if let Some(r) = range {
+        if let Ok(v) = HeaderValue::from_str(&format!("bytes {}-{}/{size}", r.start, r.end)) {
+            h.insert(header::CONTENT_RANGE, v);
+        }
+    }
+    res
+}
+
 /// Rejects any request on a `ShareTunnel` instance that lacks the per-launch tunnel secret. Only the
 /// in-process tunnel client holds the secret, so other local processes cannot reach the share surface and
 /// bypass the relay's account and grant authorization. Other serve modes carry `None` and are unaffected.
@@ -927,7 +1088,7 @@ async fn audit_http(mut request: axum::extract::Request, next: axum::middleware:
         .filter(|s|s.len()==36 && uuid::Uuid::parse_str(s).is_ok())
         .map(str::to_owned).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
     let method=request.method().as_str().to_owned();
-    let path=match request.uri().path() {"/api/login"=>"/api/login","/api/me"=>"/api/me","/api/mode"=>"/api/mode","/api/logout"=>"/api/logout","/api/download"=>"/api/download","/ws"=>"/ws",p if p.starts_with("/api/plugins/")=>"/api/plugins/webhook",_=>"static"};
+    let path=match request.uri().path() {"/api/login"=>"/api/login","/api/me"=>"/api/me","/api/mode"=>"/api/mode","/api/logout"=>"/api/logout","/api/download"=>"/api/download","/api/daemon/health"=>"/api/daemon/health","/api/daemon/shutdown"=>"/api/daemon/shutdown","/api/daemon/reload"=>"/api/daemon/reload","/api/daemon/pairing"=>"/api/daemon/pairing","/ws"=>"/ws",p if p.starts_with("/api/plugins/")=>"/api/plugins/webhook",_=>"static"};
     // Diagnostic IDs are UUIDs; arbitrary header text is never copied to either log sink.
     let diagnostic_id=uuid::Uuid::parse_str(&id).map(|u|u.to_string()).unwrap_or_else(|_|uuid::Uuid::new_v4().to_string());
     request.headers_mut().insert("X-Request-Id",axum::http::HeaderValue::from_str(&id).expect("validated request id"));
@@ -1072,6 +1233,117 @@ fn mime_for(path: &str) -> &'static str {
 /// 4. Rank broadcast-capable Wi-Fi/Ethernet first and point-to-point VPN/tunnel interfaces last; CGNAT
 ///    addresses always rank behind every non-CGNAT entry, regardless of broadcast capability. Tunnels remain
 ///    as fallbacks because they can be the only reachable address for VPN users, but must not become the default.
+/// Advertised LAN hosts for a listen configuration against this machine's current interfaces.
+pub(crate) fn advertised_lan_hosts(listen: &ListenConfig) -> Vec<String> {
+    advertised_hosts(listen, lan_ips())
+}
+
+/// Authenticate a request to `/api/daemon/*` on the dedicated `control_web` loopback listener.
+///
+/// Requires either a valid `AuthState` login session token (obtained via `/api/login` using
+/// `controlPassword`) or `Authorization: Bearer <controlPassword>` verified in constant time behind the
+/// per-IP login rate limiter. Non-control `WebServer` instances reject with 404.
+fn authorize_daemon_request(
+    ctx: &Ctx,
+    peer_ip: std::net::IpAddr,
+    headers: &axum::http::HeaderMap,
+) -> Result<Arc<DaemonControl>, (StatusCode, &'static str)> {
+    let Some(ctrl) = ctx.daemon_control.as_ref() else {
+        return Err((StatusCode::NOT_FOUND, "Not found"));
+    };
+    let Some(bearer) = auth::token_from_headers(headers) else {
+        return Err((StatusCode::UNAUTHORIZED, "Authorization required"));
+    };
+    if ctx.auth.token_valid(&bearer) {
+        return Ok(Arc::clone(ctrl));
+    }
+    let Some(attempt) = ctx.limiter.allow(peer_ip) else {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many failed authentication attempts. Try again later.",
+        ));
+    };
+    if auth::constant_time_eq(bearer.as_bytes(), ctrl.control_password.as_bytes()) {
+        attempt.success();
+        Ok(Arc::clone(ctrl))
+    } else {
+        attempt.failure();
+        Err((StatusCode::UNAUTHORIZED, "Invalid control credential"))
+    }
+}
+
+async fn daemon_health_handler(
+    State(ctx): State<Ctx>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    let ctrl = match authorize_daemon_request(&ctx, addr.ip(), &headers) {
+        Ok(ctrl) => ctrl,
+        Err((status, msg)) => return (status, msg).into_response(),
+    };
+    let app = ctx.app.clone();
+    match tokio::task::spawn_blocking(move || (ctrl.on_health)(&app)).await {
+        Ok(payload) => axum::Json(payload).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn daemon_shutdown_handler(
+    State(ctx): State<Ctx>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    let ctrl = match authorize_daemon_request(&ctx, addr.ip(), &headers) {
+        Ok(ctrl) => ctrl,
+        Err((status, msg)) => return (status, msg).into_response(),
+    };
+    (ctrl.on_shutdown)();
+    axum::Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+async fn daemon_reload_handler(
+    State(ctx): State<Ctx>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    let ctrl = match authorize_daemon_request(&ctx, addr.ip(), &headers) {
+        Ok(ctrl) => ctrl,
+        Err((status, msg)) => return (status, msg).into_response(),
+    };
+    let app = ctx.app.clone();
+    match tokio::task::spawn_blocking(move || (ctrl.on_reload)(&app)).await {
+        Ok(Ok(payload)) => axum::Json(payload).into_response(),
+        Ok(Err(err)) => (
+            StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn daemon_pairing_handler(
+    State(ctx): State<Ctx>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> axum::response::Response {
+    let ctrl = match authorize_daemon_request(&ctx, addr.ip(), &headers) {
+        Ok(ctrl) => ctrl,
+        Err((status, msg)) => return (status, msg).into_response(),
+    };
+    let app = ctx.app.clone();
+    match tokio::task::spawn_blocking(move || (ctrl.on_pairing)(&app, &body)).await {
+        Ok(Ok(payload)) => axum::Json(payload).into_response(),
+        Ok(Err(err)) => (
+            StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 fn lan_ips() -> Vec<String> {
     iface_candidates().into_iter().map(|c| c.ip).collect()
 }
@@ -1851,5 +2123,45 @@ mod tests {
         for n in ["en0", "en1", "eth0", "wlan0", "utun0", "ppp0"] {
             assert!(!is_virtual_iface(n), "{n} should not be treated as a virtual interface");
         }
+    }
+
+    #[tokio::test]
+    async fn media_handler_streams_ranges_head_and_rejects_revoked_grants() {
+        use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
+
+        let dir = std::env::temp_dir().join(format!("vlx_media_http_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("outro.mp4");
+        let payload: Vec<u8> = (0u8..=63).collect();
+        std::fs::write(&file, &payload).unwrap();
+
+        let grant = crate::media::issue(file.to_str().unwrap(), None).unwrap();
+        let uri: Uri = format!("/api/media/{}/{}", grant.grant_id, grant.name).parse().unwrap();
+
+        // Range request returns 206 Partial Content with inline disposition and requested bytes.
+        let mut range_headers = HeaderMap::new();
+        range_headers.insert(header::RANGE, HeaderValue::from_static("bytes=10-19"));
+        let resp = super::media_handler(uri.clone(), Method::GET, range_headers).await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "video/mp4");
+        assert_eq!(resp.headers().get(header::ACCEPT_RANGES).unwrap(), "bytes");
+        assert_eq!(resp.headers().get(header::CONTENT_DISPOSITION).unwrap(), "inline");
+        assert_eq!(resp.headers().get(header::CONTENT_RANGE).unwrap(), "bytes 10-19/64");
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&bytes[..], &payload[10..=19]);
+
+        // HEAD returns metadata without body.
+        let head = super::media_handler(uri.clone(), Method::HEAD, HeaderMap::new()).await;
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(head.headers().get(header::CONTENT_LENGTH).unwrap(), "64");
+        let head_bytes = axum::body::to_bytes(head.into_body(), 1024).await.unwrap();
+        assert!(head_bytes.is_empty());
+
+        // Revoked grant returns 404.
+        crate::media::revoke(&grant.grant_id);
+        let gone = super::media_handler(uri, Method::GET, HeaderMap::new()).await;
+        assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -12,6 +12,7 @@ import { useT } from "../i18n";
 import { copyText, readFilePreview, readTextFile } from "../ipc/info";
 import { DocView } from "../layout/CenterPane/doc/DocView";
 import { ImageDocView } from "../layout/CenterPane/doc/ImageDocView";
+import { MediaDocView } from "../layout/CenterPane/doc/MediaDocView";
 import { SessionLinkDirectory } from "../layout/CenterPane/session/links";
 import { Markdown } from "../layout/CenterPane/session/markdown";
 import { fileIcon } from "../layout/RightPanel/fileIcons";
@@ -88,7 +89,7 @@ function MobileFileSheetContent({
   const FileIconCmp = lookupIcon(icon);
 
   useEffect(() => {
-    if (tab.kind === "image" || tab.kind === "artifact" || !tab.path) return;
+    if (tab.kind === "image" || tab.kind === "media" || tab.kind === "pdf" || tab.kind === "artifact" || !tab.path) return;
     let alive = true;
     setLoad({ status: "loading" });
     readTextFile(tab.path)
@@ -155,7 +156,7 @@ function MobileFileSheetContent({
           <span className="m-title">{fileName}</span>
           {tab.path && <span className="m-file-subpath">{tab.path}</span>}
         </div>
-        {tab.kind !== "image" && tab.kind !== "artifact" && load.status === "ready" && (
+        {tab.kind !== "image" && tab.kind !== "media" && tab.kind !== "pdf" && tab.kind !== "artifact" && load.status === "ready" && (
           <>
             {(!isMarkdown || mdMode === "source") && (
               <button
@@ -196,7 +197,7 @@ function MobileFileSheetContent({
         )}
       </header>
 
-      {isMarkdown && tab.kind !== "image" && tab.kind !== "artifact" && (
+      {isMarkdown && tab.kind !== "image" && tab.kind !== "media" && tab.kind !== "pdf" && tab.kind !== "artifact" && (
         <nav className="m-file-mode-bar" aria-label={fileName}>
           <button
             type="button"
@@ -228,6 +229,8 @@ function MobileFileSheetContent({
       <div className="m-file-body">
         {tab.kind === "image" ? (
           <ImageDocView tab={tab} hidden={false} />
+        ) : tab.kind === "media" || tab.kind === "pdf" ? (
+          <MediaDocView tab={tab} hidden={false} />
         ) : tab.kind === "artifact" ? (
           <DocView tab={tab} hidden={false} />
         ) : load.status === "loading" ? (

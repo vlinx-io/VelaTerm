@@ -618,10 +618,8 @@ fn handle_routed(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, path: 
                 request["display_name"] = json!("DeepSeek");
                 request["mcp_server_name"] = json!("DeepSeek");
             }
-            if let Some(id)=request.get("id").and_then(Value::as_str) {
-                proc.permissions.lock().unwrap().insert(id.to_string(),request.clone());
-                emit(app,session_id,json!({"type":"permission","request":request}));
-                emit_state(app,session_id,AgentState::Asking);
+            if let Some(id)=request.get("id").and_then(Value::as_str).map(str::to_string) {
+                super::record_permission(app, session_id, proc, id, request);
             }
         }
         "question.replied" | "question.rejected" => {
@@ -997,24 +995,30 @@ fn permission_asked(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, pro
             }
         }
     }
-    proc.permissions.lock().unwrap().insert(id.to_string(), payload.clone());
-    emit(app, session_id, json!({"type":"permission","request":payload}));
-    emit_state(app, session_id, AgentState::Asking);
+    super::record_permission(app, session_id, proc, id.to_string(), payload);
 }
 
 fn question_asked(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, props: &Value) {
     let Some(payload) = wire::question_payload(props, display_name(proc.kind)) else { return };
     let id = payload["id"].as_str().unwrap_or("").to_string();
-    proc.permissions.lock().unwrap().insert(id, payload.clone());
-    emit(app, session_id, json!({"type":"permission","request":payload}));
-    emit_state(app, session_id, AgentState::Asking);
+    if crate::agent::plan_execute::intercepts_user_question(
+        app,
+        session_id,
+        payload.get("tool_name").and_then(Value::as_str),
+    ) {
+        if let Ok(server) = server(proc) {
+            let _ = server.post(&format!("/question/{id}/reject"), None);
+        }
+        return;
+    }
+    super::record_permission(app, session_id, proc, id, payload);
 }
 
 /// A prompt was answered — here or, in principle, by another client of the same server.
 fn resolve_prompt(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: Option<&Value>) {
     let Some(id) = id.and_then(Value::as_str) else { return };
     if proc.permissions.lock().unwrap().remove(id).is_some() {
-        emit(app, session_id, json!({"type":"permissionResolved","id":id}));
+        super::emit_permission_resolved(app, session_id, id);
         if proc.permissions.lock().unwrap().is_empty() && proc.turn.lock().unwrap().running {
             emit_state(app, session_id, AgentState::Working);
         }
@@ -1057,7 +1061,7 @@ pub(super) fn respond(
         server.permission_reply(&owner,request_id,reply)?;
     }
     proc.permissions.lock().unwrap().remove(request_id);
-    emit(app, session_id, json!({"type":"permissionResolved","id":request_id}));
+    super::emit_permission_resolved(app, session_id, request_id);
     if proc.permissions.lock().unwrap().is_empty() && proc.turn.lock().unwrap().running {
         emit_state(app, session_id, AgentState::Working);
     }
@@ -1078,7 +1082,7 @@ pub(super) fn approve_pending(app: &AppCtx, session_id: &str, proc: &Arc<ChatPro
     for (id,owner) in pending {
         if server.permission_reply(&owner,&id,"once").is_ok() {
             proc.permissions.lock().unwrap().remove(&id);
-            emit(app, session_id, json!({"type":"permissionResolved","id":id}));
+            super::emit_permission_resolved(app, session_id, &id);
         }
     }
 }

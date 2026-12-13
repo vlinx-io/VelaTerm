@@ -113,9 +113,51 @@ function WorkingDirInput({
 export function CollectionDialog({ route }: { route: CollectionDialogRoute }) {
   const t = useT();
   const projects = useTermStore(s => s.projects);
+  const groups = useTermStore(s => s.groups);
   const treeLoaded = useTermStore(s => s.treeLoaded);
   const project = projects.find(p => p.id === route.id);
-  if ((route.kind === "rename" || route.kind === "path") && !treeLoaded) return null;
+  const group = route.kind === "convert" ? groups.find(g => g.id === route.id) : undefined;
+  if ((route.kind === "rename" || route.kind === "path" || route.kind === "convert") && !treeLoaded) return null;
+  if (route.kind === "convert" && !group) return null;
+
+  if (route.kind === "convert" && group) {
+    return (
+      <FormModal
+        key={`convert:${route.id}:${route.draft ?? ""}`}
+        title={t("collection.convertTitle")}
+        description={t("collection.convertDesc")}
+        width={400}
+        fields={[
+          {
+            key: "name",
+            label: t("collection.name"),
+            placeholder: t("collection.namePlaceholder"),
+            required: true,
+            autoFocus: true,
+          },
+        ]}
+        initial={{ name: route.draft ?? group.name }}
+        submitLabel={t("collection.convertSubmit")}
+        validate={values => collectionNameTaken(projects, values.name) ? t("collection.duplicateName") : null}
+        formatSubmitError={error => {
+          const message = error instanceof Error ? error.message : String(error);
+          return message.includes("A collection with this name already exists") ? t("collection.duplicateName") : message;
+        }}
+        onValuesChange={values => writeCollectionDraft(values.name)}
+        onCancel={() => navigateCollectionDialog(null)}
+        onSubmit={async values => {
+          lockCollectionNavigation(true);
+          try {
+            await useTermStore.getState().convertGroupToCollection(group.id, values.name.trim());
+            lockCollectionNavigation(false);
+            navigateCollectionDialog(null);
+          } finally {
+            lockCollectionNavigation(false);
+          }
+        }}
+      />
+    );
+  }
 
   const inherited = inheritedCollectionPath(
     projects,

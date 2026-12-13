@@ -218,8 +218,17 @@ fn state(conn:&Connection,session:&str) -> Result<Option<State>,String> {
 }
 fn stat(path:&Path) -> Option<(i64,Option<i64>)> {
     let meta=std::fs::metadata(path).ok().filter(|meta|meta.is_file())?;
-    let modified=meta.modified().ok().and_then(|time|time.duration_since(std::time::UNIX_EPOCH).ok()).map(|d|d.as_secs() as i64);
-    Some((meta.len() as i64,modified))
+    let ts=|m:&std::fs::Metadata|m.modified().ok().and_then(|time|time.duration_since(std::time::UNIX_EPOCH).ok()).map(|d|d.as_secs() as i64);
+    let mut len=meta.len() as i64;
+    let mut modified=ts(&meta);
+    // SQLite WAL stores (such as ZCode's `db.sqlite`) append turns to `<path>-wal` before checkpointing;
+    // folding the WAL size and mtime lets search spot uncheckpointed messages immediately.
+    let wal=PathBuf::from(format!("{}-wal",path.display()));
+    if let Ok(wal_meta)=std::fs::metadata(&wal).and_then(|m|if m.is_file() {Ok(m)} else {Err(std::io::Error::from(std::io::ErrorKind::NotFound))}) {
+        len=len.saturating_add(wal_meta.len() as i64);
+        modified=match (modified,ts(&wal_meta)) {(Some(a),Some(b))=>Some(a.max(b)),(a,b)=>a.or(b)};
+    }
+    Some((len,modified))
 }
 
 /// Where a session's searchable text comes from, resolved with at most one directory lookup.
@@ -441,7 +450,7 @@ fn index_transcript(conn:&Connection,session:&Session,path:&Path,previous:Option
     cancel:&Arc<AtomicBool>) -> Result<Refreshed,String> {
     if super::extract::supported(session.kind) {return index_file(conn,session,path,previous,(path_text,length,modified),cancel);}
     let Some(id)=session.native.as_deref().map(str::trim).filter(|id|!id.is_empty()) else {return Ok(Refreshed::Unchanged);};
-    let Some((messages,revision))=super::extract::native_messages(session.kind,id,cancel)? else {return Ok(Refreshed::Unchanged);};
+    let Some((messages,revision))=super::extract::native_messages_at(session.kind,(!path.as_os_str().is_empty()).then_some(path),id,cancel)? else {return Ok(Refreshed::Unchanged);};
     let state=State {source:"transcript".into(),path:path_text,length,modified,generation:Some(revision),messages:messages.len() as i64,resume:None};
     conn.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
     // The database changes with every conversation it holds; one whose messages are the same keeps its rows.
@@ -873,6 +882,48 @@ mod tests {
         let text="、".repeat(30_000)+"\n"+&"雪".repeat(30_000);let mut joined=String::new();let mut blocks=0;
         chunks(&mut text.as_bytes(),&AtomicBool::new(false),|block|{assert!(block.len()<=CHUNK_BYTES);joined.push_str(block);blocks+=1;Ok(())}).unwrap();
         assert_eq!(joined,text);assert!(blocks>=3);
+    }
+
+    #[test]
+    fn zcode_sqlite_transcripts_index_and_detect_wal_appends() {
+        let root=std::env::temp_dir().join(format!("vlx-search-zcode-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let zdb=root.join("zcode.sqlite");
+        {
+            let zconn=Connection::open(&zdb).unwrap();
+            zconn.execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 CREATE TABLE message(id TEXT PRIMARY KEY, session_id TEXT, sequence INTEGER, time_created INTEGER, data TEXT);
+                 CREATE TABLE part(id TEXT PRIMARY KEY, session_id TEXT, message_id TEXT, sequence INTEGER, time_created INTEGER, data TEXT);"
+            ).unwrap();
+            zconn.execute("INSERT INTO message VALUES('m1','sess_z1',1,1000,?1)",[serde_json::json!({"role":"user","time":{"created":1000}}).to_string()]).unwrap();
+            zconn.execute("INSERT INTO part VALUES('p1','sess_z1','m1',1,1000,?1)",[serde_json::json!({"type":"text","text":"find needle_alpha in zcode"}).to_string()]).unwrap();
+            zconn.execute("INSERT INTO message VALUES('m2','sess_z1',2,2000,?1)",[serde_json::json!({"role":"assistant","time":{"created":2000}}).to_string()]).unwrap();
+            zconn.execute("INSERT INTO part VALUES('p2','sess_z1','m2',1,2000,?1)",[serde_json::json!({"type":"text","text":"found needle_alpha reply"}).to_string()]).unwrap();
+        }
+        let app=AppCtx::Headless(Arc::new(crate::host::HeadlessHost::new(root.clone(),crate::db::Db::open(&root.join("vlx-term.db")).unwrap())));
+        let conn=open(&app).unwrap();
+        let cancel=Arc::new(AtomicBool::new(false));
+        let session=Session {id:"sz".into(),project_id:"p".into(),name:"ZCode".into(),kind:SessionKind::Zcode,native:Some("sess_z1".into()),archived:false};
+        conn.execute("INSERT INTO corpus_state VALUES('sz','transcript',?1,0,NULL,NULL,0,0,NULL)",[zdb.to_string_lossy()]).unwrap();
+
+        assert!(matches!(refresh_session(&app,&conn,&session,&cancel).unwrap(),Refreshed::Indexed(_)));
+        let count_alpha:i64=conn.query_row("SELECT COUNT(*) FROM session_fts WHERE session_id='sz' AND text LIKE '%needle_alpha%'",[],|r|r.get(0)).unwrap();
+        assert_eq!(count_alpha,2);
+        assert!(matches!(refresh_session(&app,&conn,&session,&cancel).unwrap(),Refreshed::Unchanged));
+
+        // Keep an open WAL writer without checkpointing so only `<db>-wal` grows on disk.
+        let zconn=Connection::open(&zdb).unwrap();
+        zconn.execute_batch("PRAGMA wal_autocheckpoint=0;").unwrap();
+        zconn.execute("INSERT INTO message VALUES('m3','sess_z1',3,3000,?1)",[serde_json::json!({"role":"user","time":{"created":3000}}).to_string()]).unwrap();
+        zconn.execute("INSERT INTO part VALUES('p3','sess_z1','m3',1,3000,?1)",[serde_json::json!({"type":"text","text":"second turn needle_beta"}).to_string()]).unwrap();
+
+        assert!(matches!(refresh_session(&app,&conn,&session,&cancel).unwrap(),Refreshed::Indexed(_)),"WAL growth must trigger incremental re-index");
+        let count_beta:i64=conn.query_row("SELECT COUNT(*) FROM session_fts WHERE session_id='sz' AND text LIKE '%needle_beta%'",[],|r|r.get(0)).unwrap();
+        assert_eq!(count_beta,1);
+
+        drop(zconn);drop(conn);drop(app);
+        let _=std::fs::remove_dir_all(&root);
     }
 
     /// Times a cold warm-up as the background pass runs it on a copied data directory, VLX_BENCH_DATA=<dir>,

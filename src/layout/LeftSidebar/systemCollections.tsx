@@ -28,16 +28,17 @@ const SECTION_BY_ID: Record<string, SystemSection> = {
 };
 const ORDER: SystemSection[] = ["projects", "agents", "terminals", "tasks", "chat"];
 /** Built-in activity bar sections (Agents sits inside Terminals, below the terminal list). */
-export type BuiltinRailSection = Exclude<SystemSection, "agents"> | "archive" | "knowledge";
+export type BuiltinRailSection = Exclude<SystemSection, "agents"> | "schedules" | "archive" | "knowledge";
 /** Dynamic activity bar section owned by an enabled plugin (`plugin:<id>`). */
 export type PluginRailSection = `plugin:${string}`;
 /** A section the activity bar switches to. */
 export type RailSection = BuiltinRailSection | PluginRailSection;
 /** Anything the sidebar can name and draw an icon for. */
-export type SidebarSection = SystemSection | "archive" | "knowledge" | PluginRailSection;
+export type SidebarSection = SystemSection | "schedules" | "archive" | "knowledge" | PluginRailSection;
 /** Built-in sections in activity bar order. */
 export const RAIL_SECTIONS: BuiltinRailSection[] = [
   ...ORDER.filter((section): section is Exclude<SystemSection, "agents"> => section !== "agents"),
+  "schedules",
   "archive",
   "knowledge",
 ];
@@ -87,6 +88,17 @@ export const systemSection = (id: string | null | undefined): SystemSection | nu
 /** A fixed collection stored in the database. */
 export const isSystemCollection = (id: string | null | undefined) =>
   id === SYSTEM_PROJECTS || id === SYSTEM_TASKS || id === SYSTEM_CHAT;
+/** Whether a project or collection accepts new direct top-level sessions without a group.
+ * Folder projects, Tasks, Chat and plugin-owned collections do; Projects and user collections
+ * hold projects, sub-collections and groups only. */
+export const allowsDirectSessions = (
+  project: Pick<Project, "id" | "rootPath"> | null | undefined,
+): boolean =>
+  !!project &&
+  (project.rootPath.trim().length > 0 ||
+    project.id === SYSTEM_TASKS ||
+    project.id === SYSTEM_CHAT ||
+    project.id.startsWith("vlx-system-plugin-"));
 export const systemOrder = (id: string) => {
   const section = systemSection(id);
   return section ? ORDER.indexOf(section) : ORDER.length;
@@ -98,6 +110,7 @@ const LABEL_KEYS = {
   terminals: "systemCollection.terminals",
   tasks: "systemCollection.tasks",
   chat: "systemCollection.chat",
+  schedules: "scheduler.title",
   archive: "memory.collections",
   knowledge: "memory.title",
 } as const;
@@ -124,6 +137,7 @@ export function SystemCollectionIcon({ section, size = 15 }: { section: SidebarS
     : section === "agents" ? <Icons.bot size={size} />
     : section === "terminals" ? <Icons.terminal size={size} />
     : section === "tasks" ? <Icons.tasks size={size} />
+    : section === "schedules" ? <Icons.clock size={size} />
     : section === "archive" ? <Icons.archive size={size} />
     : section === "knowledge" ? <MemoryIcon size={size} />
     : isPluginRailSection(section) ? <Icons.puzzle size={size} />
@@ -171,7 +185,8 @@ export function pendingCountsBySection(
   let chat = 0;
   for (const s of sessions) {
     if (s.archivedAt) continue;
-    if (!matchesAgentState("asking", effectiveStatus(runtimes[s.id]), s.id in notifications)) continue;
+    const rt = runtimes[s.id];
+    if (!matchesAgentState("asking", effectiveStatus(rt), s.id in notifications, rt?.workflowWait)) continue;
     const type = sessionTypeOf(s.projectId);
     if (type === "task") tasks++;
     else if (type === "chat") chat++;
@@ -182,7 +197,8 @@ export function pendingCountsBySection(
   for (const id of liveTerminalIds(sessions, drafts, runtimes)) {
     if (seenTerminals.has(id)) continue;
     seenTerminals.add(id);
-    if (matchesAgentState("asking", effectiveStatus(runtimes[id]), id in notifications)) {
+    const rt = runtimes[id];
+    if (matchesAgentState("asking", effectiveStatus(rt), id in notifications, rt?.workflowWait)) {
       terminals++;
     }
   }

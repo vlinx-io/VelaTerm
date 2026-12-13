@@ -8,18 +8,28 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t as tt, useT } from "../../../i18n";
+import { safeError } from "../../../ipc/diagnosticSafety";
 import { FILE_BEING_WRITTEN, loadFileBlob, statFile } from "../../../ipc/info";
+import { env, platform } from "../../../platform";
 import { useTermStore, type DocTab } from "../../../store/termStore";
 import "./docTheme.css";
 
 /** External-change polling interval, matching DocView; stat mtime only for the active tab. */
 const POLL_MS = 2000;
 
-/** Extension-to-Blob MIME mapping; SVG needs the correct type and unknown types use image/<ext>. */
+/** Extension-to-Blob MIME mapping; aliases and platform formats need explicit MIME types. */
 const MIME_OVERRIDES: Record<string, string> = {
   svg: "image/svg+xml",
   ico: "image/x-icon",
   jpg: "image/jpeg",
+  jfif: "image/jpeg",
+  pjpeg: "image/jpeg",
+  pjp: "image/jpeg",
+  apng: "image/apng",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  heic: "image/heic",
+  heif: "image/heif",
 };
 
 function mimeOf(path: string): string {
@@ -215,6 +225,19 @@ export function ImageDocView({ tab, hidden }: { tab: DocTab; hidden: boolean }) 
             <button className="vlx-btn" onClick={() => void load()}>
               {t("common.retry")}
             </button>
+            {(env.isTauri || env.isElectron) && (
+              <button
+                className="vlx-btn"
+                onClick={() => {
+                  void platform.opener.openPath(tab.path).catch((e: unknown) => {
+                    console.warn("[image] failed to open with default app", safeError(e));
+                    setError(tt("chat.openWithDefaultAppFailed"));
+                  });
+                }}
+              >
+                {t("chat.openWithDefaultApp")}
+              </button>
+            )}
             <button className="vlx-btn" onClick={() => closeTab(tab.id)}>
               {t("doc.closeTab")}
             </button>

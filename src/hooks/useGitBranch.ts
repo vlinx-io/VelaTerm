@@ -186,6 +186,21 @@ export function invalidateGitBranch(path?: string | null): void {
   if (path) cache.delete(path);
 }
 
+/** Re-probe cached and live branch listeners under a repository path immediately after a branch switch or sync. */
+export function refreshGitBranch(path?: string | null): void {
+  if (!path) return;
+  const norm = path.replace(/[\\/]+$/, "");
+  const touched = new Set<string>([path]);
+  for (const key of [...cache.keys(), ...tracked.keys()]) {
+    if (key === path || key === norm || key.startsWith(`${norm}/`) || key.startsWith(`${norm}\\`)) {
+      touched.add(key);
+    }
+  }
+  for (const target of touched) {
+    void probe(target, true);
+  }
+}
+
 /** Whether a worktree path has been deleted, inferred from branch cache: probed and not a repository means the
  *  directory is gone. If unprobed, warm the cache and temporarily return false. Convert to Regular Session/Group
  *  uses this gate and is allowed only when the node's bound worktree directory truly no longer exists. */

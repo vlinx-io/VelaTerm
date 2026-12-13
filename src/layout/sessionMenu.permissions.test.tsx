@@ -61,3 +61,79 @@ it("selects permissions with Enter without submitting the surrounding form", asy
   await waitFor(() => expect(confirm).toHaveBeenCalled());
   expect(confirm.mock.calls[0][0].permissionMode).toBe("acceptEdits");
 });
+
+it("starts in the bound project's root when created in a bound collection group", async () => {
+  useTermStore.setState({
+    projects: [
+      { id: "c", name: "Marketing", rootPath: "" },
+      { id: "p1", name: "Site", rootPath: "/repo/site" },
+    ] as never,
+    groups: [{ id: "g", projectId: "c", parentGroupId: null, name: "posts", boundProjectId: "p1" }] as never,
+  });
+  const confirm = vi.fn().mockResolvedValue(undefined);
+  render(<NewAgentSession projectId="c" groupId="g" parentSessionId={null} onConfirm={confirm} onCancel={() => {}} />);
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "Permission" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(confirm).toHaveBeenCalled());
+  expect(confirm.mock.calls[0][0].cwd).toBe("/repo/site");
+});
+
+it("collapses Advanced by default in new-worktree mode and preserves overrides when toggled", async () => {
+  useTermStore.setState({
+    projects: [{ id: "p", name: "App", rootPath: "/repo/app" }] as never,
+  });
+  const confirm = vi.fn().mockResolvedValue(undefined);
+  render(
+    <NewAgentSession
+      projectId="p"
+      parentSessionId={null}
+      initialWtMode="new"
+      onConfirm={confirm}
+      onCancel={() => {}}
+    />,
+  );
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "Permission" }) as HTMLButtonElement).disabled).toBe(false));
+
+  // Advanced starts collapsed in worktree mode while the worktree selector is visible.
+  const advancedBtn = screen.getByRole("button", { name: /Advanced/ });
+  expect(advancedBtn.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByPlaceholderText("--model opus")).toBeNull();
+  expect(screen.getByRole("radio", { name: "New" }).getAttribute("aria-checked")).toBe("true");
+
+  // Expand Advanced, enter launch args and executable override, then collapse again.
+  fireEvent.click(advancedBtn);
+  expect(advancedBtn.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.change(screen.getByPlaceholderText("--model opus"), { target: { value: "--model sonnet" } });
+  fireEvent.change(screen.getByPlaceholderText("/usr/local/bin/claude"), { target: { value: "/opt/bin/claude" } });
+  fireEvent.click(advancedBtn);
+
+  // Collapsed disclosure shows the active override count and still submits the configured values.
+  expect(advancedBtn.getAttribute("aria-expanded")).toBe("false");
+  expect(advancedBtn.textContent).toContain("2");
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(confirm).toHaveBeenCalled());
+  expect(confirm.mock.calls[0][0]).toMatchObject({
+    agentArgs: "--model sonnet",
+    execPath: "/opt/bin/claude",
+    worktree: { mode: "new", name: "Claude 1" },
+  });
+});
+
+it("opens Advanced by default in custom-args mode and supports Antigravity permissions", async () => {
+  useTermStore.setState({
+    projects: [{ id: "p", name: "App", rootPath: "/repo/app" }] as never,
+  });
+  const confirm = vi.fn().mockResolvedValue(undefined);
+  render(<NewAgentSession projectId="p" parentSessionId={null} onConfirm={confirm} onCancel={() => {}} />);
+
+  expect(screen.getByRole("button", { name: /Advanced/ }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByPlaceholderText("--model opus")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Agent type" }));
+  fireEvent.click(screen.getByRole("option", { name: "Antigravity" }));
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "Permission" }) as HTMLButtonElement).disabled).toBe(false));
+
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(confirm).toHaveBeenCalled());
+  expect(confirm.mock.calls[0][0]).toMatchObject({ kind: "antigravity" });
+});

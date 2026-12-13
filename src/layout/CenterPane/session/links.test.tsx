@@ -54,6 +54,8 @@ it.each([
   ["../README.md#L12-L15", "/work/src", "/work/README.md"],
   ["C:\\work\\中文.png", undefined, "C:/work/中文.png"],
   ["file:///C:/work/a.png", undefined, "C:/work/a.png"],
+  ["/F:/dev/三国完全版/AGENTS.md", undefined, "F:/dev/三国完全版/AGENTS.md"],
+  ["file:///F%3A/dev/%E4%B8%89%E5%9B%BD%E5%AE%8C%E5%85%A8%E7%89%88/AGENTS.md", undefined, "F:/dev/三国完全版/AGENTS.md"],
   ["docs/a.md", "C:\\work", "C:/work/docs/a.md"],
 ])("resolves the local reference %s", (href, cwd, path) => {
   expect(resolveSessionLink(href, cwd)).toEqual({ kind: "file", path });

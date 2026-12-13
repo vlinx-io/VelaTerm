@@ -36,6 +36,13 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// A token is renewed this long before it expires, so a model call never starts with one about to lapse.
 const RENEW_BEFORE: Duration = Duration::from_secs(150);
 
+/// Explicit team organization and project scope for `team-coding-plan`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TeamScope<'a> {
+    pub organization_id: &'a str,
+    pub project_id: &'a str,
+}
+
 /// An OAuth sign-in to one platform, as ZCode saved it.
 pub(crate) struct Login<'a> {
     /// `zai` or `bigmodel`.
@@ -43,12 +50,16 @@ pub(crate) struct Login<'a> {
     /// The plan's account identity (`account-provider:<plan>:identity`).
     pub identity: &'a str,
     pub access_token: &'a str,
+    /// Team organization/project scope when resolving a `team-coding-plan` key.
+    pub team: Option<TeamScope<'a>>,
 }
 
-/// A project token and the id of the key it was issued for.
+/// A project token and the location of the key it was issued for.
 pub(crate) struct Material {
     pub token: String,
     pub api_key_id: String,
+    pub organization_id: String,
+    pub project_id: String,
 }
 
 /// Why no token could be had. `SignedOut` means the platform no longer accepts the sign-in.
@@ -102,7 +113,7 @@ fn origin(family: &str) -> Result<String, TokenError> {
     }
 }
 
-/// The credential-store key under which ZCode saves where a plan's key lives. 3.17 looks the default
+/// The credential-store key under which ZCode saves where a personal plan's key lives. 3.17 looks the default
 /// project up; 3.15 left out team projects, which it named `non-team`.
 pub(crate) fn location_keys(family: &str, identity: &str) -> Vec<String> {
     let Ok(origin) = origin(family) else { return Vec::new() };
@@ -110,6 +121,71 @@ pub(crate) fn location_keys(family: &str, identity: &str) -> Vec<String> {
         let parts = json!([origin, family, identity, null, CODING_PLAN, selection]).to_string();
         format!("project-key-location:v1:{}", crate::agent::zcode_account::encode_component(&parts))
     }).collect()
+}
+
+/// The credential-store key under which ZCode saves where a team coding plan's key lives.
+pub(crate) fn team_location_key(family: &str, identity: &str, team: TeamScope<'_>) -> Option<String> {
+    let origin = origin(family).ok()?;
+    let parts = json!([
+        origin,
+        family,
+        identity,
+        {"organizationId": team.organization_id, "projectId": team.project_id},
+        CODING_PLAN,
+        null
+    ]).to_string();
+    Some(format!("project-key-location:v1:{}", crate::agent::zcode_account::encode_component(&parts)))
+}
+
+/// Find a saved team `project-key-location:v1:` key in ZCode's credential store matching `(family, identity)`
+/// when the team organization/project was saved by ZCode Desktop rather than passed on the request.
+pub(crate) fn find_saved_team_location_key<'a>(
+    keys: impl IntoIterator<Item = &'a str>,
+    family: &str,
+    identity: &str,
+) -> Option<(String, String, String)> {
+    let origin = origin(family).ok()?;
+    for key in keys {
+        let Some(encoded) = key.strip_prefix("project-key-location:v1:") else { continue };
+        let Some(decoded) = percent_decode(encoded) else { continue };
+        let Ok(parts) = serde_json::from_str::<Vec<Value>>(&decoded) else { continue };
+        if parts.len() != 6
+            || parts[0].as_str() != Some(origin.as_str())
+            || parts[1].as_str() != Some(family)
+            || parts[2].as_str() != Some(identity)
+            || parts[4].as_u64() != Some(CODING_PLAN)
+            || !parts[5].is_null()
+        {
+            continue;
+        }
+        let Some(team) = parts[3].as_object() else { continue };
+        let org = team.get("organizationId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let proj = team.get("projectId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        if let (Some(org), Some(proj)) = (org, proj) {
+            return Some((key.to_string(), org.to_string(), proj.to_string()));
+        }
+    }
+    None
+}
+
+fn percent_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hex_str = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+            out.push(u8::from_str_radix(hex_str, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 fn parse_location(saved: &str) -> Option<Location> {
@@ -125,6 +201,25 @@ fn parse_location(saved: &str) -> Option<Location> {
 enum Reply {
     Ok(Value),
     NotFound,
+}
+
+/// Parse a business JSON envelope `{code, data}` into a `Reply` or `TokenError`.
+/// BigModel and Z.ai business endpoints often return HTTP 200 with a non-zero JSON `code` (e.g. `401` when
+/// the OAuth session expired, or `404` when a cached key was deleted), so those codes are mapped the same
+/// way as their HTTP status counterparts.
+fn parse_business_reply(url: &str, text: &str) -> Result<Reply, TokenError> {
+    let v: Value = serde_json::from_str(text).map_err(|_| TokenError::Failed(format!("{url}: not JSON")))?;
+    let code = match v.get("code") {
+        Some(Value::Number(n)) => n.as_u64(),
+        Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    };
+    match code {
+        Some(0 | 200) => Ok(Reply::Ok(v.get("data").cloned().unwrap_or(Value::Null))),
+        Some(401) => Err(TokenError::SignedOut),
+        Some(404) => Ok(Reply::NotFound),
+        _ => Err(TokenError::Failed(format!("{url}: refused ({})", v.get("code").map(Value::to_string).unwrap_or_default()))),
+    }
 }
 
 /// One request. Business endpoints wrap their answer as `{code: 0 | 200, data}`; `data` is returned.
@@ -147,16 +242,7 @@ fn request(method: &str, url: &str, auth: Option<&str>, body: Option<Value>) -> 
         Err(ureq::Error::Status(code, _)) => return Err(TokenError::Failed(format!("{url}: HTTP {code}"))),
         Err(e) => return Err(TokenError::Failed(format!("{url}: {e}"))),
     };
-    let v: Value = serde_json::from_str(&text).map_err(|_| TokenError::Failed(format!("{url}: not JSON")))?;
-    let ok = match v.get("code") {
-        Some(Value::Number(n)) => matches!(n.as_u64(), Some(0 | 200)),
-        Some(Value::String(s)) => s == "0" || s == "200",
-        _ => false,
-    };
-    if !ok {
-        return Err(TokenError::Failed(format!("{url}: refused ({})", v.get("code").map(Value::to_string).unwrap_or_default())));
-    }
-    Ok(Reply::Ok(v.get("data").cloned().unwrap_or(Value::Null)))
+    parse_business_reply(url, &text)
 }
 
 fn data(reply: Reply, url: &str) -> Result<Value, TokenError> {
@@ -181,19 +267,26 @@ fn keys_url(origin: &str, org: &str, project: &str) -> String {
     format!("{origin}/api/biz/v1/organization/{}/projects/{}/api_keys", enc(org), enc(project))
 }
 
-/// The account's default project, and its `zcode-api-key` key, created when the project has none.
-fn discover(origin: &str, family: &str, token: &str) -> Result<Location, TokenError> {
-    let url = format!("{origin}/api/biz/customer/getCustomerInfo");
-    let info = data(request("GET", &url, Some(token), None)?, &url)?;
-    let orgs = info.get("organizations").and_then(Value::as_array).cloned().unwrap_or_default();
-    let name = |v: &Value, key: &str, wanted: &str| v.get(key).and_then(Value::as_str).is_some_and(|n| n.contains(wanted));
-    let org = orgs.iter().find(|o| name(o, "organizationName", DEFAULT_ORGANIZATION)).or(orgs.first());
-    let projects = org.and_then(|o| o.get("projects")).and_then(Value::as_array).cloned().unwrap_or_default();
-    let project = projects.iter().find(|p| name(p, "projectName", DEFAULT_PROJECT)).or(projects.first());
-    let id = |v: Option<&Value>, key: &str| v.and_then(|v| v.get(key)).and_then(Value::as_str)
-        .map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let (Some(organization_id), Some(project_id)) = (id(org, "organizationId"), id(project, "projectId")) else {
-        return Err(TokenError::Failed("the account has no project to hold a ZCode key".into()));
+/// The account's target project (explicit team scope when given, otherwise default project), and its
+/// `zcode-api-key` key, created when the project has none.
+fn discover(origin: &str, family: &str, token: &str, team: Option<TeamScope<'_>>) -> Result<Location, TokenError> {
+    let (organization_id, project_id) = match team {
+        Some(team) => (team.organization_id.to_string(), team.project_id.to_string()),
+        None => {
+            let url = format!("{origin}/api/biz/customer/getCustomerInfo");
+            let info = data(request("GET", &url, Some(token), None)?, &url)?;
+            let orgs = info.get("organizations").and_then(Value::as_array).cloned().unwrap_or_default();
+            let name = |v: &Value, key: &str, wanted: &str| v.get(key).and_then(Value::as_str).is_some_and(|n| n.contains(wanted));
+            let org = orgs.iter().find(|o| name(o, "organizationName", DEFAULT_ORGANIZATION)).or(orgs.first());
+            let projects = org.and_then(|o| o.get("projects")).and_then(Value::as_array).cloned().unwrap_or_default();
+            let project = projects.iter().find(|p| name(p, "projectName", DEFAULT_PROJECT)).or(projects.first());
+            let id = |v: Option<&Value>, key: &str| v.and_then(|v| v.get(key)).and_then(Value::as_str)
+                .map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let (Some(organization_id), Some(project_id)) = (id(org, "organizationId"), id(project, "projectId")) else {
+                return Err(TokenError::Failed("the account has no project to hold a ZCode key".into()));
+            };
+            (organization_id, project_id)
+        }
     };
     let url = keys_url(origin, &organization_id, &project_id);
     let bearer = format!("Bearer {token}");
@@ -250,7 +343,8 @@ pub(crate) fn resolve(login: &Login, saved: impl Fn(&str) -> Option<String>, rej
     if access_token.is_empty() || login.identity.trim().is_empty() {
         return Err(TokenError::SignedOut);
     }
-    let scope = json!([origin, login.family, login.identity, fingerprint(access_token)]).to_string();
+    let team_key = login.team.map(|t| json!({"organizationId": t.organization_id, "projectId": t.project_id}));
+    let scope = json!([origin, login.family, login.identity, team_key, fingerprint(access_token)]).to_string();
     let mut location = {
         let mut cache = CACHE.lock().unwrap();
         let entry = cache.get_or_insert_with(HashMap::new).entry(scope.clone()).or_default();
@@ -261,7 +355,12 @@ pub(crate) fn resolve(login: &Login, saved: impl Fn(&str) -> Option<String>, rej
         }
         if let (Some(issued), Some(at)) = (&entry.issued, &entry.location) {
             if Instant::now() < issued.renew_at {
-                return Ok(Material { token: issued.token.clone(), api_key_id: at.api_key_id.clone() });
+                return Ok(Material {
+                    token: issued.token.clone(),
+                    api_key_id: at.api_key_id.clone(),
+                    organization_id: at.organization_id.clone(),
+                    project_id: at.project_id.clone(),
+                });
             }
         }
         entry.location.clone()
@@ -269,18 +368,23 @@ pub(crate) fn resolve(login: &Login, saved: impl Fn(&str) -> Option<String>, rej
     let fresh = (|| {
         let token = if login.family == "zai" { business_login(access_token)? } else { access_token.to_string() };
         if location.is_none() {
-            location = location_keys(login.family, login.identity).iter()
-                .find_map(|key| saved(key).as_deref().and_then(parse_location));
+            let candidates = match login.team {
+                Some(team) => team_location_key(login.family, login.identity, team).into_iter().collect(),
+                None => location_keys(login.family, login.identity),
+            };
+            location = candidates.iter()
+                .find_map(|key| saved(key).as_deref().and_then(parse_location))
+                .filter(|at| login.team.is_none_or(|t| at.organization_id == t.organization_id && at.project_id == t.project_id));
         }
         for attempt in 0..2 {
             let at = match location.clone() {
                 Some(at) => at,
-                None => discover(&origin, login.family, &token)?,
+                None => discover(&origin, login.family, &token, login.team)?,
             };
             if let Some(issued) = issue(&origin, &token, &at)? {
                 return Ok((at, issued));
             }
-            // The key or project is gone; find the default one again, once.
+            // The key or project is gone; find the project key again, once.
             location = None;
             if attempt == 1 {
                 break;
@@ -292,7 +396,12 @@ pub(crate) fn resolve(login: &Login, saved: impl Fn(&str) -> Option<String>, rej
     let entry = cache.get_or_insert_with(HashMap::new).entry(scope).or_default();
     match fresh {
         Ok((at, issued)) => {
-            let material = Material { token: issued.token.clone(), api_key_id: at.api_key_id.clone() };
+            let material = Material {
+                token: issued.token.clone(),
+                api_key_id: at.api_key_id.clone(),
+                organization_id: at.organization_id.clone(),
+                project_id: at.project_id.clone(),
+            };
             entry.location = Some(at);
             entry.issued = Some(issued);
             Ok(material)
@@ -302,7 +411,12 @@ pub(crate) fn resolve(login: &Login, saved: impl Fn(&str) -> Option<String>, rej
             (Some(issued), Some(at)) if Instant::now() < issued.expires_at
                 && rejected.is_none_or(|r| r != fingerprint(&issued.token)) =>
             {
-                Ok(Material { token: issued.token.clone(), api_key_id: at.api_key_id.clone() })
+                Ok(Material {
+                    token: issued.token.clone(),
+                    api_key_id: at.api_key_id.clone(),
+                    organization_id: at.organization_id.clone(),
+                    project_id: at.project_id.clone(),
+                })
             }
             _ => Err(TokenError::Failed(reason)),
         },
@@ -326,10 +440,47 @@ mod tests {
     }
 
     #[test]
+    fn team_location_keys_match_zcode_format_and_are_discoverable() {
+        let team = TeamScope { organization_id: "org-1", project_id: "proj-2" };
+        let key = team_location_key("bigmodel", "user-1", team).unwrap();
+        let found = find_saved_team_location_key([key.as_str(), "oauth:active_provider"], "bigmodel", "user-1");
+        assert_eq!(found, Some((key, "org-1".to_string(), "proj-2".to_string())));
+        assert_eq!(find_saved_team_location_key(["project-key-location:v1:%5B%22https%3A%2F%2Fbigmodel.cn%22%2C%22bigmodel%22%2C%22user-1%22%2Cnull%2C1%2C%22default%22%5D"], "bigmodel", "user-1"), None);
+    }
+
+    #[test]
     fn saved_locations_need_all_three_ids() {
         let at = parse_location(r#"{"organizationId":"o","projectId":"p","apiKeyId":"k"}"#).unwrap();
         assert_eq!((at.organization_id.as_str(), at.project_id.as_str(), at.api_key_id.as_str()), ("o", "p", "k"));
         assert!(parse_location(r#"{"organizationId":"o","projectId":"p"}"#).is_none());
         assert!(parse_location("not json").is_none());
+    }
+
+    #[test]
+    fn business_reply_maps_json_401_to_signed_out_and_404_to_not_found() {
+        assert!(matches!(
+            parse_business_reply("https://bigmodel.cn/api/test", r#"{"code":401,"msg":"expired"}"#),
+            Err(TokenError::SignedOut)
+        ));
+        assert!(matches!(
+            parse_business_reply("https://bigmodel.cn/api/test", r#"{"code":"401","msg":"expired"}"#),
+            Err(TokenError::SignedOut)
+        ));
+        assert!(matches!(
+            parse_business_reply("https://bigmodel.cn/api/test", r#"{"code":404,"msg":"missing"}"#),
+            Ok(Reply::NotFound)
+        ));
+        assert!(matches!(
+            parse_business_reply("https://bigmodel.cn/api/test", r#"{"code":"404"}"#),
+            Ok(Reply::NotFound)
+        ));
+        assert!(matches!(
+            parse_business_reply("https://bigmodel.cn/api/test", r#"{"code":200,"data":{"ok":true}}"#),
+            Ok(Reply::Ok(v)) if v == json!({"ok": true})
+        ));
+        assert!(matches!(
+            parse_business_reply("https://bigmodel.cn/api/test", r#"{"code":500,"msg":"boom"}"#),
+            Err(TokenError::Failed(_))
+        ));
     }
 }

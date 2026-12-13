@@ -49,6 +49,10 @@ const assist: typeof en = {
   "assist.field.review": "Đánh giá độc lập",
   "assist.field.splitTasks": "Tách tác vụ",
   "assist.field.worktree": "Worktree",
+  "assist.field.model": "Mô hình",
+  "assist.field.effort": "Mức suy luận",
+  "assist.field.permission": "Chế độ cấp quyền",
+  "assist.field.prompt": "Hướng dẫn nhiệm vụ",
 
   "assist.value.system": "Theo hệ thống",
   "assist.value.dark": "Tối",
@@ -73,6 +77,7 @@ const assist: typeof en = {
   "assist.projects.moveToCollection": (project: string, collection: string) => `Chuyển “${project}” vào “${collection}”`,
   "assist.projects.createGroup": (name: string, where: string) => `Tạo nhóm “${name}” trong “${where}”`,
   "assist.projects.insideGroup": (name: string) => `Trong nhóm “${name}”`,
+  "assist.projects.underSession": (name: string) => `Dưới phiên “${name}”`,
   "assist.projects.newSession": (kind: string, project: string) => `Bắt đầu phiên ${kind} mới trong “${project}”`,
   "assist.projects.openSession": (name: string) => `Mở phiên “${name}”`,
   "assist.projects.revealProject": (name: string) => `Hiện “${name}” trong danh sách dự án`,

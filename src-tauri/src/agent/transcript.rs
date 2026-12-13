@@ -835,6 +835,7 @@ pub fn source_path(kind: SessionKind, agent_session_id: &str) -> Option<std::pat
         // search stats like any other recording.
         SessionKind::Deepseek if crate::agent::history_store::deepseek_legacy::is_legacy(agent_session_id) =>
             crate::agent::chat::deepseek_history::find(agent_session_id),
+        SessionKind::Zcode => crate::agent::zcode::session_db_path().filter(|path| path.is_file()),
         // Kiro uses identity-aware multi-source reads; other non-file stores and plain terminals have no path.
         _ => None,
     }
@@ -1110,7 +1111,7 @@ fn append_grok_text(
 /// OpenCode's messages as transcript pieces: one per user message, one per assistant message with the
 /// tools it called, read through the same converter the export uses.
 /// Pieces from the shared export events, for stores that already decode into them.
-fn events_pieces(events: Vec<crate::agent::export::Event>) -> Vec<Piece> {
+pub(crate) fn events_pieces(events: Vec<crate::agent::export::Event>) -> Vec<Piece> {
     use crate::agent::export::Event;
     events
         .into_iter()

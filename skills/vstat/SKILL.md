@@ -3,8 +3,10 @@ name: vstat
 description: >-
   You CAN see whether other vlx-term sessions are busy. This reports each session's current state —
   working, asking for permission, waiting for input — straight from the same status the sidebar shows.
-  Use it when the user asks how a run or another session is doing ("is it done yet", "what are they up
-  to", "how is the orchestration going") in any language, or when checking execution-session activity.
+  Use it only when the user asks how a run or another session is doing ("is it done yet", "what are they up
+  to", "how is the orchestration going") in any language. Inside an orchestration (planner) session, never
+  run vstat proactively or schedule timers/cron tasks to check child sessions without an explicit user
+  request — wait for child sessions to report back.
   Read-only and instant; nothing is sent to any session. Available only inside vlx-term-hosted sessions.
 argument-hint: "[<orch-id>|latest] [--wait] [--follow] [--timeout N] [--json]"
 allowed-tools: Bash(vstat:*)
@@ -33,10 +35,11 @@ the session has not reported yet, which usually means it is still starting.
 
 ## When to use which
 
-- **Plain `vstat` or `vstat latest`** answers "how is it going" right now. Use this from a conversation.
+- **Plain `vstat` or `vstat latest`** answers "how is it going" right now when the user asks. Use this from a conversation.
+- **Orchestration (planner) sessions:** without an explicit user request, never run `vstat` proactively to check child session status, and never attach timers, cron jobs, or `--wait`/`--follow` to poll child sessions — end your turn and wait for child sessions to report back on their own.
 - **`--wait`** is for scripts that want the next change without polling. It returns after one change or
-  after `--timeout` seconds (default 60, at most 300).
-- **`--follow`** remains available to historical orchestration coordinator tabs. Do not run it from a conversation: it
+  after `--timeout` seconds (default 60, at most 300). Blocked in active orchestration planner sessions.
+- **`--follow`** remains available to historical orchestration coordinator tabs. Do not run it from a conversation or orchestration planner session: it
   holds the turn until every agent has stopped.
 
 ## Reading the result

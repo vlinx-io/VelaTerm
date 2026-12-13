@@ -31,6 +31,12 @@ export interface ActionCard { title: string; details: string[]; opensForm?: bool
 
 const str = (value: unknown) => typeof value === "string" ? value : "";
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+/** Collapses whitespace and truncates a prompt so confirmation cards stay compact. */
+function promptPreview(value: unknown): string {
+  const flat = str(value).replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  return flat.length > 120 ? `${flat.slice(0, 120)}…` : flat;
+}
 /** Field values as "label: value" lines, skipping empty ones. */
 const lines = (t: T, pairs: [I18nKey, unknown][]) => pairs.filter(([, v]) => v !== undefined && v !== null && v !== "").map(([key, v]) => `${t(key as Plain)}: ${String(v)}`);
 
@@ -86,7 +92,25 @@ export function describeAction(action: AssistAction, t: T): ActionCard {
     }
     case "projects.moveToCollection": return { title: t("assist.projects.moveToCollection", str(a.projectName), collection || t("systemCollection.projects")), details: [] };
     case "projects.createGroup": return { title: t("assist.projects.createGroup", str(a.name), str(a.where)), details: [] };
-    case "projects.newSession": return { title: t("assist.projects.newSession", SESSION_NAMES[str(a.sessionKind)] ?? t("assist.terminal"), str(a.projectName)), details: a.groupName ? [t("assist.projects.insideGroup", str(a.groupName))] : [], opensForm: a.sessionKind !== "terminal" };
+    case "projects.newSession": {
+      const details = [
+        ...(a.parentSessionName ? [t("assist.projects.underSession", str(a.parentSessionName))] : a.groupName ? [t("assist.projects.insideGroup", str(a.groupName))] : []),
+        ...lines(t, [
+          ["assist.field.name", a.name],
+          ["assist.field.model", a.model],
+          ["assist.field.effort", a.effort],
+          ["assist.field.permission", a.permissionMode],
+          ["assist.field.worktree", a.worktree ? (str(a.worktreeName) || t("assist.on")) : ""],
+          ["assist.field.location", a.cwd],
+          ["assist.field.prompt", promptPreview(a.prompt)],
+        ]),
+      ];
+      return {
+        title: t("assist.projects.newSession", SESSION_NAMES[str(a.sessionKind)] ?? t("assist.terminal"), str(a.projectName)),
+        details,
+        opensForm: !a.backend && a.sessionKind !== "terminal",
+      };
+    }
     case "projects.openSession": return { title: t("assist.projects.openSession", str(a.sessionName)), details: place(a.where) };
     case "projects.revealProject": return { title: t("assist.projects.revealProject", str(a.projectName)), details: [] };
     case "projects.rename": return { title: t("assist.projects.rename", str(a.currentName), str(a.name)), details: a.where !== a.currentName ? place(a.where) : [] };
@@ -270,7 +294,11 @@ const ID_FIELDS = ["id", "projectId", "groupId", "parentGroupId", "parentSession
 /** The `$name`s of items an earlier action of the request has yet to create; the host fills in real IDs. */
 export function references(action: AssistAction): string[] {
   const a = action as Record<string, unknown>;
-  const ids = [...ID_FIELDS.map(key => a[key]), ...(Array.isArray(a.ids) ? a.ids : [])];
+  const ids = [
+    ...ID_FIELDS.map(key => a[key]),
+    ...(Array.isArray(a.ids) ? a.ids : []),
+    ...(Array.isArray(a.executorIds) ? a.executorIds : []),
+  ];
   return ids.filter((value): value is string => typeof value === "string" && value.startsWith("$"));
 }
 

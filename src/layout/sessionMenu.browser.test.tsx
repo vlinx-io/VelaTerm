@@ -62,6 +62,9 @@ vi.mock("../ipc/commands", () => ({
   createWorktree: vi.fn(),
   downloadFullGitbash: vi.fn(),
   gitbashStatus: vi.fn(() => Promise.resolve(null)),
+  gitFetch: vi.fn(() => Promise.resolve()),
+  gitPull: vi.fn(() => Promise.resolve()),
+  gitPush: vi.fn(() => Promise.resolve()),
   listShells: vi.fn(() => Promise.resolve([])),
   ptyKill: vi.fn(() => Promise.resolve()),
   removeWorktree: vi.fn(),
@@ -76,15 +79,18 @@ vi.mock("../hooks/useGitBranch", () => ({
   isWorktreeGone: () => false,
   peekGitBranchInfo: () => ({ isRepo: false }),
   prefetchGitBranchInfo: vi.fn(),
+  refreshGitBranch: vi.fn(),
 }));
 vi.mock("./sessionMenuDialogs", () => ({
   ConfirmDelete: () => null,
   DeleteWorktree: () => null,
+  GitSyncNotice: () => null,
   GroupInfo: () => null,
   NewAgentSession: () => null,
   NewGroup: () => null,
   ResumeSession: () => null,
   SessionInfo: () => null,
+  SwitchBranchDialog: () => null,
 }));
 
 import { useSessionMenu } from "./sessionMenu";
@@ -549,6 +555,51 @@ describe("session orchestration submenu entry", () => {
 
     const browserEntry = result.current.buildSessionItems(browserNode).find((i) => i.label === "tree.orchestrationMenu");
     expect(browserEntry).toBeUndefined();
+
+    // Non-orchestration sessions must not show Orchestration Info.
+    expect(chatItems.some((i) => i.label === "tree.orchestrationInfo")).toBe(false);
+
+    unmount();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("shows Orchestration Info on orchestration sessions (including Antigravity) and navigates to ?orchestrationInfo", () => {
+    const plannerNode = { id: "s-plan", kind: "session", name: "Command", projectId: "project-1", groupId: null } as TreeNodeRef;
+    const reviewerNode = { id: "s-rev", kind: "session", name: "Review", projectId: "project-1", groupId: null } as TreeNodeRef;
+    const executorNode = { id: "s-exec", kind: "session", name: "Execute", projectId: "project-1", groupId: null } as TreeNodeRef;
+    const plainNode = { id: "s-plain", kind: "session", name: "Plain", projectId: "project-1", groupId: null } as TreeNodeRef;
+    testState.state.sessions = [
+      { ...plannerNode, kind: "antigravity", engine: "chat", orchestrationRole: "planner" } as unknown as Session,
+      { ...reviewerNode, kind: "claude", engine: "chat", orchestrationRole: "reviewer" } as unknown as Session,
+      { ...executorNode, kind: "codex", engine: "chat", orchestrationRole: "executor" } as unknown as Session,
+      { ...plainNode, kind: "antigravity", engine: "chat" } as unknown as Session,
+    ];
+    const { result, unmount } = renderHook(() => useSessionMenu());
+
+    for (const target of [plannerNode, reviewerNode, executorNode]) {
+      const items = result.current.buildSessionItems(target);
+      const topInfo = items.find((i) => i.label === "tree.orchestrationInfo");
+      expect(topInfo).toBeTruthy();
+      expect(new URL(topInfo!.href!).searchParams.get("orchestrationInfo")).toBe(target.id);
+
+      const subInfo = items
+        .find((i) => i.label === "tree.orchestrationMenu")
+        ?.submenu?.find((i) => i.label === "tree.orchestrationInfo");
+      expect(subInfo).toBeTruthy();
+      expect(new URL(subInfo!.href!).searchParams.get("orchestrationInfo")).toBe(target.id);
+    }
+
+    const plannerTop = result.current.buildSessionItems(plannerNode).find((i) => i.label === "tree.orchestrationInfo")!;
+    act(() => { plannerTop.onClick?.({ preventDefault: vi.fn() } as unknown as React.MouseEvent); });
+    expect(new URL(window.location.href).searchParams.get("orchestrationInfo")).toBe("s-plan");
+
+    const plainItems = result.current.buildSessionItems(plainNode);
+    expect(plainItems.some((i) => i.label === "tree.orchestrationInfo")).toBe(false);
+    expect(
+      plainItems
+        .find((i) => i.label === "tree.orchestrationMenu")
+        ?.submenu?.some((i) => i.label === "tree.orchestrationInfo"),
+    ).toBe(false);
 
     unmount();
     window.history.replaceState(null, "", "/");

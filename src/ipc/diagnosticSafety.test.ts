@@ -17,7 +17,7 @@ describe("diagnostic privacy", () => {
     expect(safeError(new Error("permission denied: private path"))).toBe("permission_denied");
     expect(safeError("timed out https://example.test/?token=synthetic")).toBe("timeout");
     expect(safeCommand("pty_spawn")).toBe("pty_spawn");
-    for (const command of ["launch_models", "plan_execute_defaults", "plan_execute_prepare", "plan_execute_start", "plan_execute_create"]) expect(safeCommand(command)).toBe(command);
+    for (const command of ["launch_models", "plan_execute_defaults", "plan_execute_prepare", "plan_execute_start", "plan_execute_create", "plan_execute_info"]) expect(safeCommand(command)).toBe(command);
     expect(safeError("Executor: Model and effort must be identifiers without spaces or shell operators")).toBe("invalid_launch_identifier");
     expect(safeCommand("pty_spawn\nforged")).toBe("unknown");
   });

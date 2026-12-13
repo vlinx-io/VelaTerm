@@ -318,7 +318,9 @@ const ZCODE_MAC_INSTALL: &str = r##"
 (
 set -e
 node -e 'require("node:sqlite")' >/dev/null 2>&1 || { echo "ZCode needs Node.js 22.13 or later." >&2; exit 1; }
-url=$(curl -fsSL https://api.github.com/repos/zai-org/ZCode/releases/latest | grep -o 'https://[^"]*-mac-arm64\.dmg' | head -n 1)
+meta=$(curl -fsSL https://api.github.com/repos/zai-org/ZCode/releases/latest)
+tag=$(printf '%s' "$meta" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
+url=$(printf '%s' "$meta" | grep -o 'https://[^"]*-mac-arm64\.dmg' | head -n 1)
 [ -n "$url" ] || { echo "The latest ZCode release has no macOS download." >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'hdiutil detach "$tmp/mnt" -quiet >/dev/null 2>&1; rm -rf "$tmp"' EXIT
@@ -329,6 +331,7 @@ dir="$HOME/.zcode/vlx-term/agent"
 rm -rf "$dir.new"
 mkdir -p "$dir.new"
 cp -R "$res/glm" "$res/config" "$dir.new/"
+if [ -n "$tag" ]; then printf '%s\n' "$tag" > "$dir.new/release-tag"; fi
 if [ "$(uname -m)" = arm64 ]; then cp -R "$res/tools" "$dir.new/"; fi
 rm -rf "$dir"
 mv "$dir.new" "$dir"
@@ -363,6 +366,17 @@ $setup = Join-Path $env:TEMP $asset.name; \
 Invoke-WebRequest $asset.browser_download_url -OutFile $setup -UseBasicParsing; \
 Start-Process -FilePath $setup -ArgumentList '/S', '/currentuser' -Wait; \
 Remove-Item $setup";
+
+/// Non-interactive upgrade script for ZCode installations VelaTerm manages (macOS shim or Windows desktop).
+pub(crate) fn zcode_update_script() -> Option<(&'static str, &'static [&'static str], &'static str)> {
+    if cfg!(target_os = "macos") {
+        Some(("sh", &["-c"], ZCODE_MAC_INSTALL.trim()))
+    } else if cfg!(target_os = "windows") {
+        Some(("powershell", &["-NoProfile", "-NonInteractive", "-Command"], ZCODE_WINDOWS_INSTALL))
+    } else {
+        None
+    }
+}
 
 /// A one-click install as typed into the session shell, serialized to frontend camelCase.
 #[derive(serde::Serialize)]
@@ -520,6 +534,19 @@ pub fn locate_installed_bin(agent: &str) -> Option<String> {
 
 pub(crate) fn locate_installed_bin_cached(agent: &str) -> Option<String> {
     locate_installed_bin_with_prefixes(agent, || cached_shell_discovery().npm_prefixes)
+}
+
+/// Locate a global npm binary (such as `amp-acp`) using the cached npm prefixes and shell discovery.
+pub(crate) fn locate_npm_bin_cached(bin: &str) -> Option<String> {
+    let discovery = cached_shell_discovery();
+    let win = cfg!(target_os = "windows");
+    discovery
+        .npm_prefixes
+        .iter()
+        .map(|prefix| npm_bin_candidate(prefix, bin, win))
+        .find(|path| super::executable::is_executable_file(path))
+        .map(|path| path.to_string_lossy().to_string())
+        .or_else(|| discovery.shell_bin(bin))
 }
 
 fn locate_installed_bin_with_prefixes(
@@ -754,9 +781,11 @@ fn agent_layout_at(agent: &str, home: &std::path::Path) -> Option<(&'static str,
         // The Amp installer drops `amp` in ~/.local/bin (or ~/.amp/bin); the Windows npm package lands in the
         // npm prefix, which discovery also searches.
         "amp" => {
-            candidates.push(home.join(".local").join("bin").join(exe_name("amp", win)));
-            candidates.push(home.join(".amp").join("bin").join(exe_name("amp", win)));
-            ("amp", false)
+            if !win {
+                candidates.push(home.join(".local").join("bin").join("amp"));
+                candidates.push(home.join(".amp").join("bin").join("amp"));
+            }
+            ("amp", win)
         }
         // The Kiro installer drops the binary in ~/.local/bin; honor KIRO_HOME/bin when it is set.
         "kiro" => {
@@ -952,7 +981,7 @@ fn probe_shell_discovery() -> ShellDiscovery {
 
 #[cfg(unix)]
 fn probe_shell_discovery_in(shell: &str) -> ShellDiscovery {
-    let (npm_prefixes, shell_bins, _) = shell_installations_in_with_extra(shell, None, &["opencode2"]);
+    let (npm_prefixes, shell_bins, _) = shell_installations_in_with_extra(shell, None, &["opencode2", "amp-acp"]);
     ShellDiscovery { npm_prefixes, shell_bins }
 }
 
@@ -1214,7 +1243,7 @@ mod tests {
             ("antigravity", false),
             ("kimi", false),
             ("droid", false),
-            ("amp", false),
+            ("amp", win),
             ("deepseek", win),
             ("kiro", false),
             ("zoo", false),

@@ -35,7 +35,7 @@ contextBridge.exposeInMainWorld("vlxNative", {
   /** Open the system Save As dialog; return null when canceled. */
   saveFile: (opts) => ipcRenderer.invoke("vlx:dialog:saveFile", opts),
   /** Open the system directory picker; return null when canceled. */
-  pickDirectory: () => ipcRenderer.invoke("vlx:dialog:pickDirectory"),
+  pickDirectory: (opts) => ipcRenderer.invoke("vlx:dialog:pickDirectory", opts),
   /** Open the system file picker; return null when canceled. */
   pickFile: (opts) => ipcRenderer.invoke("vlx:dialog:pickFile", opts),
   /** Absolute path of a File from a drop; empty for files that did not come from the local file system. */

@@ -32,7 +32,11 @@ vi.mock("../ipc/commands", async importOriginal => ({
   ...await importOriginal<object>(), listShells: vi.fn().mockResolvedValue([]), gitbashStatus: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("../hooks/useGitBranch", () => ({
-  isWorktreeGone: () => false, peekGitBranchInfo: () => null, prefetchGitBranchInfo: vi.fn(), invalidateGitBranch: vi.fn(),
+  isWorktreeGone: () => false,
+  peekGitBranchInfo: () => null,
+  prefetchGitBranchInfo: vi.fn(),
+  invalidateGitBranch: vi.fn(),
+  refreshGitBranch: vi.fn(),
 }));
 vi.mock("../ipc/events", async importOriginal => ({
   ...await importOriginal<object>(),

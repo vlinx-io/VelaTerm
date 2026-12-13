@@ -1,7 +1,7 @@
 //! State categories behind the sidebar dots, the status filters, and the status bar counts.
 
 import { describe, expect, it } from "vitest";
-import { countByAgentState, matchesAgentState, type SessionRuntime } from "./types";
+import { countByAgentState, effectiveStatus, matchesAgentState, type SessionRuntime } from "./types";
 
 const runtime = (agentState: SessionRuntime["agentState"]): SessionRuntime =>
   ({ status: "running", agent: "claude", agentState }) as SessionRuntime;
@@ -28,6 +28,69 @@ describe("background agent state", () => {
       asking: 1,
       waiting: 1,
       background: 1,
+    });
+  });
+
+  it("projects v2 active executors strictly to working or reported and excludes v2 workers from asking counts", () => {
+    expect(
+      effectiveStatus({
+        status: "running",
+        agent: "claude",
+        agentState: "working",
+        workflowWait: "exec_active",
+      }),
+    ).toBe("working");
+    expect(
+      effectiveStatus({
+        status: "running",
+        agent: "codex",
+        agentState: "asking",
+        workflowWait: "exec_active",
+      }),
+    ).toBe("working");
+    expect(
+      effectiveStatus({
+        status: "running",
+        agent: "antigravity",
+        agentState: "waiting",
+        workflowWait: "exec_active",
+      }),
+    ).toBe("reported");
+    expect(
+      effectiveStatus({
+        status: "exited",
+        agent: "claude",
+        agentState: "waiting",
+        workflowWait: "exec_active",
+      }),
+    ).toBe("reported");
+    expect(
+      effectiveStatus({
+        status: "idle",
+        agent: "antigravity",
+        agentState: null,
+        workflowWait: "exec_standby",
+      }),
+    ).toBe("awaiting_parent");
+
+    expect(matchesAgentState("asking", "asking", true, "exec_active")).toBe(false);
+    expect(matchesAgentState("asking", "asking", true, "exec_standby")).toBe(false);
+    expect(matchesAgentState("asking", "asking", true, "reviewer")).toBe(false);
+
+    const sessions = [{ id: "plan" }, { id: "exec1" }, { id: "exec2" }, { id: "rev" }];
+    const runtimes: Record<string, SessionRuntime> = {
+      plan: { status: "running", agent: "claude", agentState: "asking", workflowWait: "children" },
+      exec1: { status: "running", agent: "codex", agentState: "asking", workflowWait: "exec_active" },
+      exec2: { status: "exited", agent: "antigravity", agentState: "waiting", workflowWait: "exec_active" },
+      rev: { status: "running", agent: "claude", agentState: "waiting", workflowWait: "reviewer" },
+    };
+    expect(
+      countByAgentState(sessions, runtimes, { plan: 1, exec1: 1, exec2: 1, rev: 1 }),
+    ).toEqual({
+      working: 1,
+      asking: 1,
+      waiting: 0,
+      background: 0,
     });
   });
 });

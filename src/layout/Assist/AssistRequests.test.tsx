@@ -94,6 +94,22 @@ describe("action cards", () => {
       `${t("assist.field.splitTasks")}: ${t("assist.on")}`,
       `${t("assist.field.worktree")}: ${t("assist.value.worktreeEach")}`,
     ]);
+    const newSessionCard = describeAction(action({
+      domain: "projects", kind: "newSession", backend: true, sessionKind: "antigravity", projectName: "vlx-term",
+      groupName: "vlx-term / 0.3.10", name: "macOS permissions", model: "neon", effort: "high",
+      permissionMode: "acceptEdits", worktree: true, prompt: "Add macOS camera entitlement",
+    }), t);
+    expect(newSessionCard.opensForm).toBe(false);
+    expect(newSessionCard.title).toBe(t("assist.projects.newSession", "Antigravity", "vlx-term"));
+    expect(newSessionCard.details).toEqual([
+      t("assist.projects.insideGroup", "vlx-term / 0.3.10"),
+      `${t("assist.field.name")}: macOS permissions`,
+      `${t("assist.field.model")}: neon`,
+      `${t("assist.field.effort")}: high`,
+      `${t("assist.field.permission")}: acceptEdits`,
+      `${t("assist.field.worktree")}: ${t("assist.on")}`,
+      `${t("assist.field.prompt")}: Add macOS camera entitlement`,
+    ]);
     expect(describeAction(action({ domain: "projects", kind: "importProject", candidates: ["/p/shop"] }), t).title).toBe(t("assist.projects.importFolder", "/p/shop"));
   });
 

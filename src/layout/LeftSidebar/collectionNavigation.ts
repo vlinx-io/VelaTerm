@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export type CollectionDialogKind = "create" | "rename" | "path";
+export type CollectionDialogKind = "create" | "rename" | "path" | "convert";
 export interface CollectionDialogRoute {
   kind: CollectionDialogKind;
   id: string | null;
@@ -25,11 +25,11 @@ export function readCollectionDialog(): CollectionDialogRoute | null {
       parentId: query.get("collectionParentId"),
     };
   }
-  if ((kind === "rename" || kind === "path") && id) {
+  if ((kind === "rename" || kind === "path" || kind === "convert") && id) {
     return {
       kind,
       id,
-      draft: kind === "rename" ? query.get("collectionName") : null,
+      draft: kind === "rename" || kind === "convert" ? query.get("collectionName") : null,
       workingDirDraft: kind === "path" ? query.get("collectionPath") : null,
       parentId: null,
     };
@@ -43,7 +43,7 @@ export function collectionDialogUrl(kind: CollectionDialogKind | null, id?: stri
     url.searchParams.delete(key);
   }
   if (kind) url.searchParams.set("collectionDialog", kind);
-  if ((kind === "rename" || kind === "path") && id) url.searchParams.set("collectionId", id);
+  if ((kind === "rename" || kind === "path" || kind === "convert") && id) url.searchParams.set("collectionId", id);
   if (kind === "create" && parentId) url.searchParams.set("collectionParentId", parentId);
   return url.href;
 }

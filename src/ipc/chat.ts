@@ -249,6 +249,16 @@ export interface ChatPermission {
   permission_suggestions?: unknown;
 }
 
+/** A runtime tool permission delegated from an active v2 child worker to its command session. */
+export interface DelegatedChatPermission {
+  sessionId: string;
+  sessionName: string;
+  role: "executor" | "reviewer";
+  taskName?: string | null;
+  cwd?: string | null;
+  request: ChatPermission;
+}
+
 /** A slash command or skill the agent offers, as reported when it starts. */
 export interface ChatCommand {
   name: string;
@@ -545,6 +555,7 @@ export interface ChatSnapshot {
   /** Messages waiting for the running turn to end, in the order they will be sent. */
   queue: QueuedMessage[];
   permissions: ChatPermission[];
+  delegatedPermissions?: DelegatedChatPermission[];
   commands: ChatCommand[];
   configKeys: ChatConfigKey[];
   agentSessionId?: string;
@@ -623,9 +634,11 @@ export type ChatEvent =
   /** A new process took over; its restored history replaces the previous timeline atomically. */
   | { type: "reset"; protocolVersion?: 1 | 2; userMessages?: ChatUserMessage[]; epoch?: number; revision?: number; rows?: ChatRow[]; positions?: Record<string, number>; hasMore?: boolean }
   | { type: "permission"; request: ChatPermission }
+  | { type: "delegatedPermission"; delegated: DelegatedChatPermission }
   /** The whole queue, whenever it changes. A full list rather than one change, so clients cannot drift. */
   | { type: "queued"; items: QueuedMessage[]; revision?: number; epoch?: number }
   | { type: "permissionResolved"; id: string }
+  | { type: "delegatedPermissionResolved"; sessionId: string; id?: string; all?: boolean }
   | { type: "commands"; commands: ChatCommand[] }
   | { type: "configKeys"; keys: ChatConfigKey[] }
   | {
@@ -707,9 +720,9 @@ export function chatSetPersonality(sessionId: string, personality?: string): Pro
   return invoke("chat_set_personality", { sessionId, personality });
 }
 
-/** `/compact`: ask Codex to summarize the conversation now rather than when the window fills up. */
-export function chatCompact(sessionId: string): Promise<void> {
-  return invoke("chat_compact", { sessionId });
+/** `/compact [instructions]`: ask the agent to summarize the conversation now rather than when the window fills up. */
+export function chatCompact(sessionId: string, instructions?: string): Promise<void> {
+  return invoke("chat_compact", instructions ? { sessionId, instructions } : { sessionId });
 }
 
 /**

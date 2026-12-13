@@ -31,6 +31,9 @@ vi.mock("./permissionCards", () => ({
   PermissionCard: ({ request, onAnswer }: {
     request: ChatPermission; onAnswer: (request: ChatPermission, reply: PermissionAnswer) => void;
   }) => <button onClick={() => onAnswer(request, { allow: true, mode: "acceptEdits" })}>Approve plan</button>,
+  DelegatedPermissionCard: ({ item, onAnswer }: {
+    item: { request: ChatPermission }; onAnswer: (request: ChatPermission, reply: PermissionAnswer) => void;
+  }) => <button onClick={() => onAnswer(item.request, { allow: true })}>Approve delegated</button>,
 }));
 
 import { invoke, listen, onTransportDisconnect, onTransportReconnect } from "../../../ipc/transport";
@@ -1344,6 +1347,9 @@ it("downgrades idle v2 Antigravity session to live v1 search on protocolVersion 
 it.each([
   ["codex", "/vsp", "$vspawn "], ["codex", "$vsp", "$vspawn "],
   ["claude", "/vsp", "/vspawn "], ["claude", "$vsp", "/vspawn "],
+  ["claude", "Use /vsp", "Use /vspawn "],
+  ["antigravity", "Use /vsp", "Use /vspawn "],
+  ["codex", "Use /vsp", "Use $vspawn "], ["codex", "Use $vsp", "Use $vspawn "],
 ] as const)("loads skills before the first message: %s %s", async (kind, draft, native) => {
   snapshotOverrides = { running: false, commands: [] };
   const fallback = vi.mocked(invoke).getMockImplementation()!;

@@ -129,6 +129,23 @@ struct Hub {
     /// via `chat_send`, allowing that user-initiated reply to raise Pending unless a worker hands
     /// the turn back to its workflow peer via `vtell --report` / `vflow`.
     workflow_user_turns: HashMap<String, UserTurnPhase>,
+    /// Count of active runtime tool permissions delegated from v2 child workers to each planner.
+    delegated_asking_counts: HashMap<String, usize>,
+    /// Each session's native `agent_state`, preserved while delegated child permissions temporarily
+    /// elevate a planner session to `"asking"`.
+    own_agent_states: HashMap<String, Option<String>>,
+    /// Planners that already held `unread = true` before their first delegated permission arrived.
+    delegated_prior_unread: HashSet<String>,
+}
+
+/// Whether `wait` marks a v2 centralized worker (`exec_standby`, `exec_active`, or `reviewer`)
+/// whose own Pending / unread / asking indicators must always be suppressed.
+pub fn is_v2_worker_wait(wait: Option<&str>) -> bool {
+    matches!(wait, Some("exec_standby" | "exec_active" | "reviewer"))
+}
+
+fn is_any_worker_wait(wait: Option<&str>) -> bool {
+    matches!(wait, Some("parent" | "exec_standby" | "exec_active" | "reviewer"))
 }
 
 fn hub() -> &'static Mutex<Hub> {
@@ -140,6 +157,9 @@ fn hub() -> &'static Mutex<Hub> {
             working_since: HashMap::new(),
             draining_workflow_turns: HashSet::new(),
             workflow_user_turns: HashMap::new(),
+            delegated_asking_counts: HashMap::new(),
+            own_agent_states: HashMap::new(),
+            delegated_prior_unread: HashSet::new(),
         })
     })
 }
@@ -183,6 +203,9 @@ pub fn forget(session_id: &str) {
     guard.working_since.remove(session_id);
     guard.draining_workflow_turns.remove(session_id);
     guard.workflow_user_turns.remove(session_id);
+    guard.delegated_asking_counts.remove(session_id);
+    guard.own_agent_states.remove(session_id);
+    guard.delegated_prior_unread.remove(session_id);
 }
 
 /// Apply `edit` to a session's record and broadcast if anything actually changed.
@@ -271,11 +294,23 @@ fn schedule_hold(ctx: &AppCtx, session_id: &str, state: Option<String>, remainin
     let session_id = session_id.to_string();
     std::thread::spawn(move || {
         std::thread::sleep(remaining);
-        update_with(&ctx, &session_id, false, |record| {
+        update_hub(&ctx, &session_id, false, |hub, record| {
             // Only a session still showing `working` is waiting for this. Anything else means a newer
             // result arrived meanwhile and this one is stale.
             if record.agent_state.as_deref() == Some("working") {
-                record.agent_state = state;
+                let next = if is_v2_worker_wait(record.workflow_wait.as_deref())
+                    && state.as_deref() == Some("asking")
+                {
+                    Some("working".to_string())
+                } else {
+                    state
+                };
+                hub.own_agent_states.insert(session_id.clone(), next.clone());
+                if hub.delegated_asking_counts.get(&session_id).copied().unwrap_or(0) > 0 {
+                    record.agent_state = Some("asking".to_string());
+                } else {
+                    record.agent_state = next;
+                }
             }
         });
     });
@@ -314,7 +349,13 @@ fn drain_dirty() -> HashMap<String, SessionState> {
 /// window, for long enough to count as read. Raising happens from `observe_status` below, and — until
 /// screen detection reports through the backend — from a client that saw something worth a look.
 pub fn set_unread(ctx: &AppCtx, session_id: &str, unread: bool) -> bool {
-    update(ctx, session_id, |s| {
+    update_hub(ctx, session_id, true, |hub, s| {
+        if !unread {
+            hub.delegated_prior_unread.remove(session_id);
+        }
+        if unread && is_v2_worker_wait(s.workflow_wait.as_deref()) {
+            return;
+        }
         s.unread = unread;
         s.unread_manual = false;
     })
@@ -326,6 +367,9 @@ pub fn set_unread(ctx: &AppCtx, session_id: &str, unread: bool) -> bool {
 /// notification a new result would bring. A marker already raised by a result keeps its origin.
 pub fn mark_pending(ctx: &AppCtx, session_id: &str) -> bool {
     update(ctx, session_id, |s| {
+        if is_v2_worker_wait(s.workflow_wait.as_deref()) {
+            return;
+        }
         if !s.unread {
             s.unread = true;
             s.unread_manual = true;
@@ -370,20 +414,28 @@ pub fn sync_workflow_waits(ctx: &AppCtx, desired: HashMap<String, &'static str>)
             };
             let mut candidate = before.clone();
             let entered_wait = before.workflow_wait.is_none() && next.is_some();
-            let left_parent_wait =
-                before.workflow_wait.as_deref() == Some("parent") && next.is_none();
+            let left_worker_wait =
+                is_any_worker_wait(before.workflow_wait.as_deref()) && next.is_none();
             let had_user_turn =
                 next.is_none() && guard.workflow_user_turns.remove(&session_id).is_some();
             if next.is_some() {
                 guard.draining_workflow_turns.remove(&session_id);
-            } else if left_parent_wait
+            } else if left_worker_wait
                 && !had_user_turn
-                && matches!(before.agent_state.as_deref(), Some("working" | "background"))
+                && matches!(before.agent_state.as_deref(), Some("working" | "background" | "asking"))
             {
                 guard.draining_workflow_turns.insert(session_id.clone());
             }
             candidate.workflow_wait = next;
-            if entered_wait
+            if is_v2_worker_wait(candidate.workflow_wait.as_deref()) {
+                guard.workflow_user_turns.remove(&session_id);
+                candidate.unread = false;
+                candidate.unread_manual = false;
+                if candidate.agent_state.as_deref() == Some("asking") {
+                    candidate.agent_state = Some("working".to_string());
+                    guard.own_agent_states.insert(session_id.clone(), candidate.agent_state.clone());
+                }
+            } else if entered_wait
                 && !candidate.unread_manual
                 && candidate.agent_state.as_deref() != Some("asking")
             {
@@ -414,7 +466,7 @@ pub fn note_user_prompt(session_id: &str, behavior: &str) {
         guard.draining_workflow_turns.remove(session_id);
     }
     if let Some(record) = guard.states.get(session_id) {
-        if record.workflow_wait.is_some() {
+        if record.workflow_wait.is_some() && !is_v2_worker_wait(record.workflow_wait.as_deref()) {
             let phase = if behavior == "queue"
                 && record.agent_state.as_deref() == Some("working")
             {
@@ -470,7 +522,13 @@ pub fn set_stopped(ctx: &AppCtx, session_id: &str) -> bool {
         hub.draining_workflow_turns.remove(session_id);
         hub.workflow_user_turns.remove(session_id);
         record.alive = false;
-        record.agent_state = Some("waiting".to_string());
+        let own = Some("waiting".to_string());
+        hub.own_agent_states.insert(session_id.to_string(), own.clone());
+        if hub.delegated_asking_counts.get(session_id).copied().unwrap_or(0) > 0 {
+            record.agent_state = Some("asking".to_string());
+        } else {
+            record.agent_state = own;
+        }
     })
 }
 
@@ -481,7 +539,13 @@ pub fn restore_stopped_chat(ctx: &AppCtx, session_id: &str, kind: &str) {
         hub.workflow_user_turns.remove(session_id);
         record.alive=false;
         record.agent=Some(kind.to_string());
-        record.agent_state=Some("waiting".into());
+        let own = Some("waiting".to_string());
+        hub.own_agent_states.insert(session_id.to_string(), own.clone());
+        record.agent_state = if hub.delegated_asking_counts.get(session_id).copied().unwrap_or(0) > 0 {
+            Some("asking".into())
+        } else {
+            own
+        };
         record.state_source=Some("chat".into());
         record.authoritative=true;
     });
@@ -495,10 +559,93 @@ pub fn restore_lingering_chat(ctx: &AppCtx, session_id: &str, kind: &str) {
         hub.workflow_user_turns.remove(session_id);
         record.alive = true;
         record.agent = Some(kind.to_string());
-        record.agent_state = Some("waiting".into());
+        let own = Some("waiting".to_string());
+        hub.own_agent_states.insert(session_id.to_string(), own.clone());
+        record.agent_state = if hub.delegated_asking_counts.get(session_id).copied().unwrap_or(0) > 0 {
+            Some("asking".into())
+        } else {
+            own
+        };
         record.state_source = Some("chat".into());
         record.authoritative = true;
     });
+}
+
+/// Synchronize delegated child runtime tool-permission counts across all planners.
+///
+/// Each entry in `counts` maps `planner_id -> (pending_count, planner_agent_kind)`. When a planner
+/// gains delegated permissions, its displayed `agent_state` elevates to `"asking"` and `unread` is
+/// raised so the user sees Pending immediately even while `workflow_wait` is `"children"`. Once all
+/// delegated permissions resolve, the planner returns to its native `agent_state`.
+pub fn sync_delegated_permissions(
+    ctx: &AppCtx,
+    counts: HashMap<String, (usize, Option<String>)>,
+) -> bool {
+    let mut mobile_alerts: Vec<String> = Vec::new();
+    let changed = {
+        let mut guard = hub().lock().unwrap();
+        let mut planner_ids: HashSet<String> = guard.delegated_asking_counts.keys().cloned().collect();
+        planner_ids.extend(counts.keys().cloned());
+
+        let mut any_changed = false;
+        for planner_id in planner_ids {
+            let (count, planner_kind) = counts.get(&planner_id).cloned().unwrap_or((0, None));
+            let prev_count = guard.delegated_asking_counts.get(&planner_id).copied().unwrap_or(0);
+            if count == 0 && prev_count == 0 {
+                continue;
+            }
+            let before = guard.states.get(&planner_id).cloned().unwrap_or_default();
+            let mut candidate = before.clone();
+            if count > 0 {
+                if prev_count == 0 {
+                    guard.own_agent_states.entry(planner_id.clone()).or_insert_with(|| before.agent_state.clone());
+                    if before.unread {
+                        guard.delegated_prior_unread.insert(planner_id.clone());
+                    } else {
+                        guard.delegated_prior_unread.remove(&planner_id);
+                    }
+                }
+                guard.delegated_asking_counts.insert(planner_id.clone(), count);
+                if candidate.agent.is_none() {
+                    candidate.agent = planner_kind;
+                }
+                candidate.agent_state = Some("asking".to_string());
+                if count > prev_count {
+                    candidate.unread = true;
+                    candidate.unread_manual = false;
+                    mobile_alerts.push(planner_id.clone());
+                }
+            } else {
+                guard.delegated_asking_counts.remove(&planner_id);
+                let restored = guard.own_agent_states.get(&planner_id).cloned().unwrap_or(None);
+                candidate.agent_state = restored;
+                let prior_unread = guard.delegated_prior_unread.remove(&planner_id);
+                if candidate.agent_state.as_deref() != Some("asking")
+                    && !candidate.unread_manual
+                    && (candidate.workflow_wait.as_deref() == Some("children")
+                        || candidate.agent_state.as_deref() == Some("working")
+                        || !prior_unread)
+                {
+                    candidate.unread = false;
+                }
+            }
+            let compared = SessionState { updated_at: before.updated_at, ..candidate.clone() };
+            if compared != before {
+                candidate.updated_at = now_ms();
+                guard.states.insert(planner_id.clone(), candidate);
+                guard.dirty.insert(planner_id);
+                any_changed = true;
+            }
+        }
+        any_changed
+    };
+    if changed {
+        schedule_flush(ctx);
+    }
+    for planner_id in mobile_alerts {
+        crate::mobile_push::observe(ctx, &planner_id, "asking", None);
+    }
+    changed
 }
 
 /// Agent states that mean "a human should look at this". `background` counts: its turn has a reply to
@@ -558,15 +705,25 @@ pub fn observe_status(
     // One update for both, so a signal that changes state and raises the marker produces one broadcast.
     update_hub(ctx, session_id, true, |hub, record| {
         apply_signal(record, payload);
+        let v2_worker = is_v2_worker_wait(record.workflow_wait.as_deref());
+        if v2_worker && record.agent_state.as_deref() == Some("asking") {
+            record.agent_state = Some("working".to_string());
+        }
+        hub.own_agent_states.insert(session_id.to_string(), record.agent_state.clone());
+        let has_delegated = hub.delegated_asking_counts.get(session_id).copied().unwrap_or(0) > 0;
+        if has_delegated {
+            record.agent_state = Some("asking".to_string());
+        }
         if resumed {
             hub.draining_workflow_turns.remove(session_id);
         }
-        if entered == Some("asking") {
+        if entered == Some("asking") && !v2_worker {
             hub.draining_workflow_turns.remove(session_id);
             hub.workflow_user_turns.remove(session_id);
         }
         let draining = hub.draining_workflow_turns.contains(session_id);
         let user_turn = record.workflow_wait.is_some()
+            && !v2_worker
             && hub.workflow_user_turns.contains_key(session_id);
         if entered == Some("waiting") {
             hub.draining_workflow_turns.remove(session_id);
@@ -574,12 +731,15 @@ pub fn observe_status(
         }
         // Active workflow sessions awaiting a parent or child peer (or draining their final
         // worker turn right after the workflow ended) do not need user attention for ordinary
-        // turn completions; interactive `asking` prompts and replies to direct user prompts
-        // (`chat_send`) still raise Pending.
-        let suppress_unread = (record.workflow_wait.is_some() || draining)
-            && entered != Some("asking")
-            && !user_turn;
-        if notable && !suppress_unread {
+        // turn completions; v2 centralized workers suppress unread unconditionally.
+        let suppress_unread = v2_worker
+            || ((record.workflow_wait.is_some() || draining)
+                && entered != Some("asking")
+                && !user_turn);
+        if v2_worker {
+            record.unread = false;
+            record.unread_manual = false;
+        } else if notable && !suppress_unread {
             record.unread = true;
             record.unread_manual = false;
             notify_state = Some(
@@ -589,7 +749,7 @@ pub fn observe_status(
                     .unwrap_or("waiting"),
             );
         }
-        if resumed {
+        if resumed && !has_delegated {
             record.unread = false;
             record.unread_manual = false;
         }
@@ -743,14 +903,14 @@ pub fn report_screen(
     if screen.skip {
         return Ok(());
     }
-    update(ctx, session_id, |record| {
+    update_hub(ctx, session_id, true, |hub, record| {
         if record.agent.is_none()
             || record.agent.as_deref() == Some("codex")
             || record.authoritative
         {
             return;
         }
-        let resolved = if screen.visible_blocker {
+        let mut resolved = if screen.visible_blocker {
             "asking"
         } else if screen.visible_working {
             "working"
@@ -764,10 +924,19 @@ pub fn report_screen(
                 _ => return,
             }
         };
+        if resolved == "asking" && is_v2_worker_wait(record.workflow_wait.as_deref()) {
+            resolved = "working";
+        }
         if resolved == "working" {
             record.ever_worked = true;
         }
-        record.agent_state = Some(resolved.to_string());
+        let own = Some(resolved.to_string());
+        hub.own_agent_states.insert(session_id.to_string(), own.clone());
+        if hub.delegated_asking_counts.get(session_id).copied().unwrap_or(0) > 0 {
+            record.agent_state = Some("asking".to_string());
+        } else {
+            record.agent_state = own;
+        }
     });
     Ok(())
 }
@@ -779,12 +948,18 @@ pub fn report_screen(
 /// hook-only, its Stop event owns this transition, and a missing one must stay visible rather than be
 /// papered over. Only a session that is currently working has anything to interrupt.
 pub fn report_interrupt(ctx: &AppCtx, session_id: &str) {
-    update_with(ctx, session_id, false, |record| {
+    update_hub(ctx, session_id, false, |hub, record| {
         if record.agent.is_none() || record.agent.as_deref() == Some("codex") {
             return;
         }
         if record.agent_state.as_deref() == Some("working") {
-            record.agent_state = Some("waiting".to_string());
+            let own = Some("waiting".to_string());
+            hub.own_agent_states.insert(session_id.to_string(), own.clone());
+            if hub.delegated_asking_counts.get(session_id).copied().unwrap_or(0) > 0 {
+                record.agent_state = Some("asking".to_string());
+            } else {
+                record.agent_state = own;
+            }
         }
     });
 }
@@ -809,6 +984,9 @@ pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     hub.working_since.clear();
     hub.draining_workflow_turns.clear();
     hub.workflow_user_turns.clear();
+    hub.delegated_asking_counts.clear();
+    hub.own_agent_states.clear();
+    hub.delegated_prior_unread.clear();
     flush_scheduled().store(false, Ordering::SeqCst);
     guard
 }

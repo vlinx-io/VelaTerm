@@ -91,6 +91,14 @@ export interface SaveFileOptions {
   filters?: { name: string; extensions: string[] }[];
 }
 
+/** Directory picker options. */
+export interface PickDirectoryOptions {
+  /** Dialog title, where supported. */
+  title?: string;
+  /** Initial directory path, where supported. */
+  defaultPath?: string;
+}
+
 /** File picker options. */
 export interface PickFileOptions {
   /** Dialog title, where supported. */
@@ -104,7 +112,7 @@ export interface DialogCapability {
   /** Open the system Save As dialog; return the selected absolute path, or null on cancel/outside desktop. */
   saveFile(opts?: SaveFileOptions): Promise<string | null>;
   /** Open the system directory picker; return null on cancel or in browsers, which use the server-directory modal. */
-  pickDirectory(): Promise<string | null>;
+  pickDirectory(opts?: PickDirectoryOptions): Promise<string | null>;
   /** Open the system file picker; return the selected absolute path, or null on cancel or without a native picker. */
   pickFile(opts?: PickFileOptions): Promise<string | null>;
   /**

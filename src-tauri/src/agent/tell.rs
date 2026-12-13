@@ -94,6 +94,7 @@ pub fn send(app: &AppCtx, req: &Request) -> Result<Value, String> {
     if recipient.engine != "chat" || !recipient.kind.supports_chat() {
         return Err("The target must be a native chat session".into());
     }
+    super::plan_execute::check_tell_allowed(app, &sender.id, &target)?;
     let fingerprint = format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&json!([sender.id, target, req.text])).unwrap())
@@ -359,7 +360,7 @@ pub fn run_cli(args: &[String]) -> ! {
     }
 }
 
-pub(super) fn post_local(route: &str, body: &Value) -> Result<Value, String> {
+pub(crate) fn post_local(route: &str, body: &Value) -> Result<Value, String> {
     let base = std::env::var("VLX_SPAWN_URL").map_err(|_| "Missing VelaTerm endpoint")?;
     let url = url::Url::parse(&base).map_err(|_| "Invalid VelaTerm endpoint")?;
     if url.scheme() != "http" || !matches!(url.host_str(), Some("127.0.0.1" | "localhost")) {

@@ -113,6 +113,7 @@ const SECRET_CMDS: &[&str] = &[
 /// credential fallback when no keyring is available; `colab.secret.*` retains protection for legacy keys.
 fn is_protected_setting(key: &str) -> bool {
     key.starts_with("remoteAccess.")
+        || key.starts_with("server.")
         || key == "gitea.token"
         || key == crate::agent::deepseek_config::KEY_API_KEY_FALLBACK
         || key.starts_with("colab.secret.")
@@ -140,7 +141,7 @@ pub(crate) fn guard_remote_path(app: &AppCtx, origin: CallOrigin, path: &str) ->
     // The data dir exists whenever a server instance runs; canonicalizing both sides makes the prefix
     // comparison immune to symlinked temp roots (`/tmp` vs `/private/tmp` on macOS).
     let data_dir = data_dir.canonicalize().unwrap_or(data_dir);
-    match resolve_for_acl(std::path::Path::new(path)) {
+    match resolve_for_acl(std::path::Path::new(crate::files::resolve_fs_path(path))) {
         // Path::starts_with compares whole components, so `/data-dir-evil` never matches `/data-dir`.
         Some(resolved) if !resolved.starts_with(&data_dir) => Ok(()),
         // Inside the data dir, or unresolvable (nonexistent parent — the file operation itself would
@@ -243,6 +244,9 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
     if cmd.starts_with("security_") {
         return crate::security::dispatch(app, cmd, args);
     }
+    if cmd.starts_with("scheduler_") {
+        return crate::scheduler::dispatch(app, cmd, args);
+    }
     if cmd.starts_with("plugin_") {
         return crate::plugins::dispatch(app, origin, cmd, args);
     }
@@ -265,6 +269,9 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
     }
     if cmd.starts_with("artifact_") {
         return artifact_dispatch(app, cmd, args, origin);
+    }
+    if cmd.starts_with("media_") {
+        return media_dispatch(app, cmd, args, origin);
     }
     match cmd {
         // Browser clients render on another device: never return the server's installed fonts.
@@ -437,6 +444,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 .map_err(|e| format!("Invalid binding request: {e}"))?;
             crate::agent::plan_execute::bind::apply(app, &request)
         }
+        "plan_execute_info" => crate::agent::plan_execute::query::info(app, &req_str(args, "sessionId")?),
         "plan_execute_create" => {
             let request: crate::agent::plan_execute::menu::Request = serde_json::from_value(args.get("request").cloned().unwrap_or_default()).map_err(|e|format!("Invalid workflow request: {e}"))?;
             if let Some(cwd) = request.cwd.as_deref().filter(|s|!s.is_empty()) { guard_remote_path(app, origin, cwd)?; }
@@ -649,6 +657,11 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             )?;
             Ok(Value::Null)
         }
+        // Binds a group to a directory project; sessions without a cwd receive its root while explicit cwds stay intact.
+        "set_group_project" => {
+            core::set_group_project(app, &req_str(args, "id")?, opt_str(args, "projectId").as_deref())?;
+            Ok(Value::Null)
+        }
         "clear_node_worktree" => {
             core::clear_node_worktree(
                 app,
@@ -699,6 +712,13 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 app,
                 &req_str(args, "projectId")?,
                 working_dir.as_deref(),
+            )?)
+        }
+        "convert_group_to_collection" => {
+            to_value(core::convert_group_to_collection(
+                app,
+                &req_str(args, "groupId")?,
+                opt_str(args, "name").as_deref(),
             )?)
         }
         "add_extra_root" => {
@@ -1007,7 +1027,11 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "chat_auth_logout" => to_value(core::chat_auth_logout(app, &req_str(args, "sessionId")?)?),
         "chat_auth_submit" => to_value(core::chat_auth_submit(app, &req_str(args, "sessionId")?, &req_str(args, "code")?)?),
         "chat_auth_cancel" => to_value(core::chat_auth_cancel(app, &req_str(args, "sessionId")?)?),
-        "chat_compact" => to_value(core::chat_compact(app, &req_str(args, "sessionId")?)?),
+        "chat_compact" => to_value(core::chat_compact(
+            app,
+            &req_str(args, "sessionId")?,
+            opt_str(args, "instructions").as_deref(),
+        )?),
         "chat_review" => to_value(core::chat_review(
             app,
             &req_str(args, "sessionId")?,
@@ -1248,7 +1272,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                         page["readJobId"]=serde_json::json!(read_job);
                         value.as_object_mut().unwrap().extend(page.as_object().unwrap().clone());
                         if history_only || !child_empty {
-                            for key in ["pid","startedAt","turnStartedAt","auth"] {value.as_object_mut().unwrap().remove(key);}
+                            for key in ["pid","startedAt","turnStartedAt","auth","delegatedPermissions"] {value.as_object_mut().unwrap().remove(key);}
                             value["permissions"]=serde_json::json!([]);value["queue"]=serde_json::json!([]);value["running"]=serde_json::json!(false);
                         }
                     }
@@ -1642,6 +1666,15 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             Ok(Value::Null)
         }
         "git_branch_list" => to_value(git::branch_list(&req_str(args, "cwd")?)?),
+        "git_checkout_branch" => {
+            git::branch_checkout(
+                &req_str(args, "cwd")?,
+                &req_str(args, "branch")?,
+                args.get("create").and_then(Value::as_bool).unwrap_or(false),
+                opt_str(args, "startPoint").as_deref(),
+            )?;
+            Ok(Value::Null)
+        }
         "git_merge_preview" => to_value(git::merge_branches_preview(
             &req_str(args, "cwd")?,
             &req_str(args, "source")?,
@@ -1928,6 +1961,29 @@ fn artifact_dispatch(app: &AppCtx, cmd: &str, args: &Value, origin: CallOrigin) 
     }
 }
 
+/// Media playback grants (see media.rs): short-lived per-file credentials for `<video>` and `<audio>`.
+fn media_dispatch(app: &AppCtx, cmd: &str, args: &Value, origin: CallOrigin) -> Result<Value, String> {
+    let deny = || -> Option<std::path::PathBuf> {
+        if origin != CallOrigin::Remote {
+            return None;
+        }
+        app.data_dir().ok().map(|d| d.canonicalize().unwrap_or(d))
+    };
+    match cmd {
+        "media_grant" => {
+            let path = req_str(args, "path")?;
+            guard_remote_path(app, origin, &path)?;
+            to_value(crate::media::issue(&path, deny())?)
+        }
+        "media_renew" => to_value(crate::media::renew(&req_str(args, "grantId")?)),
+        "media_revoke" => {
+            crate::media::revoke(&req_str(args, "grantId")?);
+            Ok(Value::Null)
+        }
+        other => Err(format!("Unknown command: {other}")),
+    }
+}
+
 // ─────────────────────────── Argument extraction helpers ───────────────────────────
 
 fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
@@ -2040,12 +2096,13 @@ mod tests {
         let (project, conversation) = {
             let conn = app.db().conn.lock().unwrap();
             let project = crate::db::repo::create_virtual_project(&conn, "Shared project").unwrap();
+            let group = crate::db::repo::create_group(&conn, &project.id, None, "Shared group").unwrap();
             let conversation = crate::db::repo::create_session(
-                &conn, &project.id, None, "AI conversation", crate::models::SessionKind::Codex,
+                &conn, &project.id, Some(&group.id), "AI conversation", crate::models::SessionKind::Codex,
                 None, None, None, None, None,
             ).unwrap();
             crate::db::repo::create_session(
-                &conn, &project.id, None, "Private terminal", crate::models::SessionKind::Terminal,
+                &conn, &project.id, Some(&group.id), "Private terminal", crate::models::SessionKind::Terminal,
                 None, None, None, None, None,
             ).unwrap();
             (project, conversation)
@@ -2143,7 +2200,10 @@ mod tests {
         let child = local("create_virtual_project", json!({"name": "App", "collectionId": parent["id"]})).unwrap();
         assert!(child["workingDir"].is_null());
 
-        let session = local("create_session", json!({"projectId": child["id"], "name": "Agy 1", "kind": "antigravity"})).unwrap();
+        // Direct sessions in a user collection root are refused; sessions belong inside a group.
+        assert!(local("create_session", json!({"projectId": child["id"], "name": "Direct", "kind": "antigravity"})).is_err());
+        let child_group = local("create_group", json!({"projectId": child["id"], "name": "Tasks"})).unwrap();
+        let session = local("create_session", json!({"projectId": child["id"], "groupId": child_group["id"], "name": "Agy 1", "kind": "antigravity"})).unwrap();
         assert_eq!(session["cwd"], expected_parent);
 
         let updated = local("set_collection_working_dir", json!({"projectId": child["id"], "workingDir": child_dir})).unwrap();
@@ -2165,6 +2225,16 @@ mod tests {
         assert_eq!(added, json!([expected_child]));
         let removed = local("remove_extra_root", json!({"kind": "session", "id": session["id"], "path": expected_child})).unwrap();
         assert_eq!(removed, json!([]));
+
+        let group = local("create_group", json!({"projectId": parent["id"], "name": "Research Folder"})).unwrap();
+        let gs = local("create_session", json!({"projectId": parent["id"], "groupId": group["id"], "name": "S1", "kind": "antigravity"})).unwrap();
+        let converted = local("convert_group_to_collection", json!({"groupId": group["id"]})).unwrap();
+        assert_eq!(converted["name"], "Research Folder");
+        assert_eq!(converted["collectionId"], parent["id"]);
+        let tree = local("list_tree", json!({})).unwrap();
+        let moved_gs = tree["sessions"].as_array().unwrap().iter().find(|s| s["id"] == gs["id"]).unwrap();
+        assert_eq!(moved_gs["projectId"], converted["id"]);
+        assert!(moved_gs["groupId"].is_null());
 
         drop(app);
         let _ = std::fs::remove_dir_all(&workspace);
@@ -3085,6 +3155,7 @@ mod tests {
         "git_discover_repos", // directory names and paths only, no file content
         "git_recent_commits",
         "git_branch_list",
+        "git_checkout_branch", // git-mediated mutation, refused outside a repository
         "git_merge_preview", // diff_stat summary, no raw file bytes
         "git_merge_apply",   // git-mediated mutation, refused outside a repository
         // Git panel arms. History reads come out of the object database (`git log`, `diff-tree`,

@@ -47,7 +47,8 @@ export function resolveDocLink(href: string, docPath: string): DocLinkTarget | n
   }
   const hash = target.indexOf("#");
   const anchor = hash >= 0 ? decode(target.slice(hash + 1)) : "";
-  const pathPart = decode((hash >= 0 ? target.slice(0, hash) : target).replace(/\?.*$/, ""));
+  const pathPart = decode((hash >= 0 ? target.slice(0, hash) : target).replace(/\?.*$/, ""))
+    .replace(/^\/([a-z]:[\\/])/i, "$1");
   if (!pathPart) return anchor ? { kind: "anchor", id: anchor } : null;
   const sep = docPath.includes("\\") && !docPath.includes("/") ? "\\" : "/";
   if (pathPart.startsWith("/") || WINDOWS_ABSOLUTE.test(pathPart)) return { kind: "file", path: pathPart, anchor };

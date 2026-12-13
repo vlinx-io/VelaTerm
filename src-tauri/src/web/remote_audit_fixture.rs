@@ -31,10 +31,16 @@ fn account_remote_browser_fixture() {
             repo::create_virtual_project(&conn, "远程验收空间").unwrap()
         };
         let private = repo::create_virtual_project(&conn, "未开放项目").unwrap();
+        let visible_group = if project.root_path.is_empty() {
+            Some(repo::create_group(&conn, &project.id, None, "Default").unwrap().id)
+        } else {
+            None
+        };
+        let private_group = repo::create_group(&conn, &private.id, None, "Default").unwrap();
         let visible = repo::create_session(
             &conn,
             &project.id,
-            None,
+            visible_group.as_deref(),
             "共享 AI 会话",
             SessionKind::Claude,
             None,
@@ -47,7 +53,7 @@ fn account_remote_browser_fixture() {
         let other = repo::create_session(
             &conn,
             &private.id,
-            None,
+            Some(&private_group.id),
             "范围外 AI 会话",
             SessionKind::Codex,
             None,
@@ -60,7 +66,7 @@ fn account_remote_browser_fixture() {
         let terminal = repo::create_session(
             &conn,
             &project.id,
-            None,
+            visible_group.as_deref(),
             "不可见终端",
             SessionKind::Terminal,
             None,

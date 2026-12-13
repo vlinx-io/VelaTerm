@@ -218,7 +218,8 @@ mod tests {
         let session = {
             let conn = db.conn.lock().unwrap();
             let project = crate::db::repo::create_virtual_project(&conn, "Private project").unwrap();
-            let session = crate::db::repo::create_session(&conn, &project.id, None, "Private title", crate::models::SessionKind::Claude, None, None, None, None, None).unwrap();
+            let group = crate::db::repo::create_group(&conn, &project.id, None, "Default").unwrap();
+            let session = crate::db::repo::create_session(&conn, &project.id, Some(&group.id), "Private title", crate::models::SessionKind::Claude, None, None, None, None, None).unwrap();
             conn.execute("INSERT INTO mobile_push_subscription VALUES ('full','capability',NULL,?1)", [now()]).unwrap();
             conn.execute("INSERT INTO mobile_push_subscription VALUES ('revoked','capability',?1,?2)", params![r#"{"grant_id":"missing","account_id":"missing"}"#, now()]).unwrap();
             session.id

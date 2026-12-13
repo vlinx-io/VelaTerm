@@ -236,7 +236,8 @@ fn ephemeral_terminals_and_cross_project_directories_resolve_status_and_knowledg
     let other_sid = {
         let conn = f.app.db().conn.lock().unwrap();
         conn.execute("INSERT INTO projects(id,name,root_path,sort_order,collapsed,created_at) VALUES('chat-col','Chat','',1,0,0)", []).unwrap();
-        crate::db::repo::create_session(&conn, "chat-col", None, "Chat", crate::models::SessionKind::Codex, None, None, None, None, None).unwrap().id
+        let group = crate::db::repo::create_group(&conn, "chat-col", None, "Chat Group").unwrap();
+        crate::db::repo::create_session(&conn, "chat-col", Some(&group.id), "Chat", crate::models::SessionKind::Codex, None, None, None, None, None).unwrap().id
     };
     let cross_status = agent::query(&f.app, &json!({"sessionId":other_sid,"cwd":sub,"action":"status","query":""})).unwrap();
     assert_eq!(cross_status["index"]["projectId"], "p");
@@ -382,4 +383,19 @@ fn a_linked_departed_checkout_is_not_selected_automatically_for_its_old_project(
     assert!(!kept["currentRoots"].as_array().unwrap().iter().any(|r|r==wt_str.as_str()));
     let status=agent::query(&f.app,&json!({"sessionId":sid,"cwd":wt,"action":"status"})).unwrap();
     assert_eq!(status["index"]["projectId"],"q");
+}
+
+#[test]
+fn a_bound_collection_group_checkout_is_listed_under_its_project() {
+    let f=Fixture::new();
+    let wt=f.dir.join("bound-checkout");std::fs::create_dir_all(&wt).unwrap();
+    let wt=wt.canonicalize().unwrap().to_string_lossy().into_owned();
+    {
+        let conn=f.app.db().conn.lock().unwrap();
+        conn.execute("INSERT INTO projects(id,name,root_path,sort_order,collapsed,created_at) VALUES('col','Collection','',1,0,0)",[]).unwrap();
+        let g=crate::db::repo::create_group_full(&conn,"col",None,"Bound",Some(&wt),None).unwrap();
+        crate::db::repo::set_group_project(&conn,&g.id,Some("p")).unwrap();
+    }
+    let roots=list(&f.app,"p").unwrap()["indexes"].as_array().unwrap().iter().map(|i|i["root"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(roots,vec![wt,f.root.to_string_lossy().into_owned()]);
 }

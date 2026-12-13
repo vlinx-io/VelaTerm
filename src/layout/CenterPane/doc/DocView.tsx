@@ -24,6 +24,7 @@ import type { DocSearchControl } from "./docSearch";
 import { ChangesView } from "../../../components/diff/ChangesView";
 import { DiffDocView } from "./DiffDocView";
 import { ImageDocView } from "./ImageDocView";
+import { MediaDocView } from "./MediaDocView";
 import { PlanDocView } from "./PlanDocView";
 import { SourceEditor, type SourceHandle } from "./SourceEditor";
 import { MarkdownEditor, type MarkdownHandle, type MarkdownViewMode } from "./MarkdownEditor";
@@ -51,11 +52,12 @@ const OUTLINE_DEBOUNCE_MS = 600;
 /** Debounce status-bar statistics while typing; counting serializes the visual document. */
 const STATS_DEBOUNCE_MS = 500;
 
-/** Routes images to ImageViewer, HTML pages to the artifact preview, diffs to DiffDocView, comparisons to
- *  ChangesView, and markdown/code to TextDocView. */
+/** Routes images to ImageViewer, video/audio/PDF to MediaDocView, HTML pages to the artifact preview, diffs to
+ *  DiffDocView, comparisons to ChangesView, and markdown/code to TextDocView. */
 export function DocView({ tab, hidden }: { tab: DocTab; hidden: boolean }) {
   if (tab.kind === "plan") return <PlanDocView tab={tab} hidden={hidden} />;
   if (tab.kind === "image") return <ImageDocView tab={tab} hidden={hidden} />;
+  if (tab.kind === "media" || tab.kind === "pdf") return <MediaDocView tab={tab} hidden={hidden} />;
   if (tab.kind === "diff") return <DiffDocView tab={tab} hidden={hidden} />;
   if (tab.kind === "changes") return <ChangesView tab={tab} hidden={hidden} />;
   if (tab.kind === "artifact") return <ArtifactDocView tab={tab} hidden={hidden} />;
@@ -248,7 +250,8 @@ function TextDocView({ tab, hidden, artifact }: { tab: DocTab; hidden: boolean; 
       setDocTabDirty(tab.id, false);
       setEditorEpoch((n) => n + 1);
     } catch (e) {
-      setError(String(e));
+      const msg = String(e);
+      setError(msg.includes("Binary file; cannot edit as text") ? tt("doc.binaryCannotPreview") : msg);
     } finally {
       setLoading(false);
     }
@@ -613,6 +616,19 @@ function TextDocView({ tab, hidden, artifact }: { tab: DocTab; hidden: boolean; 
             <button className="vlx-btn" onClick={() => void load()}>
               {t("common.retry")}
             </button>
+            {!isDraft && (env.isTauri || env.isElectron) && (
+              <button
+                className="vlx-btn"
+                onClick={() => {
+                  void platform.opener.openPath(tab.path).catch((e: unknown) => {
+                    console.warn("[doc] failed to open with default app", safeError(e));
+                    setError(tt("chat.openWithDefaultAppFailed"));
+                  });
+                }}
+              >
+                {t("chat.openWithDefaultApp")}
+              </button>
+            )}
             <button className="vlx-btn" onClick={() => closeTab(tab.id)}>
               {t("doc.closeTab")}
             </button>

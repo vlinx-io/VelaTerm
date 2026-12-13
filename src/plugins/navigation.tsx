@@ -49,6 +49,9 @@ export function pluginUrl(
     url.searchParams.delete("memory");
     url.searchParams.delete("knowledge");
     url.searchParams.delete("security");
+    for (const key of [...url.searchParams.keys()]) {
+      if (key.startsWith("scheduler")) url.searchParams.delete(key);
+    }
     if (extraParams) {
       for (const [key, value] of Object.entries(extraParams)) {
         if (value === null || value === undefined || value === "") {
@@ -145,7 +148,7 @@ export function usePluginTab(): void {
       } else if (!open && selected) {
         selected = false;
         const params = new URLSearchParams(window.location.search);
-        const otherOverlay = !!params.get("memory") || !!params.get("newSession") || !!params.get("explorer") || !!params.get("git");
+        const otherOverlay = !!params.get("memory") || !!params.get("newSession") || !!params.get("explorer") || !!params.get("git") || !!params.get("scheduler");
         if (!otherOverlay) {
           const state = useTermStore.getState();
           if (!state.activeTabId) {

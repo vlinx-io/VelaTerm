@@ -262,6 +262,12 @@ pub fn native_state(session: &Session) -> Result<Value, String> {
         let effort = model["variant"].as_str().filter(|v| *v != "default");
         return Ok(json!({"model":format!("{provider}/{name}"),"effort":effort}));
     }
+    if session.kind == SessionKind::Droid {
+        if let Some(model) = super::droid_usage::session_model(id) {
+            return Ok(json!({"model": model}));
+        }
+        return Ok(json!({}));
+    }
     if !matches!(session.kind, SessionKind::Claude | SessionKind::Codex) {
         return Ok(json!({}));
     }

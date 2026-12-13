@@ -35,8 +35,20 @@ use sha2::{Digest, Sha256};
 pub(crate) const BUILTIN_CONFIG: &str = "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE";
 /// The user's own provider settings; given together with the built-in file, ZCode reads both as they are.
 pub(crate) const PERSONAL_CONFIG: &str = "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE";
-/// The plan access `zcode login` signs in to; team and off-peak plans are granted through the desktop app.
-const PLAN_MODE: &str = "individual-coding-plan";
+/// Coding plan modes authenticated through ZCode's shared credential store.
+/// Off-peak and highspeed modes use dedicated desktop ticket/card lifecycles and are excluded here.
+const CODING_PLAN_MODES: &[&str] = &[
+    "individual-coding-plan",
+    "team-coding-plan",
+    "start-plan",
+];
+const DEFAULT_ZCODE_API_ORIGIN: &str = "https://zcode.z.ai";
+const ZCODE_JWT_TOKEN_KEY: &str = "zcodejwttoken";
+const OFFICIAL_MCP_DEV_TRUSTED_ORIGINS_ENV: &str = "ZCODE_OFFICIAL_MCP_DEV_TRUSTED_ORIGINS";
+
+fn is_coding_plan_mode(mode: &str) -> bool {
+    CODING_PLAN_MODES.contains(&mode)
+}
 const SEALED: &str = "enc:v1:";
 const SEALED_V2: &str = "enc:v2:";
 const KEYRING_SERVICE: &str = "ZCode Credential Encryption";
@@ -65,6 +77,12 @@ enum ExplicitEnvSecret {
     Conflict,
 }
 
+/// Answer to `interaction/requestProviderRuntimeHeaders` along with whether the account needs a fresh sign-in.
+pub struct RuntimeHeadersOutcome {
+    pub reply: Value,
+    pub signed_out: bool,
+}
+
 /// Where one agent process finds the account, and the provider config it was started with.
 pub struct Account {
     credentials: PathBuf,
@@ -72,6 +90,10 @@ pub struct Account {
     keys: Vec<[u8; 32]>,
     explicit_env_secret: ExplicitEnvSecret,
     builtin: PathBuf,
+    /// The ZCode API origin configured for this process, used to verify official MCP auth targets.
+    zcode_api_origin: String,
+    /// Optional comma-separated loopback origins allowed for official MCP dev testing.
+    dev_trusted_origins: Option<String>,
 }
 
 /// A variable as the command will pass it: its own setting, otherwise what this process inherited.
@@ -298,7 +320,19 @@ enum Credential {
     /// The plan's API key, used as it is.
     Key(String),
     /// An OAuth sign-in, exchanged for a project token before each call.
-    OAuth { family: String, identity: String, access_token: String },
+    OAuth {
+        family: String,
+        identity: String,
+        access_token: String,
+        team: Option<(String, String)>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlanRule {
+    id: String,
+    family: String,
+    mode: String,
 }
 
 /// JavaScript's `encodeURIComponent`, which ZCode applies to the identity inside a store key.
@@ -314,9 +348,9 @@ pub(crate) fn encode_component(value: &str) -> String {
     out
 }
 
-/// The plans a `zcode login` can hold, as the built-in config declares them, with the platform each is on
-/// (`zai` or `bigmodel`).
-fn plans(config: &Value) -> Vec<(String, String)> {
+/// The coding plans a ZCode sign-in can hold, as the built-in config declares them, with the platform each
+/// is on (`zai` or `bigmodel`) and its mode (`individual-coding-plan`, `team-coding-plan`, or `start-plan`).
+fn plans(config: &Value) -> Vec<PlanRule> {
     let rules = config.pointer("/config/providerConfigRules/providerRules").and_then(Value::as_array);
     rules.into_iter().flatten().filter_map(|rule| {
         let id = rule.get("providerId").and_then(Value::as_str)?.trim();
@@ -324,11 +358,85 @@ fn plans(config: &Value) -> Vec<(String, String)> {
         let has_model = rule.pointer("/config/builtinModelIds").and_then(Value::as_array)
             .is_some_and(|ids| ids.iter().filter_map(Value::as_str).any(|m| !m.trim().is_empty()));
         let family = access.get("accountType").and_then(Value::as_str).filter(|t| !t.is_empty())?;
+        let mode = access.get("mode").and_then(Value::as_str)?;
         let plan = access.get("type").and_then(Value::as_str) == Some("zhipu-account")
-            && access.get("mode").and_then(Value::as_str) == Some(PLAN_MODE);
-        (plan && has_model && !id.is_empty()).then(|| (id.to_string(), family.to_string()))
+            && is_coding_plan_mode(mode);
+        (plan && has_model && !id.is_empty()).then(|| PlanRule {
+            id: id.to_string(),
+            family: family.to_string(),
+            mode: mode.to_string(),
+        })
     })
     .collect()
+}
+
+/// Normalize an HTTPS origin (`https://host[:port]`) and reject embedded credentials.
+fn normalize_https_origin(raw: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw.trim()).ok()?;
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    Some(match parsed.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    })
+}
+
+/// Normalize a loopback HTTP origin (`http://127.0.0.1|localhost|[::1][:port]`) for dev testing.
+fn normalize_loopback_origin(raw: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw.trim()).ok()?;
+    if parsed.scheme() != "http" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+        return None;
+    }
+    Some(match parsed.port() {
+        Some(port) => format!("http://{host}:{port}"),
+        None => format!("http://{host}"),
+    })
+}
+
+/// Resolve the ZCode control-plane API origin configured for `cmd`, matching ZCode's own precedence.
+fn command_zcode_api_origin(cmd: &Command) -> String {
+    let is_test = env_of(cmd, "ZCODE_ENV").is_some_and(|v| v.to_string_lossy().trim().eq_ignore_ascii_case("test"));
+    let env_specific = if is_test { "ZCODE_TEST_BASE_URL" } else { "ZCODE_PRODUCTION_BASE_URL" };
+    for key in ["ZCODE_BASE_URL", "ZCODE_ENDPOINT_ORIGIN", env_specific] {
+        if let Some(raw) = env_of(cmd, key).map(|v| v.to_string_lossy().into_owned()) {
+            if let Some(origin) = normalize_https_origin(&raw).or_else(|| normalize_loopback_origin(&raw)) {
+                return origin;
+            }
+        }
+    }
+    DEFAULT_ZCODE_API_ORIGIN.to_string()
+}
+
+/// Whether `target_origin` is authorized to receive official ZCode MCP/command auth headers.
+fn is_official_mcp_origin_trusted(
+    target_origin: &str,
+    zcode_api_origin: &str,
+    dev_trusted_origins: Option<&str>,
+) -> bool {
+    let trimmed = target_origin.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(loopback) = normalize_loopback_origin(trimmed) {
+        if let Some(raw) = dev_trusted_origins {
+            for candidate in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                if normalize_loopback_origin(candidate).as_deref() == Some(loopback.as_str()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    let Some(expected) = normalize_https_origin(zcode_api_origin) else {
+        return false;
+    };
+    normalize_https_origin(trimmed).as_deref() == Some(expected.as_str())
 }
 
 /// The revision the server derives for a built-in config file it read at `path`.
@@ -341,9 +449,9 @@ fn builtin_revision(config: &Value, path: &Path) -> Option<String> {
 }
 
 /// The `provider/updateAccountConfig` request for a set of plans and the ones the account holds.
-fn account_params(based_on: &str, plans: &[(String, String)], entitled: &[String]) -> Value {
-    let providers: Map<String, Value> = plans.iter().map(|(id, _)| {
-        (id.clone(), json!({"access": {"type": "zhipu-account", "entitled": entitled.contains(id)}}))
+fn account_params(based_on: &str, plans: &[PlanRule], entitled: &[String]) -> Value {
+    let providers: Map<String, Value> = plans.iter().map(|plan| {
+        (plan.id.clone(), json!({"access": {"type": "zhipu-account", "entitled": entitled.contains(&plan.id)}}))
     }).collect();
     let states: Map<String, Value> = entitled.iter().map(|id| {
         (id.clone(), json!({"availability": "available", "entitled": true, "current": true}))
@@ -397,6 +505,9 @@ impl Account {
             keys,
             explicit_env_secret,
             builtin,
+            zcode_api_origin: command_zcode_api_origin(cmd),
+            dev_trusted_origins: env_of(cmd, OFFICIAL_MCP_DEV_TRUSTED_ORIGINS_ENV)
+                .map(|v| v.to_string_lossy().into_owned()),
         })
     }
 
@@ -452,14 +563,36 @@ impl Account {
     /// What a plan on `family` authenticates with, while that is the platform signed in to. As in ZCode, a
     /// `manual` plan needs its saved key and any other needs the platform's OAuth token. A store written
     /// before ZCode recorded the source (3.14 and earlier) saved the key itself, which is used when present.
-    fn credential(&self, store: &HashMap<String, String>, provider: &str, family: &str) -> Option<Credential> {
+    fn credential(
+        &self,
+        store: &HashMap<String, String>,
+        provider: &str,
+        family: &str,
+        mode: &str,
+        explicit_team: Option<(String, String)>,
+    ) -> Option<Credential> {
         if self.platform(store).is_some_and(|platform| platform != family) {
             return None;
         }
         let identity = self.read(store, &identity_key(provider))?;
         let key = || self.read(store, &api_key_key(provider, &identity)).map(Credential::Key);
+        let team = if mode == "team-coding-plan" {
+            explicit_team.or_else(|| {
+                crate::agent::zcode_token::find_saved_team_location_key(
+                    store.keys().map(String::as_str),
+                    family,
+                    &identity,
+                )
+                .map(|(_, org, proj)| (org, proj))
+            })
+        } else {
+            None
+        };
         let oauth = || self.read(store, &access_token_key(family)).map(|access_token| Credential::OAuth {
-            family: family.to_string(), identity: identity.clone(), access_token,
+            family: family.to_string(),
+            identity: identity.clone(),
+            access_token,
+            team: team.clone(),
         });
         match self.read(store, &auth_source_key(provider)).as_deref() {
             Some("manual") => key(),
@@ -468,18 +601,60 @@ impl Account {
         }
     }
 
-    /// The key a model call or quota query sends: the saved key, or a project token for an OAuth sign-in.
-    fn request_key(&self, store: &HashMap<String, String>, credential: Credential, rejected: Option<&str>)
-        -> Result<(String, Option<String>), crate::agent::zcode_token::TokenError>
-    {
+    /// The key a model call, quota query, or official MCP request sends: the saved key, or a project token
+    /// for an OAuth sign-in along with its optional key id and team `(organization_id, project_id)`.
+    fn request_key(
+        &self,
+        store: &HashMap<String, String>,
+        credential: Credential,
+        rejected: Option<&str>,
+    ) -> Result<(String, Option<String>, Option<(String, String)>), crate::agent::zcode_token::TokenError> {
         match credential {
-            Credential::Key(key) => Ok((key, None)),
-            Credential::OAuth { family, identity, access_token } => {
-                let login = crate::agent::zcode_token::Login { family: &family, identity: &identity, access_token: &access_token };
+            Credential::Key(key) => Ok((key, None, None)),
+            Credential::OAuth { family, identity, access_token, team } => {
+                let team_scope = team.as_ref().map(|(org, proj)| crate::agent::zcode_token::TeamScope {
+                    organization_id: org,
+                    project_id: proj,
+                });
+                let login = crate::agent::zcode_token::Login {
+                    family: &family,
+                    identity: &identity,
+                    access_token: &access_token,
+                    team: team_scope,
+                };
                 let material = crate::agent::zcode_token::resolve(&login, |key| self.read(store, key), rejected)?;
-                Ok((material.token, Some(material.api_key_id)))
+                let team_pair = team.map(|_| (material.organization_id, material.project_id));
+                Ok((material.token, Some(material.api_key_id), team_pair))
             }
         }
+    }
+
+    /// Extract explicit team organization and project ids from `accountAccess` when supplied by the server.
+    fn team_from_params(params: &Value) -> Option<(String, String)> {
+        let access = params.get("accountAccess")?;
+        let org = access.get("organizationId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+        let proj = access.get("projectId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+        Some((org.to_string(), proj.to_string()))
+    }
+
+    /// Pick the preferred active coding plan credential for `platform` from `self.builtin`.
+    fn active_plan_credential(&self, store: &HashMap<String, String>, platform: &str) -> Option<(PlanRule, Credential)> {
+        let config: Value = serde_json::from_slice(&std::fs::read(&self.builtin).ok()?).ok()?;
+        let mut candidates: Vec<PlanRule> = plans(&config)
+            .into_iter()
+            .filter(|plan| plan.family == platform)
+            .collect();
+        // Prefer individual, then team, then start-plan so selection is deterministic.
+        candidates.sort_by_key(|plan| match plan.mode.as_str() {
+            "individual-coding-plan" => 0,
+            "team-coding-plan" => 1,
+            "start-plan" => 2,
+            _ => 3,
+        });
+        candidates.into_iter().find_map(|plan| {
+            let cred = self.credential(store, &plan.id, &plan.family, &plan.mode, None)?;
+            Some((plan, cred))
+        })
     }
 
     /// The platform the account is signed in to (`zai` or `bigmodel`), or `None` when signed out.
@@ -491,13 +666,10 @@ impl Account {
     /// `None` when signed out, when no plan on that platform is signed in to, or when no project token could
     /// be had for it. May call the platform; never call it on the UI thread.
     pub fn plan_api_key(&self) -> Option<(String, String)> {
-        let config: Value = serde_json::from_slice(&std::fs::read(&self.builtin).ok()?).ok()?;
         let store = self.store();
         let platform = self.platform(&store)?;
-        let credential = plans(&config).iter()
-            .filter(|(_, family)| *family == platform)
-            .find_map(|(id, family)| self.credential(&store, id, family))?;
-        let (key, _) = self.request_key(&store, credential, None).ok()?;
+        let (_, credential) = self.active_plan_credential(&store, &platform)?;
+        let (key, _, _) = self.request_key(&store, credential, None).ok()?;
         Some((platform, key))
     }
 
@@ -509,8 +681,8 @@ impl Account {
         let plans = plans(&config);
         let store = self.store();
         let entitled: Vec<String> = plans.iter()
-            .filter(|(id, family)| self.credential(&store, id, family).is_some())
-            .map(|(id, _)| id.clone())
+            .filter(|plan| self.credential(&store, &plan.id, &plan.family, &plan.mode, None).is_some())
+            .map(|plan| plan.id.clone())
             .collect();
         Some(account_params(&based_on, &plans, &entitled))
     }
@@ -518,22 +690,38 @@ impl Account {
     /// Whether answering `params` may call the platform, so the answer has to wait off the reader thread.
     pub fn runtime_headers_need_network(&self, params: &Value) -> bool {
         let provider = params.get("providerId").and_then(Value::as_str).unwrap_or("").trim();
+        let mode = params.pointer("/accountAccess/mode").and_then(Value::as_str).unwrap_or("");
         let family = params.pointer("/accountAccess/accountType").and_then(Value::as_str).unwrap_or("");
-        matches!(self.credential(&self.store(), provider, family), Some(Credential::OAuth { .. }))
+        is_coding_plan_mode(mode)
+            && matches!(
+                self.credential(&self.store(), provider, family, mode, Self::team_from_params(params)),
+                Some(Credential::OAuth { .. })
+            )
     }
 
     /// The answer to `interaction/requestProviderRuntimeHeaders`, as ZCode's prompt mode gives it: the plan's
     /// API key, or for an OAuth sign-in a project token with its key id and the account scope the server
     /// checks a retry against; otherwise a refusal the server reports on the turn. May call the platform.
     pub fn runtime_headers(&self, params: &Value) -> Value {
+        self.runtime_headers_outcome(params).reply
+    }
+
+    /// Like `runtime_headers`, while also reporting when the refusal means the user must sign in again.
+    pub fn runtime_headers_outcome(&self, params: &Value) -> RuntimeHeadersOutcome {
         const SIGN_IN: &str = "Sign in to ZCode again from the ZCode account menu to use this plan.";
-        let refuse = |message: &str| json!({"headersApplied": false, "errorMessage": message});
+        let refuse = |message: &str, signed_out: bool| RuntimeHeadersOutcome {
+            reply: json!({"headersApplied": false, "errorMessage": message}),
+            signed_out,
+        };
         let provider = params.get("providerId").and_then(Value::as_str).unwrap_or("").trim();
-        let mode = params.pointer("/accountAccess/mode").and_then(Value::as_str);
+        let mode = params.pointer("/accountAccess/mode").and_then(Value::as_str).unwrap_or("");
         let family = params.pointer("/accountAccess/accountType").and_then(Value::as_str).unwrap_or("");
         let store = self.store();
-        let Some(credential) = (mode == Some(PLAN_MODE)).then(|| self.credential(&store, provider, family)).flatten() else {
-            return refuse(SIGN_IN);
+        let Some(credential) = is_coding_plan_mode(mode)
+            .then(|| self.credential(&store, provider, family, mode, Self::team_from_params(params)))
+            .flatten()
+        else {
+            return refuse(SIGN_IN, true);
         };
         let scope = match &credential {
             Credential::OAuth { identity, access_token, .. } => Some(crate::agent::zcode_token::fingerprint(
@@ -544,10 +732,10 @@ impl Account {
         let rejected = params.get("rejectedProjectTokenFingerprint").and_then(Value::as_str);
         // A retry after a refused token must stay on the same sign-in; a changed one starts a new turn.
         if (expected.is_some() || rejected.is_some()) && (expected.is_none() || expected != scope.as_deref()) {
-            return refuse(SIGN_IN);
+            return refuse(SIGN_IN, true);
         }
         match self.request_key(&store, credential, rejected) {
-            Ok((key, key_id)) => {
+            Ok((key, key_id, _)) => {
                 let mut auth = json!({"apiKey": key});
                 if let Some(id) = key_id {
                     auth["apiKeyId"] = json!(id);
@@ -555,16 +743,92 @@ impl Account {
                 if let Some(scope) = scope {
                     auth["accountScope"] = json!(scope);
                 }
-                json!({"headersApplied": true, "requestAuth": auth})
+                RuntimeHeadersOutcome {
+                    reply: json!({"headersApplied": true, "requestAuth": auth}),
+                    signed_out: false,
+                }
             }
             Err(error) => {
                 use crate::agent::zcode_token::TokenError;
                 crate::diagnostics::record("WARN", "zcode_project_token", json!({"family": family, "error": format!("{error:?}")}));
-                refuse(match error {
-                    TokenError::SignedOut => SIGN_IN,
-                    TokenError::Disabled => "The ZCode API key of this account is disabled. Enable it on the platform, then try again.",
-                    TokenError::Failed(_) => "ZCode could not authorize this plan with the platform. Check the network and try again.",
-                })
+                match error {
+                    TokenError::SignedOut => refuse(SIGN_IN, true),
+                    TokenError::Disabled => refuse("The ZCode API key of this account is disabled. Enable it on the platform, then try again.", false),
+                    TokenError::Failed(_) => refuse("ZCode could not authorize this plan with the platform. Check the network and try again.", false),
+                }
+            }
+        }
+    }
+
+    /// Whether answering `interaction/requestOfficialMcpAuthHeaders` may call the platform to issue a
+    /// project token, so the call must run on a worker thread off the stdout reader thread.
+    pub fn official_mcp_auth_headers_need_network(&self, params: &Value) -> bool {
+        let target_origin = params.get("targetOrigin").and_then(Value::as_str).unwrap_or("");
+        if !is_official_mcp_origin_trusted(
+            target_origin,
+            &self.zcode_api_origin,
+            self.dev_trusted_origins.as_deref(),
+        ) {
+            return false;
+        }
+        let store = self.store();
+        let Some(platform) = self.platform(&store) else { return false };
+        if self.read(&store, ZCODE_JWT_TOKEN_KEY).is_none() {
+            return false;
+        }
+        matches!(
+            self.active_plan_credential(&store, &platform),
+            Some((_, Credential::OAuth { .. }))
+        )
+    }
+
+    /// The answer to `interaction/requestOfficialMcpAuthHeaders`, matching ZCode's strict schema:
+    /// `{"ok": true, "headers": {...}}` or `{"ok": false, "reason": "official_auth_unavailable" |
+    /// "official_auth_plan_required" | "official_mcp_origin_untrusted"}`. May call the platform.
+    pub fn official_mcp_auth_headers(&self, params: &Value) -> Value {
+        let target_origin = params.get("targetOrigin").and_then(Value::as_str).unwrap_or("");
+        if !is_official_mcp_origin_trusted(
+            target_origin,
+            &self.zcode_api_origin,
+            self.dev_trusted_origins.as_deref(),
+        ) {
+            return json!({"ok": false, "reason": "official_mcp_origin_untrusted"});
+        }
+        let store = self.store();
+        let Some(platform) = self.platform(&store) else {
+            return json!({"ok": false, "reason": "official_auth_unavailable"});
+        };
+        let Some(jwt) = self.read(&store, ZCODE_JWT_TOKEN_KEY) else {
+            return json!({"ok": false, "reason": "official_auth_unavailable"});
+        };
+        let consumer = params.get("consumer").and_then(Value::as_str).unwrap_or("mcp-server");
+        let mut headers = Map::new();
+        headers.insert("Authorization".to_string(), json!(format!("Bearer {jwt}")));
+        headers.insert("Bigmodel-Target-Type".to_string(), json!(platform));
+
+        let Some((plan, credential)) = self.active_plan_credential(&store, &platform) else {
+            if consumer == "plugin-command" {
+                return json!({"ok": true, "headers": headers});
+            }
+            return json!({"ok": false, "reason": "official_auth_plan_required"});
+        };
+
+        match self.request_key(&store, credential, None) {
+            Ok((key, _, team_pair)) => {
+                headers.insert("X-Bigmodel-Authorization".to_string(), json!(format!("Bearer {key}")));
+                if plan.mode == "team-coding-plan" {
+                    if let Some((org, proj)) = team_pair {
+                        headers.insert("Bigmodel-Organization".to_string(), json!(org));
+                        headers.insert("Bigmodel-Project".to_string(), json!(proj));
+                    }
+                }
+                json!({"ok": true, "headers": headers})
+            }
+            Err(error) => {
+                crate::diagnostics::record("WARN", "zcode_official_mcp_auth", json!({
+                    "family": platform, "plan": plan.id, "error": format!("{error:?}"),
+                }));
+                json!({"ok": false, "reason": "official_auth_unavailable"})
             }
         }
     }
@@ -613,14 +877,19 @@ mod tests {
             "builtinModelIds": ["GLM-5.3"], "access": {"type": "zhipu-account", "mode": mode,
                 "accountType": if id.contains("bigmodel") { "bigmodel" } else { "zai" }}}});
         std::fs::write(&builtin, json!({"schemaVersion": 1, "revision": 30, "config": {"providerConfigRules": {"providerRules": [
-            plan("account:zai-individual-coding-plan", PLAN_MODE),
-            plan("account:bigmodel-individual-coding-plan", PLAN_MODE),
+            plan("account:zai-individual-coding-plan", "individual-coding-plan"),
+            plan("account:bigmodel-individual-coding-plan", "individual-coding-plan"),
             plan("account:zai-team-coding-plan", "team-coding-plan"),
+            plan("account:zai-start-plan", "start-plan"),
+            plan("account:zai-offpeak-idle-plan", "off-peak"),
+            plan("account:zai-highspeed-card", "highspeed"),
         ]}}}).to_string()).unwrap();
         let secret = "test-secret";
         let key = key_of(secret);
         let id = "account:zai-individual-coding-plan";
         let other = "account:bigmodel-individual-coding-plan";
+        let team_id = "account:zai-team-coding-plan";
+        let start_id = "account:zai-start-plan";
         let save = |platform: &str| std::fs::write(dir.join(".zcode/v2/credentials.json"), json!({
             "oauth:active_provider": seal(platform, &key, [5; 12]),
             identity_key(id): seal("user-1", &key, [1; 12]),
@@ -641,23 +910,41 @@ mod tests {
         assert_eq!(params["providers"][id]["access"]["entitled"], true);
         // Saved from an earlier sign-in to the other platform; only the platform signed in to counts.
         assert_eq!(params["providers"][other]["access"]["entitled"], false);
-        assert!(params["providers"].get("account:zai-team-coding-plan").is_none(), "only plans `zcode login` grants");
+        assert_eq!(params["providers"][team_id]["access"]["entitled"], false);
+        assert_eq!(params["providers"][start_id]["access"]["entitled"], false);
+        assert!(params["providers"].get("account:zai-offpeak-idle-plan").is_none(), "off-peak uses a separate desktop lifecycle");
+        assert!(params["providers"].get("account:zai-highspeed-card").is_none(), "highspeed uses a separate desktop lifecycle");
         assert_eq!(params["states"][id]["current"], true);
         assert!(params["states"].get(other).is_none());
 
         let ask = |provider: &str, mode: &str, family: &str| account.runtime_headers(
             &json!({"providerId": provider, "accountAccess": {"mode": mode, "accountType": family}}));
-        assert_eq!(ask(id, PLAN_MODE, "zai"), json!({"headersApplied": true, "requestAuth": {"apiKey": "plan-key"}}));
-        assert_eq!(ask(other, PLAN_MODE, "bigmodel")["headersApplied"], false);
+        assert_eq!(ask(id, "individual-coding-plan", "zai"), json!({"headersApplied": true, "requestAuth": {"apiKey": "plan-key"}}));
+        assert_eq!(ask(other, "individual-coding-plan", "bigmodel")["headersApplied"], false);
         assert_eq!(ask(id, "off-peak", "zai")["headersApplied"], false);
+        assert_eq!(ask(id, "highspeed", "zai")["headersApplied"], false);
+
+        // Team coding plan and start plan credentials are recognized and authorized too.
+        std::fs::write(dir.join(".zcode/v2/credentials.json"), json!({
+            "oauth:active_provider": seal("zai", &key, [5; 12]),
+            identity_key(team_id): seal("team-user", &key, [1; 12]),
+            api_key_key(team_id, "team-user"): seal("team-key", &key, [2; 12]),
+            identity_key(start_id): seal("start-user", &key, [3; 12]),
+            api_key_key(start_id, "start-user"): seal("start-key", &key, [4; 12]),
+        }).to_string()).unwrap();
+        let params = account.config().unwrap();
+        assert_eq!(params["providers"][team_id]["access"]["entitled"], true);
+        assert_eq!(params["providers"][start_id]["access"]["entitled"], true);
+        assert_eq!(ask(team_id, "team-coding-plan", "zai"), json!({"headersApplied": true, "requestAuth": {"apiKey": "team-key"}}));
+        assert_eq!(ask(start_id, "start-plan", "zai"), json!({"headersApplied": true, "requestAuth": {"apiKey": "start-key"}}));
 
         // Signing in to BigModel switches platforms without signing out of Z.ai first.
         save("bigmodel");
         let params = account.config().unwrap();
         assert_eq!(params["providers"][id]["access"]["entitled"], false);
         assert_eq!(params["providers"][other]["access"]["entitled"], true);
-        assert_eq!(ask(other, PLAN_MODE, "bigmodel")["requestAuth"]["apiKey"], "other-key");
-        assert_eq!(ask(id, PLAN_MODE, "zai")["headersApplied"], false);
+        assert_eq!(ask(other, "individual-coding-plan", "bigmodel")["requestAuth"]["apiKey"], "other-key");
+        assert_eq!(ask(id, "individual-coding-plan", "zai")["headersApplied"], false);
 
         // Signed out: the platform marker is gone, and so is every plan.
         std::fs::write(dir.join(".zcode/v2/credentials.json"), "{}").unwrap();
@@ -685,10 +972,10 @@ mod tests {
         // A retry after a refused token must come from the same sign-in.
         oauth("oauth", true);
         let retry = account.runtime_headers(&json!({"providerId": other, "rejectedProjectTokenFingerprint": "0".repeat(64),
-            "accountAccess": {"mode": PLAN_MODE, "accountType": "bigmodel"}}));
+            "accountAccess": {"mode": "individual-coding-plan", "accountType": "bigmodel"}}));
         assert_eq!(retry["headersApplied"], false);
         assert!(account.runtime_headers_need_network(&json!({"providerId": other,
-            "accountAccess": {"mode": PLAN_MODE, "accountType": "bigmodel"}})));
+            "accountAccess": {"mode": "individual-coding-plan", "accountType": "bigmodel"}})));
 
         // Without both config paths the server reads its own refreshed copy, whose revision is not known.
         let mut partial = Command::new("zcode");
@@ -786,6 +1073,102 @@ mod tests {
         assert_eq!(src, "os");
         assert_eq!(open_v2_with_key(fp, payload, &os_key).as_deref(), Some("oauth-token-v2"));
         assert_eq!(open_v2_with_key(fp, payload, &[0x99u8; 32]), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn official_mcp_auth_headers_validate_origin_and_account_plan() {
+        let dir = std::env::temp_dir().join(format!("vlx-zcode-official-mcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".zcode").join("v2")).unwrap();
+        let builtin = dir.join("zcode-builtin.json");
+        std::fs::write(&builtin, json!({"schemaVersion": 1, "revision": 52, "config": {"providerConfigRules": {"providerRules": [
+            {"providerId": "account:bigmodel-team-coding-plan", "config": {
+                "builtinModelIds": ["GLM-5.3"],
+                "access": {"type": "zhipu-account", "mode": "team-coding-plan", "accountType": "bigmodel"}
+            }}
+        ]}}}).to_string()).unwrap();
+        let secret = "official-mcp-secret";
+        let key = key_of(secret);
+        let plan_id = "account:bigmodel-team-coding-plan";
+        std::fs::write(dir.join(".zcode/v2/credentials.json"), json!({
+            "oauth:active_provider": seal("bigmodel", &key, [1; 12]),
+            ZCODE_JWT_TOKEN_KEY: seal("jwt-123", &key, [2; 12]),
+            identity_key(plan_id): seal("user-team", &key, [3; 12]),
+            api_key_key(plan_id, "user-team"): seal("team-api-key", &key, [4; 12]),
+        }).to_string()).unwrap();
+
+        let mut cmd = Command::new("zcode");
+        cmd.env(BUILTIN_CONFIG, &builtin)
+            .env(PERSONAL_CONFIG, dir.join("provider_config.json"))
+            .env("ZCODE_DATA_BASE_DIR", &dir)
+            .env("ZCODE_CREDENTIAL_SECRET", secret)
+            .env(OFFICIAL_MCP_DEV_TRUSTED_ORIGINS_ENV, "http://127.0.0.1:19999");
+        let account = Account::for_command(&cmd).unwrap();
+
+        // Untrusted third-party HTTPS, plain HTTP, and embedded-credential origins are rejected.
+        for bad in [
+            "",
+            "https://evil.example",
+            "https://zcode.z.ai.evil.example",
+            "http://zcode.z.ai",
+            "https://user:pass@zcode.z.ai",
+            "http://127.0.0.1:18888",
+        ] {
+            assert_eq!(
+                account.official_mcp_auth_headers(&json!({"targetOrigin": bad})),
+                json!({"ok": false, "reason": "official_mcp_origin_untrusted"}),
+                "origin should be rejected: {bad}"
+            );
+        }
+
+        // Trusted official HTTPS origin receives JWT and coding-plan authorization headers.
+        assert_eq!(
+            account.official_mcp_auth_headers(&json!({"targetOrigin": "https://zcode.z.ai"})),
+            json!({
+                "ok": true,
+                "headers": {
+                    "Authorization": "Bearer jwt-123",
+                    "Bigmodel-Target-Type": "bigmodel",
+                    "X-Bigmodel-Authorization": "Bearer team-api-key",
+                }
+            })
+        );
+
+        // Explicitly configured dev loopback origin is also allowed.
+        assert_eq!(
+            account.official_mcp_auth_headers(&json!({"targetOrigin": "http://127.0.0.1:19999"}))["ok"],
+            true
+        );
+
+        // Signed-in user without a coding plan gets `official_auth_plan_required` for mcp-server,
+        // while plugin-command still receives JWT auth headers.
+        std::fs::write(dir.join(".zcode/v2/credentials.json"), json!({
+            "oauth:active_provider": seal("bigmodel", &key, [1; 12]),
+            ZCODE_JWT_TOKEN_KEY: seal("jwt-123", &key, [2; 12]),
+        }).to_string()).unwrap();
+        assert_eq!(
+            account.official_mcp_auth_headers(&json!({"targetOrigin": "https://zcode.z.ai"})),
+            json!({"ok": false, "reason": "official_auth_plan_required"})
+        );
+        assert_eq!(
+            account.official_mcp_auth_headers(&json!({"targetOrigin": "https://zcode.z.ai", "consumer": "plugin-command"})),
+            json!({
+                "ok": true,
+                "headers": {
+                    "Authorization": "Bearer jwt-123",
+                    "Bigmodel-Target-Type": "bigmodel",
+                }
+            })
+        );
+
+        // Signed-out user receives `official_auth_unavailable`.
+        std::fs::write(dir.join(".zcode/v2/credentials.json"), "{}").unwrap();
+        assert_eq!(
+            account.official_mcp_auth_headers(&json!({"targetOrigin": "https://zcode.z.ai"})),
+            json!({"ok": false, "reason": "official_auth_unavailable"})
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

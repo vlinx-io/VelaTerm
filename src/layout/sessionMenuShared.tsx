@@ -107,6 +107,8 @@ export function statusLabel(status: string): string {
       return t("status.awaitingParent");
     case "awaiting_children":
       return t("status.awaitingChildren");
+    case "reported":
+      return t("status.reported");
     case "background":
       return t("status.background");
     default:

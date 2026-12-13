@@ -44,27 +44,26 @@ impl AssistBindMode {
 
 /// Pre-validates a `vapp` orchestration binding request against saved sessions and active
 /// workflows so invalid plans are rejected whole before any confirmation card or mutation runs.
+/// Virtual `$...` references from earlier `newSession` actions in the same `vapp do` request have
+/// already been checked for chat eligibility on the in-memory tree model and cannot collide with
+/// active workflows yet, while still counting toward the concurrent slot limit.
 pub(crate) fn preview_for_assist(
     app: &AppCtx,
     planner_id: &str,
     executor_ids: &[String],
     worktree_mode: Option<WorktreeMode>,
 ) -> Result<AssistBindMode, (&'static str, &'static str)> {
-    let conn = app.db().conn.lock().map_err(|_| ("plannerId", "unavailable"))?;
-    let planner = repo::get_session(&conn, planner_id)
-        .map_err(|_| ("plannerId", "unavailable"))?
-        .filter(|s| s.archived_at.is_none())
-        .ok_or(("plannerId", "unknownItem"))?;
-    if check_session_chat_eligibility(&planner).is_err() {
-        return Err(("plannerId", "wrongKind"));
-    }
     if executor_ids.len() > split::MAX_TASKS {
         return Err(("executorIds", "invalid"));
     }
+    let conn = app.db().conn.lock().map_err(|_| ("plannerId", "unavailable"))?;
     let mut executors = Vec::with_capacity(executor_ids.len());
     for eid in executor_ids {
         if eid == planner_id {
             return Err(("executorIds", "invalid"));
+        }
+        if eid.starts_with('$') {
+            continue;
         }
         let exec = repo::get_session(&conn, eid)
             .map_err(|_| ("executorIds", "unavailable"))?
@@ -75,9 +74,6 @@ pub(crate) fn preview_for_assist(
         }
         executors.push(exec);
     }
-
-    let planner_status = inspect_session_status(&conn, &planner)
-        .map_err(|_| ("plannerId", "unavailable"))?;
     for exec in &executors {
         let st = inspect_session_status(&conn, exec)
             .map_err(|_| ("executorIds", "unavailable"))?;
@@ -85,19 +81,34 @@ pub(crate) fn preview_for_assist(
             return Err(("executorIds", "conflict"));
         }
     }
+    if planner_id.starts_with('$') {
+        if executor_ids.is_empty() && worktree_mode == Some(WorktreeMode::Shared) {
+            return Err(("worktreeMode", "invalid"));
+        }
+        return Ok(AssistBindMode::Create);
+    }
+    let planner = repo::get_session(&conn, planner_id)
+        .map_err(|_| ("plannerId", "unavailable"))?
+        .filter(|s| s.archived_at.is_none())
+        .ok_or(("plannerId", "unknownItem"))?;
+    if check_session_chat_eligibility(&planner).is_err() {
+        return Err(("plannerId", "wrongKind"));
+    }
+    let planner_status = inspect_session_status(&conn, &planner)
+        .map_err(|_| ("plannerId", "unavailable"))?;
     if matches!(planner_status.active_role, Some("executor") | Some("reviewer")) {
         return Err(("plannerId", "conflict"));
     }
     if planner_status.active_role == Some("planner") {
-        let Some(existing) = planner_status.existing_run.filter(|r| r.extendable()) else {
+        let Some(existing) = planner_status.existing_run.filter(|r| r.has_unblocked_structure()) else {
             return Err(("plannerId", "conflict"));
         };
-        if executors.is_empty() || executors.len() > existing.remaining_slots() {
+        if executor_ids.is_empty() || executor_ids.len() > existing.remaining_slots() {
             return Err(("executorIds", "invalid"));
         }
         return Ok(AssistBindMode::Extend);
     }
-    if executors.is_empty() && worktree_mode == Some(WorktreeMode::Shared) {
+    if executor_ids.is_empty() && worktree_mode == Some(WorktreeMode::Shared) {
         return Err(("worktreeMode", "invalid"));
     }
     Ok(AssistBindMode::Create)
@@ -107,6 +118,7 @@ pub(crate) fn preview_for_assist(
 struct ExistingActiveRun {
     run: Run,
     task_count: usize,
+    active_task_count: usize,
     has_pending_proposal: bool,
 }
 
@@ -118,21 +130,36 @@ impl ExistingActiveRun {
             && matches!(self.run.state.as_str(), "planning" | "blocked")
     }
 
+    fn is_active_bound_single(&self) -> bool {
+        !self.run.config.split_tasks
+            && self.run.executor_id.is_some()
+            && !self.has_pending_proposal
+            && !matches!(self.run.state.as_str(), "completed" | "stopped")
+    }
+
     fn is_extendable_split(&self) -> bool {
         self.run.config.split_tasks
             && !self.has_pending_proposal
-            && self.task_count < split::MAX_TASKS
+            && self.active_task_count < split::MAX_TASKS
+    }
+
+    fn has_unblocked_structure(&self) -> bool {
+        self.is_pending_empty_single()
+            || self.is_active_bound_single()
+            || (self.run.config.split_tasks && !self.has_pending_proposal)
     }
 
     fn extendable(&self) -> bool {
-        self.is_pending_empty_single() || self.is_extendable_split()
+        self.is_pending_empty_single() || self.is_active_bound_single() || self.is_extendable_split()
     }
 
     fn remaining_slots(&self) -> usize {
         if self.is_pending_empty_single() {
             split::MAX_TASKS
-        } else if self.is_extendable_split() {
-            split::MAX_TASKS.saturating_sub(self.task_count)
+        } else if self.is_active_bound_single() {
+            split::MAX_TASKS.saturating_sub(1)
+        } else if self.run.config.split_tasks && !self.has_pending_proposal {
+            split::MAX_TASKS.saturating_sub(self.active_task_count)
         } else {
             0
         }
@@ -145,6 +172,7 @@ impl ExistingActiveRun {
             "round": self.run.round,
             "splitTasks": self.run.config.split_tasks,
             "taskCount": self.task_count,
+            "activeTaskCount": self.active_task_count,
             "remainingSlots": self.remaining_slots(),
             "reviewEnabled": self.run.config.review_enabled,
             "reviewStatus": self.run.review_status,
@@ -218,13 +246,32 @@ fn load_active_root_runs_for_planner(
     let mut result = Vec::with_capacity(rows.len());
     for (id, owner_id, planner_id, executor_id, config_str, task, state, round, summary, reviewer_id, review_status) in rows {
         let config: Config = serde_json::from_str(&config_str).map_err(|e| e.to_string())?;
-        let task_count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM plan_execute_tasks WHERE parent_id = ?1",
-                [&id],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
+        let (task_count, active_task_count) = if config.split_tasks {
+            let total: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM plan_execute_tasks WHERE parent_id = ?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let active: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) \
+                     FROM plan_execute_tasks t \
+                     JOIN plan_execute_runs cr ON cr.id = t.run_id \
+                     WHERE t.parent_id = ?1 \
+                       AND cr.state NOT IN ('completed', 'stopped')",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            (total.max(0) as usize, active.max(0) as usize)
+        } else if executor_id.is_some() {
+            let active = usize::from(!matches!(state.as_str(), "completed" | "stopped"));
+            (1, active)
+        } else {
+            (0, 0)
+        };
         let has_pending_proposal: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM plan_execute_proposals WHERE run_id = ?1 AND state = 'pending')",
@@ -246,7 +293,8 @@ fn load_active_root_runs_for_planner(
                 round,
                 summary,
             },
-            task_count: task_count.max(0) as usize,
+            task_count,
+            active_task_count,
             has_pending_proposal,
         });
     }
@@ -580,6 +628,7 @@ pub fn prepare(app: &AppCtx, session_ids: &[String], mode: Option<&str>) -> Resu
             .map(|s| s.kind)
             .unwrap_or(SessionKind::Claude);
         json!(Config {
+            protocol_version: Some(2),
             review_enabled: Some(false),
             worktree_mode: Some(WorktreeMode::None),
             plan: RoleConfig {
@@ -858,7 +907,7 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
     }
     if executor_ids.len() > split::MAX_TASKS {
         return Err(format!(
-            "Select at most {} execution sessions",
+            "Select at most {} concurrent execution sessions at a time",
             split::MAX_TASKS
         ));
     }
@@ -965,7 +1014,7 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
     }
 
     let mode_b_run: Option<ExistingActiveRun> = if planner_status.active_role == Some("planner") {
-        let Some(existing) = planner_status.existing_run.filter(|r| r.extendable()) else {
+        let Some(existing) = planner_status.existing_run.filter(|r| r.has_unblocked_structure()) else {
             return Err(
                 "The selected planning session already has an active workflow that cannot accept additional execution sessions"
                     .into(),
@@ -976,10 +1025,19 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
                 "Select at least one execution session to add to this active workflow".into(),
             );
         }
-        if executors.len() > existing.remaining_slots() {
+        let slots = existing.remaining_slots();
+        if slots == 0 {
             return Err(format!(
-                "At most {} execution sessions can be added to this workflow (limit: {})",
-                existing.remaining_slots(),
+                "This workflow already has {} active execution sessions (concurrent limit: {}); complete or stop an active task before adding more",
+                existing.active_task_count,
+                split::MAX_TASKS
+            ));
+        }
+        if executors.len() > slots {
+            return Err(format!(
+                "At most {} execution sessions can be added right now ({} active, concurrent limit: {})",
+                slots,
+                existing.active_task_count,
                 split::MAX_TASKS
             ));
         }
@@ -1010,12 +1068,28 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
         } else {
             message_images(app, &format!("msg-{}", parent_run.id))?
         };
+        let promoted_single_exec: Option<(String, String, RoleConfig)> = if existing_info.is_active_bound_single() {
+            let first_id = existing_info.run.executor_id.as_deref().unwrap().to_owned();
+            let saved = repo::get_session(&app.db().conn.lock().unwrap(), &first_id)?;
+            let (name, role) = match saved {
+                Some(s) => {
+                    let role = resolve_session_role(app, &s)
+                        .unwrap_or_else(|_| existing_info.run.config.exec.clone());
+                    (s.name, role)
+                }
+                None => ("Execute".to_owned(), existing_info.run.config.exec.clone()),
+            };
+            Some((first_id, name, role))
+        } else {
+            None
+        };
         let mut bound_entries: Vec<(Option<String>, &Session)> = Vec::new();
         let mut tree_changed = false;
 
         {
             let mut conn = app.db().conn.lock().unwrap();
             let tx = conn.transaction().map_err(|e| e.to_string())?;
+            let mut promoted_notice = String::new();
 
             if existing_info.is_pending_empty_single() && executors.len() == 1 {
                 let exec = &executors[0];
@@ -1036,23 +1110,103 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
                 parent_run.config = next_config;
                 bound_entries.push((None, exec));
             } else {
-                // Either upgrading an empty single-task run with >= 2 executors, or appending to a split run.
+                // Either upgrading an empty or single-executor run into a split run, or appending to an active split run.
+                if let Some((first_exec_id, first_exec_name, first_exec_role)) = &promoted_single_exec {
+                    let first_task_run_id = uuid::Uuid::new_v4().to_string();
+                    let first_dispatch_id = format!("msg-{}", uuid::Uuid::new_v4());
+                    let first_task_name = truncate_chars(first_exec_name, 80);
+                    let first_task_config = Config {
+                        plan: parent_run.config.plan.clone(),
+                        exec: first_exec_role.clone(),
+                        split_tasks: false,
+                        ..parent_run.config.clone()
+                    };
+                    tx.execute(
+                        "INSERT INTO plan_execute_runs(id, owner_id, planner_id, executor_id, reviewer_id, review_status, config, task, state, round, summary) \
+                         VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                        params![
+                            first_task_run_id,
+                            parent_run.planner_id,
+                            first_exec_id,
+                            parent_run.reviewer_id,
+                            parent_run.review_status,
+                            serde_json::to_string(&first_task_config).map_err(|e| e.to_string())?,
+                            parent_run.task,
+                            parent_run.state,
+                            parent_run.round,
+                            parent_run.summary,
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    tx.execute(
+                        "INSERT INTO plan_execute_tasks(parent_id, run_id, position, name, dispatch_id, launch_pending) \
+                         VALUES (?1, ?2, 0, ?3, ?4, 0)",
+                        params![
+                            parent_run.id,
+                            first_task_run_id,
+                            first_task_name,
+                            first_dispatch_id,
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    let first_start_id = format!("msg-{first_task_run_id}");
+                    tx.execute(
+                        "INSERT INTO plan_execute_messages(id, run_id, sender_id, target_id, action, round, fingerprint, wire, origin) \
+                         VALUES (?1, ?2, ?3, ?3, 'start', 0, 'bind', ?4, '{\"role\":\"user\"}')",
+                        params![first_start_id, first_task_run_id, parent_run.planner_id, parent_run.task],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    save_images(&tx, &first_start_id, &parent_images)?;
+                    tx.execute(
+                        "UPDATE plan_execute_messages \
+                         SET run_id = ?2 \
+                         WHERE run_id = ?1 \
+                           AND NOT (action = 'start' AND round = 0) \
+                           AND fingerprint != 'bind'",
+                        params![parent_run.id, first_task_run_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    promoted_notice = format!(
+                        "Existing execution session '{}' (sessionId: {}) is now tracked under Task Workflow ID: {} (state: {}, round: {}).\n\n",
+                        first_exec_name,
+                        first_exec_id,
+                        first_task_run_id,
+                        parent_run.state,
+                        parent_run.round
+                    );
+                }
+
                 let mut next_config = parent_run.config.clone();
                 next_config.split_tasks = true;
-                next_config.worktree_mode = Some(WorktreeMode::None);
-                let next_round = parent_run.round.max(1);
+                if next_config.worktree_mode.is_none() || next_config.worktree_mode == Some(WorktreeMode::Shared) {
+                    next_config.worktree_mode = Some(WorktreeMode::None);
+                }
+                let next_round = if promoted_single_exec.is_some() {
+                    1
+                } else {
+                    parent_run.round.max(1)
+                };
+                let next_review_status = if promoted_single_exec.is_some() {
+                    next_config.initial_review_status().to_owned()
+                } else {
+                    parent_run.review_status.clone()
+                };
                 tx.execute(
-                    "UPDATE plan_execute_runs SET executor_id = NULL, config = ?2, state = 'executing', round = ?3 WHERE id = ?1",
+                    "UPDATE plan_execute_runs SET executor_id = NULL, config = ?2, state = 'executing', round = ?3, summary = CASE WHEN ?4 THEN '' ELSE summary END, review_status = ?5 WHERE id = ?1",
                     params![
                         parent_run.id,
                         serde_json::to_string(&next_config).map_err(|e| e.to_string())?,
-                        next_round
+                        next_round,
+                        promoted_single_exec.is_some(),
+                        next_review_status,
                     ],
                 )
                 .map_err(|e| e.to_string())?;
+                parent_run.executor_id = None;
                 parent_run.config = next_config.clone();
                 parent_run.round = next_round;
                 parent_run.state = "executing".into();
+                parent_run.review_status = next_review_status;
 
                 let start_pos: i64 = tx
                     .query_row(
@@ -1124,8 +1278,8 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
                 format!("Additional user instructions:\n{}", req.prompt)
             };
             let body = format!(
-                "New existing execution session(s) have been bound to this workflow.\nWorkflow ID: {}\nRound: {}\n\nNewly bound execution sessions:\n{}\n\n{}",
-                parent_run.id, parent_run.round, list_text, extra_prompt
+                "New existing execution session(s) have been bound to this workflow.\nWorkflow ID: {}\nRound: {}\n\n{}Newly bound execution sessions:\n{}\n\n{}\n\nAfter dispatching: {}",
+                parent_run.id, parent_run.round, promoted_notice, list_text, extra_prompt, WAIT_FOR_CHILD_REPORT_NOTE
             );
             let origin = json!({
                 "name": "VelaTerm",
@@ -1211,6 +1365,7 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
         };
 
         let config = Config {
+            protocol_version: Some(req.config.protocol_version.unwrap_or(2)),
             review_enabled,
             review: review_role,
             worktree_mode,
@@ -1358,9 +1513,9 @@ pub fn apply(app: &AppCtx, req: &BindRequest) -> Result<Value, String> {
         (run_id, restore, tree_changed)
     };
 
-    if tree_changed {
-        app.emit(crate::host::TREE_CHANGED, ());
-    }
+    let _ = tree_changed;
+    // Always notify clients so `orchestrationRole` on bound sessions refreshes even without reparenting.
+    app.emit(crate::host::TREE_CHANGED, ());
     sync_session_states(app);
     let delivery = if req.skip_planner_notification {
         json!({
@@ -1557,9 +1712,9 @@ mod tests {
         assert!(bound["run"]["config"].get("splitTasks").is_none());
         assert_eq!(bound["delivery"]["delivery"], "sent");
 
-        // Before dispatch: executor awaits parent, planner is alertable (None).
+        // Before dispatch: v2 executor stands by at round 0, planner is alertable (None).
         let states = crate::session_state::snapshot();
-        assert_eq!(states["e1"].workflow_wait.as_deref(), Some("parent"));
+        assert_eq!(states["e1"].workflow_wait.as_deref(), Some("exec_standby"));
         assert_eq!(states.get("p1").and_then(|s| s.workflow_wait.as_deref()), None);
 
         // Round 1 dispatch reuses existing E1 and injects full executor protocol header.
@@ -1573,6 +1728,10 @@ mod tests {
         let dispatched = action(&app, &flow_req("p1", &req_id, "dispatch", 1, "Build module A")).unwrap();
         assert_eq!(dispatched["delivery"], "sent");
         assert_eq!(dispatched["targetSessionId"], "e1");
+        assert!(dispatched["note"]
+            .as_str()
+            .unwrap_or("")
+            .contains("wait for child sessions to report back"));
         assert_eq!(dispatched["run"]["state"], "executing");
         assert_eq!(dispatched["run"]["round"], 1);
         let after_sessions: i64 = app
@@ -1592,14 +1751,14 @@ mod tests {
         assert!(exec_msg.contains("Round: 1"));
         assert!(exec_msg.contains("Build module A"));
 
-        // While executing: planner awaits children, executor awaits parent.
+        // While executing: planner awaits children, v2 executor enters active workflow mode.
         let states = crate::session_state::snapshot();
         assert_eq!(states["p1"].workflow_wait.as_deref(), Some("children"));
-        assert_eq!(states["e1"].workflow_wait.as_deref(), Some("parent"));
+        assert_eq!(states["e1"].workflow_wait.as_deref(), Some("exec_active"));
 
         // Executor submits report via vtell --report (auto-resolving unique workflow).
         let reported = send_report(&app, "e1", 1, "Module A implemented and verified").unwrap();
-        assert_eq!(reported["run"]["state"], "summarizing");
+        assert_eq!(reported["run"]["state"], "reported");
         let states = crate::session_state::snapshot();
         assert_eq!(states.get("p1").and_then(|s| s.workflow_wait.as_deref()), None);
 
@@ -1665,10 +1824,10 @@ mod tests {
         assert_eq!(tasks[0]["run"]["state"], "planning");
         assert_eq!(tasks[1]["run"]["state"], "planning");
 
-        // Immediately after bind: executors await parent, planner remains alertable until it dispatches.
+        // Immediately after bind: executors stand by at round 0, planner remains alertable until it dispatches.
         let states = crate::session_state::snapshot();
-        assert_eq!(states["e1"].workflow_wait.as_deref(), Some("parent"));
-        assert_eq!(states["e2"].workflow_wait.as_deref(), Some("parent"));
+        assert_eq!(states["e1"].workflow_wait.as_deref(), Some("exec_standby"));
+        assert_eq!(states["e2"].workflow_wait.as_deref(), Some("exec_standby"));
         assert_eq!(states.get("p1").and_then(|s| s.workflow_wait.as_deref()), None);
 
         // Dispatch both tasks; planner now awaits children.
@@ -1679,50 +1838,33 @@ mod tests {
             Some("children")
         );
 
-        // E1 reports -> reviewer created -> attach inert peer for reviewer -> retry report delivery.
-        let rep1 = flow_req("e1", &t1_id, "report", 1, "Task 1 done");
-        assert!(crate::agent::tell::send(
-            &app,
-            &crate::agent::tell::Request {
-                session_id: "e1".into(),
-                target: None,
-                report: true,
-                steer: false,
-                round: Some(1),
-                message_id: rep1.message_id.clone(),
-                text: rep1.text.clone(),
-            }
-        )
-        .unwrap_err()
-        .contains("saved"));
+        // In v2, E1 and E2 report back exclusively to planner p1 (`reported`).
+        let r1_res = send_report(&app, "e1", 1, "Task 1 done").unwrap();
+        assert_eq!(r1_res["run"]["state"], "reported");
+        let r2_res = send_report(&app, "e2", 1, "Task 2 done").unwrap();
+        assert_eq!(r2_res["run"]["state"], "reported");
+
+        // Planner explicitly submits Task 1 for review via vflow review -> reviewer created -> attach peer -> replay.
+        let rev1_req = flow_req("p1", &t1_id, "review", 1, "Audit Task 1");
+        assert!(action(&app, &rev1_req).unwrap_err().contains("saved"));
         let status1 = action(&app, &flow_req("p1", &t1_id, "status", 0, "")).unwrap();
         let rev_id = status1["run"]["reviewerId"].as_str().unwrap().to_owned();
         attach_peer(&app, &rev_id);
-        crate::agent::tell::send(
-            &app,
-            &crate::agent::tell::Request {
-                session_id: "e1".into(),
-                target: None,
-                report: true,
-                steer: false,
-                round: Some(1),
-                message_id: rep1.message_id.clone(),
-                text: rep1.text.clone(),
-            },
-        )
-        .unwrap();
-        send_report(&app, "e2", 1, "Task 2 done").unwrap();
+        action(&app, &rev1_req).unwrap();
+        action(&app, &flow_req("p1", &t2_id, "review", 1, "Audit Task 2")).unwrap();
 
-        // Reviewer accepts both tasks, planner finishes both tasks -> integrated review triggers.
+        // Reviewer accepts both tasks, planner finishes both tasks -> split parent reaches `reported`.
         action(&app, &flow_req(&rev_id, &t1_id, "accept", 1, "Task 1 passed")).unwrap();
         action(&app, &flow_req(&rev_id, &t2_id, "accept", 1, "Task 2 passed")).unwrap();
         action(&app, &flow_req("p1", &t1_id, "finish", 1, "Task 1 complete")).unwrap();
         action(&app, &flow_req("p1", &t2_id, "finish", 1, "Task 2 complete")).unwrap();
 
         let parent_status = action(&app, &flow_req("p1", &req_id, "status", 0, "")).unwrap();
-        assert_eq!(parent_status["run"]["state"], "reviewing");
+        assert_eq!(parent_status["run"]["state"], "reported");
 
-        // Reviewer accepts integrated delivery, planner finishes overall workflow.
+        // Planner submits integrated delivery via vflow review, reviewer accepts, planner finishes overall workflow.
+        let parent_rev = action(&app, &flow_req("p1", &req_id, "review", 1, "Audit integrated delivery")).unwrap();
+        assert_eq!(parent_rev["run"]["state"], "reviewing");
         action(&app, &flow_req(&rev_id, &req_id, "accept", 1, "Integrated delivery passed")).unwrap();
         let final_res = action(&app, &flow_req("p1", &req_id, "finish", 1, "Overall delivery complete")).unwrap();
         assert_eq!(final_res["run"]["state"], "completed");
@@ -1889,8 +2031,47 @@ mod tests {
         apply(&app, &make_req("p_chat", vec!["ex_0"])).unwrap();
         assert!(apply(&app, &make_req("ex_0", vec![])).unwrap_err().contains("already an executor"));
         assert!(apply(&app, &make_req("ex_1", vec!["ex_0"])).unwrap_err().contains("already belongs to an active workflow"));
-        // p_chat already has a bound single executor, so it cannot be extended.
-        assert!(apply(&app, &make_req("p_chat", vec!["ex_1"])).unwrap_err().contains("cannot accept additional"));
+        // With 1 active executor already bound on p_chat, adding 12 more at once exceeds the 12 concurrent limit (only 11 slots left).
+        let twelve_more: Vec<&str> = vec![
+            "ex_1", "ex_2", "ex_3", "ex_4", "ex_5", "ex_6",
+            "ex_7", "ex_8", "ex_9", "ex_10", "ex_11", "ex_12",
+        ];
+        assert!(apply(&app, &make_req("p_chat", twelve_more)).unwrap_err().contains("At most 11"));
+
+        // A split planner with a pending unconfirmed task proposal cannot accept bound executors until resolved.
+        seed(&app, "p_prop", "Proposal Plan", "antigravity", "chat", None, 40);
+        attach_peer(&app, "p_prop");
+        let prop_run = apply(
+            &app,
+            &BindRequest {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                planner_id: "p_prop".into(),
+                executor_ids: vec![],
+                prompt: "Plan split".into(),
+                images: vec![],
+                reparent_executors: false,
+                skip_planner_notification: true,
+                config: Config {
+                    split_tasks: true,
+                    review_enabled: Some(false),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+        let prop_run_id = prop_run["run"]["id"].as_str().unwrap();
+        action(
+            &app,
+            &flow_req(
+                "p_prop",
+                prop_run_id,
+                "propose",
+                0,
+                r#"{"tasks":[{"name":"T1","prompt":"Do T1"}]}"#,
+            ),
+        )
+        .unwrap();
+        assert!(apply(&app, &make_req("p_prop", vec!["ex_1"])).unwrap_err().contains("cannot accept additional"));
 
         cleanup(app);
     }
@@ -2030,5 +2211,289 @@ mod tests {
         assert_eq!(p_active["executorIds"], json!(["w1", "w3"]));
 
         cleanup(app);
+    }
+
+    #[test]
+    fn bind_enforces_concurrent_active_limit_and_releases_slots_across_waves() {
+        let _lock = crate::session_state::test_lock();
+        let app = test_app("concurrent-waves");
+        seed(&app, "agy_cmd", "Antigravity Commander", "antigravity", "chat", None, 1);
+        attach_peer(&app, "agy_cmd");
+
+        let kinds = ["antigravity", "claude", "codex"];
+        for i in 0..16 {
+            let sid = format!("w_{i}");
+            seed(&app, &sid, &format!("Story {i}"), kinds[i % kinds.len()], "chat", None, 10 + i as i64);
+            attach_peer(&app, &sid);
+        }
+
+        // Wave 1: Bind 12 concurrent execution sessions (reaching the concurrent active limit).
+        let root_id = uuid::Uuid::new_v4().to_string();
+        let wave1_ids: Vec<String> = (0..12).map(|i| format!("w_{i}")).collect();
+        let wave1 = apply(
+            &app,
+            &BindRequest {
+                request_id: root_id.clone(),
+                planner_id: "agy_cmd".into(),
+                executor_ids: wave1_ids,
+                prompt: "Wave 1 stories".into(),
+                images: vec![],
+                reparent_executors: false,
+                skip_planner_notification: true,
+                config: Config {
+                    review_enabled: Some(false),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(wave1["tasks"].as_array().unwrap().len(), 12);
+
+        // While all 12 tasks remain active, remainingSlots is 0 and adding a 13th concurrent executor is rejected.
+        let prep_full = prepare(&app, &["agy_cmd".into()], None).unwrap();
+        let cmd_full = prep_full["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "agy_cmd")
+            .unwrap();
+        assert_eq!(cmd_full["extendablePlanner"], false);
+        assert_eq!(cmd_full["existingRun"]["taskCount"], 12);
+        assert_eq!(cmd_full["existingRun"]["activeTaskCount"], 12);
+        assert_eq!(cmd_full["existingRun"]["remainingSlots"], 0);
+        assert_eq!(
+            preview_for_assist(&app, "agy_cmd", &["w_12".into()], None),
+            Err(("executorIds", "invalid"))
+        );
+        let err_full = apply(
+            &app,
+            &BindRequest {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                planner_id: "agy_cmd".into(),
+                executor_ids: vec!["w_12".into()],
+                prompt: String::new(),
+                images: vec![],
+                reparent_executors: false,
+                skip_planner_notification: true,
+                config: Config::default(),
+            },
+        )
+        .unwrap_err();
+        assert!(err_full.contains("12 active execution sessions"));
+
+        // Complete 3 tasks from Wave 1 -> frees 3 concurrency slots even though cumulative taskCount is 12.
+        let wave1_tasks = wave1["tasks"].as_array().unwrap().clone();
+        for idx in 0..3 {
+            let tid = wave1_tasks[idx]["run"]["id"].as_str().unwrap();
+            let eid = wave1_tasks[idx]["run"]["executorId"].as_str().unwrap();
+            action(&app, &flow_req("agy_cmd", tid, "dispatch", 1, "Implement story")).unwrap();
+            send_report(&app, eid, 1, "Story delivered").unwrap();
+            action(&app, &flow_req("agy_cmd", tid, "finish", 1, "Story summarized")).unwrap();
+        }
+
+        let prep_freed = prepare(&app, &["agy_cmd".into()], None).unwrap();
+        let cmd_freed = prep_freed["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "agy_cmd")
+            .unwrap();
+        assert_eq!(cmd_freed["extendablePlanner"], true);
+        assert_eq!(cmd_freed["existingRun"]["taskCount"], 12);
+        assert_eq!(cmd_freed["existingRun"]["activeTaskCount"], 9);
+        assert_eq!(cmd_freed["existingRun"]["remainingSlots"], 3);
+
+        // Trying to add 4 executors when only 3 slots are open is rejected; adding 3 succeeds under the same root_id.
+        assert!(apply(
+            &app,
+            &BindRequest {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                planner_id: "agy_cmd".into(),
+                executor_ids: vec!["w_12".into(), "w_13".into(), "w_14".into(), "w_15".into()],
+                prompt: String::new(),
+                images: vec![],
+                reparent_executors: false,
+                skip_planner_notification: true,
+                config: Config::default(),
+            },
+        )
+        .unwrap_err()
+        .contains("At most 3"));
+
+        let wave2 = apply(
+            &app,
+            &BindRequest {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                planner_id: "agy_cmd".into(),
+                executor_ids: vec!["w_12".into(), "w_13".into(), "w_14".into()],
+                prompt: "Wave 2 stories".into(),
+                images: vec![],
+                reparent_executors: false,
+                skip_planner_notification: true,
+                config: Config::default(),
+            },
+        )
+        .unwrap();
+        assert_eq!(wave2["run"]["id"], root_id);
+        let all_tasks = wave2["tasks"].as_array().unwrap().clone();
+        assert_eq!(all_tasks.len(), 15);
+
+        // Complete the remaining 12 active tasks (indices 3..15), then add a 16th session in Wave 3 and complete overall.
+        for idx in 3..15 {
+            let tid = all_tasks[idx]["run"]["id"].as_str().unwrap();
+            let eid = all_tasks[idx]["run"]["executorId"].as_str().unwrap();
+            action(&app, &flow_req("agy_cmd", tid, "dispatch", 1, "Implement story")).unwrap();
+            send_report(&app, eid, 1, "Story delivered").unwrap();
+            action(&app, &flow_req("agy_cmd", tid, "finish", 1, "Story summarized")).unwrap();
+        }
+        // Even after all 15 tasks completed (parent entered `summarizing`), Wave 3 can still append w_15 and return parent to `executing`.
+        let wave3 = apply(
+            &app,
+            &BindRequest {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                planner_id: "agy_cmd".into(),
+                executor_ids: vec!["w_15".into()],
+                prompt: "Wave 3 final story".into(),
+                images: vec![],
+                reparent_executors: false,
+                skip_planner_notification: true,
+                config: Config::default(),
+            },
+        )
+        .unwrap();
+        assert_eq!(wave3["run"]["id"], root_id);
+        assert_eq!(wave3["run"]["state"], "executing");
+        assert_eq!(wave3["tasks"].as_array().unwrap().len(), 16);
+
+        let t15_id = wave3["tasks"][15]["run"]["id"].as_str().unwrap();
+        action(&app, &flow_req("agy_cmd", t15_id, "dispatch", 1, "Final story")).unwrap();
+        send_report(&app, "w_15", 1, "Final story delivered").unwrap();
+        action(&app, &flow_req("agy_cmd", t15_id, "finish", 1, "Final story summarized")).unwrap();
+
+        let finished = action(&app, &flow_req("agy_cmd", &root_id, "finish", 1, "All 16 stories complete")).unwrap();
+        assert_eq!(finished["run"]["state"], "completed");
+
+        cleanup(app);
+    }
+
+    #[test]
+    fn bind_upgrades_active_single_executor_to_split_preserving_in_flight_handoff() {
+        let _lock = crate::session_state::test_lock();
+        let app = test_app("single-upgrade");
+        seed(&app, "plan", "Commander", "antigravity", "chat", None, 1);
+        seed(&app, "e0", "First Story", "antigravity", "chat", Some("plan"), 2);
+        seed(&app, "e1", "Second Story", "claude", "chat", Some("plan"), 3);
+        seed(&app, "e2", "Third Story", "codex", "chat", Some("plan"), 4);
+        for id in ["plan", "e0", "e1", "e2"] {
+            attach_peer(&app, id);
+        }
+
+        // Start by binding only 1 executor (single-executor workflow) and dispatch round 1 to e0.
+        let root_id = uuid::Uuid::new_v4().to_string();
+        apply(
+            &app,
+            &BindRequest {
+                request_id: root_id.clone(),
+                planner_id: "plan".into(),
+                executor_ids: vec!["e0".into()],
+                prompt: "Story 0".into(),
+                images: vec![],
+                reparent_executors: false,
+                skip_planner_notification: true,
+                config: Config {
+                    review_enabled: Some(false),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+        action(&app, &flow_req("plan", &root_id, "dispatch", 1, "Implement Story 0")).unwrap();
+
+        let prep = prepare(&app, &["plan".into()], None).unwrap();
+        let p_cand = prep["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "plan")
+            .unwrap();
+        assert_eq!(p_cand["extendablePlanner"], true);
+        assert_eq!(p_cand["existingRun"]["activeTaskCount"], 1);
+        assert_eq!(p_cand["existingRun"]["remainingSlots"], 11);
+
+        // Append e1 and e2 while e0 is mid-flight (`executing`, round 1).
+        let upgraded = apply(
+            &app,
+            &BindRequest {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                planner_id: "plan".into(),
+                executor_ids: vec!["e1".into(), "e2".into()],
+                prompt: "Add Stories 1 and 2".into(),
+                images: vec![],
+                reparent_executors: false,
+                skip_planner_notification: false,
+                config: Config::default(),
+            },
+        )
+        .unwrap();
+        assert_eq!(upgraded["run"]["id"], root_id);
+        assert_eq!(upgraded["run"]["config"]["splitTasks"], true);
+        assert!(upgraded["run"]["executorId"].is_null());
+        let tasks = upgraded["tasks"].as_array().unwrap().clone();
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks[0]["run"]["executorId"], "e0");
+        assert_eq!(tasks[0]["run"]["state"], "executing");
+        assert_eq!(tasks[0]["run"]["round"], 1);
+        assert_eq!(tasks[1]["run"]["executorId"], "e1");
+        assert_eq!(tasks[1]["run"]["state"], "planning");
+        assert_eq!(tasks[2]["run"]["executorId"], "e2");
+        assert_eq!(tasks[2]["run"]["state"], "planning");
+
+        // e0 submits its round-1 report directly without re-dispatching; it resolves automatically to task 0.
+        let t0_id = tasks[0]["run"]["id"].as_str().unwrap();
+        let t1_id = tasks[1]["run"]["id"].as_str().unwrap();
+        let t2_id = tasks[2]["run"]["id"].as_str().unwrap();
+        let rep0 = send_report(&app, "e0", 1, "Story 0 done").unwrap();
+        assert_eq!(rep0["run"]["id"], t0_id);
+        assert_eq!(rep0["run"]["state"], "reported");
+
+        action(&app, &flow_req("plan", t1_id, "dispatch", 1, "Implement Story 1")).unwrap();
+        action(&app, &flow_req("plan", t2_id, "dispatch", 1, "Implement Story 2")).unwrap();
+        send_report(&app, "e1", 1, "Story 1 done").unwrap();
+        send_report(&app, "e2", 1, "Story 2 done").unwrap();
+
+        for tid in [t0_id, t1_id, t2_id] {
+            action(&app, &flow_req("plan", tid, "finish", 1, "Task summary")).unwrap();
+        }
+        let done = action(&app, &flow_req("plan", &root_id, "finish", 1, "All 3 stories delivered")).unwrap();
+        assert_eq!(done["run"]["state"], "completed");
+
+        cleanup(app);
+    }
+
+    #[test]
+    fn integrated_review_compacts_large_multi_wave_task_lists() {
+        let mut fake_tasks = Vec::new();
+        let big_prompt = "P".repeat(1200);
+        let big_summary = "S".repeat(800);
+        for i in 0..80 {
+            fake_tasks.push(json!({
+                "name": format!("Story {i}"),
+                "prompt": big_prompt,
+                "run": {
+                    "id": format!("task-run-{i}"),
+                    "round": 1,
+                    "executorId": format!("exec-{i}"),
+                    "summary": big_summary,
+                },
+                "executor": {
+                    "cwd": "/workspace",
+                    "worktreePath": Value::Null,
+                },
+            }));
+        }
+        let formatted = super::super::review::format_integrated_tasks(&fake_tasks);
+        assert!(formatted.contains("Total completed tasks: 80"));
+        assert!(formatted.contains("taskWorkflowId=task-run-0"));
+        assert!(formatted.len() <= 50_000, "formatted index must stay bounded, got {}", formatted.len());
     }
 }

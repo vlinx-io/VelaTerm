@@ -707,6 +707,9 @@ pub struct ChatSnapshot {
     pub queue: Vec<QueuedMessage>,
     /// Permission questions still waiting for an answer.
     pub permissions: Vec<Value>,
+    /// Runtime tool permissions delegated from active v2 child workers to this planning session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delegated_permissions: Vec<Value>,
     /// Slash commands and skills this agent offers, as reported at startup.
     pub commands: Vec<Value>,
     /// Settings `/config` accepts, for completing it.
@@ -1366,6 +1369,8 @@ pub struct ChatManager {
     antigravity_401_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Per-session runtime preamble / extra MCP / read-only overrides configured by plugins.
     plugin_overrides: Mutex<HashMap<String, PluginRuntimeOverrides>>,
+    /// Maps `(worker_session_id, request_id) -> planner_session_id` for active delegated permissions.
+    delegated_owners: Mutex<HashMap<(String, String), String>>,
 }
 
 #[derive(Debug)]
@@ -1407,11 +1412,145 @@ impl ChatManager {
         self.sessions.lock().unwrap().clear();
         self.session_starts.lock().unwrap().clear();
         self.permission_restarts.lock().unwrap().clear();
+        self.delegated_owners.lock().unwrap().clear();
         self.closing.store(false, Ordering::Relaxed);
     }
 
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Return all pending runtime tool permissions delegated from active v2 child workers to `planner_id`.
+    pub fn delegated_permissions_for_planner(&self, app: &AppCtx, planner_id: &str) -> Vec<Value> {
+        let workers = crate::agent::plan_execute::active_v2_workers_for_planner(app, planner_id);
+        if workers.is_empty() {
+            return Vec::new();
+        }
+        let sessions = self.sessions.lock().unwrap();
+        let mut out = Vec::new();
+        for worker in workers {
+            let Some(proc) = sessions.get(&worker.session_id).cloned() else { continue };
+            let perms: Vec<Value> = proc.permissions.lock().unwrap().values().cloned().collect();
+            for request in perms {
+                if request.get("tool_name").and_then(Value::as_str) == Some("AskUserQuestion") {
+                    continue;
+                }
+                out.push(delegated_permission_item(&worker, &request));
+            }
+        }
+        out
+    }
+
+    /// Reconcile delegated v2 worker permissions across all live processes, emitting planner-side
+    /// delegation/resolution events and updating planner `session_state` Asking/Pending indicators.
+    pub fn sync_all_delegated_permissions(&self, app: &AppCtx) {
+        let live_with_perms: Vec<(String, Vec<(String, Value)>)> = {
+            let sessions = self.sessions.lock().unwrap();
+            sessions
+                .iter()
+                .filter_map(|(sid, proc)| {
+                    let guard = proc.permissions.lock().unwrap();
+                    if guard.is_empty() {
+                        return None;
+                    }
+                    let items: Vec<(String, Value)> = guard
+                        .iter()
+                        .filter(|(_, req)| {
+                            req.get("tool_name").and_then(Value::as_str) != Some("AskUserQuestion")
+                        })
+                        .map(|(id, req)| (id.clone(), req.clone()))
+                        .collect();
+                    (!items.is_empty()).then(|| (sid.clone(), items))
+                })
+                .collect()
+        };
+
+        if live_with_perms.is_empty() && self.delegated_owners.lock().unwrap().is_empty() {
+            crate::session_state::sync_delegated_permissions(app, HashMap::new());
+            return;
+        }
+
+        let mut active_keys: HashSet<(String, String)> = HashSet::new();
+        let mut counts: HashMap<String, (usize, Option<String>)> = HashMap::new();
+        let mut to_emit_delegated: Vec<(String, Value)> = Vec::new();
+        let mut to_emit_resolved: Vec<(String, String, String)> = Vec::new();
+
+        for (worker_id, requests) in live_with_perms {
+            if let Some(meta) = crate::agent::plan_execute::active_v2_worker_planner(app, &worker_id) {
+                let entry = counts
+                    .entry(meta.planner_id.clone())
+                    .or_insert_with(|| (0, self.planner_kind_str(app, &meta.planner_id)));
+                entry.0 += requests.len();
+                let mut owners = self.delegated_owners.lock().unwrap();
+                for (req_id, req) in requests {
+                    let key = (worker_id.clone(), req_id.clone());
+                    active_keys.insert(key.clone());
+                    let prev = owners.insert(key, meta.planner_id.clone());
+                    if let Some(old_planner) = prev.as_deref() {
+                        if old_planner != meta.planner_id {
+                            to_emit_resolved.push((
+                                old_planner.to_string(),
+                                worker_id.clone(),
+                                req_id.clone(),
+                            ));
+                        }
+                    }
+                    if prev.as_deref() != Some(meta.planner_id.as_str()) {
+                        to_emit_delegated.push((
+                            meta.planner_id.clone(),
+                            delegated_permission_item(&meta, &req),
+                        ));
+                    }
+                }
+            }
+        }
+
+        {
+            let mut owners = self.delegated_owners.lock().unwrap();
+            let stale: Vec<((String, String), String)> = owners
+                .iter()
+                .filter(|(k, _)| !active_keys.contains(*k))
+                .map(|(k, p)| (k.clone(), p.clone()))
+                .collect();
+            for ((worker_id, req_id), old_planner) in stale {
+                owners.remove(&(worker_id.clone(), req_id.clone()));
+                to_emit_resolved.push((old_planner, worker_id, req_id));
+            }
+        }
+
+        for (planner_id, worker_id, req_id) in to_emit_resolved {
+            emit(
+                app,
+                &planner_id,
+                json!({
+                    "type": "delegatedPermissionResolved",
+                    "sessionId": worker_id,
+                    "id": req_id,
+                }),
+            );
+        }
+        for (planner_id, delegated) in to_emit_delegated {
+            emit(
+                app,
+                &planner_id,
+                json!({
+                    "type": "delegatedPermission",
+                    "delegated": delegated,
+                }),
+            );
+        }
+        crate::session_state::sync_delegated_permissions(app, counts);
+    }
+
+    fn planner_kind_str(&self, app: &AppCtx, planner_id: &str) -> Option<String> {
+        if let Some(proc) = self.sessions.lock().unwrap().get(planner_id) {
+            return Some(proc.kind.as_str().to_string());
+        }
+        let conn = app.db().conn.lock().ok()?;
+        crate::db::repo::get_session_kind(&conn, planner_id)
+            .ok()
+            .flatten()
+            .map(|k| k.as_str().to_string())
     }
 
     /// Whether a live process is behind this conversation right now.
@@ -1424,6 +1563,16 @@ impl ChatManager {
             .unwrap()
             .get(session_id)
             .is_some_and(|proc| proc.alive.load(Ordering::Relaxed))
+    }
+
+    /// Number of chat sessions currently backed by a live protocol process.
+    pub fn active_count(&self) -> usize {
+        self.sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|proc| proc.alive.load(Ordering::Relaxed))
+            .count()
     }
 
     /// Whether any process is running behind this conversation right now, including an unattached
@@ -1819,9 +1968,9 @@ impl ChatManager {
             crate::db::repo::get_fork_pending(&conn, session_id)?
         };
         // ZCode's desktop release runs its bundled agent through the app's own binary; see `agent::zcode`.
-        // Refresh the cached built-in provider config first so newly published models appear immediately.
+        // Refresh the cached built-in provider config in the background so cold startup never blocks on HTTP.
         if kind == SessionKind::Zcode {
-            crate::agent::zcode::refresh_builtin_config(bin);
+            crate::agent::zcode::refresh_builtin_config_async(bin);
         }
         let plugin_override = self.plugin_overrides.lock().unwrap().get(session_id).cloned();
         let mut cmd = if kind == SessionKind::Zcode { crate::agent::zcode::command(bin) } else { crate::host::command(bin) };
@@ -1962,6 +2111,10 @@ impl ChatManager {
         crate::agent::executable::prepare_command(&mut cmd, bin);
         // Read with the environment the agent gets, which decides where its account is kept.
         let zcode_account = (kind == SessionKind::Zcode).then(|| crate::agent::zcode_account::Account::for_command(&cmd)).flatten();
+        let zcode_cached_models = (kind == SessionKind::Zcode)
+            .then(|| crate::agent::zcode::peek_cached_models(bin, &cmd))
+            .flatten()
+            .unwrap_or_default();
         let version = crate::agent::version::installed(bin);
         let mut owner = match super::ownership::Owner::acquire(app, session_id,
             resume.filter(|_| !fork).map(|id|format!("{}:{id}",kind.as_str())))
@@ -2194,7 +2347,12 @@ impl ChatManager {
                 proc.pi.lock().unwrap().variant = pi_protocol::PiVariant::of(kind);
                 pi::bootstrap(&proc);
             }
-            SessionKind::Zcode => zcode::bootstrap(&proc, zcode_account, fork),
+            SessionKind::Zcode => {
+                if !zcode_cached_models.is_empty() {
+                    proc.zcode.lock().unwrap().models = zcode_cached_models;
+                }
+                zcode::bootstrap(&proc, zcode_account, fork);
+            }
             kind if acp_protocol::supported(kind) => {
                 let initial_collab = proc.collaboration_mode.lock().unwrap().clone();
                 acp::bootstrap(app, &proc, resume, cwd, initial_collab.as_deref().or(collaboration_mode));
@@ -2596,6 +2754,12 @@ impl ChatManager {
         {
             return Err("agent_sign_in_required:antigravity".into());
         }
+        if proc.kind == SessionKind::Zcode
+            && !proc.ready.load(Ordering::Relaxed)
+            && proc.zcode.lock().unwrap().startup_failed
+        {
+            return Err("This session has no running agent".into());
+        }
         if !proc.kind.uses_opencode() && proc.ready.load(Ordering::Relaxed) && proc.stdin.lock().unwrap().is_none() {
             return Err("The agent's input stream has closed. Restart its process before sending a message.".into());
         }
@@ -2633,7 +2797,7 @@ impl ChatManager {
         }
         if !proc.ready.load(Ordering::Relaxed) {
             let mut fell_through_to_ready = false;
-            if proc.kind == SessionKind::Antigravity && !turn.running {
+            if matches!(proc.kind, SessionKind::Antigravity | SessionKind::Zcode) && !turn.running {
                 let sent_at = now_ms();
                 let commands = proc.commands.lock().unwrap().clone();
                 let normalized = skills::native_text(text, &commands);
@@ -2655,9 +2819,10 @@ impl ChatManager {
                     Parked,
                     AlreadyReady,
                     AuthBlocked,
+                    StartupFailed,
                     TurnBusy,
                 }
-                let parked = {
+                let parked = if proc.kind == SessionKind::Antigravity {
                     let mut turn = proc.turn.lock().unwrap();
                     let mut acp = proc.acp.lock().unwrap();
                     if acp.startup_failed || auth::blocks_queue(proc) {
@@ -2678,6 +2843,27 @@ impl ChatManager {
                         });
                         StartupPark::Parked
                     }
+                } else {
+                    let mut turn = proc.turn.lock().unwrap();
+                    let mut zcode = proc.zcode.lock().unwrap();
+                    if zcode.startup_failed {
+                        StartupPark::StartupFailed
+                    } else if zcode.startup_finished || proc.ready.load(Ordering::Relaxed) {
+                        StartupPark::AlreadyReady
+                    } else if turn.running {
+                        StartupPark::TurnBusy
+                    } else {
+                        turn.running = true;
+                        turn.interrupted = false;
+                        turn.started_at = Some(sent_at);
+                        zcode.startup_prompt = Some(zcode::StartupPrompt {
+                            id: row_id.clone(),
+                            text: text.to_string(),
+                            images: images.clone(),
+                            sent_at,
+                        });
+                        StartupPark::Parked
+                    }
                 };
                 match parked {
                     StartupPark::AuthBlocked => {
@@ -2686,6 +2872,13 @@ impl ChatManager {
                             let _ = super::submissions::abort_dispatch(&app.db().conn.lock().unwrap(), session_id, id);
                         }
                         return Err("agent_sign_in_required:antigravity".into());
+                    }
+                    StartupPark::StartupFailed => {
+                        proc.timeline.lock().unwrap().remove_row(&row_id);
+                        if let Some(id) = message_id {
+                            let _ = super::submissions::abort_dispatch(&app.db().conn.lock().unwrap(), session_id, id);
+                        }
+                        return Err("This session has no running agent".into());
                     }
                     StartupPark::AlreadyReady => {
                         proc.timeline.lock().unwrap().remove_row(&row_id);
@@ -2730,6 +2923,9 @@ impl ChatManager {
                 {
                     return Err("agent_sign_in_required:antigravity".into());
                 }
+                if proc.kind == SessionKind::Zcode && proc.zcode.lock().unwrap().startup_failed {
+                    return Err("This session has no running agent".into());
+                }
                 drop(turn);
                 let item = QueuedMessage {
                     id: message_id.map(str::to_owned).unwrap_or_else(|| format!("q-{}", proc.next_request.fetch_add(1, Ordering::Relaxed))),
@@ -2738,9 +2934,14 @@ impl ChatManager {
                 };
                 let mut turn=proc.turn.lock().unwrap();
                 *attempted = true;
-                if behavior == "interrupt" && proc.kind == SessionKind::Antigravity {
+                if behavior == "interrupt" && matches!(proc.kind, SessionKind::Antigravity | SessionKind::Zcode) {
                     turn.waiting.insert(0, item);
-                    if proc.acp.lock().unwrap().startup_prompt.take().is_some() {
+                    let took = if proc.kind == SessionKind::Antigravity {
+                        proc.acp.lock().unwrap().startup_prompt.take().is_some()
+                    } else {
+                        proc.zcode.lock().unwrap().startup_prompt.take().is_some()
+                    };
+                    if took {
                         turn.running = false;
                         turn.started_at = None;
                         drop(turn);
@@ -3037,7 +3238,7 @@ impl ChatManager {
                         children: Vec::new(),
                     });
                 }
-                emit(app, session_id, json!({"type":"permissionResolved","id":request_id}));
+                emit_permission_resolved(app, session_id, request_id);
                 emit_state(app, session_id, AgentState::Working);
                 return Ok(());
             }
@@ -3053,14 +3254,14 @@ impl ChatManager {
                 };
                 proc.write(&protocol::elicitation_response(request_id, action, updated_input))?;
                 proc.permissions.lock().unwrap().remove(request_id);
-                emit(app, session_id, json!({"type":"permissionResolved","id":request_id}));
+                emit_permission_resolved(app, session_id, request_id);
                 emit_state(app, session_id, AgentState::Working);
                 return Ok(());
             }
             let input = updated_input.unwrap_or_else(|| request.get("input").cloned().unwrap_or(Value::Null));
             proc.write(&protocol::permission_response(request_id,allow,input,message,updated_permissions))?;
             proc.permissions.lock().unwrap().remove(request_id);
-            emit(app, session_id, json!({"type":"permissionResolved","id":request_id}));
+            emit_permission_resolved(app, session_id, request_id);
             emit_state(app, session_id, AgentState::Working);
             Ok(())
         })();
@@ -3466,14 +3667,14 @@ impl ChatManager {
         }
     }
 
-    /// `/compact`: ask the agent to summarize the conversation now.
-    pub fn compact(&self, session_id: &str) -> Result<(), String> {
+    /// `/compact`: ask the agent to summarize the conversation now, with optional custom instructions.
+    pub fn compact(&self, session_id: &str, instructions: Option<&str>) -> Result<(), String> {
         let proc = self.get(session_id)?;
         let _action = proc.action.lock().unwrap();
         match proc.kind {
             SessionKind::Codex => codex::compact(&proc),
             SessionKind::Pi | SessionKind::Omp => pi::compact(&proc),
-            SessionKind::Zcode => zcode::compact(&proc),
+            SessionKind::Zcode => zcode::compact(&proc, instructions),
             other => Err(format!(
                 "{} does not support manual compaction",
                 other.as_str()
@@ -3809,6 +4010,7 @@ impl ChatManager {
                 rows: Vec::new(),
                 queue: Vec::new(),
                 permissions: Vec::new(),
+                delegated_permissions: Vec::new(),
                 commands: Vec::new(),
                 config_keys: Vec::new(),
                 agent_session_id: None,
@@ -3911,6 +4113,7 @@ impl ChatManager {
             rows,
             queue,
             permissions,
+            delegated_permissions: Vec::new(),
             commands,
             config_keys,
             agent_session_id,
@@ -4256,6 +4459,8 @@ impl ChatManager {
         // The stdout reader skips removed processes, so explicit stop owns these notifications.
         emit(app, session_id, json!({"type":"exited","code":-1,"stderr":"","released":true}));
         emit_state_with(app, session_id, AgentState::Waiting, true);
+        drop(sessions);
+        clear_process_permissions(app, session_id, &proc);
         Ok(())
     }
 
@@ -5075,9 +5280,11 @@ fn spawn_stdout_reader(
         auth::claude::exited(&app, &session_id, &proc);
         let _exit_callback = proc.callbacks.read().unwrap();
         if acp_protocol::supported(proc.kind) { acp::finish(&proc); }
+        if proc.kind == SessionKind::Zcode { zcode::finish(&app, &session_id, &proc); }
         if matches!(proc.kind, SessionKind::Pi | SessionKind::Omp) {
             pi::cancel_pending(&app, &session_id, &proc, false);
         }
+        clear_process_permissions(&app, &session_id, &proc);
         proc.alive.store(false, Ordering::Relaxed);
         for (_, waiter) in proc.waiters.lock().unwrap().drain() {
             let _ = waiter.send(Err("The agent exited before answering the request".to_string()));
@@ -6236,7 +6443,7 @@ fn handle_codex_notification(
         let key = codex_protocol::request_key(id);
         proc.extras.lock().unwrap().generation.codex_request_resolved(&key, now_ms());
         if proc.permissions.lock().unwrap().remove(&key).is_some() {
-            emit(app, session_id, json!({"type":"permissionResolved","id":key}));
+            emit_permission_resolved(app, session_id, &key);
             emit_state(app, session_id, AgentState::Working);
         }
         return;
@@ -6894,9 +7101,36 @@ fn handle_codex_request(
             "subject":"file changes"
         }]);
     }
-    proc.permissions.lock().unwrap().insert(key.clone(), payload.clone());
-    emit(app, session_id, json!({"type":"permission","request":payload}));
-    emit_state(app, session_id, AgentState::Asking);
+    if crate::agent::plan_execute::intercepts_user_question(
+        app,
+        session_id,
+        payload.get("tool_name").and_then(Value::as_str),
+    ) {
+        let _ = proc.write(&codex_protocol::permission_response(
+            &payload,
+            false,
+            None,
+            None,
+            Some(crate::agent::plan_execute::ORCHESTRATED_QUESTION_DISABLED_REASON),
+        ));
+        let input = payload.get("input").cloned().unwrap_or(Value::Null);
+        proc.timeline.lock().unwrap().upsert(ChatRow::Tool {
+            id: payload
+                .get("_codexItemId")
+                .and_then(Value::as_str)
+                .unwrap_or(&key)
+                .to_string(),
+            name: "AskUserQuestion".to_string(),
+            input,
+            output: Some(crate::agent::plan_execute::ORCHESTRATED_QUESTION_DISABLED_REASON.to_string()),
+            is_error: true,
+            status: "failed",
+            subagent: None,
+            children: Vec::new(),
+        });
+        return;
+    }
+    record_permission(app, session_id, proc, key, payload);
 }
 
 /// A turn finished. Whatever was typed while it ran now goes out, one message per turn.
@@ -7019,6 +7253,7 @@ fn finish_turn_end(
             };
             let turn_status = if interrupted { "cancelled" } else if subtype == "success" { "success" } else { subtype };
             app.plugins().notify_session_turn_ended(session_id, turn_status, &final_text, wrote_files);
+            crate::scheduler::on_session_turn_ended(app, session_id, turn_status, &final_text);
         }
         // The view that asked for this went away while the turn was running; now that the turn is
         // over and nothing waits behind it, the process has nothing left to do.
@@ -7140,6 +7375,17 @@ fn report_auto_continue(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>,
 /// carries out the returned end with `finish_turn_end` once the lock is released; its result, whenever it
 /// arrives, is then passed over (see `stale_results`).
 fn interrupt_locked(app: &AppCtx, proc: &Arc<ChatProcess>, turn: &mut TurnQueue) -> Result<Option<TurnEnd>, String> {
+    if proc.kind == SessionKind::Zcode && turn.running && proc.zcode.lock().unwrap().startup_prompt.take().is_some() {
+        let started_at = turn.started_at.take();
+        turn.running = false;
+        turn.interrupted = false;
+        return Ok(Some(TurnEnd {
+            next: None,
+            interrupted: true,
+            started_at,
+            background: false,
+        }));
+    }
     let previous = turn.interrupted;
     if let Err(error) = send_interrupt_locked(proc, turn) {
         turn.interrupted = previous;
@@ -7843,12 +8089,99 @@ fn handle_control_request(
     }
     let mut payload = request.clone();
     payload["id"] = json!(request_id);
-    proc.permissions
+    if crate::agent::plan_execute::intercepts_user_question(
+        app,
+        session_id,
+        payload.get("tool_name").and_then(Value::as_str),
+    ) {
+        let input = payload.get("input").cloned().unwrap_or(Value::Null);
+        let _ = proc.write(&protocol::permission_response(
+            request_id,
+            false,
+            input,
+            Some(crate::agent::plan_execute::ORCHESTRATED_QUESTION_DISABLED_REASON),
+            None,
+        ));
+        return;
+    }
+    record_permission(app, session_id, proc, request_id.to_string(), payload);
+}
+
+fn delegated_permission_item(
+    meta: &crate::agent::plan_execute::DelegatedWorkerMeta,
+    request: &Value,
+) -> Value {
+    json!({
+        "sessionId": meta.session_id,
+        "sessionName": meta.session_name,
+        "role": meta.role,
+        "taskName": meta.task_name,
+        "cwd": meta.cwd,
+        "request": request,
+    })
+}
+
+/// Insert a pending permission card, delegating runtime tool permissions on active v2 workers to
+/// their planning session while keeping the worker itself in `Working` state without Pending.
+fn record_permission(
+    app: &AppCtx,
+    session_id: &str,
+    proc: &Arc<ChatProcess>,
+    id: String,
+    payload: Value,
+) {
+    let delegated = payload.get("tool_name").and_then(Value::as_str) != Some("AskUserQuestion")
+        && crate::agent::plan_execute::active_v2_worker_planner(app, session_id).is_some();
+    proc.permissions.lock().unwrap().insert(id, payload.clone());
+    emit(app, session_id, json!({"type": "permission", "request": payload}));
+    if delegated {
+        app.chat().sync_all_delegated_permissions(app);
+        emit_state(app, session_id, AgentState::Working);
+    } else {
+        emit_state(app, session_id, AgentState::Asking);
+    }
+}
+
+/// Emit `permissionResolved` on `session_id` and, when the request was delegated to a v2 planner,
+/// synchronize and emit `delegatedPermissionResolved` on that planner.
+fn emit_permission_resolved(app: &AppCtx, session_id: &str, request_id: &str) {
+    emit(app, session_id, json!({"type": "permissionResolved", "id": request_id}));
+    let had_owner = app
+        .chat()
+        .delegated_owners
         .lock()
         .unwrap()
-        .insert(request_id.to_string(), payload.clone());
-    emit(app, session_id, json!({"type":"permission","request":payload}));
-    emit_state(app, session_id, AgentState::Asking);
+        .remove(&(session_id.to_string(), request_id.to_string()));
+    let planner_id = had_owner.or_else(|| {
+        crate::agent::plan_execute::active_v2_worker_planner(app, session_id)
+            .map(|m| m.planner_id)
+    });
+    if let Some(planner_id) = planner_id {
+        emit(
+            app,
+            &planner_id,
+            json!({
+                "type": "delegatedPermissionResolved",
+                "sessionId": session_id,
+                "id": request_id,
+            }),
+        );
+        app.chat().sync_all_delegated_permissions(app);
+    }
+}
+
+/// Clear all pending permissions on a stopping/exiting/restarting process and notify any planner
+/// currently holding delegated permission cards for `session_id`.
+fn clear_process_permissions(
+    app: &AppCtx,
+    session_id: &str,
+    proc: &Arc<ChatProcess>,
+) {
+    let ids: Vec<String> = proc.permissions.lock().unwrap().drain().map(|(k, _)| k).collect();
+    for id in ids {
+        emit(app, session_id, json!({"type": "permissionResolved", "id": id}));
+    }
+    app.chat().sync_all_delegated_permissions(app);
 }
 
 /// Follow a mode change the agent reported on its own, so the chip never shows a mode the process has left.
@@ -9111,6 +9444,481 @@ mod tests {
         zcode::handle_line(&app, "s", &proc, &json!({"id": request["id"], "result": {"status": "accepted"}}).to_string());
     }
 
+    /// Cold-start ZCode sends park the opening prompt on the timeline instead of the pending queue, defer
+    /// the draft catalogue `session/create` so it never blocks `v4/conversation/subscribe` or the opening
+    /// turn, and keep the parked message at the tail of replayed snapshot history.
+    #[test]
+    fn zcode_resumed_startup_parks_first_message_and_defers_catalog() {
+        use std::io::BufRead as _;
+        let app = ctx("zcode-startup-park");
+        let mut proc = inert_process(SessionKind::Zcode);
+        Arc::get_mut(&mut proc).unwrap().cwd = Some("/w".into());
+        *proc.agent_session_id.lock().unwrap() = Some("sess_1".into());
+        proc.ready.store(false, Ordering::Relaxed);
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        *proc.stdin.lock().unwrap() = Some(child.stdin.take().unwrap());
+        *proc.child.lock().unwrap() = child;
+        app.chat().sessions.lock().unwrap().insert("s".into(), proc.clone());
+
+        zcode::bootstrap(&proc, None, false);
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let cap_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(cap_req["method"], "runtime/capabilities");
+
+        // Sending while still handshaking parks the message on the timeline ("sent"), not in the pending queue.
+        let delivery = app.chat().send(&app, "s", "follow up", vec![], "queue").unwrap();
+        assert_eq!(delivery, "sent");
+        assert!(app.chat().snapshot("s").queue.is_empty());
+        assert!(proc.turn.lock().unwrap().running);
+
+        // Answering capabilities immediately subscribes with no draft `session/create` ahead of it.
+        zcode::handle_line(&app, "s", &proc, &json!({"id": cap_req["id"], "result": {}}).to_string());
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        let sub_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(sub_req["method"], "v4/conversation/subscribe");
+
+        zcode::handle_line(&app, "s", &proc, &json!({"id": sub_req["id"], "result": {"ack": {"subscriptionId": "sub-1", "logEpoch": "e1"}}}).to_string());
+        let snapshot = json!({"method":"v4/conversation/frame","params":{"wireVersion":3,"kind":"complete",
+            "frame":{"topic":"conversation/sess_1","fromSeq":0,"toSeq":2,"payload":{"kind":"snapshot","snapshot":{
+                "revision":5,"logEpoch":"e1","control":{"phase":"idle","lastError":null},"pendingInteractions":[],
+                "rows":{"window":[
+                    {"rowId":1,"kind":"userInput","origin":"realUser","text":"earlier","visibility":"visible"},
+                    {"rowId":2,"kind":"assistantText","text":"reply","state":"complete","visibility":"visible"},
+                ],"totalCount":2}}}}}}).to_string();
+        zcode::handle_line(&app, "s", &proc, &snapshot);
+
+        assert!(proc.ready.load(Ordering::Relaxed));
+        let rows = proc.timeline.lock().unwrap().rows.clone();
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(&rows[0], ChatRow::User { text, .. } if text == "earlier"));
+        assert!(matches!(&rows[1], ChatRow::Assistant { text, .. } if text == "reply"));
+        assert!(matches!(&rows[2], ChatRow::User { text, .. } if text == "follow up"), "parked prompt stays after replayed history");
+
+        // The opening turn reaches stdin before the deferred draft `session/create`.
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        let send_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(send_req["method"], "v4/command");
+        assert_eq!(send_req["params"]["type"], "sendText");
+        assert_eq!(send_req["params"]["payload"]["text"], "follow up");
+        zcode::handle_line(&app, "s", &proc, &json!({"id": send_req["id"], "result": {"status": "accepted"}}).to_string());
+
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        let catalog_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(catalog_req["method"], "session/create");
+    }
+
+    /// A failed `v4/conversation/subscribe` aborts startup, returns the parked prompt, and stops the dead
+    /// process instead of leaving `ready == false` and trapping future messages in the queue.
+    #[test]
+    fn zcode_subscribe_error_clears_parked_prompt_and_stops_process() {
+        let app = ctx("zcode-subscribe-error");
+        let mut proc = inert_process(SessionKind::Zcode);
+        Arc::get_mut(&mut proc).unwrap().cwd = Some("/w".into());
+        *proc.agent_session_id.lock().unwrap() = Some("sess_1".into());
+        proc.ready.store(false, Ordering::Relaxed);
+        app.chat().sessions.lock().unwrap().insert("s".into(), proc.clone());
+
+        assert_eq!(app.chat().send(&app, "s", "hello", vec![], "queue").unwrap(), "sent");
+        assert_eq!(proc.timeline.lock().unwrap().rows.len(), 1);
+        let sub_id = proc.request_id("zcode_subscribe");
+        zcode::handle_line(&app, "s", &proc, &json!({"id": sub_id, "error": {"code": -32603, "message": "resume failed"}}).to_string());
+
+        assert!(!proc.ready.load(Ordering::Relaxed));
+        assert!(!proc.alive.load(Ordering::Relaxed));
+        assert!(!proc.turn.lock().unwrap().running);
+        assert!(proc.timeline.lock().unwrap().rows.is_empty(), "the parked row is rolled back to the composer");
+    }
+
+    /// When ZCode rejects `sendText` with `heldQueueDispositionRequired` after a stop, retrying with
+    /// `keepQueueAndSend` updates `awaiting` and `own_inputs` to the replacement command id so the echoed
+    /// input is not duplicated and the terminal `turnHeader` ends the turn instead of leaving `turn.running`
+    /// stuck forever.
+    #[test]
+    fn zcode_held_queue_retry_tracks_replacement_command_and_ends_turn() {
+        use std::io::BufRead as _;
+        let app = ctx("zcode-held-queue-retry");
+        let mut proc = inert_process(SessionKind::Zcode);
+        Arc::get_mut(&mut proc).unwrap().cwd = Some("/w".into());
+        *proc.agent_session_id.lock().unwrap() = Some("sess_1".into());
+        proc.ready.store(true, Ordering::Relaxed);
+        proc.turn.lock().unwrap().running = true;
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        *proc.stdin.lock().unwrap() = Some(child.stdin.take().unwrap());
+        *proc.child.lock().unwrap() = child;
+        proc.timeline.lock().unwrap().upsert(ChatRow::User { id: "u-1".into(), text: "continue".into(), images: Vec::new(), at: None });
+
+        zcode::dispatch(&app, "s", &proc, "u-1", "continue", &[]).unwrap();
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let first_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(first_req["params"]["type"], "sendText");
+        let first_cmd = first_req["params"]["commandId"].as_str().unwrap().to_string();
+
+        // Refuse with `heldQueueDispositionRequired`; the engine must retry with `keepQueueAndSend`.
+        zcode::handle_line(&app, "s", &proc, &json!({
+            "id": first_req["id"],
+            "result": {"status": "rejected", "reasonCode": "heldQueueDispositionRequired"}
+        }).to_string());
+
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        let retry_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(retry_req["params"]["type"], "sendText");
+        assert_eq!(retry_req["params"]["payload"]["heldQueueDisposition"], "keepQueueAndSend");
+        let retry_cmd = retry_req["params"]["commandId"].as_str().unwrap().to_string();
+        assert_ne!(retry_cmd, first_cmd);
+        zcode::handle_line(&app, "s", &proc, &json!({"id": retry_req["id"], "result": {"status": "accepted"}}).to_string());
+
+        // The retried turn's frames carry `retry_cmd`; echo must stay deduplicated and completion must end the turn.
+        let frame = |from: u64, to: u64, deltas: Value| json!({"method":"v4/conversation/frame","params":{"wireVersion":3,"kind":"complete",
+            "frame":{"topic":"conversation/sess_1","fromSeq":from,"toSeq":to,"payload":{"kind":"deltas","deltas":deltas}}}}).to_string();
+        zcode::handle_line(&app, "s", &proc, &frame(1, 3, json!([
+            {"op":"row.appended","row":{"rowId":10,"kind":"turnHeader","state":"running","sourceCommandId":retry_cmd,"visibility":"visible"}},
+            {"op":"row.appended","row":{"rowId":11,"kind":"userInput","text":"continue","sourceCommandId":retry_cmd,"visibility":"visible"}},
+            {"op":"row.upserted","row":{"rowId":10,"kind":"turnHeader","state":"completedSuccess","sourceCommandId":retry_cmd,"visibility":"visible"}},
+        ])));
+
+        assert!(!proc.turn.lock().unwrap().running, "retried turn must end so later messages do not stay queued");
+        let user_rows = proc.timeline.lock().unwrap().rows.iter().filter(|r| matches!(r, ChatRow::User { .. })).count();
+        assert_eq!(user_rows, 1, "retried echo must not draw a duplicate user bubble");
+    }
+
+    /// Stopping a ZCode session while its opening prompt is still parked cancels the turn cleanly without
+    /// requiring a native conversation id.
+    #[test]
+    fn zcode_interrupt_cancels_parked_startup_prompt() {
+        let app = ctx("zcode-interrupt-parked");
+        let proc = inert_process(SessionKind::Zcode);
+        proc.ready.store(false, Ordering::Relaxed);
+        app.chat().sessions.lock().unwrap().insert("s".into(), proc.clone());
+
+        assert_eq!(app.chat().send(&app, "s", "hello", vec![], "queue").unwrap(), "sent");
+        assert!(proc.turn.lock().unwrap().running);
+        app.chat().interrupt(&app, "s").unwrap();
+        assert!(!proc.turn.lock().unwrap().running);
+        assert!(proc.zcode.lock().unwrap().startup_prompt.is_none());
+    }
+
+    /// Official MCP auth header requests return structured `{ok, headers/reason}` answers rather than `-32601`,
+    /// rejecting untrusted origins while authorizing trusted official HTTPS origins.
+    #[test]
+    fn zcode_official_mcp_auth_headers_and_compact_follow_protocol() {
+        use std::io::{BufRead, BufReader};
+        let app = ctx("zcode-official-mcp-and-compact");
+        let proc = inert_process(SessionKind::Zcode);
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        *proc.child.lock().unwrap() = child;
+        *proc.stdin.lock().unwrap() = Some(stdin);
+        *proc.agent_session_id.lock().unwrap() = Some("sess_1".into());
+        *proc.model.lock().unwrap() = Some("account:bigmodel-team-coding-plan/GLM-5.3".into());
+        *proc.effort.lock().unwrap() = Some("high".into());
+
+        // Without an account configured, official MCP auth returns structured `official_auth_unavailable`.
+        zcode::handle_line(&app, "s", &proc, &json!({
+            "id": "mcp-1",
+            "method": "interaction/requestOfficialMcpAuthHeaders",
+            "params": {"mcpKey": "web-search", "pluginId": "zcode-official", "targetOrigin": "https://zcode.z.ai"}
+        }).to_string());
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(reply["id"], "mcp-1");
+        assert_eq!(reply["result"], json!({"ok": false, "reason": "official_auth_unavailable"}));
+        assert!(reply.get("error").is_none(), "must not fall back to -32601");
+
+        // `/compact` without instructions sends V4 `compact` with `modelSelection`.
+        zcode::compact(&proc, None).unwrap();
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        let compact_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(compact_req["method"], "v4/command");
+        assert_eq!(compact_req["params"]["type"], "compact");
+        assert_eq!(compact_req["params"]["payload"]["modelSelection"]["providerId"], "account:bigmodel-team-coding-plan");
+        assert_eq!(compact_req["params"]["payload"]["modelSelection"]["modelId"], "GLM-5.3");
+        assert_eq!(compact_req["params"]["payload"]["modelSelection"]["options"]["reasoningLevel"], "high");
+
+        // `/compact <instructions>` routes via `sendText` with `/compact ...` and `modelSelection`.
+        zcode::compact(&proc, Some("keep API decisions")).unwrap();
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        let compact_inst_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(compact_inst_req["params"]["type"], "sendText");
+        assert_eq!(compact_inst_req["params"]["payload"]["text"], "/compact keep API decisions");
+        assert_eq!(compact_inst_req["params"]["payload"]["modelSelection"]["modelId"], "GLM-5.3");
+
+        // Historical `userInput` with an image attachment hydrates `ChatRow::User.images` asynchronously.
+        let frame = json!({
+            "method": "v4/conversation/frame",
+            "params": {
+                "wireVersion": 3, "kind": "complete",
+                "frame": {
+                    "topic": "conversation/sess_1", "fromSeq": 0, "toSeq": 1,
+                    "payload": {
+                        "kind": "snapshot",
+                        "snapshot": {
+                            "revision": 1, "logEpoch": "e1",
+                            "rows": {
+                                "totalCount": 1,
+                                "window": [{
+                                    "rowId": 5, "kind": "userInput", "entityId": "msg_5",
+                                    "text": "describe this", "origin": "realUser", "visibility": "visible",
+                                    "attachments": [{"ref": "zcode-artifact://sess_1/a1", "fileName": "img.png", "mime": "image/png", "bytes": 4}]
+                                }]
+                            }
+                        }
+                    }
+                }
+            }
+        }).to_string();
+        zcode::handle_line(&app, "s", &proc, &frame);
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        let read_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(read_req["method"], "v4/conversation/attachmentRead");
+        assert_eq!(read_req["params"]["ref"], "zcode-artifact://sess_1/a1");
+        zcode::handle_line(&app, "s", &proc, &json!({
+            "id": read_req["id"],
+            "result": {"dataBase64": "AQIDBA==", "mediaType": "image/png", "totalBytes": 4, "nextOffset": null}
+        }).to_string());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut hydrated = false;
+        while std::time::Instant::now() < deadline {
+            let timeline = proc.timeline.lock().unwrap();
+            if let Some(ChatRow::User { images, .. }) = timeline.rows.iter().find(|r| r.id() == "z-5") {
+                if images.len() == 1 && images[0].mime_type == "image/png" && images[0].data == "AQIDBA==" {
+                    hydrated = true;
+                    break;
+                }
+            }
+            drop(timeline);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(hydrated, "user image attachment should be hydrated onto the timeline row");
+    }
+
+    /// ZCode's `onTurnError` emits `row.upserted` (`turnHeader`, `state: "failed"`) before `state.updated`
+    /// (`control.lastError`) in the same frame, and may also deliver `control.lastError` in a later frame.
+    /// Both orderings must surface the real error message instead of leaving `"The turn failed"`.
+    #[test]
+    fn zcode_failed_turn_preserves_last_error_regardless_of_delta_order() {
+        let app = ctx("zcode-error-order");
+        let proc = inert_process(SessionKind::Zcode);
+        *proc.agent_session_id.lock().unwrap() = Some("sess_1".into());
+        let frame = |from: u64, to: u64, deltas: Value| json!({"method":"v4/conversation/frame","params":{"wireVersion":3,"kind":"complete",
+            "frame":{"topic":"conversation/sess_1","fromSeq":from,"toSeq":to,"payload":{"kind":"deltas","deltas":deltas}}}}).to_string();
+
+        // Same-frame: `turnHeader` (`failed`) arrives before `state.updated` (`control.lastError`).
+        proc.turn.lock().unwrap().running = true;
+        zcode::test_await(&proc, "cmd-1", "u-1");
+        zcode::handle_line(&app, "s", &proc, &frame(0, 2, json!([
+            {"op":"row.appended","row":{"rowId":1,"kind":"turnHeader","state":"running","sourceCommandId":"cmd-1","visibility":"visible"}},
+            {"op":"row.upserted","row":{"rowId":1,"kind":"turnHeader","state":"failed","sourceCommandId":"cmd-1","visibility":"visible"}},
+            {"op":"state.updated","patch":{"control":{"phase":"error","lastError":{"code":"model_request_failed","message":"Sign in to ZCode again from the ZCode account menu to use this plan."}}}},
+        ])));
+        assert!(!proc.turn.lock().unwrap().running);
+        assert!(proc.timeline.lock().unwrap().rows.iter().any(|row| matches!(
+            row,
+            ChatRow::Error { id, message }
+                if id == "e-z-1" && message == "Sign in to ZCode again from the ZCode account menu to use this plan."
+        )));
+
+        // Cross-frame: `turnHeader` (`failed`) arrives in one frame and `control.lastError` in the next.
+        proc.turn.lock().unwrap().running = true;
+        zcode::test_await(&proc, "cmd-2", "u-2");
+        zcode::handle_line(&app, "s", &proc, &frame(2, 3, json!([
+            {"op":"state.updated","patch":{"control":{"phase":"running","lastError":null}}},
+            {"op":"row.appended","row":{"rowId":2,"kind":"turnHeader","state":"running","sourceCommandId":"cmd-2","visibility":"visible"}},
+            {"op":"row.upserted","row":{"rowId":2,"kind":"turnHeader","state":"failed","sourceCommandId":"cmd-2","visibility":"visible"}},
+        ])));
+        assert!(proc.timeline.lock().unwrap().rows.iter().any(|row| matches!(
+            row,
+            ChatRow::Error { id, message } if id == "e-z-2" && message == "The turn failed"
+        )));
+        zcode::handle_line(&app, "s", &proc, &frame(3, 4, json!([
+            {"op":"state.updated","patch":{"control":{"phase":"error","lastError":{"code":"invalid_model_request","message":"Reasoning level is required"}}}},
+        ])));
+        assert!(proc.timeline.lock().unwrap().rows.iter().any(|row| matches!(
+            row,
+            ChatRow::Error { id, message } if id == "e-z-2" && message == "Reasoning level is required"
+        )));
+    }
+
+    /// When a ZCode turn starts with a selected model and no explicit effort before the deferred catalogue
+    /// has loaded, `send_turn` loads the catalogue first so `modelSelection` carries the model's required
+    /// default reasoning level instead of failing with `invalid_model_request`.
+    #[test]
+    fn zcode_opening_turn_loads_catalog_for_default_reasoning_level() {
+        use std::io::{BufRead, BufReader};
+        let app = ctx("zcode-default-reasoning");
+        let mut proc = inert_process(SessionKind::Zcode);
+        Arc::get_mut(&mut proc).unwrap().cwd = Some("/w".into());
+        *proc.model.lock().unwrap() = Some("account:bigmodel-individual-coding-plan/GLM-5.3".into());
+        *proc.effort.lock().unwrap() = None;
+        proc.ready.store(true, Ordering::Relaxed);
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        *proc.stdin.lock().unwrap() = Some(child.stdin.take().unwrap());
+        *proc.child.lock().unwrap() = child;
+
+        zcode::dispatch(&app, "s", &proc, "u-1", "hello", &[]).unwrap();
+
+        // First request is the synchronous draft `session/create` to learn default reasoning levels.
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let catalog_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(catalog_req["method"], "session/create");
+        zcode::handle_line(&app, "s", &proc, &json!({
+            "id": catalog_req["id"],
+            "result": {
+                "session": {"sessionId": "draft_1"},
+                "settings": {"model": {"available": [{
+                    "ref": {"providerId": "account:bigmodel-individual-coding-plan", "modelId": "GLM-5.3"},
+                    "label": "GLM-5.3",
+                    "reasoning": {"defaultLevel": "enabled", "levels": [{"value": "disabled"}, {"value": "enabled"}]}
+                }]}}
+            }
+        }).to_string());
+
+        // Expect draft close + presentation + `createSession` carrying `options.reasoningLevel: "enabled"`.
+        let mut create_req = None;
+        for _ in 0..4 {
+            line.clear();
+            stdout.read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(line.trim()).unwrap();
+            if req["method"] == "v4/command" && req["params"]["type"] == "createSession" {
+                create_req = Some(req);
+                break;
+            }
+        }
+        let create_req = create_req.expect("createSession request should follow catalog lookup");
+        assert_eq!(
+            create_req["params"]["payload"]["config"]["modelSelection"],
+            json!({
+                "providerId": "account:bigmodel-individual-coding-plan",
+                "modelId": "GLM-5.3",
+                "options": {"reasoningLevel": "enabled"}
+            })
+        );
+        // Reject the command so the worker thread exits cleanly.
+        zcode::handle_line(&app, "s", &proc, &json!({
+            "id": create_req["id"],
+            "result": {"status": "rejected", "message": "done"}
+        }).to_string());
+    }
+
+    /// When ZCode asks for provider runtime headers with no valid sign-in, VelaTerm opens the inline ZCode
+    /// auth panel (`extras.auth.status == "required"`) alongside refusing the header request.
+    #[test]
+    fn zcode_missing_runtime_headers_triggers_auth_required() {
+        use std::io::{BufRead, BufReader};
+        let app = ctx("zcode-auth-required");
+        let proc = inert_process(SessionKind::Zcode);
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        *proc.stdin.lock().unwrap() = Some(child.stdin.take().unwrap());
+        *proc.child.lock().unwrap() = child;
+
+        zcode::handle_line(&app, "s", &proc, &json!({
+            "id": "hdr-1",
+            "method": "interaction/requestProviderRuntimeHeaders",
+            "params": {"providerId": "account:bigmodel-individual-coding-plan", "accountAccess": {"mode": "individual-coding-plan", "accountType": "bigmodel"}}
+        }).to_string());
+
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(reply["id"], "hdr-1");
+        assert_eq!(reply["result"]["headersApplied"], false);
+        assert_eq!(proc.extras.lock().unwrap().auth.as_ref().map(|a| a.status), Some("required"));
+    }
+
+    /// Workspace hook trust reviews must never auto-approve even in bypass mode, must send
+    /// `respondWorkspaceHookReview` when explicitly approved, and must forward plugin `extra_mcp_servers`
+    /// on `createSession`.
+    #[test]
+    fn zcode_workspace_hook_review_and_plugin_mcp_servers_follow_v4_schema() {
+        use std::io::{BufRead, BufReader};
+        let app = ctx("zcode-hook-review-mcp");
+        let mut proc = inert_process(SessionKind::Zcode);
+        Arc::get_mut(&mut proc).unwrap().cwd = Some("/w".into());
+        *proc.mode.lock().unwrap() = "bypassPermissions".into();
+        proc.ready.store(true, Ordering::Relaxed);
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        *proc.stdin.lock().unwrap() = Some(child.stdin.take().unwrap());
+        *proc.child.lock().unwrap() = child;
+        app.chat().sessions.lock().unwrap().insert("s".into(), proc.clone());
+        app.chat().configure_plugin_runtime(
+            "s",
+            None,
+            vec![json!({"name": "bot-mcp", "command": "node", "args": ["mcp.js"], "env": {"K": "V"}})],
+            None,
+        );
+
+        // Opening `createSession` carries normalized `mcpServers`.
+        zcode::dispatch(&app, "s", &proc, "u-1", "hi", &[]).unwrap();
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let create_req: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(create_req["params"]["type"], "createSession");
+        assert_eq!(create_req["params"]["payload"]["mcpServers"][0]["name"], "bot-mcp");
+        assert_eq!(create_req["params"]["payload"]["mcpServers"][0]["isolation"], "session");
+        zcode::handle_line(&app, "s", &proc, &json!({
+            "id": create_req["id"],
+            "result": {"status": "rejected", "message": "stop"}
+        }).to_string());
+
+        // Under `bypassPermissions`, `workspaceHookReview` still pauses as a card instead of auto-approving.
+        *proc.agent_session_id.lock().unwrap() = Some("sess_1".into());
+        let digest = "b".repeat(64);
+        let frame = json!({
+            "method": "v4/conversation/frame",
+            "params": {"wireVersion": 3, "kind": "complete", "frame": {
+                "topic": "conversation/sess_1", "fromSeq": 0, "toSeq": 1,
+                "payload": {"kind": "deltas", "deltas": [{
+                    "op": "state.updated",
+                    "patch": {"pendingInteractions": [{
+                        "interactionId": "whr_9",
+                        "kind": "workspaceHookReview",
+                        "payload": {
+                            "kind": "workspaceHookReview",
+                            "interactionId": "whr_9",
+                            "reviewFlowId": "flow_9",
+                            "generation": 1,
+                            "sessionId": "sess_1",
+                            "taskId": "t_9",
+                            "runId": "r_9",
+                            "workspaceIdentity": "/w",
+                            "workspaceLabel": "proj",
+                            "bundleDigest": digest,
+                            "items": [{"reviewItemId": "hk_1", "event": "Stop", "displayName": "hook", "displayCommand": "echo 1", "sourcePath": ".zcode/hooks.json", "configuredEnabled": true}]
+                        }
+                    }]}
+                }]}
+            }}
+        }).to_string();
+        zcode::handle_line(&app, "s", &proc, &frame);
+        let card = proc.permissions.lock().unwrap().get("whr_9").cloned().expect("hook review must not auto-approve");
+
+        // Explicit approval sends `respondWorkspaceHookReview`.
+        zcode::respond(&app, "s", &proc, "whr_9", &card, true, None, None, None).unwrap();
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        let review_cmd: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(review_cmd["params"]["type"], "respondWorkspaceHookReview");
+        assert_eq!(review_cmd["params"]["payload"]["decision"]["action"], "trust_selected");
+        assert_eq!(review_cmd["params"]["payload"]["decision"]["reviewItemIds"], json!(["hk_1"]));
+        assert!(proc.permissions.lock().unwrap().is_empty());
+    }
+
     /// An OMP approval dialog becomes a permission card, and the answer travels back as its response.
     #[test]
     fn omp_extension_dialog_becomes_a_permission_card() {
@@ -9499,7 +10307,8 @@ mod tests {
         let session = {
             let conn = app.db().conn.lock().unwrap();
             let project = crate::db::repo::create_virtual_project(&conn, "test").unwrap();
-            crate::db::repo::create_session(&conn, &project.id, None, "Antigravity 1", SessionKind::Antigravity, None, None, None, None, None).unwrap()
+            let group = crate::db::repo::create_group(&conn, &project.id, None, "Default").unwrap();
+            crate::db::repo::create_session(&conn, &project.id, Some(&group.id), "Antigravity 1", SessionKind::Antigravity, None, None, None, None, None).unwrap()
         };
         let proc = inert_process(SessionKind::Antigravity);
         let user = |i: usize| ChatRow::User { id: format!("acp-u{i}"), text: format!("message {i}"), images: vec![], at: None };
@@ -10565,7 +11374,8 @@ mod tests {
         req.message_id = format!("msg-{}", uuid::Uuid::new_v4());
         assert_eq!(tell::send(&app, &req).unwrap()["delivery"], "queued");
 
-        // All other chat-capable agents accept ordinary tells (queued while handshaking).
+        // All other chat-capable agents accept ordinary tells while handshaking (ZCode parks the first
+        // message onto the timeline like Antigravity and queues follow-ups behind it).
         for (id, kind) in [
             ("zcode", SessionKind::Zcode),
             ("deepseek", SessionKind::Deepseek),
@@ -10586,7 +11396,18 @@ mod tests {
                 message_id: format!("msg-{}", uuid::Uuid::new_v4()),
                 ..Default::default()
             };
-            assert_eq!(tell::send(&app, &msg).unwrap()["delivery"], "queued", "{id}");
+            let expected = if kind == SessionKind::Zcode { "sent" } else { "queued" };
+            assert_eq!(tell::send(&app, &msg).unwrap()["delivery"], expected, "{id}");
+            if kind == SessionKind::Zcode {
+                let follow = tell::Request {
+                    session_id: "sender".into(),
+                    target: Some(id.into()),
+                    text: "Follow-up while starting".into(),
+                    message_id: format!("msg-{}", uuid::Uuid::new_v4()),
+                    ..Default::default()
+                };
+                assert_eq!(tell::send(&app, &follow).unwrap()["delivery"], "queued", "{id} follow-up");
+            }
         }
 
         // ACP agents without native steering reject --steer cleanly.

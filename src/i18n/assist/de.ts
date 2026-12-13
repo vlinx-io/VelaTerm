@@ -49,6 +49,10 @@ const assist: typeof en = {
   "assist.field.review": "Unabhängige Prüfung",
   "assist.field.splitTasks": "Aufgabenteilung",
   "assist.field.worktree": "Worktree",
+  "assist.field.model": "Modell",
+  "assist.field.effort": "Denkaufwand",
+  "assist.field.permission": "Berechtigungsmodus",
+  "assist.field.prompt": "Aufgabenbeschreibung",
 
   "assist.value.system": "Wie das System",
   "assist.value.dark": "Dunkel",
@@ -73,6 +77,7 @@ const assist: typeof en = {
   "assist.projects.moveToCollection": (project: string, collection: string) => `„${project}“ nach „${collection}“ verschieben`,
   "assist.projects.createGroup": (name: string, where: string) => `Gruppe „${name}“ in „${where}“ erstellen`,
   "assist.projects.insideGroup": (name: string) => `In der Gruppe „${name}“`,
+  "assist.projects.underSession": (name: string) => `Unter der Sitzung „${name}“`,
   "assist.projects.newSession": (kind: string, project: string) => `Neue ${kind}-Sitzung in „${project}“ starten`,
   "assist.projects.openSession": (name: string) => `Sitzung „${name}“ öffnen`,
   "assist.projects.revealProject": (name: string) => `„${name}“ in der Projektliste anzeigen`,

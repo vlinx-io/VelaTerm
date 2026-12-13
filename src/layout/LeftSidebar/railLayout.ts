@@ -20,6 +20,7 @@ const BUILTIN_DEFAULT_ORDER: readonly RailLayoutEntry[] = [
   "terminals",
   "tasks",
   "chat",
+  "schedules",
   RAIL_SEPARATOR,
   "archive",
   "knowledge",
@@ -29,6 +30,7 @@ const BUILTIN_DEFAULT_ORDER: readonly RailLayoutEntry[] = [
 const EXPLICIT_LAUNCH_ROUTE_PARAMS = [
   "explorer",
   "memory",
+  "scheduler",
   "knowledge",
   "security",
   "plugin",

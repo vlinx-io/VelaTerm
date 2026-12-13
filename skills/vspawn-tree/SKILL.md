@@ -109,7 +109,7 @@ vspawn-tree --plan-execute --split-tasks --yes [--worktree-mode <shared|each>] [
 
 After it succeeds, give a one-line summary that the launch request was submitted, including the task,
 workflow mode and worktree choice. Submission does not prove that the user confirmed the tasks or the
-workflow passed. Leave this conversation free; do not poll after submitting.
+workflow passed. Leave this conversation free; do not schedule timers/cron tasks or proactively query the child session's status after submitting unless the user asks.
 
 ## Notes
 

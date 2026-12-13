@@ -11,6 +11,7 @@ const menuMocks = vi.hoisted(() => ({
     ) => (opts?.withTerminal ? [{ label: "tree.newTerminalSession", onClick: vi.fn() }] : []),
   ),
   buildKillProcessMany: vi.fn(() => null as { label: string; onClick: () => void } | null),
+  buildGitItems: vi.fn(() => [] as { label: string; submenu?: { label: string }[] }[]),
 }));
 
 const storeState = vi.hoisted(() => ({
@@ -27,6 +28,8 @@ const storeState = vi.hoisted(() => ({
   archiveMany: vi.fn(),
   archiveGroup: vi.fn(),
   clearNodeWorktree: vi.fn(),
+  setGroupProject: vi.fn(),
+  treeLoaded: true,
   globalSearchOpen: false,
   setGlobalSearchOpen: vi.fn(),
   notifications: {},
@@ -53,8 +56,12 @@ const storeState = vi.hoisted(() => ({
   deleteSidebarTreeView: vi.fn(),
   setActiveSidebarTreeView: vi.fn(),
   resizeSidebarTreeSplit: vi.fn(),
-  groups: [{ id: "group-1", projectId: "project-1", worktreePath: null }],
-  projects: [{ id: "project-1", rootPath: "/tmp/project" }],
+  groups: [{ id: "group-1", projectId: "project-1", worktreePath: null, boundProjectId: null as string | null }],
+  projects: [
+    { id: "project-1", name: "Site", rootPath: "/tmp/project" },
+    { id: "project-2", name: "App", rootPath: "/tmp/app" },
+    { id: "collection-1", name: "Marketing", rootPath: "" },
+  ],
 }));
 
 vi.mock("../../i18n", () => ({
@@ -113,7 +120,7 @@ vi.mock("../sessionMenu", () => ({
     buildScratchItems: vi.fn(() => []),
     buildMoveToMany: vi.fn(() => null),
     buildKillProcessMany: menuMocks.buildKillProcessMany,
-    buildGitItems: vi.fn(() => []),
+    buildGitItems: menuMocks.buildGitItems,
     buildMarkItem: vi.fn((_kind: string, _id: string) => ({ label: "mark.menu", submenu: [] })),
     openDialog: vi.fn(),
     dialogs: null,
@@ -133,13 +140,39 @@ vi.mock("./ProjectTree", () => ({
         onContextMenu={(event) => {
           event.preventDefault();
           onContext(
-            { kind: "group", id: "group-1", name: "Group", projectId: "project-1" },
+            { kind: "group", id: "group-1", name: "Group", projectId: storeState.groups[0].projectId },
             event.clientX,
             event.clientY,
           );
         }}
       >
         Group
+      </button>
+      <button
+        type="button"
+        onContextMenu={(event) => {
+          event.preventDefault();
+          onContext(
+            { kind: "project", id: "project-1", name: "Site", projectId: "project-1" },
+            event.clientX,
+            event.clientY,
+          );
+        }}
+      >
+        Project Site
+      </button>
+      <button
+        type="button"
+        onContextMenu={(event) => {
+          event.preventDefault();
+          onContext(
+            { kind: "project", id: "collection-1", name: "Marketing", projectId: "collection-1" },
+            event.clientX,
+            event.clientY,
+          );
+        }}
+      >
+        Collection Marketing
       </button>
       <button
         type="button"
@@ -171,7 +204,8 @@ describe("LeftSidebar", () => {
     storeState.appendSidebarTreeViewStatusMatches.mockClear();
     storeState.selection = [];
     storeState.sessions = [];
-    storeState.groups = [{ id: "group-1", projectId: "project-1", worktreePath: null }];
+    storeState.groups = [{ id: "group-1", projectId: "project-1", worktreePath: null, boundProjectId: null }];
+    storeState.setGroupProject.mockReset().mockResolvedValue(undefined);
     window.history.replaceState(null, "", "/");
   });
 
@@ -236,6 +270,64 @@ describe("LeftSidebar", () => {
 
     fireEvent.contextMenu(screen.getByRole("button", { name: "Group" }));
     expect(screen.getByText("tree.moveGroupToWorktree")).toBeTruthy();
+  });
+
+  it("offers Set Project and Group Info only for a group under a collection", () => {
+    render(<LeftSidebar />);
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Group" }));
+    expect(screen.queryByText("group.setProject")).toBeNull();
+    expect(screen.queryByText("tree.groupInfo")).toBeNull();
+  });
+
+  it("opens the Set Project dialog from a collection group's menu through the URL", () => {
+    storeState.groups = [{ id: "group-1", projectId: "collection-1", worktreePath: null, boundProjectId: null }];
+    render(<LeftSidebar />);
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Group" }));
+    expect(screen.getByText("tree.groupInfo")).toBeTruthy();
+    const item = screen.getByRole("button", { name: "group.setProject" });
+    expect(item.getAttribute("data-href")).toContain("groupDialog=project&groupId=group-1");
+    fireEvent.click(item);
+    expect(window.location.search).toContain("groupDialog=project");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByText("group.setProjectTitle")).toBeTruthy();
+  });
+
+  it("binds the project picked in the dialog and lists only directory projects", async () => {
+    storeState.groups = [{ id: "group-1", projectId: "collection-1", worktreePath: null, boundProjectId: null }];
+    window.history.replaceState(null, "", "/?groupDialog=project&groupId=group-1");
+    render(<LeftSidebar />);
+
+    const select = screen.getByRole("combobox", { name: "group.project" });
+    expect(select.textContent).toContain("group.projectNone");
+    fireEvent.click(select);
+    expect(screen.queryByRole("option", { name: "Marketing" })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: "App" }));
+    expect(window.location.search).toContain("groupProject=project-2");
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(storeState.setGroupProject).toHaveBeenLastCalledWith("group-1", "project-2");
+    expect(window.location.search).not.toContain("groupDialog");
+  });
+
+  it("stores no own binding when the picked project is the one a parent group supplies", async () => {
+    storeState.groups = [
+      { id: "group-1", projectId: "collection-1", parentGroupId: "group-0", worktreePath: null, boundProjectId: "project-1" },
+      { id: "group-0", projectId: "collection-1", parentGroupId: null, worktreePath: null, boundProjectId: "project-2", name: "Parent" },
+    ] as never;
+    window.history.replaceState(null, "", "/?groupDialog=project&groupId=group-1");
+    render(<LeftSidebar />);
+
+    const select = screen.getByRole("combobox", { name: "group.project" });
+    expect(select.textContent).toContain("Site");
+    fireEvent.click(select);
+    expect(screen.getByRole("option", { name: "group.projectInherit:Parent,App" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "App" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() => expect(storeState.setGroupProject).toHaveBeenLastCalledWith("group-1", null));
   });
 
   it("exposes only a temporary context target while the menu is open", () => {
@@ -405,5 +497,26 @@ describe("LeftSidebar", () => {
       { onDone: storeState.clearSelection },
     );
     expect(screen.queryByRole("button", { name: /tree\.killProcess/ })).toBeNull();
+  });
+
+  it("includes Git submenu for folder projects and omits it for virtual collections", () => {
+    menuMocks.buildGitItems.mockClear();
+    menuMocks.buildGitItems.mockReturnValue([{ label: "tree.gitMenu", submenu: [{ label: "git.pull" }] }]);
+    storeState.selection = [];
+
+    render(<LeftSidebar />);
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Project Site" }));
+
+    expect(menuMocks.buildGitItems).toHaveBeenCalledWith({
+      repoDir: "/tmp/project",
+      mergeTargetId: "project-1",
+      targetKind: "project",
+      displayName: "Site",
+    });
+    expect(screen.getByRole("button", { name: "tree.gitMenu" })).toBeTruthy();
+
+    menuMocks.buildGitItems.mockClear();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Collection Marketing" }));
+    expect(menuMocks.buildGitItems).not.toHaveBeenCalled();
   });
 });

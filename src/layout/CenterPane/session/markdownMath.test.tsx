@@ -19,20 +19,37 @@ describe("chat math", () => {
     expect(container.querySelector('math[display="block"] mfrac')).not.toBeNull();
   });
 
-  it("copies selected math as its original LaTeX in Markdown", () => {
-    const source = "The result is $x_1$.";
+  it("copies selected math as its original LaTeX in Markdown and TeX text in plain copy", () => {
+    const source = "The result is $\\frac{1}{2}$.";
     const { container } = render(<Markdown text={source} />);
     const selection = window.getSelection()!;
     selection.selectAllChildren(container);
-    expect(createMessageSelectionClipboardContent(selection, container)?.markdown).toBe(source);
+    const copied = createMessageSelectionClipboardContent(selection, container);
+    expect(copied?.markdown).toBe(source);
+    expect(copied?.plainText).toBe("The result is \\frac{1}{2}.");
     selection.removeAllRanges();
   });
 
-  it("preserves code, currency ranges, and invalid TeX", () => {
-    const { container } = render(<Markdown text={"$10 to $20. `$x$`\n\n\\(\\unknowncommand\\)"} />);
+  it("renders inline double-dollar formulas inside GFM table cells and CJK prose", () => {
+    const { container } = render(
+      <Markdown text={"| Formula |\n|---|\n| $$\\frac{1}{2}$$ |\n\n结果是$x_1$和$x_2$。"} />,
+    );
+    expect(container.querySelector("td math mfrac")).not.toBeNull();
+    expect(container.querySelectorAll("math")).toHaveLength(3);
+  });
+
+  it("preserves code, shell variables, currency ranges, and invalid TeX", () => {
+    const { container } = render(
+      <Markdown
+        text={
+          "$10 to $20. `$x$`\n\nexport PATH=$HOME/bin:$PATH and foo$bar$baz\n\n\\(\\unknowncommand\\)"
+        }
+      />,
+    );
     expect(container.querySelector("math")).toBeNull();
     expect(container.querySelector("code")?.textContent).toBe("$x$");
     expect(container.textContent).toContain("$10 to $20.");
+    expect(container.textContent).toContain("export PATH=$HOME/bin:$PATH and foo$bar$baz");
     expect(container.textContent).toContain("\\(\\unknowncommand\\)");
   });
 });

@@ -4,6 +4,7 @@ use crate::agent::headless::ARG_PROMPT_LIMIT;
 use crate::host::AppCtx;
 use crate::models::SessionKind;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -22,6 +23,8 @@ pub enum Delivery {
     Arg,
     /// Written into the job's work directory and named by a flag. Also unbounded.
     File,
+    /// Written to stdin wrapped in an Antigravity `stream-json` user message envelope. Unbounded.
+    AntigravityJsonStdin,
 }
 
 /// How the one JSON answer is recovered from stdout.
@@ -31,6 +34,8 @@ pub enum Shape {
     ClaudeJson,
     /// Codex event stream: the answer is the `agent_message` item.
     CodexEvents,
+    /// Antigravity stream-json NDJSON events: the `result` event holds `structured_output` or `response`.
+    AntigravityStreamJson,
     /// Grok prints the constrained JSON on its own.
     Plain,
     /// OpenCode event stream: concatenate the `text` events' parts.
@@ -61,6 +66,11 @@ pub fn spec(agent: &str) -> Option<Spec> {
     let (delivery, shape, constrains_schema) = match kind {
         SessionKind::Claude => (Delivery::Stdin, Shape::ClaudeJson, true),
         SessionKind::Codex => (Delivery::Stdin, Shape::CodexEvents, true),
+        SessionKind::Antigravity => (
+            Delivery::AntigravityJsonStdin,
+            Shape::AntigravityStreamJson,
+            true,
+        ),
         SessionKind::Grok => (Delivery::File, Shape::Plain, true),
         SessionKind::Opencode => (Delivery::Arg, Shape::OpencodeEvents, false),
         SessionKind::Pi | SessionKind::Omp => (Delivery::Arg, Shape::PiEvents, false),
@@ -75,7 +85,36 @@ pub fn spec(agent: &str) -> Option<Spec> {
 }
 
 /// Agent ids offered by the organizer, in the order the dialog lists them.
-pub const AGENTS: &[&str] = &["claude", "codex", "grok", "opencode", "pi", "omp"];
+pub const AGENTS: &[&str] = &[
+    "claude",
+    "codex",
+    "antigravity",
+    "grok",
+    "opencode",
+    "pi",
+    "omp",
+];
+
+/// Tools Antigravity must not use while compiling memory. Keep the internal `finish` tool allowed
+/// so `--json-schema` can still return `structured_output`.
+const ANTIGRAVITY_ORGANIZER_TOOLS: &[&str] = &[
+    "run_command", "view_file", "write_to_file", "replace_file_content",
+    "multi_replace_file_content", "sed_file", "list_dir", "find_by_name",
+    "grep_search", "read_url_content", "search_web", "call_mcp_tool",
+    "invoke_subagent",
+];
+
+/// Strip an effort suffix from an Antigravity model slug when paired with an explicit `--effort`.
+fn antigravity_model_without_effort(model: &str) -> &str {
+    for suffix in ["-xhigh", "-medium", "-high", "-low", "-max"] {
+        if let Some(base) = model.strip_suffix(suffix) {
+            if !base.is_empty() {
+                return base;
+            }
+        }
+    }
+    model
+}
 
 pub struct WorkDir(pub PathBuf);
 impl WorkDir {
@@ -143,7 +182,7 @@ pub fn command<'a>(
     job: &Job,
     dir: &WorkDir,
     prompt: &'a str,
-) -> Result<(Command, Option<&'a str>), String> {
+) -> Result<(Command, Option<Cow<'a, str>>), String> {
     let mut spec = spec(&job.agent).ok_or("memory_invalid:agent")?;
     if spec.kind == SessionKind::Opencode && crate::agent::opencode::is_v2(bin) {
         spec.delivery = Delivery::Stdin;
@@ -169,10 +208,15 @@ pub fn command<'a>(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    Ok((
-        cmd,
-        (spec.delivery == Delivery::Stdin).then_some(prompt),
-    ))
+    let stdin_payload = match spec.delivery {
+        Delivery::Stdin => Some(Cow::Borrowed(prompt)),
+        Delivery::AntigravityJsonStdin => Some(Cow::Owned(format!(
+            "{}\n",
+            crate::agent::chat::antigravity_protocol::user_message(prompt)
+        ))),
+        Delivery::Arg | Delivery::File => None,
+    };
+    Ok((cmd, stdin_payload))
 }
 
 fn build(
@@ -203,6 +247,35 @@ fn build(
         }
         if !job.effort.is_empty() { cmd.args(["--effort", &job.effort]); }
         cmd.env_remove("CLAUDECODE");
+    } else if spec.kind == SessionKind::Antigravity {
+        // Keep logs inside the private task directory, disable slash commands and workspace tools
+        // while keeping the internal schema finish tool allowed.
+        let deny = json!({ "permissions": { "deny": ANTIGRAVITY_ORGANIZER_TOOLS } });
+        cmd.args([
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--disable-slash-commands",
+            "--sandbox",
+            "--log-file",
+        ])
+        .arg(dir.0.join("agy.log"))
+        .arg("--json-schema")
+        .arg(schema().to_string())
+        .arg("--settings")
+        .arg(deny.to_string());
+        if !job.model.is_empty() {
+            let model = if job.effort.is_empty() {
+                job.model.as_str()
+            } else {
+                antigravity_model_without_effort(&job.model)
+            };
+            cmd.args(["--model", model]);
+        }
+        if !job.effort.is_empty() {
+            cmd.args(["--effort", &job.effort]);
+        }
     } else if spec.kind == SessionKind::Grok {
         // grok 0.2.118: `--json-schema` constrains the reply and implies JSON output. `--prompt-file`
         // keeps a full segment off the command line, which `-p` could not hold.
@@ -450,6 +523,33 @@ pub fn decode(agent: &str, text: &str) -> Result<(Value, Value), String> {
             let (answer, usage) = stream_text(shape, text)?;
             return Ok((recover_json(&answer)?, usage));
         }
+        Shape::AntigravityStreamJson => {
+            let mut decoded = None;
+            for line in text.lines().filter(|s| !s.trim().is_empty()) {
+                let Ok(event) = serde_json::from_str::<Value>(line) else {
+                    continue;
+                };
+                if event["event"] != "result" {
+                    continue;
+                }
+                let result = &event["result"];
+                if result["status"] != "SUCCESS" {
+                    return Err("memory_process_failed".into());
+                }
+                let value = if let Some(structured) =
+                    result.get("structured_output").filter(|v| !v.is_null())
+                {
+                    structured.clone()
+                } else {
+                    let response = result["response"]
+                        .as_str()
+                        .ok_or("memory_invalid_output")?;
+                    recover_json(response)?
+                };
+                decoded = Some((value, result.get("usage").cloned().unwrap_or(Value::Null)));
+            }
+            return decoded.ok_or_else(|| "memory_invalid_output".into());
+        }
         Shape::ClaudeJson | Shape::CodexEvents => {}
     }
     if agent == "claude" {
@@ -536,7 +636,11 @@ pub fn call(
     // Agents given their prompt on the command line still get stdin closed immediately, so one that
     // decides to read from it sees end of input instead of waiting for a line nobody will type.
     let mut input = child.stdin.take().ok_or("memory_process_failed")?;
-    let bytes = stdin_prompt.unwrap_or_default().as_bytes().to_vec();
+    let bytes = stdin_prompt
+        .as_deref()
+        .unwrap_or_default()
+        .as_bytes()
+        .to_vec();
     let (send, write_done) = mpsc::channel();
     std::thread::spawn(move || {
         let result = input.write_all(&bytes);

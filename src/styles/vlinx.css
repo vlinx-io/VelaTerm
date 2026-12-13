@@ -314,6 +314,12 @@ button.tb-host:hover { border-color: var(--border-strong); background: var(--bg-
 .tb-popover-title {
   font-size: var(--ui-fs-2xs); letter-spacing: 1px; text-transform: uppercase; font-weight: 600; color: var(--text-dim);
 }
+/* CJK scripts have no uppercase transform; drop Latin all-caps tracking and keep micro headings legible. */
+.tb-popover-title:lang(zh),
+.tb-popover-title:lang(ja),
+.tb-popover-title:lang(ko) {
+  font-size: var(--ui-fs-xs); letter-spacing: 0; text-transform: none;
+}
 .tb-popover-kv { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--ui-fs-sm); color: var(--text-dim); }
 .tb-popover-kv b { color: var(--text); font-weight: 550; }
 .tb-popover-mono { font-family: var(--font-mono); font-size: var(--ui-fs-xs); }
@@ -513,6 +519,10 @@ button.tb-host:hover { border-color: var(--border-strong); background: var(--bg-
 
 .col-head { height: var(--col-head-h); flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border); }
 .col-head .title { font-size: var(--ui-fs-2xs); letter-spacing: 0.7px; text-transform: uppercase; color: var(--text-dim); font-weight: 600; }
+/* CJK scripts have no uppercase transform; tracked 2xs all-caps looks undersized beside sidebar icons and body text. */
+.col-head .title:lang(zh),
+.col-head .title:lang(ja),
+.col-head .title:lang(ko) { font-size: var(--ui-fs); letter-spacing: 0; text-transform: none; color: var(--text-mid); font-weight: 600; }
 .col-left .col-head .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .col-left .col-head a.title { text-decoration: none; }
 .col-left .col-head a.title:hover { color: var(--accent); }
@@ -554,7 +564,7 @@ svg { display: block; }
 .sidebar-knowledge-body .nb-navigation-search { margin: 6px 6px 4px; }
 .sidebar-tree-footer { height: var(--side-foot-h); flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 3px 8px; border-top: 1px solid var(--border); background: var(--bg-1); }
 .sidebar-tree-footer .icon-btn { flex: none; }
-/* Keep tree-wide footer controls (activity sort toggle, clear notifications) on the left; pane actions stay on the right. */
+/* Keep tree-wide footer controls (order menu, clear notifications) on the left; pane actions stay on the right. */
 .sidebar-tree-footer-left { display: flex; align-items: center; gap: 4px; margin-right: auto; }
 .sidebar-tree-divider { z-index: 6; }
 .sidebar-tree-divider.horizontal { width: 1px; cursor: col-resize; }
@@ -585,6 +595,8 @@ svg { display: block; }
 .filter-menu-item .cnt { flex: 0 0 auto; min-width: 18px; min-height: 17px; padding: 1px 5px; border-radius: 9px; background: var(--bg-hover); color: var(--text-dim); font-size: var(--ui-fs-xs); line-height: 1.2; text-align: center; font-variant-numeric: tabular-nums; }
 /* Section heading separating the status and marker groups inside one filter dropdown. */
 .filter-menu-title, .tree-section { color: var(--text-faint); font-size: var(--ui-fs-xs); font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; }
+.filter-menu-title:lang(zh), .filter-menu-title:lang(ja), .filter-menu-title:lang(ko),
+.tree-section:lang(zh), .tree-section:lang(ja), .tree-section:lang(ko) { letter-spacing: 0; text-transform: none; }
 .filter-menu-title { padding: 5px 8px 2px; }
 .filter-menu-title:first-child { padding-top: 3px; }
 /* Marker emoji occupies the same column as the status dot so both sections line up. */
@@ -650,6 +662,7 @@ svg { display: block; }
 .sys-collection-ic.is-tasks { color: var(--yellow); }
 .sys-collection-ic.is-chat { color: var(--cyan); }
 .sys-collection-ic.is-knowledge { color: var(--mag); }
+.sys-collection-ic.is-schedules { color: var(--cyan); }
 .sys-collection-ic.is-files { color: oklch(0.74 0.12 80); }
 [data-theme="dark"] .sys-collection-ic.is-files { color: oklch(0.8 0.11 80); }
 .sys-collection-ic.is-archive { color: oklch(0.5 0.06 62); }
@@ -974,7 +987,9 @@ body.splitting iframe { pointer-events: none; }
 /* Transfer queue strip below the Files tree, listing uploads and downloads with progress. */
 .transfer-queue { flex: none; max-height: 30%; overflow-y: auto; border-top: 1px solid var(--border); background: var(--bg-panel); }
 .transfer-head { display: flex; align-items: center; gap: 6px; padding: 5px 10px; font-size: var(--ui-fs-2xs); letter-spacing: 1px; text-transform: uppercase; color: var(--text-dim); font-weight: 600; }
+.transfer-head:lang(zh), .transfer-head:lang(ja), .transfer-head:lang(ko) { font-size: var(--ui-fs-xs); letter-spacing: 0; text-transform: none; }
 .transfer-clear { margin-left: auto; border: none; background: transparent; color: var(--text-faint); font-size: var(--ui-fs-2xs); letter-spacing: 0.5px; text-transform: uppercase; cursor: pointer; }
+.transfer-clear:lang(zh), .transfer-clear:lang(ja), .transfer-clear:lang(ko) { font-size: var(--ui-fs-xs); letter-spacing: 0; text-transform: none; }
 .transfer-clear:hover { color: var(--text); }
 .transfer-row { position: relative; display: flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: var(--ui-fs-xs); color: var(--text-mid); white-space: nowrap; }
 .transfer-row .transfer-dir { flex: none; display: grid; place-items: center; color: var(--text-faint); }
@@ -994,6 +1009,7 @@ body.splitting iframe { pointer-events: none; }
 
 .insp-section { padding: 13px 14px; border-bottom: 1px solid var(--border); }
 .insp-section h4 { font-size: var(--ui-fs-xs); letter-spacing: 0.8px; text-transform: uppercase; color: var(--text-dim); font-weight: 700; margin-bottom: 10px; }
+.insp-section h4:lang(zh), .insp-section h4:lang(ja), .insp-section h4:lang(ko) { letter-spacing: 0; text-transform: none; }
 /* Section captions double as disclosure controls. The caption sits in a button so keyboard users get a
    real target, and the plus/minus button on the right makes the affordance visible without hovering.
    Collapsing leaves the header in place, so the section keeps its name and any header controls. */
@@ -1023,6 +1039,7 @@ body.splitting iframe { pointer-events: none; }
 /* Resources subgroup label: separates "this session" from "system" inside one section without the
    heavier rule and spacing of a second section header. */
 .res-sub { margin: 10px 0 4px; font-size: var(--ui-fs-xs); letter-spacing: 0.7px; text-transform: uppercase; color: var(--text-faint); font-weight: 600; }
+.res-sub:lang(zh), .res-sub:lang(ja), .res-sub:lang(ko) { letter-spacing: 0; text-transform: none; }
 .kv + .res-sub { margin-top: 12px; }
 /* Inline meter for the system rows, sized so the number beside it still fits on one line. */
 /* Meter rows: a fixed key column aligns every bar, and the number keeps the right edge. */

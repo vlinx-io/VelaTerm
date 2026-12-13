@@ -36,7 +36,8 @@ export function canForkSession(session: Session | null | undefined): boolean {
       session.kind === "codex" ||
       session.kind === "pi" ||
       session.kind === "omp" ||
-      session.kind === "zcode") &&
+      session.kind === "zcode" ||
+      (session.kind === "droid" && session.engine !== "chat")) &&
     Boolean(session.agentSessionId)
   );
 }

@@ -149,6 +149,9 @@ pub struct StatRequest {
     /// Seconds to block for; ignored unless `since` is set.
     #[serde(default)]
     pub timeout: Option<u32>,
+    /// True when the caller invoked `vstat --follow`.
+    #[serde(default)]
+    pub follow: bool,
 }
 
 /// Longest a `vstat --wait` call may park.
@@ -1080,6 +1083,16 @@ fn serve_with_app(
                 let app = app.clone();
                 let token = token.to_string();
                 std::thread::spawn(move || super::app_cli::handle(app, request, token));
+            } else {
+                let _ = request.respond(tiny_http::Response::empty(404));
+            }
+            continue;
+        }
+        if url == "/cron" {
+            if let Some(app) = &app {
+                let app = app.clone();
+                let token = token.to_string();
+                std::thread::spawn(move || crate::scheduler::cli::handle_http(app, request, token));
             } else {
                 let _ = request.respond(tiny_http::Response::empty(404));
             }
@@ -2219,6 +2232,16 @@ pub(crate) fn relevant_original_excerpts(
 /// the database, so a session that has never reported a state still appears, as `unknown` — otherwise a
 /// coordinator would silently ignore an agent whose process never started.
 fn handle_stat(app: &AppCtx, req: StatRequest) -> (u16, String) {
+    if (req.since.is_some() || req.follow)
+        && crate::agent::plan_execute::is_active_planner(app, &req.session_id)
+    {
+        return (
+            400,
+            error_body(
+                "Orchestration sessions cannot use vstat --wait or --follow to monitor child sessions. End your turn and wait for child sessions to report back.",
+            ),
+        );
+    }
     let (version, rows) = match req.since {
         Some(since) => {
             let secs = req
@@ -2464,7 +2487,7 @@ fn parse_view(url: &str, body: &str, expected_token: &str) -> Result<ViewRequest
 
     // Resolve relative paths against the caller's cwd and canonicalize `..`/symlinks, producing a
     // stable absolute string that docTabs can deduplicate.
-    let raw = std::path::Path::new(&parsed.path);
+    let raw = std::path::Path::new(crate::files::resolve_fs_path(&parsed.path));
     let joined = if raw.is_absolute() {
         raw.to_path_buf()
     } else {
@@ -4354,5 +4377,59 @@ mod tests {
         let body = r#"{"session_id":"1a87","hook_event_name":"UserPromptSubmit","prompt":"  Reply with exactly: ok  ","has_images":false}"#;
         assert_eq!(parse_first_prompt(body).as_deref(), Some("Reply with exactly: ok"));
         assert_eq!(parse_session_id(body).as_deref(), Some("1a87"));
+    }
+
+    #[test]
+    fn stat_blocks_wait_and_follow_for_active_orchestration_planner_only() {
+        let dir = std::env::temp_dir().join(format!("vlx-stat-guard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open(&dir.join("db.sqlite")).unwrap();
+        let app = AppCtx::Headless(std::sync::Arc::new(crate::host::HeadlessHost::new(dir.clone(), db)));
+        {
+            let conn = app.db().conn.lock().unwrap();
+            let project = crate::db::repo::create_virtual_project(&conn, "P").unwrap();
+            let group = crate::db::repo::create_group(&conn, &project.id, None, "Default").unwrap();
+            for (id, kind) in [
+                ("plan-agy", crate::models::SessionKind::Antigravity),
+                ("exec-agy", crate::models::SessionKind::Antigravity),
+            ] {
+                crate::db::repo::create_session_identified(
+                    &conn, id, &project.id, Some(&group.id), id, kind, None, dir.to_str(), None, None, None,
+                    None, None, None, None, None, Some("chat"),
+                ).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO plan_execute_runs(id,owner_id,planner_id,executor_id,config,task,state,round,review_status) \
+                 VALUES ('run-stat-1','plan-agy','plan-agy','exec-agy','{\"reviewEnabled\":false}','Task','executing',1,'not_enabled')",
+                [],
+            ).unwrap();
+        }
+
+        // Plain snapshot (when user asks) remains allowed.
+        let (code, _) = handle_stat(&app, StatRequest {
+            session_id: "plan-agy".into(), orch_id: None, since: None, timeout: None, follow: false,
+        });
+        assert_eq!(code, 200);
+
+        // --wait and --follow are rejected for active orchestration planners.
+        let (wait_code, wait_body) = handle_stat(&app, StatRequest {
+            session_id: "plan-agy".into(), orch_id: None, since: Some(0), timeout: Some(1), follow: false,
+        });
+        assert_eq!(wait_code, 400);
+        assert!(wait_body.contains("vstat --wait or --follow"));
+
+        let (follow_code, follow_body) = handle_stat(&app, StatRequest {
+            session_id: "plan-agy".into(), orch_id: None, since: None, timeout: Some(1), follow: true,
+        });
+        assert_eq!(follow_code, 400);
+        assert!(follow_body.contains("vstat --wait or --follow"));
+
+        // Non-planner sessions can still use snapshot or --follow without hitting the planner guard.
+        let (exec_code, _) = handle_stat(&app, StatRequest {
+            session_id: "exec-agy".into(), orch_id: None, since: None, timeout: Some(1), follow: true,
+        });
+        assert_eq!(exec_code, 200);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -17,6 +17,13 @@ pub fn is_system(id: &str) -> bool {
     ALL.iter().any(|(system, _, _)| *system == id) || id.starts_with("vlx-system-plugin-")
 }
 
+/// Whether a fixed system collection accepts top-level sessions directly without a group.
+/// Tasks, Chat and plugin-owned collections do; Projects and user collections hold only
+/// projects, sub-collections and groups.
+pub fn allows_direct_sessions(id: &str) -> bool {
+    id == TASKS || id == CHAT || id.starts_with("vlx-system-plugin-")
+}
+
 /// Whether the Projects collection exists. Databases opened by tests and by commands that never call
 /// `ensure` keep the old top-level behavior.
 pub fn projects_collection(conn: &Connection) -> Result<Option<&'static str>, String> {

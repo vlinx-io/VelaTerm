@@ -267,6 +267,18 @@ describe("makeDocTab classifies by extension (kind plus initial mode)", () => {
     ["/tmp/e.svg", "image", "source"],
     ["/tmp/f.jpeg", "image", "source"],
     ["/tmp/g.gif", "image", "source"],
+    ["/tmp/photo.heic", "image", "source"],
+    ["/tmp/photo.jfif", "image", "source"],
+    ["/tmp/clip.mp4", "media", "source"],
+    ["/tmp/CLIP.MOV", "media", "source"],
+    ["/tmp/demo.webm", "media", "source"],
+    ["/tmp/movie.mkv", "media", "source"],
+    ["/tmp/voice.mp3", "media", "source"],
+    ["/tmp/audio.m4a", "media", "source"],
+    ["/tmp/track.wav", "media", "source"],
+    ["/tmp/sound.aiff", "media", "source"],
+    ["/tmp/report.pdf", "pdf", "source"],
+    ["/tmp/SLIDES.PDF", "pdf", "source"],
   ];
   for (const [path, kind, mode] of table) {
     it(`${path} → ${kind} + ${mode}`, () => {
@@ -455,5 +467,18 @@ describe("which tab becomes active after closeTab closes a document tab", () => 
     expect(s.activeTabId).toBeNull();
     expect(s.activeSessionId).toBeNull();
     expect(Object.keys(s.docTabs).length).toBe(0);
+  });
+
+  it("normalizes a leading slash before Windows drive paths and deduplicates tabs", () => {
+    seed();
+    useTermStore.getState().openDocTab("/F:/dev/三国完全版/AGENTS.md");
+    const firstId = soleDocId();
+    expect(useTermStore.getState().docTabs[firstId]?.path).toBe("F:/dev/三国完全版/AGENTS.md");
+    expect(useTermStore.getState().docTabs[firstId]?.title).toBe("AGENTS.md");
+
+    useTermStore.getState().openDocTab("F:/dev/三国完全版/AGENTS.md");
+    const tabs = Object.values(useTermStore.getState().docTabs);
+    expect(tabs.length).toBe(1);
+    expect(tabs[0].reloadNonce).toBe(1);
   });
 });

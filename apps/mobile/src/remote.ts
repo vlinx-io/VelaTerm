@@ -11,7 +11,7 @@ export interface AccountState {linked?:boolean;pending?:boolean;account?:{id:str
 export interface PushStatus {configured:boolean;enabled:boolean;permission:string;connections:string[];error?:string}
 interface RemotePlugin {
   notifications(options:{action:'status'|'enable'|'disable'|'test';id?:string}):Promise<PushStatus>;
-  account(options:{action:"status"|"login"|"poll"|"logout"|"devices"|"open";deviceId?:string;grantId?:string;sessionId?:string}):Promise<AccountState>;
+  account(options:{action:"status"|"login"|"poll"|"logout"|"devices"|"open"|"redeemCode";deviceId?:string;grantId?:string;sessionId?:string;code?:string}):Promise<AccountState>;
   scanURL(): Promise<ScanResult>;
   list(): Promise<{connections: Connection[]}>;
   save(options: {connection: Connection; copyFromId?: string}): Promise<{connection: Connection}>;

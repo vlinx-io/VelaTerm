@@ -22,7 +22,7 @@
 
 ### 主流编程智能体，全面支持
 
-支持 Claude Code、Codex、OpenCode、Copilot、Cursor、Antigravity、Cline、Pi 等编程智能体。每个智能体都在独立会话中运行，支持实时状态查看、会话恢复与自定义启动参数。
+支持 Claude Code、Codex、OpenCode、Copilot、Cursor、Antigravity、Cline、Pi、Droid、Amp 等编程智能体。每个智能体都在独立会话中运行，支持实时状态查看、会话恢复与自定义启动参数。
 
 <img src="docs/assets/readme/window.webp" alt="同一个 VelaTerm 窗口中并排运行 Claude Code、Codex、开发服务器和 Shell" width="100%">
 

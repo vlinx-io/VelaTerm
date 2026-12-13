@@ -835,6 +835,21 @@ export function gitBranchList(cwd: string): Promise<BranchList> {
   return invoke<BranchList>("git_branch_list", { cwd });
 }
 
+/** Switches cwd to an existing local branch, or creates and switches to a new branch when create=true. */
+export function gitCheckoutBranch(
+  cwd: string,
+  branch: string,
+  create = false,
+  startPoint?: string | null,
+): Promise<void> {
+  return invoke<void>("git_checkout_branch", {
+    cwd,
+    branch,
+    create,
+    startPoint: startPoint ?? null,
+  });
+}
+
 /** Preflights a source-to-target merge. */
 export function gitMergePreview(
   cwd: string,

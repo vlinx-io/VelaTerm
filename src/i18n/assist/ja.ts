@@ -49,6 +49,10 @@ const assist: typeof en = {
   "assist.field.review": "独立レビュー",
   "assist.field.splitTasks": "タスク分割",
   "assist.field.worktree": "ワークツリー",
+  "assist.field.model": "モデル",
+  "assist.field.effort": "推論強度",
+  "assist.field.permission": "権限モード",
+  "assist.field.prompt": "タスクの指示",
 
   "assist.value.system": "システムに合わせる",
   "assist.value.dark": "ダーク",
@@ -73,6 +77,7 @@ const assist: typeof en = {
   "assist.projects.moveToCollection": (project: string, collection: string) => `「${project}」を「${collection}」に移動`,
   "assist.projects.createGroup": (name: string, where: string) => `「${where}」にグループ「${name}」を作成`,
   "assist.projects.insideGroup": (name: string) => `グループ「${name}」内`,
+  "assist.projects.underSession": (name: string) => `セッション「${name}」配下`,
   "assist.projects.newSession": (kind: string, project: string) => `「${project}」で新しい ${kind} セッションを開始`,
   "assist.projects.openSession": (name: string) => `セッション「${name}」を開く`,
   "assist.projects.revealProject": (name: string) => `プロジェクト一覧で「${name}」を表示`,

@@ -26,6 +26,7 @@ export type {
   NotifyCapability,
   NotifyPermission,
   OpenerCapability,
+  PickDirectoryOptions,
   PickFileOptions,
   Platform,
   PlatformEnv,

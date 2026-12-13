@@ -187,3 +187,520 @@ fn optional_review_retries_only_missing_plan_notices_after_review_advanced_the_r
     assert_eq!(flow::action(&app,&correction).unwrap()["run"]["round"],2);
     review_cleanup(app);
 }
+
+fn v2_review_fixture(enabled: bool) -> AppCtx {
+    let app = review_fixture(enabled);
+    app.db()
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE plan_execute_runs SET config = json_set(config, '$.protocolVersion', 2) WHERE id = 'run'",
+            [],
+        )
+        .unwrap();
+    crate::agent::plan_execute::sync_session_states(&app);
+    app
+}
+
+fn attach_pipe(proc: &Arc<ChatProcess>) -> (std::process::Child, std::io::BufReader<std::process::ChildStdout>) {
+    let mut child = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    *proc.stdin.lock().unwrap() = child.stdin.take();
+    let reader = std::io::BufReader::new(child.stdout.take().unwrap());
+    (child, reader)
+}
+
+#[test]
+fn v2_centralized_single_task_enforces_hub_routing_review_reject_and_tell_guardrails() {
+    let _state_guard = crate::session_state::test_lock();
+    use crate::agent::plan_execute as flow;
+    let app = v2_review_fixture(true);
+
+    // Before round-1 dispatch, executor stands by at round 0.
+    assert_eq!(
+        crate::session_state::snapshot()["executor"].workflow_wait.as_deref(),
+        Some("exec_standby")
+    );
+
+    let d1 = flow::action(&app, &flow_request("planner", "dispatch", 1, "Implement feature")).unwrap();
+    assert_eq!(d1["run"]["state"], "executing");
+    assert_eq!(
+        crate::session_state::snapshot()["executor"].workflow_wait.as_deref(),
+        Some("exec_active")
+    );
+
+    // Verify v2 protocol text was injected on round 1.
+    let exec_msg = serde_json::to_value(app.chat().snapshot("executor")).unwrap();
+    assert!(exec_msg["rows"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Hub-and-spoke communication and permission rules"));
+
+    // Ordinary vtell guardrail: active v2 executor can talk to planner, never to another chat peer.
+    app.db()
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO sessions(id,project_id,name,kind,engine,permission_mode,created_at) VALUES ('peer-chat','p','Peer Chat','claude','chat','default',0)",
+            [],
+        )
+        .unwrap();
+    let blocked_tell = crate::agent::tell::send(
+        &app,
+        &crate::agent::tell::Request {
+            session_id: "executor".into(),
+            target: Some("peer-chat".into()),
+            report: false,
+            steer: false,
+            round: None,
+            message_id: format!("msg-{}", uuid::Uuid::new_v4()),
+            text: "Bypass planner".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(blocked_tell.contains("only send messages to its planning session"));
+    crate::agent::tell::send(
+        &app,
+        &crate::agent::tell::Request {
+            session_id: "executor".into(),
+            target: Some("planner".into()),
+            report: false,
+            steer: false,
+            round: None,
+            message_id: format!("msg-{}", uuid::Uuid::new_v4()),
+            text: "Progress update to planner".into(),
+        },
+    )
+    .unwrap();
+
+    // Explicit --report target other than planner is rejected in v2.
+    let wrong_target = crate::agent::tell::send(
+        &app,
+        &crate::agent::tell::Request {
+            session_id: "executor".into(),
+            target: Some("peer-chat".into()),
+            report: true,
+            steer: false,
+            round: Some(1),
+            message_id: format!("msg-{}", uuid::Uuid::new_v4()),
+            text: "Wrong target report".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(wrong_target.contains("planning session"));
+
+    // vtell --report delivers exclusively to planner, transitions to `reported`, and does not create reviewer yet.
+    let rep1_req = flow_request("executor", "report", 1, "Implemented module; tests pass");
+    let rep1 = tell_report(&app, &rep1_req).unwrap();
+    assert_eq!(rep1["targetSessionId"], "planner");
+    assert_eq!(rep1["run"]["state"], "reported");
+    assert!(rep1["run"]["reviewerId"].is_null());
+    assert_eq!(rep1["deliveries"].as_array().unwrap().len(), 1);
+
+    // Mandatory review blocks finish before vflow review + accept.
+    assert!(flow::action(&app, &flow_request("planner", "finish", 1, "Premature finish"))
+        .unwrap_err()
+        .contains("vflow review"));
+
+    // Planner triggers vflow review -> reviewer created -> attach peer -> replay succeeds.
+    let rev1_req = flow_request("planner", "review", 1, "Verify module edge cases");
+    assert!(flow::action(&app, &rev1_req).unwrap_err().contains("saved"));
+    let st = flow::action(&app, &flow_request("planner", "status", 0, "")).unwrap();
+    let reviewer = st["run"]["reviewerId"].as_str().unwrap().to_owned();
+    assert_eq!(st["run"]["state"], "reviewing");
+    assert_eq!(st["run"]["reviewStatus"], "pending");
+    assert_eq!(
+        crate::session_state::snapshot()[&reviewer].workflow_wait.as_deref(),
+        Some("reviewer")
+    );
+    menu_peer(&app, &reviewer);
+    flow::action(&app, &rev1_req).unwrap();
+
+    // Verify read-only audit metadata header was injected into the reviewer prompt.
+    let rev_snap = serde_json::to_value(app.chat().snapshot(&reviewer)).unwrap();
+    let rev_text = rev_snap["rows"][0]["text"].as_str().unwrap();
+    assert!(rev_text.contains("Executor session ID: executor"));
+    assert!(rev_text.contains(&format!("Latest report message ID: {}", rep1_req.message_id)));
+    assert!(rev_text.contains("vflow read-report"));
+
+    // Reviewer cannot message executor directly via ordinary vtell, nor dispatch to executor via vflow dispatch.
+    assert!(crate::agent::tell::send(
+        &app,
+        &crate::agent::tell::Request {
+            session_id: reviewer.clone(),
+            target: Some("executor".into()),
+            report: false,
+            steer: false,
+            round: None,
+            message_id: format!("msg-{}", uuid::Uuid::new_v4()),
+            text: "Direct DM".into(),
+        },
+    )
+    .unwrap_err()
+    .contains("only send messages to its planning session"));
+    assert!(flow::action(&app, &flow_request(&reviewer, "dispatch", 2, "Direct dispatch"))
+        .unwrap_err()
+        .contains("vflow reject"));
+
+    // Reviewer rejects round 1 -> returns exclusively to planner, state `reported`, reviewStatus `changes_requested`.
+    let rejected = flow::action(&app, &flow_request(&reviewer, "reject", 1, "Missing null guard")).unwrap();
+    assert_eq!(rejected["targetSessionId"], "planner");
+    assert_eq!(rejected["run"]["state"], "reported");
+    assert_eq!(rejected["run"]["reviewStatus"], "changes_requested");
+    assert!(flow::action(&app, &flow_request("planner", "finish", 1, "Still rejected")).is_err());
+
+    // Planner dispatches round 2 -> executor reports -> planner calls vflow review -> reviewer accepts -> planner finishes.
+    flow::action(&app, &flow_request("planner", "dispatch", 2, "Add null guard")).unwrap();
+    tell_report(&app, &flow_request("executor", "report", 2, "Added null guard and unit test")).unwrap();
+    flow::action(&app, &flow_request("planner", "review", 2, "Re-verify null guard")).unwrap();
+    let accepted = flow::action(&app, &flow_request(&reviewer, "accept", 2, "Verified clean")).unwrap();
+    assert_eq!(accepted["targetSessionId"], "planner");
+    assert_eq!(accepted["run"]["state"], "summarizing");
+    assert_eq!(accepted["run"]["reviewStatus"], "passed");
+
+    let finished = flow::action(&app, &flow_request("planner", "finish", 2, "Delivered after review")).unwrap();
+    assert_eq!(finished["run"]["state"], "completed");
+    assert_eq!(finished["run"]["reviewStatus"], "passed");
+    review_cleanup(app);
+}
+
+#[test]
+fn v2_ondemand_review_when_review_disabled_gates_finish_until_accepted() {
+    let _state_guard = crate::session_state::test_lock();
+    use crate::agent::plan_execute as flow;
+    let app = v2_review_fixture(false);
+    // Clear pre-populated review role config to verify ensure_reviewer_v2 normalizes defaults on demand.
+    app.db()
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE plan_execute_runs SET config = json_remove(config, '$.review') WHERE id = 'run'",
+            [],
+        )
+        .unwrap();
+
+    flow::action(&app, &flow_request("planner", "dispatch", 1, "Implement quick task")).unwrap();
+    let rep = tell_report(&app, &flow_request("executor", "report", 1, "Quick task ready")).unwrap();
+    assert_eq!(rep["run"]["state"], "reported");
+    assert_eq!(rep["run"]["reviewStatus"], "not_enabled");
+
+    // Planner initiates on-demand review even though reviewEnabled == false.
+    let rev_req = flow_request("planner", "review", 1, "Spot-check security");
+    assert!(flow::action(&app, &rev_req).unwrap_err().contains("saved"));
+    let st = flow::action(&app, &flow_request("planner", "status", 0, "")).unwrap();
+    let reviewer = st["run"]["reviewerId"].as_str().unwrap().to_owned();
+    assert_eq!(st["run"]["reviewStatus"], "pending");
+    menu_peer(&app, &reviewer);
+    flow::action(&app, &rev_req).unwrap();
+
+    // Once on-demand review is pending, finish is gated until vflow accept (or a new round).
+    assert!(flow::action(&app, &flow_request("planner", "finish", 1, "Cannot skip pending audit"))
+        .unwrap_err()
+        .contains("on-demand review"));
+
+    flow::action(&app, &flow_request(&reviewer, "accept", 1, "Security spot-check passed")).unwrap();
+    let done = flow::action(&app, &flow_request("planner", "finish", 1, "Completed with on-demand audit")).unwrap();
+    assert_eq!(done["run"]["state"], "completed");
+    assert_eq!(done["run"]["reviewStatus"], "passed");
+    assert!(!done["run"]["summary"].as_str().unwrap().contains("No independent review"));
+    review_cleanup(app);
+}
+
+#[test]
+fn v2_intercepts_ask_user_question_across_all_seven_agents_and_delegates_runtime_permissions() {
+    let _state_guard = crate::session_state::test_lock();
+    use crate::agent::plan_execute as flow;
+    use std::io::BufRead;
+
+    let app = v2_review_fixture(false);
+    flow::action(&app, &flow_request("planner", "dispatch", 1, "Run across agents")).unwrap();
+
+    // 1. Verify AskUserQuestion interception across all 7 orchestration-capable agents on active v2 executor.
+    // (a) Claude
+    {
+        let proc = inert_process(SessionKind::Claude);
+        let (mut child, mut reader) = attach_pipe(&proc);
+        app.chat().sessions.lock().unwrap().insert("executor".into(), proc.clone());
+        handle_control_request(
+            &app,
+            "executor",
+            &proc,
+            "claude-q-1",
+            json!({
+                "subtype": "can_use_tool",
+                "tool_name": "AskUserQuestion",
+                "input": {"questions": [{"question": "Which DB?"}]},
+            }),
+        );
+        assert!(proc.permissions.lock().unwrap().is_empty());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["response"]["response"]["behavior"], "deny");
+        assert!(reply["response"]["response"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("vflow block"));
+        *proc.stdin.lock().unwrap() = None;
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    // (b) Codex
+    {
+        let proc = inert_process(SessionKind::Codex);
+        let (mut child, mut reader) = attach_pipe(&proc);
+        app.chat().sessions.lock().unwrap().insert("executor".into(), proc.clone());
+        handle_line(
+            &app,
+            "executor",
+            &proc,
+            &json!({
+                "id": "codex-q-1",
+                "method": "item/tool/requestUserInput",
+                "params": {
+                    "itemId": "item-q-1",
+                    "questions": [{"id": "q1", "question": "Which schema?"}],
+                },
+            })
+            .to_string(),
+        );
+        assert!(proc.permissions.lock().unwrap().is_empty());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "codex-q-1");
+        assert_eq!(reply["result"]["answers"], json!({}));
+        *proc.stdin.lock().unwrap() = None;
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    // (c) Antigravity (ACP elicitation ask_question + interaction_permission)
+    {
+        let proc = inert_process(SessionKind::Antigravity);
+        let (mut child, mut reader) = attach_pipe(&proc);
+        app.chat().sessions.lock().unwrap().insert("executor".into(), proc.clone());
+        handle_line(
+            &app,
+            "executor",
+            &proc,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 77,
+                "method": "elicitation/create",
+                "params": {
+                    "mode": "form",
+                    "message": "Choose target",
+                    "requestedSchema": {
+                        "type": "object",
+                        "properties": {
+                            "q1": {
+                                "type": "string",
+                                "title": "Choose target",
+                                "oneOf": [
+                                    {"const": "1", "title": "Staging"},
+                                    {"const": "2", "title": "Prod"},
+                                ],
+                            },
+                            "q1_other": {"type": "string", "title": "Other"},
+                        },
+                        "required": ["q1"],
+                    },
+                },
+            })
+            .to_string(),
+        );
+        assert!(proc.permissions.lock().unwrap().is_empty());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], 77);
+        assert_eq!(reply["result"]["action"], "decline");
+        *proc.stdin.lock().unwrap() = None;
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    // (d) OpenCode
+    {
+        let proc = inert_process(SessionKind::Opencode);
+        app.chat().sessions.lock().unwrap().insert("executor".into(), proc.clone());
+        opencode::handle_event(
+            &app,
+            "executor",
+            &proc,
+            json!({
+                "type": "question.asked",
+                "properties": {
+                    "id": "oc-q-1",
+                    "questions": [{"question": "Pick framework", "options": [{"label": "A"}]}],
+                },
+            }),
+        );
+        assert!(proc.permissions.lock().unwrap().is_empty());
+    }
+
+    // (e) Pi & (f) OMP
+    for kind in [SessionKind::Pi, SessionKind::Omp] {
+        let proc = inert_process(kind);
+        let (mut child, mut reader) = attach_pipe(&proc);
+        app.chat().sessions.lock().unwrap().insert("executor".into(), proc.clone());
+        handle_line(
+            &app,
+            "executor",
+            &proc,
+            &json!({
+                "type": "extension_ui_request",
+                "id": "pi-q-1",
+                "method": "select",
+                "title": "Pick deployment",
+                "options": ["Staging", "Production", "Canary"],
+            })
+            .to_string(),
+        );
+        assert!(proc.permissions.lock().unwrap().is_empty());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["cancelled"], true);
+        *proc.stdin.lock().unwrap() = None;
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    // (g) ZCode
+    {
+        let proc = inert_process(SessionKind::Zcode);
+        *proc.agent_session_id.lock().unwrap() = Some("z-sess-1".into());
+        let (mut child, mut reader) = attach_pipe(&proc);
+        app.chat().sessions.lock().unwrap().insert("executor".into(), proc.clone());
+        let frame = json!({
+            "method": "v4/conversation/frame",
+            "params": {
+                "wireVersion": 3,
+                "kind": "complete",
+                "frame": {
+                    "topic": "conversation/z-sess-1",
+                    "fromSeq": 0,
+                    "toSeq": 1,
+                    "payload": {
+                        "kind": "snapshot",
+                        "snapshot": {
+                            "revision": 1,
+                            "logEpoch": "e1",
+                            "control": {"phase": "running", "lastError": null},
+                            "pendingInteractions": [{
+                                "interactionId": "z-q-1",
+                                "kind": "userInput",
+                                "payload": {
+                                    "kind": "userInput",
+                                    "toolName": "AskUserQuestion",
+                                    "prompt": "Choose mode",
+                                },
+                            }],
+                            "rows": {"window": [], "totalCount": 0},
+                        },
+                    },
+                },
+            },
+        })
+        .to_string();
+        handle_line(&app, "executor", &proc, &frame);
+        assert!(proc.permissions.lock().unwrap().is_empty());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["params"]["type"], "resolveInteraction");
+        *proc.stdin.lock().unwrap() = None;
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    // 2. Verify real runtime tool permission delegation to planner + zero-Pending worker invariant.
+    let exec_proc = inert_process(SessionKind::Claude);
+    let (mut exec_child, mut exec_reader) = attach_pipe(&exec_proc);
+    app.chat().sessions.lock().unwrap().insert("executor".into(), exec_proc.clone());
+    // Stop planner's own live process to prove an idle planner still receives delegated permissions & Pending!
+    app.chat().stop(&app, "planner").unwrap();
+
+    let planner_events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured_planner = planner_events.clone();
+    app.listen(&event_name("planner"), move |payload| {
+        if let Ok(val) = serde_json::from_str::<Value>(payload) {
+            captured_planner.lock().unwrap().push(val);
+        }
+    });
+
+    handle_control_request(
+        &app,
+        "executor",
+        &exec_proc,
+        "perm-bash-1",
+        json!({
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "description": "Run test suite",
+            "input": {"command": "cargo test"},
+        }),
+    );
+
+    // Worker holds the native permission, stays `working` without unread, and rejects manual Pending markers.
+    assert!(exec_proc.permissions.lock().unwrap().contains_key("perm-bash-1"));
+    crate::session_state::set_unread(&app, "executor", true);
+    crate::session_state::mark_pending(&app, "executor");
+    let states = crate::session_state::snapshot();
+    assert_eq!(states["executor"].agent_state.as_deref(), Some("working"));
+    assert!(!states["executor"].unread);
+
+    // Planner elevates to `asking` + `unread = true` even while `workflow_wait == Some("children")` and idle.
+    assert_eq!(states["planner"].workflow_wait.as_deref(), Some("children"));
+    assert_eq!(states["planner"].agent_state.as_deref(), Some("asking"));
+    assert!(states["planner"].unread);
+
+    // Snapshot for idle planner includes `delegated_permissions`, and live `delegatedPermission` event fired.
+    let snap = crate::command_core::chat_snapshot_control(&app, "planner", None).unwrap();
+    assert_eq!(snap.delegated_permissions.len(), 1);
+    assert_eq!(snap.delegated_permissions[0]["sessionId"], "executor");
+    assert_eq!(snap.delegated_permissions[0]["role"], "executor");
+    assert_eq!(snap.delegated_permissions[0]["request"]["id"], "perm-bash-1");
+    assert!(planner_events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| e["type"] == "delegatedPermission" && e["delegated"]["request"]["id"] == "perm-bash-1"));
+
+    // User clicks Allow in planner -> responds directly to worker's stdin, clears delegated card, restores planner state.
+    app.chat()
+        .respond_permission(&app, "executor", "perm-bash-1", true, None, None, None)
+        .unwrap();
+    let mut allow_line = String::new();
+    exec_reader.read_line(&mut allow_line).unwrap();
+    let allow_reply: Value = serde_json::from_str(&allow_line).unwrap();
+    assert_eq!(allow_reply["response"]["response"]["behavior"], "allow");
+    assert!(exec_proc.permissions.lock().unwrap().is_empty());
+
+    let snap_after = crate::command_core::chat_snapshot_control(&app, "planner", None).unwrap();
+    assert!(snap_after.delegated_permissions.is_empty());
+    assert!(planner_events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| e["type"] == "delegatedPermissionResolved" && e["sessionId"] == "executor" && e["id"] == "perm-bash-1"));
+
+    let states_after = crate::session_state::snapshot();
+    assert_eq!(states_after["planner"].agent_state.as_deref(), Some("waiting"));
+    assert_eq!(states_after["planner"].workflow_wait.as_deref(), Some("children"));
+    assert!(!states_after["planner"].unread);
+
+    *exec_proc.stdin.lock().unwrap() = None;
+    let _ = exec_child.kill();
+    let _ = exec_child.wait();
+    review_cleanup(app);
+}

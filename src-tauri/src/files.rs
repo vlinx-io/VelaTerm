@@ -73,10 +73,42 @@ fn entry_kind(ent: &std::fs::DirEntry) -> (bool, bool) {
     }
 }
 
+/// Strip a single leading `/` before a Windows drive letter (`/F:/dev/...` or `/F:\dev\...` -> `F:/dev/...`).
+///
+/// File URIs, web-style paths, and some agent tool links produce `/F:/...`, which fails Windows
+/// file APIs with `os error 123` (invalid filename/volume syntax) if passed verbatim.
+#[cfg(any(windows, test))]
+pub fn normalize_windows_drive_path(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    if bytes.len() >= 4
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+        && (bytes[3] == b'/' || bytes[3] == b'\\')
+    {
+        &path[1..]
+    } else {
+        path
+    }
+}
+
+/// Normalize caller-supplied filesystem paths on Windows while leaving Unix paths untouched.
+pub(crate) fn resolve_fs_path(path: &str) -> &str {
+    #[cfg(windows)]
+    {
+        normalize_windows_drive_path(path)
+    }
+    #[cfg(not(windows))]
+    {
+        path
+    }
+}
+
 /// Lists direct children with directories (including symlinks to directories) first, then case-insensitive names,
 /// skipping `.git`. Dotfiles are returned with `is_hidden`. Changed files and directories receive Git badges; non-repositories
 /// produce none.
 pub fn list_dir(path: &str) -> Result<Vec<DirEntryInfo>, String> {
+    let path = resolve_fs_path(path);
     let badges = git_badges_under(path)?;
 
     let mut entries: Vec<DirEntryInfo> = Vec::new();
@@ -121,6 +153,7 @@ fn matches_search_query(name: &str, rel_path: &str, query: &str, is_path_query: 
 /// the matching paths as a tree. Skips `.git`, avoids following symlinked directories, skips dependency/cache folders,
 /// and enforces match, directory, and wall-clock bounds so large workspaces stay responsive.
 pub fn search_files(path: &str, query: &str, include_hidden: bool) -> Result<SearchFilesResult, String> {
+    let path = resolve_fs_path(path);
     search_files_with_limits(path, query, include_hidden, SEARCH_MAX_MATCHES, SEARCH_MAX_DIRS, SEARCH_TIMEOUT)
 }
 
@@ -415,6 +448,7 @@ pub struct FilePreview {
 
 /// Reads up to 64 KB for preview; NUL-containing files are treated as binary and not displayed.
 pub fn read_preview(path: &str) -> Result<FilePreview, String> {
+    let path = resolve_fs_path(path);
     const MAX: usize = 64 * 1024;
     let f = std::fs::File::open(path).map_err(|e| format!("Failed to open file: {e}"))?;
     let mut bytes = Vec::new();
@@ -442,6 +476,7 @@ pub fn read_preview(path: &str) -> Result<FilePreview, String> {
 
 /// Creates an empty file at an absolute path, erroring if it exists and never overwriting.
 pub fn create_file(path: &str) -> Result<(), String> {
+    let path = resolve_fs_path(path);
     use std::io::ErrorKind;
     // create_new(true) guarantees failure rather than overwrite when the file exists.
     match std::fs::OpenOptions::new()
@@ -588,6 +623,7 @@ pub fn preview_destination(parent: &str, name: Option<&str>, repository: Option<
 
 /// Creates one directory level at an absolute path; errors if it exists or its parent is missing.
 pub fn create_dir(path: &str) -> Result<(), String> {
+    let path = resolve_fs_path(path);
     use std::io::ErrorKind;
     match std::fs::create_dir(path) {
         Ok(_) => Ok(()),
@@ -601,6 +637,8 @@ pub fn create_dir(path: &str) -> Result<(), String> {
 /// Renames/moves a file or directory. Explicitly reject an existing destination because Unix `std::fs::rename`
 /// would silently overwrite a same-named file.
 pub fn rename_path(from: &str, to: &str) -> Result<(), String> {
+    let from = resolve_fs_path(from);
+    let to = resolve_fs_path(to);
     if std::path::Path::new(to).exists() {
         return Err("A file or folder with this name already exists".to_string());
     }
@@ -610,6 +648,7 @@ pub fn rename_path(from: &str, to: &str) -> Result<(), String> {
 /// Deletes a file or recursively deletes a directory. symlink_metadata ensures links themselves are removed without
 /// following and deleting target directory contents.
 pub fn delete_path(path: &str) -> Result<(), String> {
+    let path = resolve_fs_path(path);
     let meta = std::fs::symlink_metadata(path).map_err(|e| format!("Failed to read path: {e}"))?;
     if meta.is_dir() {
         std::fs::remove_dir_all(path).map_err(|e| format!("Failed to delete folder: {e}"))
@@ -1171,6 +1210,7 @@ fn mtime_ms_of(meta: &std::fs::Metadata) -> Result<u64, String> {
 ///   may be dropped, but invalid bytes within content error.
 /// - NUL bytes classify the file as binary and reject editing.
 pub fn read_text_file(path: &str) -> Result<TextFile, String> {
+    let path = resolve_fs_path(path);
     let meta = std::fs::metadata(path).map_err(|e| format!("Failed to read file metadata: {e}"))?;
     if !meta.is_file() {
         return Err("Not a regular file".to_string());
@@ -1228,6 +1268,7 @@ pub fn write_text_file(
     content: &str,
     expected_mtime_ms: Option<u64>,
 ) -> Result<WriteOutcome, String> {
+    let path = resolve_fs_path(path);
     if let Some(expected) = expected_mtime_ms {
         let meta =
             std::fs::metadata(path).map_err(|e| format!("Failed to read file metadata: {e}"))?;
@@ -1250,6 +1291,7 @@ pub fn write_text_file(
 /// Overwrites a path with arbitrary bytes for PDF and similar output, without mtime conflict detection. Shared by
 /// native Tauri and Web/Electron transports.
 pub fn write_bytes(path: &str, data: &[u8]) -> Result<(), String> {
+    let path = resolve_fs_path(path);
     std::fs::write(path, data).map_err(|e| format!("Failed to write file: {e}"))
 }
 
@@ -1264,6 +1306,7 @@ pub fn write_bytes(path: &str, data: &[u8]) -> Result<(), String> {
 /// Callers upload into a temporary sibling and rename on completion, so an interrupted transfer never leaves a
 /// truncated file at the destination path.
 pub fn write_file_chunk(path: &str, offset: u64, data: &[u8]) -> Result<u64, String> {
+    let path = resolve_fs_path(path);
     use std::io::{Seek, SeekFrom, Write};
 
     if data.len() as u64 > CHUNK_MAX {
@@ -1303,6 +1346,7 @@ pub fn write_file_chunk(path: &str, offset: u64, data: &[u8]) -> Result<u64, Str
 
 /// Lightweight stat used by the frontend's two-second external-change poll.
 pub fn stat_file(path: &str) -> Result<FileStat, String> {
+    let path = resolve_fs_path(path);
     let meta = std::fs::metadata(path).map_err(|e| format!("Failed to read file metadata: {e}"))?;
     if !meta.is_file() {
         return Err("Not a regular file".to_string());
@@ -1346,6 +1390,7 @@ pub struct FileChunk {
 /// downloads do not come through here at all, they stream over `/api/download`. An out-of-range offset returns
 /// an empty chunk; the frontend stops after collecting `size` bytes.
 pub fn read_file_base64(path: &str, offset: u64, max_len: u64) -> Result<FileChunk, String> {
+    let path = resolve_fs_path(path);
     use std::io::{Seek, SeekFrom};
 
     let meta = std::fs::metadata(path).map_err(|e| format!("Failed to read file metadata: {e}"))?;
@@ -1508,6 +1553,7 @@ pub fn save_doc_image(doc_path: &str, bytes: &[u8], ext: &str) -> Result<String,
 /// callers that enforce access control (the remote data-dir ACL in web dispatch) can gate the path
 /// actually written, not just the document path itself.
 pub fn doc_assets_dir(doc_path: &str) -> Result<std::path::PathBuf, String> {
+    let doc_path = resolve_fs_path(doc_path);
     let parent = std::path::Path::new(doc_path)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -2266,5 +2312,21 @@ mod tests {
         assert!(res2.entries.iter().any(|e| e.path == "sub/target.txt"));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn normalize_windows_drive_path_strips_leading_slash_only_for_drive_paths() {
+        assert_eq!(
+            super::normalize_windows_drive_path("/F:/dev/三国完全版/AGENTS.md"),
+            "F:/dev/三国完全版/AGENTS.md"
+        );
+        assert_eq!(
+            super::normalize_windows_drive_path("/c:\\Users\\demo\\a.txt"),
+            "c:\\Users\\demo\\a.txt"
+        );
+        assert_eq!(super::normalize_windows_drive_path("F:/dev/AGENTS.md"), "F:/dev/AGENTS.md");
+        assert_eq!(super::normalize_windows_drive_path("/tmp/AGENTS.md"), "/tmp/AGENTS.md");
+        assert_eq!(super::normalize_windows_drive_path("/F:"), "/F:");
+        assert_eq!(super::normalize_windows_drive_path("//server/share/a.md"), "//server/share/a.md");
     }
 }

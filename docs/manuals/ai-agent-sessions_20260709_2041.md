@@ -2,7 +2,7 @@
 
 Created: 2026-07-09 20:41
 
-Updated: 2026-11-14 12:26
+Updated: 2026-12-05 11:02
 
 > This chapter covers how VelaTerm hosts AI coding agents as typed sessions: supported agents, live status, automatic conversation resume, importing and forking conversations, permission modes, launch settings, install guidance and the Info panel. The conversation view has its own chapter: [Conversation View](conversation-view_20260925_1012.md).
 
@@ -33,7 +33,7 @@ Capabilities differ by agent:
 
 - **Reported by the agent** means the agent itself tells VelaTerm when it starts working, needs you and finishes, so the status is exact. Codex reports every stage when its version supports lifecycle hooks; older Codex versions only report when a turn ends. Where a column shows ✗ under "Needs you", the agent does not report questions or permission prompts, so the session shows "working" until the turn ends.
 - **Read from the screen** means VelaTerm recognizes the agent's state from its terminal interface.
-- For Droid, the status hooks and the model you pick in the New Session dialog apply to that launch only, so your `~/.factory` settings are never changed; Droid still asks "Trust this folder?" the first time it opens a folder.
+- For Droid, the status hooks and the model you pick in the New Session dialog apply to that launch only, so your `~/.factory` settings are never changed; Droid still asks "Trust this folder?" the first time it opens a folder. Forking a Droid conversation is supported in the terminal view.
 - For Copilot, Cursor, Antigravity, Kimi Code, Kiro and Grok Build, VelaTerm adds its own entries to the agent's user configuration the first time you start such a session. These entries do nothing when the agent runs outside VelaTerm.
 - Agents you start yourself in a plain terminal are not affected; status reporting applies only to agent sessions that VelaTerm starts.
 
@@ -79,14 +79,14 @@ The mental model in one line: **each agent session node in the tree is one ongoi
 
 ## 5. Fork: branch off a conversation
 
-For Claude, Codex, Pi and OMP sessions that already have a conversation, right-click → "Fork Session". This creates a sibling node that starts from the source conversation's current history and leaves the source unchanged, similar to a git branch. Use it to try two approaches from the same context.
+For Claude, Codex, Pi and OMP sessions (and Droid sessions in the terminal view) that already have a conversation, right-click → "Fork Session". This creates a sibling node that starts from the source conversation's current history and leaves the source unchanged, similar to a git branch. Use it to try two approaches from the same context.
 
 ## 6. Permissions
 
 Permission settings decide how much the agent may do without asking you.
 
 - **Claude, Codex and OpenCode** have named modes. Claude: "Plan Mode", "Always Ask", "Accept File Edits", "Auto mode", "Bypass". Codex: "Read Only", "Auto mode", "Full Access". OpenCode: "Always Ask", "Bypass".
-- **Copilot, Cursor, Antigravity, Cline, OMP, Crush, Kimi Code, Kiro, Grok Build and Zoo Code** have a single switch, "Skip all permission confirmations", which launches the agent with its own bypass option. In the conversation view, OMP offers "Always Ask" and "Bypass".
+- **Copilot, Cursor, Antigravity, Cline, OMP, Crush, Kimi Code, Kiro, Grok Build, Droid, Amp and Zoo Code** have a single switch, "Skip all permission confirmations", which launches the agent with its own bypass option. In the conversation view, OMP, Droid and Amp offer their protocol permission modes.
 - **Pi** runs tools without asking, so it has no permission setting.
 
 Where to change it:

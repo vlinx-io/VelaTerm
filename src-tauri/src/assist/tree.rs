@@ -35,8 +35,10 @@ pub(super) struct Node {
     pub collection: Option<String>,
     sort_order: i64,
     pub path: String,
-    /// A session's agent kind, for listings.
-    agent: Value,
+    /// A session's agent kind, for listings and virtual-node validation.
+    pub agent: Value,
+    /// A session's UI engine ("chat" or "tui"), for virtual-node orchestration checks.
+    pub engine: Option<String>,
     /// Whether a live PTY or chat process is currently backing this session.
     alive: bool,
 }
@@ -49,17 +51,17 @@ impl Model {
         for p in tree.projects {
             let kind = if p.root_path.is_empty() { Kind::Collection } else { Kind::Project };
             nodes.push(Node { id: p.id, kind, name: p.name, project: None, group: None, parent_session: None,
-                collection: p.collection_id, sort_order: p.sort_order, path: p.root_path, agent: Value::Null, alive: false });
+                collection: p.collection_id, sort_order: p.sort_order, path: p.root_path, agent: Value::Null, engine: None, alive: false });
         }
         for g in tree.groups {
             nodes.push(Node { id: g.id, kind: Kind::Group, name: g.name, project: Some(g.project_id), group: g.parent_group_id,
-                parent_session: None, collection: None, sort_order: g.sort_order, path: String::new(), agent: Value::Null, alive: false });
+                parent_session: None, collection: None, sort_order: g.sort_order, path: String::new(), agent: Value::Null, engine: None, alive: false });
         }
         for s in tree.sessions {
             let alive = s.kind != crate::models::SessionKind::Browser
                 && (app.pty().is_running(&s.id) || app.chat().has_process(app, &s.id));
             nodes.push(Node { id: s.id, kind: Kind::Session, name: s.name, project: Some(s.project_id), group: s.group_id,
-                parent_session: s.parent_session_id, collection: None, sort_order: s.sort_order, path: String::new(), agent: json!(s.kind), alive });
+                parent_session: s.parent_session_id, collection: None, sort_order: s.sort_order, path: String::new(), agent: json!(s.kind), engine: Some(s.engine), alive });
         }
         Model { nodes }
     }
@@ -72,7 +74,12 @@ impl Model {
 
     /// Records a project the request imports, so later actions can name it.
     pub(super) fn add_project(&mut self, id: String, name: String, path: String, collection: Option<String>) {
-        self.nodes.push(Node { id, kind: Kind::Project, name, project: None, group: None, parent_session: None, collection, sort_order: 0, path, agent: Value::Null, alive: false });
+        self.nodes.push(Node { id, kind: Kind::Project, name, project: None, group: None, parent_session: None, collection, sort_order: 0, path, agent: Value::Null, engine: None, alive: false });
+    }
+
+    /// Records a session the request creates, so later actions can open, move, rename, sort or bind it.
+    pub(super) fn add_session(&mut self, id: String, name: String, project: String, group: Option<String>, parent_session: Option<String>, agent: &str, engine: &str) {
+        self.nodes.push(Node { id, kind: Kind::Session, name, project: Some(project), group, parent_session, collection: None, sort_order: i64::MAX, path: String::new(), agent: json!(agent), engine: Some(engine.to_string()), alive: false });
     }
 
     /// Collections and projects for `vapp catalog`. Groups and sessions are listed per project by `list`.
@@ -105,6 +112,30 @@ impl Model {
 
     pub(super) fn optional(&self, raw: &Value, key: &'static str, kinds: &[Kind]) -> std::result::Result<Option<&Node>, Problem> {
         match &raw[key] { Value::Null => Ok(None), Value::String(s) if s.trim().is_empty() => Ok(None), v => self.resolve(v, kinds, key).map(Some) }
+    }
+
+    /// Resolves an optional item while preferring matches inside `project_id` so shared group names
+    /// across different projects (such as `0.3.10`) stay unambiguous when the project is already known.
+    pub(super) fn optional_in_project(&self, raw: &Value, key: &'static str, kinds: &[Kind], project_id: &str) -> std::result::Result<Option<&Node>, Problem> {
+        let wanted = match &raw[key] {
+            Value::Null => return Ok(None),
+            Value::String(s) if s.trim().is_empty() => return Ok(None),
+            Value::String(s) => s.trim(),
+            _ => return Err((key, "missing")),
+        };
+        if let Some(node) = self.get(wanted) {
+            return if kinds.contains(&node.kind) { Ok(Some(node)) } else { Err((key, "wrongKind")) };
+        }
+        if wanted.starts_with('$') { return Err((key, "unknownItem")); }
+        let in_project = |n: &&Node| kinds.contains(&n.kind) && n.project.as_deref() == Some(project_id);
+        fn unique<'a>(matches: Vec<&'a Node>, field: &'static str) -> std::result::Result<Option<&'a Node>, Problem> {
+            match matches.len() { 0 => Ok(None), 1 => Ok(Some(matches[0])), _ => Err((field, "ambiguous")) }
+        }
+        if wanted.chars().count() >= 6 {
+            if let Some(node) = unique(self.nodes.iter().filter(in_project).filter(|n| n.id.starts_with(wanted)).collect(), key)? { return Ok(Some(node)); }
+        }
+        if let Some(node) = unique(self.nodes.iter().filter(in_project).filter(|n| n.name.trim() == wanted).collect(), key)? { return Ok(Some(node)); }
+        self.resolve(&raw[key], kinds, key).map(Some)
     }
 
     /// Readable location, e.g. `Course / Ancient / 1.Prehistory`.
@@ -277,7 +308,7 @@ pub(super) fn validate(model: &mut Model, raw: &Value, index: usize) -> std::res
             if model.nodes.iter().any(|n| n.kind == Kind::Collection && n.name.trim().to_lowercase() == wanted) { return Err(("name", "exists")); }
             let id = reference(model, raw, index)?;
             model.nodes.push(Node { id: id.clone(), kind: Kind::Collection, name: name.clone(), project: None, group: None, parent_session: None,
-                collection: parent.as_ref().map(|p| p.0.clone()), sort_order: 0, path: String::new(), agent: Value::Null, alive: false });
+                collection: parent.as_ref().map(|p| p.0.clone()), sort_order: 0, path: String::new(), agent: Value::Null, engine: None, alive: false });
             Ok(json!({"name": name, "parentId": parent.as_ref().map(|p| &p.0), "parentName": parent.as_ref().map(|p| &p.1), "ref": id, "as": raw["as"]}))
         }
         "moveToCollection" => {
@@ -302,7 +333,7 @@ pub(super) fn validate(model: &mut Model, raw: &Value, index: usize) -> std::res
             let action = json!({"projectId": project.id, "parentGroupId": parent.as_ref().map(|g| &g.id),
                 "where": model.container_label(&project.id, parent.as_ref().map(|g| g.id.as_str()), None), "name": name, "ref": id, "as": raw["as"]});
             model.nodes.push(Node { id, kind: Kind::Group, name, project: Some(project.id), group: parent.map(|g| g.id), parent_session: None,
-                collection: None, sort_order: i64::MAX, path: String::new(), agent: Value::Null, alive: false });
+                collection: None, sort_order: i64::MAX, path: String::new(), agent: Value::Null, engine: None, alive: false });
             Ok(action)
         }
         "rename" => {
@@ -373,6 +404,19 @@ fn validate_move(model: &mut Model, raw: &Value) -> std::result::Result<Value, P
         if order.is_none() { return Err(("groupId", "missing")); }
         (node.project.clone().unwrap_or_default(), node.group.clone(), node.parent_session.clone())
     };
+    if node.kind == Kind::Session && group.is_none() && parent_session.is_none() {
+        let already_there = node.project.as_deref() == Some(project.as_str())
+            && node.group.is_none()
+            && node.parent_session.is_none();
+        if !already_there {
+            let dest_is_collection = model
+                .get(&project)
+                .is_some_and(|p| p.kind == Kind::Collection && !system_collections::allows_direct_sessions(&p.id));
+            if dest_is_collection {
+                return Err(("projectId", "invalid"));
+            }
+        }
+    }
     let action = json!({"nodeKind": node.kind.as_str(), "id": node.id, "nodeName": node.name, "from": model.label(&node),
         "projectId": project, "groupId": group, "parentSessionId": parent_session, "order": order,
         "to": model.container_label(&project, group.as_deref(), parent_session.as_deref())});

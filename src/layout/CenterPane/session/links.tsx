@@ -40,6 +40,8 @@ export function resolveSessionLink(href: string, cwd?: string): LinkTarget | nul
     return null;
   }
   try { path = decodeURIComponent(path); } catch { /* A literal percent sign is valid in a filename. */ }
+  // Normalize leading slash before a Windows drive letter (e.g. `/F:/dev/...` or decoded `file:///F%3A/...`).
+  path = path.replace(/^\/([a-z]:[\\/])/i, "$1");
   if (/[\u0000-\u001f\u007f]/.test(path)) return null;
   // Source citations often append a line/column location; it is not part of the filename.
   path = path.replace(/(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/, "");

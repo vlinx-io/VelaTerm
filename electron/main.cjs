@@ -1082,9 +1082,11 @@ function registerNativeIpc() {
     });
     return res.canceled ? null : (res.filePath ?? null);
   });
-  ipcMain.handle("vlx:dialog:pickDirectory", async () => {
+  ipcMain.handle("vlx:dialog:pickDirectory", async (_e, opts) => {
     const res = await dialog.showOpenDialog(state.win ?? undefined, {
       properties: ["openDirectory"],
+      title: opts?.title,
+      defaultPath: opts?.defaultPath,
     });
     return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
   });

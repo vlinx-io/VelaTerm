@@ -18,10 +18,11 @@ impl Fixture {
         let session = {
             let conn = db.conn.lock().unwrap();
             let project = repo::create_virtual_project(&conn, "Reference tests").unwrap();
+            let group = repo::create_group(&conn, &project.id, None, "Default").unwrap();
             repo::create_session(
                 &conn,
                 &project.id,
-                None,
+                Some(&group.id),
                 "Source",
                 SessionKind::Codex,
                 None,
@@ -193,7 +194,7 @@ fn reference_original_excerpts_are_deduplicated_and_scoped_to_the_target() {
         let other = repo::create_session(
             &conn,
             &fixture.session.project_id,
-            None,
+            fixture.session.group_id.as_deref(),
             "Other",
             SessionKind::Codex,
             None,

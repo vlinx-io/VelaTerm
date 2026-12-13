@@ -19,12 +19,14 @@ import { isTauri } from "../../ipc/transport";
 import { isShareSurface } from "../../ipc/shareBase";
 import { env } from "../../platform";
 import { labelWithCombo } from "../../hooks/shortcutRegistry";
+import { mediaKindOf } from "../../store/docTab";
 import { useTermStore } from "../../store/termStore";
 import { effectiveStatus, type Session } from "../../types";
 import { type TreeNodeRef } from "../LeftSidebar/ProjectTree";
 import { useSessionMenu } from "../sessionMenu";
 import { MemoryIcon } from "../Memory/MemoryIcon";
 import { MemoryTab, type MemoryTabDescriptor } from "../Memory/MemoryTab";
+import { SchedulerTab, type SchedulerTabDescriptor } from "../Scheduler/SchedulerTab";
 import {
   openTabKey,
   parseTabKey,
@@ -130,6 +132,7 @@ export function TabBar() {
   const [tabFilter, setTabFilter] = useState("");
   const [tabListIdx, setTabListIdx] = useState(0);
   const [extraMemoryTab, setExtraMemoryTab] = useState<MemoryTabDescriptor | null>(null);
+  const [extraSchedulerTab, setExtraSchedulerTab] = useState<SchedulerTabDescriptor | null>(null);
   const [extraPluginTab, setExtraPluginTab] = useState<PluginTabDescriptor | null>(null);
 
   // Tab context menu assembled by tab type during rendering.
@@ -514,8 +517,8 @@ export function TabBar() {
     onClose: () => void;
   }
   const hasAnyOpenTab =
-    orderedKeys.length > 0 || extraMemoryTab !== null || extraPluginTab !== null;
-  const overlayTabActive = Boolean(extraMemoryTab?.active || extraPluginTab?.active);
+    orderedKeys.length > 0 || extraMemoryTab !== null || extraSchedulerTab !== null || extraPluginTab !== null;
+  const overlayTabActive = Boolean(extraMemoryTab?.active || extraSchedulerTab?.active || extraPluginTab?.active);
 
   const buildOpenTabItems = (): OpenTabItem[] => {
     const items: OpenTabItem[] = [];
@@ -558,6 +561,10 @@ export function TabBar() {
           icon:
             doc.kind === "image" ? (
               <Icons.image size={15} />
+            ) : doc.kind === "media" ? (
+              mediaKindOf(doc.path) === "audio" ? <Icons.music size={15} /> : <Icons.video size={15} />
+            ) : doc.kind === "pdf" ? (
+              <Icons.docLines size={15} />
             ) : doc.kind === "artifact" ? (
               <Icons.appWindow size={15} />
             ) : doc.kind === "diff" || doc.kind === "changes" ? (
@@ -653,6 +660,16 @@ export function TabBar() {
         icon: extraMemoryTab.archive ? <Icons.archive size={15} /> : <MemoryIcon size={15} />,
         onActivate: () => extraMemoryTab.activate(),
         onClose: () => extraMemoryTab.close(),
+      });
+    }
+    if (!isShareSurface && extraSchedulerTab) {
+      items.push({
+        key: "scheduler:open",
+        label: extraSchedulerTab.label,
+        active: extraSchedulerTab.active,
+        icon: <Icons.clock size={15} />,
+        onActivate: () => extraSchedulerTab.activate(),
+        onClose: () => extraSchedulerTab.close(),
       });
     }
     if (!isShareSurface && extraPluginTab) {
@@ -779,7 +796,10 @@ export function TabBar() {
               {...middleCloseProps(tabKey)}
             >
               <span style={{ color: "var(--text-dim)", display: "grid", flex: "none" }}>
-                {doc.kind === "image" ? <Icons.image size={15} /> : doc.kind === "artifact" ? <Icons.appWindow size={15} />
+                {doc.kind === "image" ? <Icons.image size={15} />
+                  : doc.kind === "media" ? (mediaKindOf(doc.path) === "audio" ? <Icons.music size={15} /> : <Icons.video size={15} />)
+                  : doc.kind === "pdf" ? <Icons.docLines size={15} />
+                  : doc.kind === "artifact" ? <Icons.appWindow size={15} />
                   : doc.kind === "diff" || doc.kind === "changes" ? <Icons.git size={15} /> : <Icons.file size={15} />}
               </span>
               <span className="tnm">
@@ -1006,19 +1026,31 @@ export function TabBar() {
         );
       })}
       <MemoryTab
-        otherTabCount={orderedKeys.length + (extraPluginTab ? 1 : 0)}
+        otherTabCount={orderedKeys.length + (extraSchedulerTab ? 1 : 0) + (extraPluginTab ? 1 : 0)}
         onCloseOthers={() => {
           for (const key of orderedKeys) closeTabByKey(key);
+          extraSchedulerTab?.close();
           extraPluginTab?.close();
         }}
         onTabChange={setExtraMemoryTab}
         tabRef={(el) => { tabRefs.current["memory:open"] = el; }}
       />
-      <PluginTab
-        otherTabCount={orderedKeys.length + (extraMemoryTab ? 1 : 0)}
+      <SchedulerTab
+        otherTabCount={orderedKeys.length + (extraMemoryTab ? 1 : 0) + (extraPluginTab ? 1 : 0)}
         onCloseOthers={() => {
           for (const key of orderedKeys) closeTabByKey(key);
           extraMemoryTab?.close();
+          extraPluginTab?.close();
+        }}
+        onTabChange={setExtraSchedulerTab}
+        tabRef={(el) => { tabRefs.current["scheduler:open"] = el; }}
+      />
+      <PluginTab
+        otherTabCount={orderedKeys.length + (extraMemoryTab ? 1 : 0) + (extraSchedulerTab ? 1 : 0)}
+        onCloseOthers={() => {
+          for (const key of orderedKeys) closeTabByKey(key);
+          extraMemoryTab?.close();
+          extraSchedulerTab?.close();
         }}
         onTabChange={setExtraPluginTab}
         tabRef={(el) => { tabRefs.current["plugin:open"] = el; }}

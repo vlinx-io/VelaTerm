@@ -111,7 +111,7 @@ impl ChatManager {
             turn.running = false;
             turn.started_at = None;
         }
-        previous.permissions.lock().unwrap().clear();
+        super::clear_process_permissions(app, session_id, &previous);
         let mut rows = previous.timeline.lock().unwrap().rows.clone();
         settle_rows(&mut rows);
         previous.timeline.lock().unwrap().replace_all(rows.clone());

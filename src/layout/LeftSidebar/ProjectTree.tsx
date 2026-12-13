@@ -42,6 +42,7 @@ import { setProjectCollection } from "../../store/projectCollections";
 import { arrangeProjectsInCollections, sectionEntries } from "./projectCollectionLayout";
 import { compareByActivity, isDropZoneAllowed, orderTreeByActivity } from "./activityOrder";
 import {
+  allowsDirectSessions,
   LIVE_AGENTS,
   LIVE_TERMINALS,
   liveAgentIds,
@@ -292,6 +293,17 @@ function GroupWorktreeBadge({ path }: { path: string }) {
   return (
     <span className="wt-badge" title={`${t("spawn.worktreeLabel")}: ${text}\n${path}`}>
       <Icons.branch size={9} sw={2} />
+    </span>
+  );
+}
+
+/** Project badge on the folder icon of a group bound to a project, in the slot the worktree badge uses. Its tooltip
+ *  names the project whose folder new sessions in the group start in. */
+function GroupProjectBadge({ project }: { project: Project }) {
+  const t = useT();
+  return (
+    <span className="wt-badge" title={`${t("group.project")}: ${project.name}\n${project.rootPath}`}>
+      <Icons.project size={8} sw={2} />
     </span>
   );
 }
@@ -1807,13 +1819,15 @@ export function ProjectTree(h: TreeHandlers) {
     // The browser snapshots the drag image by the end of dragstart; remove the offscreen clone next frame.
     setTimeout(() => clone.remove(), 0);
   };
-  // The project being dragged, so a project row can refuse an order across kinds while hovering (a drag
+  // The project or kind being dragged, so rows can refuse disallowed targets while hovering (a drag
   // payload is unreadable during dragover).
   const draggedProject = useRef<string | null>(null);
+  const draggedKind = useRef<DragPayload["kind"] | null>(null);
   const onDragStart = (payload: DragPayload) => (e: React.DragEvent) => {
     e.stopPropagation();
     let out = payload;
     draggedProject.current = out.kind === "project" ? out.id : null;
+    draggedKind.current = out.kind;
     // Dragging a selected session carries every selected session in the same project. Mixed-project selection falls
     // back to one item, matching context-menu batch restrictions.
     if (payload.kind === "session" && selectedIds.has(payload.id) && selection.length >= 2) {
@@ -1928,6 +1942,13 @@ export function ProjectTree(h: TreeHandlers) {
     if (idx === siblings.length - 1) return Date.now();
     return Math.floor((siblings[idx].sortOrder + siblings[idx + 1].sortOrder) / 2);
   };
+  const canAcceptDirectSession = (projectId: string, sessionId?: string | null): boolean => {
+    const project = projects.find((p) => p.id === projectId);
+    if (allowsDirectSessions(project)) return true;
+    if (!sessionId) return false;
+    const existing = sessionsById.get(sessionId);
+    return !!existing && existing.projectId === projectId && !existing.groupId && !existing.parentSessionId;
+  };
   const dropOnGroup = (target: Group) => (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1939,7 +1960,11 @@ export function ProjectTree(h: TreeHandlers) {
     // Batch drop moves all sessions into this group at center or its parent at an edge through one moveMany call.
     if (p.ids && p.ids.length >= 2) {
       const gid = zone === "center" ? target.id : target.parentGroupId ?? null;
-      void moveMany(p.ids, target.projectId, gid, null);
+      const ids = gid === null
+        ? p.ids.filter((id) => canAcceptDirectSession(target.projectId, id))
+        : p.ids;
+      if (ids.length === 0) return;
+      void moveMany(ids, target.projectId, gid, null);
       return;
     }
 
@@ -1966,8 +1991,10 @@ export function ProjectTree(h: TreeHandlers) {
       if (isInSubtree(p.id, target)) return;
       void moveNode("group", p.id, target.projectId, target.parentGroupId ?? null, null, order);
     } else {
+      const gid = target.parentGroupId ?? null;
+      if (gid === null && !canAcceptDirectSession(target.projectId, p.id)) return;
       void moveNode(
-        "session", p.id, target.projectId, target.parentGroupId ?? null, null, order,
+        "session", p.id, target.projectId, gid, null, order,
       );
     }
   };
@@ -2000,14 +2027,16 @@ export function ProjectTree(h: TreeHandlers) {
       return;
     }
 
-    // Batch drop moves all sessions to the ungrouped project root.
+    // Batch drop moves all sessions to the ungrouped project root (refused on collections that forbid direct sessions).
     if (p.ids && p.ids.length >= 2) {
+      if (!allowsDirectSessions(target)) return;
       void moveMany(p.ids, projectId, null, null);
       return;
     }
 
     if (zone === "center") {
       if (p.kind === "session") {
+        if (!allowsDirectSessions(target)) return;
         void moveNode("session", p.id, projectId, null, null, Date.now());
       } else {
         void moveNode("group", p.id, projectId, null, null, Date.now());
@@ -2016,6 +2045,7 @@ export function ProjectTree(h: TreeHandlers) {
     }
     // top/bottom: session/group dropped at edge of project → move into project root
     if (p.kind === "session") {
+      if (!allowsDirectSessions(target)) return;
       void moveNode("session", p.id, projectId, null, null, Date.now());
     } else {
       void moveNode("group", p.id, projectId, null, null, Date.now());
@@ -2033,12 +2063,16 @@ export function ProjectTree(h: TreeHandlers) {
     // Batch drop nests under the target at center or joins its level at an edge. Exclude the target and any session
     // whose descendant is the target to prevent self-moves or cycles.
     if (p.ids && p.ids.length >= 2) {
+      const parent = zone === "center" ? target.id : target.parentSessionId ?? null;
+      const targetGroup = target.groupId ?? null;
       const ids = p.ids.filter(
-        (id) => id !== target.id && !isSessionInSubtree(id, target),
+        (id) =>
+          id !== target.id &&
+          !isSessionInSubtree(id, target) &&
+          (parent !== null || targetGroup !== null || canAcceptDirectSession(target.projectId, id)),
       );
       if (ids.length === 0) return;
-      const parent = zone === "center" ? target.id : target.parentSessionId ?? null;
-      void moveMany(ids, target.projectId, target.groupId ?? null, parent);
+      void moveMany(ids, target.projectId, targetGroup, parent);
       return;
     }
 
@@ -2053,6 +2087,9 @@ export function ProjectTree(h: TreeHandlers) {
       return;
     }
     // top/bottom: reorder among siblings of target
+    if (!target.groupId && !target.parentSessionId && !canAcceptDirectSession(target.projectId, p.id)) {
+      return;
+    }
     const siblings = sessions
       .filter(
         (s) =>
@@ -2086,7 +2123,9 @@ export function ProjectTree(h: TreeHandlers) {
     if (!p || p.kind !== "session") return;
     const parent = target.parentSessionId ? sessionsById.get(target.parentSessionId) : undefined;
     // Never nest a session under itself or its own descendant.
-    const allowed = (id: string) => !parent || (id !== parent.id && !isSessionInSubtree(id, parent));
+    const allowed = (id: string) =>
+      (!parent || (id !== parent.id && !isSessionInSubtree(id, parent))) &&
+      (target.groupId !== null || target.parentSessionId !== null || canAcceptDirectSession(target.projectId, id));
     if (p.ids && p.ids.length >= 2) {
       const ids = p.ids.filter(allowed);
       if (ids.length > 0) void moveMany(ids, target.projectId, target.groupId, target.parentSessionId);
@@ -2271,15 +2310,23 @@ export function ProjectTree(h: TreeHandlers) {
             onDragStart={onDragStart({ kind: "project", id: p.id, projectId: p.id })}
             onDragEnd={() => {
               draggedProject.current = null;
+              draggedKind.current = null;
               setDragOver(null);
             }}
-            onDragOver={(e) =>
-              hasProjectDrag(e.dataTransfer.types)
-                ? allowProjectRowDrag(e, p.id)
-                : projectsOnly
-                  ? undefined
-                  : allowDrop(e, p.id, true)
-            }
+            onDragOver={(e) => {
+              if (hasProjectDrag(e.dataTransfer.types)) {
+                allowProjectRowDrag(e, p.id);
+                return;
+              }
+              if (projectsOnly) return;
+              if (draggedKind.current === "session" && !allowsDirectSessions(p)) {
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = "none";
+                setDragOver((prev) => (prev?.id === p.id ? null : prev));
+                return;
+              }
+              allowDrop(e, p.id, true);
+            }}
             onDragLeave={() => setDragOver((d) => (d?.id === p.id ? null : d))}
             onDrop={dropOnProject(p)}
             onMouseDown={preventModifierSelect}
@@ -2330,6 +2377,9 @@ export function ProjectTree(h: TreeHandlers) {
       case "group": {
         const g = row.group;
         const renaming = renamingId === g.id;
+        const boundProject = g.boundProjectId
+          ? rawProjects.find((p) => p.id === g.boundProjectId && !isVirtualProject(p))
+          : undefined;
         const ref: TreeNodeRef = {
           kind: "group",
           id: g.id,
@@ -2369,6 +2419,7 @@ export function ProjectTree(h: TreeHandlers) {
                   position:relative. It matches the session icon badge, follows the light/dark theme,
                   takes no inline width and does not cover the group name. */}
               {g.worktreePath && <GroupWorktreeBadge path={g.worktreePath} />}
+              {!g.worktreePath && boundProject && <GroupProjectBadge project={boundProject} />}
             </span>
             {renaming ? (
               renameInput

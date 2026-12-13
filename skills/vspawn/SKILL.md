@@ -58,11 +58,11 @@ both single-task and split-task execution and is retained through retries and co
 Include existing user modifications and the required delivery location in the task. The planner may edit
 its plan and delivery-summary documents; only the executor edits implementation files.
 
-The backend supplies all roles with [the workflow protocol](references/plan-execute.md). Read it when
-explaining or diagnosing dispatch, result delivery, correction rounds, cancellation or recovery. In split mode, the user edits and confirms task prompts and execution settings before any executor starts; `--yes` skips only the initial launch confirmation. Each task has its own workflow ID and round. With review enabled, reports go to the shared reviewer with progress notices to Plan; otherwise the full reports go to Plan. Workflow
+The backend supplies all newly created roles (`protocolVersion = 2`) with [the centralized v2 workflow protocol](references/plan-execute-v2.md) (retaining [the v1 workflow protocol](references/plan-execute.md) for in-flight v1 runs). Read it when
+explaining or diagnosing dispatch, result delivery, review requests, correction rounds, cancellation or recovery. In split mode, the user edits and confirms task prompts and execution settings before any executor starts; `--yes` skips only the initial launch confirmation. Each task has its own workflow ID and round. In centralized v2 workflows, all executor `vtell --report` submissions go exclusively to Plan (`reported`), Plan initiates `vflow review` (required when review is enabled, optional on-demand when disabled), and Review returns `vflow accept` or `vflow reject` exclusively to Plan; interactive user-question prompts from child sessions are blocked and redirected to Plan, while runtime tool permissions are delegated as approval cards in the Plan UI. Workflow
 messages use `vflow` actions and `vtell --report`; they appear with their sender identity in the destination chat. A successful
 `vspawn` invocation records a launch request; it does not prove the user confirmed it or the workflow passed.
-Report that the request was submitted and leave this session free. Do not poll after submitting.
+Report that the request was submitted and leave this session free. Do not schedule timers/cron tasks or proactively query the child session's status after submitting unless the user asks.
 
 ## Step 1: Expand the user input into a "self-contained" rich prompt (critical)
 

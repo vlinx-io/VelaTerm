@@ -3,7 +3,7 @@
 
 import { useT, type I18nKey } from "../i18n";
 import { useTermStore } from "../store/termStore";
-import { effectiveStatus, type DisplayStatus } from "../types";
+import { effectiveStatus, isV2WorkerWait, type DisplayStatus } from "../types";
 import { StatusDot } from "./StatusDot";
 
 const STATUS_LABEL_KEYS: Record<DisplayStatus, I18nKey> = {
@@ -16,6 +16,7 @@ const STATUS_LABEL_KEYS: Record<DisplayStatus, I18nKey> = {
   waiting: "status.waiting",
   awaiting_parent: "status.awaitingParent",
   awaiting_children: "status.awaitingChildren",
+  reported: "status.reported",
   background: "status.background",
   unavailable: "status.unavailable",
 };
@@ -30,6 +31,7 @@ const STATUS_COLORS: Record<DisplayStatus, string> = {
   waiting: "var(--status-waiting)",
   awaiting_parent: "var(--status-workflow-wait)",
   awaiting_children: "var(--status-workflow-wait)",
+  reported: "var(--status-workflow-wait)",
   background: "var(--status-background)",
   unavailable: "var(--text-faint)",
 };
@@ -37,7 +39,9 @@ const STATUS_COLORS: Record<DisplayStatus, string> = {
 export function SessionStatusBadge({ sessionId }: { sessionId: string }) {
   const t = useT();
   const status = useTermStore((s) => effectiveStatus(s.runtimes[sessionId]));
-  const unread = useTermStore((s) => sessionId in s.notifications);
+  const unread = useTermStore(
+    (s) => !isV2WorkerWait(s.runtimes[sessionId]?.workflowWait) && sessionId in s.notifications,
+  );
   // Match the left session tree's StatusIndicator: unread takes precedence over runtime state.
   const displayStatus = unread ? "asking" : status;
   const label = unread ? t("indicator.unread") : t(STATUS_LABEL_KEYS[status]);

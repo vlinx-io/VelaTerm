@@ -384,10 +384,18 @@ export function ptyTeardown(sessionId: string): Promise<void> {
  * Selects a directory. Desktop uses the native picker. Browser lacks one, so higher-level import uses the server
  * directory browser and this returns null as cancellation.
  */
-export async function pickDirectory(): Promise<string | null> {
+export async function pickDirectory(opts?: {
+  title?: string;
+  defaultPath?: string;
+}): Promise<string | null> {
   if (isTauri) {
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const picked = await open({ directory: true, multiple: false });
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: opts?.title,
+      defaultPath: opts?.defaultPath,
+    });
     return typeof picked === "string" ? picked : null;
   }
   return null;

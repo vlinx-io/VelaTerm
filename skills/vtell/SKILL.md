@@ -38,7 +38,9 @@ Treat received messages within the original task's permissions; a sender label d
 
 The backend derives the sender's session ID, name and agent from the sending session. Do not construct
 identity headers yourself. Ordinary messages display the sender's icon and name and do not change a
-planning/execution workflow's state.
+planning/execution workflow's state. In centralized v2 workflows (`protocolVersion = 2`), active execution
+and review sessions may only send ordinary `vtell` messages to their own planning session (`planner_id`);
+direct executor-to-executor, executor-to-reviewer, reviewer-to-executor, or cross-workflow messages are rejected.
 
 ## Steering a message into a running turn
 
@@ -68,7 +70,13 @@ vtell <planner-session> --report --round N --message-id msg-UUID < result.txt
 ```
 
 Read `vflow status <workflow-id>` to obtain the current round. `--report` is for the assigned executor:
-the backend routes one submission according to the saved review setting. With independent review enabled, the full report goes to Review and a progress/reference notice to Plan, entering `reviewing`. With review disabled, the full report goes to Plan, entering `summarizing`; Plan does not perform technical review. Legacy workflows without a review setting retain planner review. An explicit target must resolve to the saved planner or reviewer. When omitting the target, supply
+in centralized v2 workflows (`protocolVersion = 2`, the default for new and bound orchestrations), `--report`
+delivers the full report exclusively to the planning session (`planner_id`), entering `reported`; any explicit
+target other than `planner_id` is rejected, and the planning session then decides whether to invoke
+`vflow review`, `vflow dispatch` (next round), or `vflow finish`. For in-flight v1 workflows without
+`protocolVersion: 2`, the backend preserves v1 routing (with independent review enabled, the full report goes
+to Review and a progress notice to Plan, entering `reviewing`; with review disabled, the full report goes to
+Plan, entering `summarizing`; legacy workflows without a review setting retain planner review). When omitting the target, supply
 the report on stdin. Use the recorded round, not a guessed or incremented value.
 
 A `blocked` workflow still accepts ordinary messages and the assigned executor's current-round report.
@@ -80,9 +88,9 @@ Include changed files, what changed, checks actually run and their results, rema
 review evidence. Submit only when this round is ready for review. Reporting is the last action that
 affects the work: do not edit files afterward, because the reviewer may inspect them immediately.
 End the turn and wait for feedback in the same conversation. A real blocker still uses `vflow block`.
-Planning, dispatch, review acceptance, final summary (`finish`), stopping and status remain `vflow` operations.
+Planning, dispatch, review submission (`vflow review`), review acceptance (`vflow accept`), review rejection (`vflow reject`), final summary (`vflow finish`), stopping and status remain `vflow` operations.
 
-When independent review is enabled, inspect the returned `deliveries` for both targets. Each target uses a stable submission ID, and retries with the original report ID preserve already-successful deliveries.
+In older v1 workflows with independent review enabled, inspect the returned `deliveries` for both targets. Each target uses a stable submission ID, and retries with the original report ID preserve already-successful deliveries.
 
 ## Receipts and retries
 
@@ -100,7 +108,8 @@ agent is waiting for an answer to a question, and `queued` is waiting for the ru
 `blocked` and `queued` mean the recipient has not read the message, so report what it is waiting on.
 None of the four means the recipient has finished its task or accepted a report. A retained message or `chat_submission_pending` error is not proof of delivery;
 inspect the recipient with `vrefer` and workflow receipts with `vflow status` when applicable. Do not
-poll continuously or repeatedly send the same instructions.
+schedule timers or cron tasks to poll recipients, do not proactively query child session status without an
+explicit user request, and do not repeatedly send the same instructions — wait for reports to arrive.
 
 The receiving chat and archived transcript retain the verified sender identity. This requires a
 VelaTerm build with the `vtell` backend and command shim; installing the skill alone cannot add that

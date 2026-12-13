@@ -63,6 +63,16 @@ fn placement(app: &AppCtx, context: &Context) -> Result<Placement, String> {
                 .ok_or("The selected group no longer exists in this project")
         })
         .transpose()?;
+    if group.is_none()
+        && parent.is_none()
+        && project.root_path.trim().is_empty()
+        && !crate::db::system_collections::allows_direct_sessions(&project.id)
+    {
+        return Err(
+            "Collections hold projects and groups only; place sessions in a project or group"
+                .into(),
+        );
+    }
     let mut names = vec![project.name.clone()];
     if let Some(group) = group {
         names.push(group.name.clone());
@@ -84,6 +94,7 @@ fn placement(app: &AppCtx, context: &Context) -> Result<Placement, String> {
         .as_ref()
         .and_then(|p| p.cwd.clone())
         .or(inherited_worktree.clone())
+        .or_else(|| tree.bound_project(context.group_id.as_deref()).map(|p| p.root_path.clone()))
         .or_else(|| tree.effective_project_dir(&context.project_id));
     Ok(Placement {
         parent,
@@ -144,7 +155,14 @@ fn defaults(app: &AppCtx, config: &Config, parent: Option<&Session>) -> Result<C
     let plan = role(&config.plan, SessionKind::Claude)?;
     let exec = role(&config.exec, plan.agent.unwrap())?;
     let review = if config.review_enabled != Some(true) && config.review.agent.is_some_and(|a| !supported(a)) { config.review.clone() } else { role(&config.review,plan.agent.unwrap())? };
-    Ok(Config { plan, exec, review, review_enabled:Some(config.review_enabled.unwrap_or(false)), ..config.clone() })
+    Ok(Config {
+        protocol_version: Some(config.protocol_version.unwrap_or(2)),
+        plan,
+        exec,
+        review,
+        review_enabled: Some(config.review_enabled.unwrap_or(false)),
+        ..config.clone()
+    })
 }
 
 pub fn prepare(app: &AppCtx, context: &Context) -> Result<Value, String> {
@@ -164,8 +182,13 @@ pub fn start(app: &AppCtx, req: &Request) -> Result<Value, String> {
     let placement = placement(app, &req.context)?;
     let existing = get(app,&req.request_id).ok();
     let mut config = defaults(app, &req.config, placement.parent.as_ref())?;
-    if existing.as_ref().is_some_and(|r|r.config.review_enabled.is_none()) && req.config.review_enabled.is_none() {
-        config.review_enabled = None; config.review = RoleConfig::default();
+    if let Some(existing) = &existing {
+        if existing.config.review_enabled.is_none() && req.config.review_enabled.is_none() {
+            config.review_enabled = None; config.review = RoleConfig::default();
+        }
+        if req.config.protocol_version.is_none() {
+            config.protocol_version = existing.config.protocol_version;
+        }
     }
     validate_config(&config)?;
     core::check_images(&req.images)?;

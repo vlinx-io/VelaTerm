@@ -104,6 +104,8 @@ describe("link targets", () => {
     expect(resolveDocLink("../notes/b%20c.md#part", "/d/docs/a.md")).toEqual({ kind: "file", path: "/d/notes/b c.md", anchor: "part" });
     expect(resolveDocLink("img/x.png?raw=1", "C:\\docs\\a.md")).toEqual({ kind: "file", path: "C:\\docs\\img\\x.png", anchor: "" });
     expect(resolveDocLink("file:///C:/docs/b.md", "/d/a.md")).toEqual({ kind: "file", path: "C:/docs/b.md", anchor: "" });
+    expect(resolveDocLink("/F:/dev/三国完全版/AGENTS.md", "/d/a.md")).toEqual({ kind: "file", path: "F:/dev/三国完全版/AGENTS.md", anchor: "" });
+    expect(resolveDocLink("file:///F%3A/dev/AGENTS.md", "/d/a.md")).toEqual({ kind: "file", path: "F:/dev/AGENTS.md", anchor: "" });
   });
 
   it("refuses scripts and relative links in unsaved drafts", () => {

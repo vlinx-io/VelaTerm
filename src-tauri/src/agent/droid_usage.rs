@@ -91,6 +91,20 @@ pub fn read(id: &str) -> Option<DroidUsage> {
     read_in(&sessions_root()?, id)
 }
 
+/// The model recorded in the Droid session settings file for `id`, if present.
+pub fn session_model(id: &str) -> Option<String> {
+    session_model_in(&sessions_root()?, id)
+}
+
+fn session_model_in(root: &Path, id: &str) -> Option<String> {
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(find_in(root, id)?).ok()?).ok()?;
+    doc.get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,7 +152,9 @@ mod tests {
         std::fs::create_dir_all(root.join("-other-project")).unwrap();
         std::fs::write(folder.join("abc-123.settings.json"), SESSION).unwrap();
         assert_eq!(read_in(&root, "abc-123").unwrap().credits, 80_000);
+        assert_eq!(session_model_in(&root, "abc-123").as_deref(), Some("claude-opus-5-5"));
         assert!(read_in(&root, "missing").is_none());
+        assert!(session_model_in(&root, "missing").is_none());
         // An id that tries to leave the folder is never looked up.
         assert!(read_in(&root, "../abc-123").is_none());
         assert!(read_in(&root, "a/b").is_none());

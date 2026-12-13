@@ -7,7 +7,8 @@ fn fixture() -> (TaskDir, AppCtx, String) {
     let db=crate::db::Db::open(&dir.0.join("test.db")).unwrap();
     let app=AppCtx::Headless(std::sync::Arc::new(crate::host::HeadlessHost::new(dir.0.clone(),db)));
     let id={let conn=app.db().conn.lock().unwrap();let project=repo::create_virtual_project(&conn,"Translation tests").unwrap();
-        let session=repo::create_session(&conn,&project.id,None,"Translation",SessionKind::Claude,None,None,None,None,None).unwrap();
+        let group=repo::create_group(&conn,&project.id,None,"Default").unwrap();
+        let session=repo::create_session(&conn,&project.id,Some(&group.id),"Translation",SessionKind::Claude,None,None,None,None,None).unwrap();
         repo::set_session_engine(&conn,&session.id,"chat").unwrap();session.id};
     (dir,app,id)
 }
@@ -285,8 +286,8 @@ fn streaming_replies_reuse_text_nodes_and_recover_complete_document_structure() 
 
 fn another_session(app: &AppCtx,existing: &str) -> String {
     let conn=app.db().conn.lock().unwrap();
-    let project:String=conn.query_row("SELECT project_id FROM sessions WHERE id=?1",[existing],|r|r.get(0)).unwrap();
-    let session=repo::create_session(&conn,&project,None,"Another translation conversation",SessionKind::Claude,None,None,None,None,None).unwrap();
+    let (project,group):(String,Option<String>)=conn.query_row("SELECT project_id,group_id FROM sessions WHERE id=?1",[existing],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    let session=repo::create_session(&conn,&project,group.as_deref(),"Another translation conversation",SessionKind::Claude,None,None,None,None,None).unwrap();
     repo::set_session_engine(&conn,&session.id,"chat").unwrap();session.id
 }
 

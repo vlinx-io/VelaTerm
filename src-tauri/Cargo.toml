@@ -1,6 +1,6 @@
 [package]
 name = "velaterm"
-version = "0.3.9"
+version = "0.3.10"
 description = "VelaTerm multi-session terminal manager"
 authors = ["vlinx"]
 edition = "2021"
@@ -102,6 +102,11 @@ pulldown-cmark = { version = "0.13.4", default-features = false }
 semver = "1"
 # Kimi hooks safely merge into existing config.toml only after parsing validates it.
 toml_edit = "0.25"
+# Headless `vela-server` CLI subcommands and shell completion generation (pure Rust, no C dependencies).
+clap = { version = "4", default-features = false, features = [
+    "std", "help", "usage", "error-context", "suggestions", "derive", "env",
+] }
+clap_complete = "4"
 # Minisign verification of vela-server artifacts: GUI SSH provisioning and headless `vela-server update`.
 minisign-verify = "0.2"
 # Pure-Rust russh multiplexes exec, SFTP, and forwarding over one connection, currently avoiding Windows

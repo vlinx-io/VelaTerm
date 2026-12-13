@@ -738,7 +738,7 @@ pub(super) fn cancel_pending(app: &AppCtx, session_id: &str, proc: &Arc<ChatProc
             let _ = proc.write(&wire::extension_cancel_response(request));
         }
         proc.permissions.lock().unwrap().remove(id);
-        emit(app, session_id, json!({"type":"permissionResolved","id":id}));
+        super::emit_permission_resolved(app, session_id, id);
     }
     if proc.permissions.lock().unwrap().is_empty() {
         emit_state(
@@ -781,6 +781,12 @@ fn handle_extension_ui(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, 
     if !wire::extension_is_dialog(method) {
         return;
     }
+    if !wire::extension_is_approval(&request)
+        && crate::agent::plan_execute::active_v2_worker_planner(app, session_id).is_some()
+    {
+        let _ = proc.write(&wire::extension_cancel_response(&request));
+        return;
+    }
     let bypass = proc.mode.lock().unwrap().as_str() == "bypassPermissions";
     if variant(proc) == PiVariant::Pi || (bypass && wire::extension_is_approval(&request)) {
         // Pi has no approval step, and a bypassed OMP session auto-approves tool confirmation dialogs while
@@ -794,10 +800,16 @@ fn handle_extension_ui(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, 
         return;
     };
     let payload = wire::extension_payload(variant(proc), &request);
+    if crate::agent::plan_execute::intercepts_user_question(
+        app,
+        session_id,
+        payload.get("tool_name").and_then(Value::as_str),
+    ) {
+        let _ = proc.write(&wire::extension_cancel_response(&request));
+        return;
+    }
     proc.pi.lock().unwrap().requests.insert(id.clone(), request.clone());
-    proc.permissions.lock().unwrap().insert(id.clone(), payload.clone());
-    emit(app, session_id, json!({"type":"permission","request":payload}));
-    emit_state(app, session_id, AgentState::Asking);
+    super::record_permission(app, session_id, proc, id, payload);
 }
 
 /// Answer an OMP extension dialog. The stored request carries the method and options the reply needs.
@@ -821,7 +833,7 @@ pub(super) fn respond_extension_ui(
     proc.write(&response)?;
     proc.pi.lock().unwrap().requests.remove(request_id);
     proc.permissions.lock().unwrap().remove(request_id);
-    emit(app, session_id, json!({"type":"permissionResolved","id":request_id}));
+    super::emit_permission_resolved(app, session_id, request_id);
     if !proc.permissions.lock().unwrap().is_empty() {
         return Ok(());
     }
@@ -852,7 +864,7 @@ pub(super) fn approve_pending(app: &AppCtx, session_id: &str, proc: &Arc<ChatPro
         if proc.write(&response).is_err() {continue;}
         proc.pi.lock().unwrap().requests.remove(id);
         proc.permissions.lock().unwrap().remove(id);
-        emit(app, session_id, json!({"type":"permissionResolved","id":id}));
+        super::emit_permission_resolved(app, session_id, id);
     }
     if proc.permissions.lock().unwrap().is_empty() {
         emit_state(

@@ -117,6 +117,22 @@ fn is_managed_session_binary(app: &AppCtx, kind: SessionKind, bin: &str) -> bool
         && app.data_dir().ok().is_some_and(|d| super::managed::is_managed_path(&d, bin))
 }
 
+/// Whether `bin` is a ZCode installation VelaTerm can upgrade non-interactively using the same release script
+/// as `install.rs` (macOS VelaTerm shim or Windows desktop installation).
+fn is_zcode_script_update(kind: SessionKind, bin: &str) -> bool {
+    if kind != SessionKind::Zcode {
+        return false;
+    }
+    let path = std::path::Path::new(bin);
+    if cfg!(target_os = "macos") {
+        super::zcode::is_velaterm_shim(path)
+    } else if cfg!(target_os = "windows") {
+        super::zcode::desktop_resources(path).is_some()
+    } else {
+        false
+    }
+}
+
 fn job_key_for(app: &AppCtx, kind: SessionKind, bin: &str) -> String {
     if is_managed_session_binary(app, kind, bin) {
         format!("managed:{}", super::managed::runtime_id(kind).unwrap_or_else(|| kind.as_str()))
@@ -138,6 +154,9 @@ pub fn command_for(app: &AppCtx, session: &Session, version: Option<&str>) -> Op
     let bin = super::executable::for_session(app, session);
     if is_managed_session_binary(app, session.kind, &bin) {
         return Some(format!("VelaTerm managed update ({})", super::launch_options::label(session.kind)));
+    }
+    if is_zcode_script_update(session.kind, &bin) && super::install::zcode_update_script().is_some() {
+        return Some("VelaTerm ZCode release update".to_string());
     }
     let args = supported(session.kind, version)?;
     Some(display(&bin, args))
@@ -167,8 +186,18 @@ pub fn start(app: &AppCtx, id: &str) -> Result<UpdateStatus, String> {
     let session = session(app, id)?;
     let bin = super::executable::for_session(app, &session);
     let managed_update = is_managed_session_binary(app, session.kind, &bin);
-    let version = super::version::installed(&bin);
-    let args = if managed_update {
+    let zcode_script_update = !managed_update && is_zcode_script_update(session.kind, &bin);
+    let version = if session.kind == SessionKind::Zcode {
+        super::zcode::installed_release_version(std::path::Path::new(&bin)).or_else(|| super::version::installed(&bin))
+    } else {
+        super::version::installed(&bin)
+    };
+    let zcode_script = if zcode_script_update {
+        Some(super::install::zcode_update_script().ok_or("This agent cannot be updated from VelaTerm")?)
+    } else {
+        None
+    };
+    let args = if managed_update || zcode_script_update {
         None
     } else {
         Some(supported(session.kind, version.as_deref()).ok_or("This agent cannot be updated from VelaTerm")?)
@@ -214,13 +243,24 @@ pub fn start(app: &AppCtx, id: &str) -> Result<UpdateStatus, String> {
         });
         return Ok(job.status());
     }
-    let args = args.unwrap();
-    let mut command = crate::host::command(&bin);
-    crate::login_env::refresh_command(&mut command);
-    super::executable::prepare_command(&mut command, &bin);
-    for key in crate::pty::manager::AGENT_HARNESS_MARKERS { command.env_remove(key); }
-    if let Some(home) = crate::host::home_dir() { command.current_dir(home); }
-    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut command = if let Some((shell, shell_args, script)) = zcode_script {
+        let mut cmd = crate::host::command(shell);
+        crate::login_env::refresh_command(&mut cmd);
+        for key in crate::pty::manager::AGENT_HARNESS_MARKERS { cmd.env_remove(key); }
+        if let Some(home) = crate::host::home_dir() { cmd.current_dir(home); }
+        cmd.args(shell_args).arg(script);
+        cmd
+    } else {
+        let args = args.unwrap();
+        let mut cmd = crate::host::command(&bin);
+        crate::login_env::refresh_command(&mut cmd);
+        super::executable::prepare_command(&mut cmd, &bin);
+        for key in crate::pty::manager::AGENT_HARNESS_MARKERS { cmd.env_remove(key); }
+        if let Some(home) = crate::host::home_dir() { cmd.current_dir(home); }
+        cmd.args(args);
+        cmd
+    };
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -261,7 +301,14 @@ pub fn start(app: &AppCtx, id: &str) -> Result<UpdateStatus, String> {
         }
         let mut code = code;
         super::version::forget(&bin);
-        let mut version = super::version::installed(&bin);
+        if kind == SessionKind::Zcode {
+            super::zcode::invalidate_models_cache();
+        }
+        let mut version = if kind == SessionKind::Zcode {
+            super::zcode::installed_release_version(std::path::Path::new(&bin)).or_else(|| super::version::installed(&bin))
+        } else {
+            super::version::installed(&bin)
+        };
         if code != Some(0) && !timed_out && concurrent_update(&waiter.output.lock().unwrap()) {
             waiter.append(b"\nWaiting for the update already in progress to finish...\n");
             let deadline = Instant::now() + CONCURRENT_WAIT;

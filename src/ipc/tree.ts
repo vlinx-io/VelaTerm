@@ -46,6 +46,18 @@ export function setCollectionWorkingDir(
   });
 }
 
+/** Convert a top-level group inside a collection into a child collection. */
+export function convertGroupToCollection(
+  groupId: string,
+  name?: string | null,
+): Promise<Project> {
+  const trimmedName = name?.trim();
+  return invoke<Project>("convert_group_to_collection", {
+    groupId,
+    ...(trimmedName ? { name: trimmedName } : {}),
+  });
+}
+
 /** Attach an additional root directory to a project or standalone session. */
 export function addExtraRoot(
   kind: "project" | "session",
@@ -294,6 +306,12 @@ export function setGroupWorktree(
   worktreeBaseRef: string | null,
 ): Promise<void> {
   return invoke("set_group_worktree", { id, worktreePath, worktreeBaseRef });
+}
+
+/** Bind a group to a directory project, or clear the binding with null. Sessions without a cwd receive the bound
+ * project's root, while sessions that already have a cwd keep theirs. */
+export function setGroupProject(id: string, projectId: string | null): Promise<void> {
+  return invoke("set_group_project", { id, projectId });
 }
 
 export function moveNode(

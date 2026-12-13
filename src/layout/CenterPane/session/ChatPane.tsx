@@ -85,6 +85,7 @@ import {
   type ChatCollaborationMode,
   type ChatConfigKey,
   type ChatPermission,
+  type DelegatedChatPermission,
   type PendingPermissionMode,
   type ChatRewindPreview,
   type ChatRewindScope,
@@ -98,7 +99,7 @@ import { attachChatInputGuard } from "./inputGuard";
 import { useTextFieldMenu } from "./useTextFieldMenu";
 import { attachInputLatencyLog } from "./inputLatency";
 import { registerComposer } from "./composerFocus";
-import { buildSuggestions, findFileMention, mentionDir, type Suggestion } from "./completion";
+import { buildSuggestions, findCommandMention, findFileMention, mentionDir, type Suggestion } from "./completion";
 import { env } from "../../../platform/env";
 import { platform } from "../../../platform";
 import {
@@ -126,7 +127,8 @@ import { AgentVersionBadge } from "./AgentVersionBadge";
 import { isShareSurface } from "../../../ipc/shareBase";
 import { formatSubmissionError, isAgentNotInstalledError, mapBackendError, stripAnsi } from "../../../ipc/backendError";
 import { usePermissionRestart } from "./permissionRestart";
-import { PermissionCard, type PermissionAnswer } from "./permissionCards";
+import { planExecuteInfo } from "../../../ipc/launch";
+import { DelegatedPermissionCard, PermissionCard, type PermissionAnswer } from "./permissionCards";
 import { AssistRequests } from "../../Assist/AssistRequests";
 import { isMode, type Mode } from "./permissions";
 import { useTermStore } from "../../../store/termStore";
@@ -300,6 +302,32 @@ export function ChatPane({
   const composerHeight = useComposerHeight();
   const [paneRef, shortPane] = useShortPane();
   const status = useTermStore((s) => effectiveStatus(s.runtimes[session.id]));
+  const workflowWait = useTermStore((s) => s.runtimes[session.id]?.workflowWait ?? null);
+  const isOrchestratedExecutor =
+    !readOnly && (workflowWait === "exec_active" || workflowWait === "exec_standby");
+  const [executorInputUnlocked, setExecutorInputUnlocked] = useState(false);
+  const [plannerTargetId, setPlannerTargetId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isOrchestratedExecutor) {
+      setExecutorInputUnlocked(false);
+      setPlannerTargetId(null);
+      return;
+    }
+    let cancelled = false;
+    planExecuteInfo(session.id)
+      .then((res) => {
+        if (cancelled) return;
+        const active =
+          res.workflows.find((w) => w.state !== "completed" && w.state !== "stopped") ??
+          res.workflows[0];
+        setPlannerTargetId(active?.planner?.id ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session.id, isOrchestratedExecutor]);
+  const resolvedPlannerId = plannerTargetId ?? session.parentSessionId ?? null;
   const searchOpen = useTermStore((s) => s.searchOpen);
   const closeSearch = useTermStore((s) => s.closeSearch);
   const openTaskTab = useTermStore((s) => s.openTaskTab);
@@ -428,6 +456,7 @@ export function ChatPane({
   /** Why the last paste or drop was not taken in full — shown above the thumbnails, not in the transcript. */
   const [attachNote, setAttachNote] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<ChatPermission[]>([]);
+  const [delegatedPermissions, setDelegatedPermissions] = useState<DelegatedChatPermission[]>([]);
   const [commands, setCommands] = useState<ChatCommand[]>([]);
   const [catalogueLoading, setCatalogueLoading] = useState(false);
   const [catalogueError, setCatalogueError] = useState<string | null>(null);
@@ -900,8 +929,32 @@ export function ChatPane({
             prev.some((p) => p.id === event.request.id) ? prev : [...prev, event.request],
           );
           break;
+        case "delegatedPermission":
+          setDelegatedPermissions((prev) => {
+            const idx = prev.findIndex(
+              (d) =>
+                d.sessionId === event.delegated.sessionId &&
+                d.request.id === event.delegated.request.id,
+            );
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = event.delegated;
+              return next;
+            }
+            return [...prev, event.delegated];
+          });
+          break;
         case "permissionResolved":
           setPermissions((prev) => prev.filter((p) => p.id !== event.id));
+          break;
+        case "delegatedPermissionResolved":
+          setDelegatedPermissions((prev) =>
+            prev.filter(
+              (d) =>
+                d.sessionId !== event.sessionId ||
+                (!event.all && event.id !== undefined && d.request.id !== event.id),
+            ),
+          );
           break;
         case "commands":
           setCommands(event.commands);
@@ -1184,6 +1237,7 @@ export function ChatPane({
         setSubmissionReceipts(receiptsAvailable);
         setRewindScopes(snapshot.rewindScopes ?? []);
         setPermissions(snapshot.permissions);
+        setDelegatedPermissions(snapshot.delegatedPermissions ?? []);
         if (snapshot.running || snapshot.commands.length > 0) setCommands(snapshot.commands);
         setConfigKeys(snapshot.configKeys);
         setModel(snapshot.model);
@@ -1317,6 +1371,7 @@ export function ChatPane({
       setSyncInterrupted(true);
       setTurnStartedAt(undefined);
       setPermissions([]);
+      setDelegatedPermissions([]);
     });
     const reconnect = onTransportReconnect(() => {
       if (hiddenRef.current && !submissionsFor(session.id).some(item => item.status === "unknown")) {
@@ -2351,7 +2406,7 @@ export function ChatPane({
       void (async () => {
         try {
           await ensureStarted();
-          if (name === "compact") await chatCompact(session.id);
+          if (name === "compact") await chatCompact(session.id, args?.trim() || undefined);
           else await chatReview(session.id, args ?? "");
         } catch (err) {
           setError(String(err));
@@ -2669,6 +2724,35 @@ export function ChatPane({
     })();
   };
 
+  const answerDelegated = (
+    item: DelegatedChatPermission,
+    request: ChatPermission,
+    reply: PermissionAnswer,
+  ) => {
+    return (async () => {
+      try {
+        if (reply.mode) {
+          await chatSetMode(item.sessionId, reply.mode);
+        }
+        await chatPermission(item.sessionId, request.id, reply.allow, {
+          updatedInput: reply.updatedInput,
+          message: reply.message,
+          updatedPermissions: reply.updatedPermissions,
+          questionAnswers: reply.questionAnswers,
+          sendOriginal: reply.sendOriginal,
+        });
+        setDelegatedPermissions((prev) =>
+          prev.filter(
+            (d) => !(d.sessionId === item.sessionId && d.request.id === request.id),
+          ),
+        );
+      } catch (err) {
+        if (reply.questionAnswers) throw err;
+        setError(String(err));
+      }
+    })();
+  };
+
   const pickModel = (value: string, keep: boolean) => {
     const next = value || undefined;
     void (async () => {
@@ -2779,7 +2863,8 @@ export function ChatPane({
   const mentionAt = useMemo(() => findFileMention(draft, caret), [draft, caret]);
   const files = useMentionFiles(cwd, mentionAt ? mentionDir(mentionAt.query) : null);
 
-  const wantsCatalogue = /^[/\$][^\s]*$/.test(draft) || /(?:^|\s)\$[^\s$]*$/.test(draft.slice(0, caret));
+  const inlineSlash = supportsChatEngine(session.kind);
+  const wantsCatalogue = findCommandMention(draft, caret, inlineSlash) !== null;
   useEffect(() => {
     if (!wantsCatalogue || hidden || !supportsChatEngine(session.kind)) return;
     let disposed = false;
@@ -2839,8 +2924,8 @@ export function ChatPane({
     () =>
       draft === dismissed
         ? null
-        : buildSuggestions({ draft, caret, commands: completionCommands, configKeys, files }),
-    [draft, caret, completionCommands, configKeys, files, dismissed],
+        : buildSuggestions({ draft, caret, commands: completionCommands, configKeys, files, inlineSlash }),
+    [draft, caret, completionCommands, configKeys, files, inlineSlash, dismissed],
   );
   // The suggestion Tab and Enter take. Arrow keys move it; a new list starts again from its first entry.
   const [activeSuggestion, setActiveSuggestion] = useState(0);
@@ -3545,10 +3630,18 @@ export function ChatPane({
               )}
             </div>
           )}
-          {!readOnly && permissions.length > 0 && (
+          {!readOnly && (permissions.length > 0 || delegatedPermissions.length > 0) && (
             <div className="sv-permissions">
               {permissions.map((request) => (
                 <PermissionCard key={request.id} request={request} cwd={cwd} onAnswer={answer} />
+              ))}
+              {delegatedPermissions.map((item) => (
+                <DelegatedPermissionCard
+                  key={`${item.sessionId}:${item.request.id}`}
+                  item={item}
+                  onOpenSession={(sid) => useTermStore.getState().openSession(sid)}
+                  onAnswer={(req, reply) => answerDelegated(item, req, reply)}
+                />
               ))}
             </div>
           )}
@@ -3648,7 +3741,38 @@ export function ChatPane({
 
           {/* The whole composer is the drop target, not just the text box: aiming at a one-line input to
               attach a picture is a needlessly small target. */}
-          {!readOnly && <div
+          {!readOnly && isOrchestratedExecutor && !executorInputUnlocked ? (
+            <div
+              className="sv-executor-lock-bar"
+              role="region"
+              aria-label={t("chat.orchestratedExecutorNotice")}
+            >
+              <div className="sv-executor-lock-inner">
+                <div className="sv-executor-lock-text">
+                  <Icons.planExecute size={15} />
+                  <span>{t("chat.orchestratedExecutorNotice")}</span>
+                </div>
+                <div className="sv-executor-lock-actions">
+                  <button
+                    type="button"
+                    className="vlx-btn"
+                    onClick={() => setExecutorInputUnlocked(true)}
+                  >
+                    {t("chat.unlockExecutorInput")}
+                  </button>
+                  {resolvedPlannerId && (
+                    <button
+                      type="button"
+                      className="vlx-btn vlx-btn-primary"
+                      onClick={() => useTermStore.getState().openSession(resolvedPlannerId)}
+                    >
+                      {t("chat.goToPlanningSession")}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : !readOnly && <div
             className="sv-composer"
             ref={composerOptions.ref}
             data-options-expanded={mobile ? composerOptions.expanded : undefined}
@@ -3661,6 +3785,29 @@ export function ChatPane({
               onComposerDrop(e.dataTransfer);
             }}
           >
+            {isOrchestratedExecutor && executorInputUnlocked && (
+              <div className="sv-executor-unlock-banner">
+                <span>{t("chat.orchestratedExecutorUnlockedHint")}</span>
+                <div className="sv-executor-lock-actions">
+                  <button
+                    type="button"
+                    className="vlx-btn"
+                    onClick={() => setExecutorInputUnlocked(false)}
+                  >
+                    {t("chat.lockExecutorInput")}
+                  </button>
+                  {resolvedPlannerId && (
+                    <button
+                      type="button"
+                      className="vlx-btn vlx-btn-primary"
+                      onClick={() => useTermStore.getState().openSession(resolvedPlannerId)}
+                    >
+                      {t("chat.backToPlanningSession")}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {(completion || (wantsCatalogue && catalogueLoading && draft !== dismissed)) && (
               <div className="sv-complete" ref={completionList} role="listbox">
                 {wantsCatalogue && catalogueLoading && draft !== dismissed && <div className="sv-complete-item" role="status">{t("common.loading")}</div>}

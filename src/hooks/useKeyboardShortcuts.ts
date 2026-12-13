@@ -26,6 +26,7 @@ import { isShareSurface } from "../ipc/shareBase";
 import { env } from "../platform";
 import { useTermStore } from "../store/termStore";
 import { requestCloseMemoryTab } from "../layout/Memory/navigation";
+import { requestCloseSchedulerTab } from "../layout/Scheduler/navigation";
 import { activeAgentLocation, agentPickerUrl, navigateAgentPicker, newAgentPickerRoute, readAgentPickerRoute } from "../layout/NewAgentSession/navigation";
 import { getPluginTabs, pluginHasManagedTabs } from "../plugins/host";
 import { readPluginRoute, requestClosePluginTab } from "../plugins/navigation";
@@ -216,6 +217,11 @@ export function useKeyboardShortcuts() {
         if (new URLSearchParams(window.location.search).get("memory")) {
           e.preventDefault();
           requestCloseMemoryTab();
+          return;
+        }
+        if (new URLSearchParams(window.location.search).get("scheduler")) {
+          e.preventDefault();
+          requestCloseSchedulerTab();
           return;
         }
         const activePlugin = readPluginRoute(window.location.search);

@@ -192,6 +192,8 @@ export interface VlxPluginHost {
   openDoc: (absPath: string) => void;
   /** Open a local file or folder with the operating system's default application. */
   openPath: (absPath: string) => Promise<void>;
+  /** Open the native OS directory picker on local desktop shells; returns null on cancel or in browser/remote windows. */
+  pickDirectory: (opts?: { title?: string; defaultPath?: string }) => Promise<string | null>;
   /** Copy plain text to the host clipboard. */
   copyText: (text: string) => Promise<void>;
   /** Read a bounded text preview for a local file. */

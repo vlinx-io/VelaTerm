@@ -3,6 +3,7 @@ import Icons from "../../components/Icons";
 import Select from "../../components/Select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { getLocale, useT } from "../../i18n";
+import { copyText } from "../../ipc/info";
 import { invoke } from "../../ipc/transport";
 import { platform } from "../../platform";
 import { sharingText } from "../../sharing/copy";
@@ -15,7 +16,43 @@ interface Options {
   sessions: { id: string; name: string; projectId: string; projectName: string }[];
 }
 
+interface IssuedAuthCode {
+  id: string;
+  code: string;
+  expiresAt: string;
+  expiresInSec?: number;
+}
+
 type Translate = (message: string) => string;
+
+const AUTH_CODE_ERROR_KEYS: Record<string, string> = {
+  account_auth_code_invalid: "authCode.invalid",
+  account_auth_code_rate_limited: "authCode.rateLimited",
+  account_auth_code_invalid_request: "authCode.invalidRequest",
+  account_already_linked: "authCode.alreadyLinked",
+  account_auth_required: "authCode.authRequired",
+  account_service_unavailable: "The request failed. Check the account service and try again.",
+};
+
+function formatCountdown(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const mins = String(Math.floor(clamped / 60)).padStart(2, "0");
+  const secs = String(clamped % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
+function authCodeErrorMessage(err: unknown, t: Translate): string {
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const trimmed = raw.trim();
+  if (Object.prototype.hasOwnProperty.call(AUTH_CODE_ERROR_KEYS, trimmed)) {
+    return t(AUTH_CODE_ERROR_KEYS[trimmed]);
+  }
+  const localizedValues = Object.values(AUTH_CODE_ERROR_KEYS).map((k) => t(k));
+  if (localizedValues.includes(trimmed)) {
+    return trimmed;
+  }
+  return t("The request failed. Check the account service and try again.");
+}
 
 function scopeLabel(scope: string, t: Translate) {
   return t(scope === "machine" ? "remote.workspace" : scope);
@@ -42,6 +79,15 @@ export function PublicSharingPanel() {
   const [target, setTarget] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [codeInput, setCodeInput] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [codeSubmitting, setCodeSubmitting] = useState(false);
+  const [authCode, setAuthCode] = useState<IssuedAuthCode | null>(null);
+  const [authCodeExpired, setAuthCodeExpired] = useState(false);
+  const [authCodeCopied, setAuthCodeCopied] = useState(false);
+  const [authCodeError, setAuthCodeError] = useState("");
+  const [authCodeBusy, setAuthCodeBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   async function refresh() {
     setError("");
@@ -109,6 +155,96 @@ export function PublicSharingPanel() {
     };
   }, [linking]);
 
+  useEffect(() => {
+    if (!authCode) return;
+    const expiresMs = Date.parse(authCode.expiresAt);
+    const tick = () => {
+      const current = Date.now();
+      setNowMs(current);
+      if (!Number.isNaN(expiresMs) && expiresMs <= current) {
+        setAuthCode(null);
+        setAuthCodeCopied(false);
+        setAuthCodeExpired(true);
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [authCode?.id, authCode?.expiresAt]);
+
+  useEffect(() => {
+    if (!authCodeCopied) return;
+    const timer = setTimeout(() => setAuthCodeCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [authCodeCopied]);
+
+  async function redeemCode(event: React.FormEvent) {
+    event.preventDefault();
+    const value = codeInput.trim();
+    if (!value || busy || codeSubmitting) return;
+    setCodeSubmitting(true);
+    setCodeError("");
+    setError("");
+    try {
+      await invoke("public_account_redeem_code", { code: value });
+      setCodeInput("");
+      setLinking(false);
+      window.dispatchEvent(new Event("public-account-changed"));
+      await refresh();
+    } catch (err) {
+      setCodeError(authCodeErrorMessage(err, t));
+    } finally {
+      setCodeSubmitting(false);
+    }
+  }
+
+  async function generateAuthCode() {
+    if (busy || authCodeBusy) return;
+    setAuthCodeBusy(true);
+    setAuthCodeError("");
+    try {
+      const issued = await invoke<IssuedAuthCode>("public_account_auth_code_create");
+      setNowMs(Date.now());
+      setAuthCode(issued);
+      setAuthCodeExpired(false);
+      setAuthCodeCopied(false);
+    } catch (err) {
+      setAuthCodeError(authCodeErrorMessage(err, t));
+    } finally {
+      setAuthCodeBusy(false);
+    }
+  }
+
+  async function revokeAuthCode() {
+    if (!authCode || busy || authCodeBusy) return;
+    setAuthCodeBusy(true);
+    setAuthCodeError("");
+    try {
+      await invoke("public_account_auth_code_revoke", { id: authCode.id });
+      setAuthCode(null);
+      setAuthCodeExpired(false);
+      setAuthCodeCopied(false);
+    } catch (err) {
+      setAuthCodeError(authCodeErrorMessage(err, t));
+    } finally {
+      setAuthCodeBusy(false);
+    }
+  }
+
+  async function copyAuthCode() {
+    if (!authCode?.code) return;
+    try {
+      await copyText(authCode.code);
+      setAuthCodeCopied(true);
+    } catch {
+      // Clipboard copy failures are ignored silently so the code remains selectable.
+    }
+  }
+
+  const authCodeRemainingSec = authCode
+    ? Math.max(0, Math.ceil((Date.parse(authCode.expiresAt) - nowMs) / 1000))
+    : 0;
+
   async function action(
     job: () => Promise<void>,
     failure = t("The request failed. Check the account service and try again."),
@@ -159,33 +295,72 @@ export function PublicSharingPanel() {
           {t("Loading…")}
         </div>
       ) : !linked ? (
-        <div className="public-sharing-login">
-          <span className="public-sharing-login-icon"><Icons.account aria-hidden="true" size={20} /></span>
-          <div className="public-sharing-login-copy">
-            <strong>{t("Sign in to VelaTerm")}</strong>
-            <p>{t("remote.login")}</p>
+        <div className="public-sharing-sections">
+          <div className="public-sharing-login">
+            <span className="public-sharing-login-icon"><Icons.account aria-hidden="true" size={20} /></span>
+            <div className="public-sharing-login-copy">
+              <strong>{t("Sign in to VelaTerm")}</strong>
+              <p>{t("remote.login")}</p>
+            </div>
+            <button
+              className="public-sharing-button public-sharing-button-primary"
+              disabled={busy || linking || codeSubmitting}
+              type="button"
+              onClick={() => void action(async () => {
+                const result = await invoke<{ url: string; publicKey: string }>("public_account_link", { name: "VelaTerm" });
+                setPublicKey(result.publicKey);
+                await platform.opener.openExternal(result.url);
+                setLinking(true);
+              })}
+            >
+              <Icons.account aria-hidden="true" size={15} />
+              {t("Sign in to VelaTerm")}
+            </button>
+            {linking && <p className="public-sharing-login-status" role="status">{t("login.wait")}</p>}
+            {linking && (
+              <details className="public-sharing-login-details">
+                <summary>{t("login.details")}</summary>
+                <code>{publicKey}</code>
+              </details>
+            )}
           </div>
-          <button
-            className="public-sharing-button public-sharing-button-primary"
-            disabled={busy || linking}
-            type="button"
-            onClick={() => void action(async () => {
-              const result = await invoke<{ url: string; publicKey: string }>("public_account_link", { name: "VelaTerm" });
-              setPublicKey(result.publicKey);
-              await platform.opener.openExternal(result.url);
-              setLinking(true);
-            })}
-          >
-            <Icons.account aria-hidden="true" size={15} />
-            {t("Sign in to VelaTerm")}
-          </button>
-          {linking && <p className="public-sharing-login-status" role="status">{t("login.wait")}</p>}
-          {linking && (
-            <details className="public-sharing-login-details">
-              <summary>{t("login.details")}</summary>
-              <code>{publicKey}</code>
-            </details>
-          )}
+
+          <section className="public-sharing-card public-sharing-code-login" aria-labelledby="public-sharing-code-login-title">
+            <div className="public-sharing-section-heading">
+              <span className="public-sharing-section-icon"><Icons.key aria-hidden="true" size={15} /></span>
+              <h4 id="public-sharing-code-login-title">{t("authCode.signInTitle")}</h4>
+            </div>
+            <p className="public-sharing-auth-code-intro">{t("authCode.signInIntro")}</p>
+            {codeError && (
+              <div className="public-sharing-inline-error" role="alert">
+                <Icons.info aria-hidden="true" size={15} />
+                <span>{codeError}</span>
+              </div>
+            )}
+            <form className="public-sharing-code-form" onSubmit={(event) => void redeemCode(event)}>
+              <input
+                aria-label={t("authCode.title")}
+                autoComplete="one-time-code"
+                className="public-sharing-code-input"
+                disabled={busy || codeSubmitting}
+                placeholder={t("authCode.placeholder")}
+                spellCheck={false}
+                type="text"
+                value={codeInput}
+                onChange={(event) => {
+                  setCodeInput(event.target.value);
+                  if (codeError) setCodeError("");
+                }}
+              />
+              <button
+                className="public-sharing-button public-sharing-button-primary"
+                disabled={!codeInput.trim() || busy || codeSubmitting}
+                type="submit"
+              >
+                {t(codeSubmitting ? "authCode.submitting" : "authCode.submit")}
+              </button>
+            </form>
+          </section>
         </div>
       ) : (
         <div className="public-sharing-sections">
@@ -220,6 +395,10 @@ export function PublicSharingPanel() {
                     setAccount(null);
                     setOptions(null);
                     setLinks([]);
+                    setAuthCode(null);
+                    setAuthCodeExpired(false);
+                    setAuthCodeCopied(false);
+                    setAuthCodeError("");
                     window.dispatchEvent(new Event("public-account-changed"));
                   })}
                 >
@@ -229,6 +408,71 @@ export function PublicSharingPanel() {
               <p className="public-sharing-account-hint">{t("projects.logout_hint")}</p>
             </section>
           )}
+
+          <section className="public-sharing-card public-sharing-auth-code" aria-labelledby="public-sharing-auth-code-title">
+            <div className="public-sharing-section-heading">
+              <span className="public-sharing-section-icon"><Icons.key aria-hidden="true" size={15} /></span>
+              <h4 id="public-sharing-auth-code-title">{t("authCode.title")}</h4>
+            </div>
+            <p className="public-sharing-auth-code-intro">{t("authCode.generateIntro")}</p>
+            {authCodeError && (
+              <div className="public-sharing-inline-error" role="alert">
+                <Icons.info aria-hidden="true" size={15} />
+                <span>{authCodeError}</span>
+              </div>
+            )}
+            {authCode ? (
+              <div className="public-sharing-auth-code-active">
+                <div className="public-sharing-auth-code-display">
+                  <code className="public-sharing-auth-code-value">{authCode.code}</code>
+                  <button
+                    className="public-sharing-button public-sharing-button-primary"
+                    disabled={busy || authCodeBusy}
+                    type="button"
+                    onClick={() => void copyAuthCode()}
+                  >
+                    {authCodeCopied ? <Icons.check aria-hidden="true" size={14} /> : <Icons.copy aria-hidden="true" size={14} />}
+                    {t(authCodeCopied ? "authCode.copied" : "authCode.copy")}
+                  </button>
+                </div>
+                <p className="public-sharing-auth-code-countdown">
+                  {t("authCode.expiresIn").replace("{time}", formatCountdown(authCodeRemainingSec))}
+                </p>
+                <div className="public-sharing-auth-code-actions">
+                  <button
+                    className="public-sharing-button"
+                    disabled={busy || authCodeBusy}
+                    type="button"
+                    onClick={() => void generateAuthCode()}
+                  >
+                    {t("authCode.regenerate")}
+                  </button>
+                  <button
+                    className="public-sharing-button"
+                    disabled={busy || authCodeBusy}
+                    type="button"
+                    onClick={() => void revokeAuthCode()}
+                  >
+                    {t("authCode.revoke")}
+                  </button>
+                </div>
+                <p className="public-sharing-auth-code-warning">{t("authCode.securityNote")}</p>
+              </div>
+            ) : (
+              <div className="public-sharing-auth-code-idle">
+                {authCodeExpired && <p className="public-sharing-auth-code-expired">{t("authCode.expired")}</p>}
+                <button
+                  className="public-sharing-button public-sharing-button-primary"
+                  disabled={busy || authCodeBusy}
+                  type="button"
+                  onClick={() => void generateAuthCode()}
+                >
+                  <Icons.key aria-hidden="true" size={14} />
+                  {t("authCode.generate")}
+                </button>
+              </div>
+            )}
+          </section>
 
           {options && (
             <section className="public-sharing-card" aria-labelledby="public-sharing-create-title">

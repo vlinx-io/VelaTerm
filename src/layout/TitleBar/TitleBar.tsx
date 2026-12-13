@@ -34,6 +34,7 @@ import { resolveTheme } from "../../theme";
 import { namedTheme } from "../../themes";
 import { AppMenuBar } from "./AppMenuBar";
 import { memoryRouteHidesRightPanel, useMemoryLocation } from "../Memory/navigation";
+import { schedulerRouteHidesRightPanel, useSchedulerLocation } from "../Scheduler/navigation";
 import { readMobileAppRoute, useMobileAppLocation } from "../MobileApp/navigation";
 import { pluginRouteHidesRightPanel } from "../../plugins/host";
 import { usePluginLocation } from "../../plugins/navigation";
@@ -171,12 +172,14 @@ export function TitleBar() {
   const setGlobalSearchOpen = useTermStore((s) => s.setGlobalSearchOpen);
   const shortcutOverrides = useTermStore((s) => s.shortcutOverrides);
   const memoryLocation = useMemoryLocation();
+  const schedulerLocation = useSchedulerLocation();
   const pluginLocation = usePluginLocation();
   const mobileAppLocation = useMobileAppLocation();
   const mobileAppOpen = !!readMobileAppRoute(mobileAppLocation);
   const noRightPanel =
     mobileAppOpen ||
     memoryRouteHidesRightPanel(memoryLocation) ||
+    schedulerRouteHidesRightPanel(schedulerLocation) ||
     pluginRouteHidesRightPanel(pluginLocation);
 
   // Integrated window chrome mode, fullscreen/maximize tracking, and bare-Alt menu bar state.

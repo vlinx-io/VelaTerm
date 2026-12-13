@@ -49,6 +49,10 @@ const assist: typeof en = {
   "assist.field.review": "독립 검토",
   "assist.field.splitTasks": "작업 분할",
   "assist.field.worktree": "워크트리",
+  "assist.field.model": "모델",
+  "assist.field.effort": "추론 강도",
+  "assist.field.permission": "권한 모드",
+  "assist.field.prompt": "작업 지시",
 
   "assist.value.system": "시스템 설정 따름",
   "assist.value.dark": "다크",
@@ -73,6 +77,7 @@ const assist: typeof en = {
   "assist.projects.moveToCollection": (project: string, collection: string) => `"${project}"을(를) "${collection}"(으)로 이동`,
   "assist.projects.createGroup": (name: string, where: string) => `"${where}"에 그룹 "${name}" 만들기`,
   "assist.projects.insideGroup": (name: string) => `그룹 "${name}" 안`,
+  "assist.projects.underSession": (name: string) => `세션 "${name}" 하위`,
   "assist.projects.newSession": (kind: string, project: string) => `"${project}"에서 새 ${kind} 세션 시작`,
   "assist.projects.openSession": (name: string) => `세션 "${name}" 열기`,
   "assist.projects.revealProject": (name: string) => `프로젝트 목록에서 "${name}" 표시`,

@@ -253,6 +253,7 @@ function makePluginHost(pluginId: string): VlxPluginHost {
       useTermStore.getState().openDocTab(absPath);
     },
     openPath: (absPath: string) => platform.opener.openPath(absPath),
+    pickDirectory: (opts) => platform.dialog.pickDirectory(opts),
     copyText: (text: string) => hostCopyText(text),
     readFilePreview: (absPath: string) => hostReadFilePreview(absPath),
     loadFileBlob: (absPath: string, isCancelled?: () => boolean) =>
