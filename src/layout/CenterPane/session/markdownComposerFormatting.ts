@@ -51,6 +51,35 @@ function skipStructuralEdit(tr: Transaction) {
     !withinFormattingLimit(tr.startState.doc) || !withinFormattingLimit(tr.newDoc);
 }
 
+function typedFenceEnd(tr: Transaction): number | undefined {
+  if (!tr.docChanged || !tr.isUserEvent("input") || !tr.startState.selection.main.empty ||
+      tr.newSelection.ranges.length !== 1 || !tr.newSelection.main.empty) return;
+  const pos = tr.newSelection.main.head;
+  const line = tr.newDoc.lineAt(pos);
+  if (pos !== line.from + 3 || !line.text.startsWith("```")) return;
+  let count = 0;
+  let fenceInput = false;
+  tr.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
+    count++;
+    fenceInput = from === to && ["`", "```"].includes(inserted.toString());
+  });
+  if (count === 1 && fenceInput) return pos;
+}
+
+function completeOpeningFence(state: EditorState, pos: number) {
+  const line = state.doc.lineAt(pos);
+  let node = syntaxTree(state).resolve(pos, -1);
+  while (node.parent && node.name !== "FencedCode") node = node.parent;
+  if (node.name !== "FencedCode" || node.from !== line.from) return;
+  // Close the newly opened block before pre-existing text can become its contents.
+  const suffix = state.sliceDoc(pos, line.to);
+  const insert = "\n\n```" + (suffix ? "\n" + suffix : "");
+  return {
+    changes: { from: pos, to: line.to, insert },
+    selection: EditorSelection.cursor(pos + 1),
+  };
+}
+
 /** A live, editable projection of the raw prompt. Replacement widgets conceal only parsed Markdown
  * syntax; incomplete or escaped syntax stays literal. Selecting inside a delimiter exposes it. */
 function decorations(state: EditorState): { visible: DecorationSet; atomic: DecorationSet } {
@@ -154,6 +183,7 @@ const projection = ViewPlugin.fromClass(class {
   atomic: DecorationSet;
   private refreshPending = false;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  private composedFence: { doc: Text; pos: number } | undefined;
   constructor(view: EditorView) {
     const result = decorations(view.state);
     this.decorations = result.visible;
@@ -164,6 +194,11 @@ const projection = ViewPlugin.fromClass(class {
       // Preserve existing widgets and DOM boundaries while the IME owns the marked text.
       this.decorations = this.decorations.map(update.changes);
       this.atomic = this.atomic.map(update.changes);
+      for (const tr of update.transactions) {
+        if (!tr.docChanged) continue;
+        const pos = withinFormattingLimit(tr.newDoc) ? typedFenceEnd(tr) : undefined;
+        this.composedFence = pos === undefined ? undefined : { doc: tr.newDoc, pos };
+      }
       this.refreshPending = true;
       if (!update.view.compositionStarted) this.refreshAfterComposition(update.view);
       return;
@@ -179,7 +214,22 @@ const projection = ViewPlugin.fromClass(class {
     clearTimeout(this.refreshTimer);
     // The final marked-text transaction may arrive after the compositionend event.
     this.refreshTimer = setTimeout(() => {
-      if (this.refreshPending && !view.compositionStarted) view.dispatch({});
+      if (view.compositionStarted) return;
+      const fence = this.composedFence;
+      this.composedFence = undefined;
+      const { state } = view;
+      const selection = state.selection.main;
+      // Dead keys can deliver the third backtick as marked text. Only complete a committed fence
+      // if the input and caret still match, since cancellation or later edits can invalidate it.
+      if (fence?.doc === state.doc && !state.readOnly && state.selection.ranges.length === 1 &&
+          selection.empty && selection.head === fence.pos) {
+        const completion = completeOpeningFence(state, fence.pos);
+        if (completion) {
+          view.dispatch({ ...completion, userEvent: "input.type" });
+          return;
+        }
+      }
+      if (this.refreshPending) view.dispatch({});
     }, 0);
   }
   destroy() { clearTimeout(this.refreshTimer); }
@@ -201,26 +251,10 @@ export const liveMarkdown = [
   ]),
   EditorView.atomicRanges.of(view => view.compositionStarted ? Decoration.none : view.plugin(projection)?.atomic ?? Decoration.none),
   EditorState.transactionFilter.of(tr => {
-    if (skipStructuralEdit(tr) || !tr.docChanged || !tr.isUserEvent("input") || !tr.startState.selection.main.empty ||
-        tr.newSelection.ranges.length !== 1 || !tr.newSelection.main.empty) return tr;
-    const pos = tr.newSelection.main.head;
-    const line = tr.newDoc.lineAt(pos);
-    if (pos !== line.from + 3 || !line.text.startsWith("```")) return tr;
-    let fenceInput = false;
-    let count = 0;
-    tr.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
-      count++;
-      fenceInput = from === to && ["`", "```"].includes(inserted.toString());
-    });
-    if (count !== 1 || !fenceInput) return tr;
-    let node = syntaxTree(tr.state).resolve(pos, -1);
-    while (node.parent && node.name !== "FencedCode") node = node.parent;
-    if (node.name !== "FencedCode" || node.from !== line.from) return tr;
-    // Close the newly opened block before pre-existing text can become its contents.
-    const suffix = tr.newDoc.sliceString(pos, line.to);
-    const insert = "\n\n```" + (suffix ? "\n" + suffix : "");
-    return [tr, { changes: { from: pos, to: line.to, insert },
-      selection: EditorSelection.cursor(pos + 1), sequential: true }];
+    if (skipStructuralEdit(tr)) return tr;
+    const pos = typedFenceEnd(tr);
+    const completion = pos === undefined ? undefined : completeOpeningFence(tr.state, pos);
+    return completion ? [tr, { ...completion, sequential: true }] : tr;
   }),
   EditorState.transactionFilter.of(protectCodeStructure),
   EditorState.transactionFilter.of(tr => {

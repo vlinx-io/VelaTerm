@@ -317,6 +317,24 @@ it("skips structural filters even for unannotated edits while the editor is comp
   expect(state.update(insert).newDoc.toString()).toBe("```\n\n```");
 });
 
+it.each([false, true])("completes a marked third backtick only if committed (cancelled: %s)", async cancelled => {
+  const view = new EditorView({ state: EditorState.create({ doc: "``", selection: { anchor: 2 },
+    extensions: [markdown(), liveMarkdown] }) });
+  try {
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    view.dispatch({ ...view.state.replaceSelection("`"), userEvent: "input.type.compose.start" });
+    expect(view.state.doc.toString()).toBe("```");
+    if (cancelled) {
+      view.dispatch({ changes: { from: 2, to: 3 }, selection: { anchor: 2 }, userEvent: "input.type.compose" });
+    }
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(view.state.doc.toString()).toBe(cancelled ? "``" : "```\n\n```");
+    expect(view.state.selection.main.head).toBe(cancelled ? 2 : 4);
+    expect(view.contentDOM.querySelectorAll(".sv-md-code-boundary")).toHaveLength(cancelled ? 0 : 2);
+  } finally { view.destroy(); }
+});
+
 it("keeps a large pasted code block literal and restores formatting after shrinking it", () => {
   const doc = "```\ncode\n```";
   const view = new EditorView({ state: EditorState.create({ doc, extensions: [markdown(), liveMarkdown] }) });
