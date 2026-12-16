@@ -1371,6 +1371,7 @@ interface TermStore {
   chatFastModeByKind: Record<string, boolean>;
   /** Whether Claude conversations that never chose otherwise have Claude in Chrome attached. */
   chatChromeDefault: boolean;
+  collapseAgentSteps: boolean;
   /** Last launch choices for each planning-workflow role. */
   planExecutePrefs: { plan: PlanExecuteRolePrefs; exec: PlanExecuteRolePrefs; review?: PlanExecuteRolePrefs };
   /** Last agent, model and effort chosen for knowledge-base compilation. */
@@ -1836,6 +1837,7 @@ interface TermStore {
   setChatFastMode: (kind: SessionKind, enabled: boolean) => void;
   /** Remember whether Claude conversations that never chose otherwise have Claude in Chrome attached. */
   setChatChromeDefault: (enabled: boolean) => void;
+  setCollapseAgentSteps: (enabled: boolean) => void;
   /** Remember the agent, model or effort chosen for one planning-workflow role; null clears a field. */
   setPlanExecuteRolePrefs: (
     role: "plan" | "exec" | "review",
@@ -2115,6 +2117,7 @@ function persistAndApplyVisual(getState: () => TermStore) {
     chatEffortByModel: s.chatEffortByModel,
     chatFastModeByKind: s.chatFastModeByKind,
     chatChromeDefault: s.chatChromeDefault,
+    collapseAgentSteps: s.collapseAgentSteps,
     planExecutePrefs: s.planExecutePrefs,
     memoryPrefs: s.memoryPrefs,
     sessionTitlePrefs: s.sessionTitlePrefs,
@@ -5470,6 +5473,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
   setChatFastMode: (kind, enabled) => {
     set((state) => ({ chatFastModeByKind: { ...state.chatFastModeByKind, [kind]: enabled } }));
+    persistAndApplyVisual(get);
+  },
+  setCollapseAgentSteps: (enabled) => {
+    set({ collapseAgentSteps: enabled });
     persistAndApplyVisual(get);
   },
   setChatChromeDefault: (enabled) => {

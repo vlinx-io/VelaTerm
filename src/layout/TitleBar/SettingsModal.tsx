@@ -573,6 +573,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const rightOptionAsMeta = useTermStore((s) => s.rightOptionAsMeta);
   const setOptionAsMeta = useTermStore((s) => s.setOptionAsMeta);
   const chatFontFamily = useTermStore((s) => s.chatFontFamily);
+  const collapseAgentSteps = useTermStore((s) => s.collapseAgentSteps);
+  const setCollapseAgentSteps = useTermStore((s) => s.setCollapseAgentSteps);
   const chatFontSize = useTermStore((s) => s.chatFontSize);
   const chatLineHeight = useTermStore((s) => s.chatLineHeight);
   const setUiFontSize = useTermStore((s) => s.setUiFontSize);
@@ -910,6 +912,16 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 </Field>
                 <TypographyPreview variant="chat" />
                 <FontResetRow onReset={resetChatTypography} />
+                <Field label={t("settings.collapseAgentSteps")}>
+                  <Seg<"on" | "off">
+                    value={collapseAgentSteps ? "on" : "off"}
+                    options={[
+                      ["on", t("common.on")],
+                      ["off", t("common.off")],
+                    ]}
+                    onChange={(v) => setCollapseAgentSteps(v === "on")}
+                  />
+                </Field>
                 <ChatImagesSection />
                 <ComposerSettingsSection />
               </>

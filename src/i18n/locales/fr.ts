@@ -1089,6 +1089,7 @@ const fr: typeof en = {
   "settings.fontPreviewText": "Portez ce vieux whisky au juge blond qui fume. 0123456789",
   "settings.fontPreviewChat": "J'ai mis à jour la page des paramètres. Chaque réglage de police prend effet immédiatement, et vous pouvez rétablir les valeurs par défaut à tout moment.",
   "settings.fontResetGroup": "Rétablir les polices par défaut",
+  "settings.collapseAgentSteps": "Replier les étapes de l’agent par défaut",
   "settings.chatImages": "Images",
   "settings.chatImageMaxMb": "Taille max. d’image",
   "settings.chatImageMaxMbHint": "Avant l’envoi, les images dépassant 1568 pixels de côté ou cette limite sont automatiquement redimensionnées et compressées. Seules celles impossibles à décoder ou qui dépassent encore la limite après compression sont ignorées.",

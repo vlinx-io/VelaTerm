@@ -1085,6 +1085,7 @@ const vi: typeof en = {
   "settings.fontPreviewText": "Con cáo nâu nhanh nhẹn nhảy qua chú chó lười. 0123456789",
   "settings.fontPreviewChat": "Trang cài đặt đã được cập nhật. Mỗi thiết lập phông chữ có hiệu lực ngay và bạn có thể khôi phục giá trị mặc định bất cứ lúc nào.",
   "settings.fontResetGroup": "Khôi phục phông chữ mặc định",
+  "settings.collapseAgentSteps": "Mặc định thu gọn các bước của tác nhân",
   "settings.chatImages": "Hình ảnh",
   "settings.chatImageMaxMb": "Giới hạn kích thước ảnh",
   "settings.chatImageMaxMbHint": "Trước khi gửi, hình ảnh có cạnh dài hơn 1568 pixel hoặc vượt quá giới hạn này sẽ được tự động thu nhỏ và nén lại. Chỉ bỏ qua những ảnh không thể giải mã hoặc vẫn vượt giới hạn sau khi nén.",

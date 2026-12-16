@@ -187,6 +187,7 @@ export interface FoldedTurns {
 export function foldAgentTurns(
   entries: readonly DisplayRow[],
   isCollapsed: (turnId: string) => boolean,
+  liveTurn = false,
 ): FoldedTurns {
   const rows: DisplayRow[] = [];
   const turns: TurnFold[] = [];
@@ -202,7 +203,9 @@ export function foldAgentTurns(
     let end = index + 1;
     while (end < entries.length && !entries[end].head && !isTurnStart(entries[end])) end += 1;
     let answer = -1;
-    for (let at = end - 1; at >= index && answer < 0; at -= 1) {
+    // Until the turn ends, even its latest assistant message may just be a progress update.
+    const live = liveTurn && end === entries.length;
+    for (let at = end - 1; !live && at >= index && answer < 0; at -= 1) {
       const candidate = entries[at];
       if (candidate.kind === "row" && candidate.row.kind === "assistant" && candidate.row.text.trim() !== "") answer = at;
     }
@@ -254,11 +257,12 @@ export function foldAgentTurns(
 export function visibleRowIds(
   rows: readonly ChatRow[],
   isCollapsed: (turnId: string) => boolean,
+  liveTurn = false,
 ): Set<string> {
   const entries = markAgentTurns(
     groupToolRuns(rows.filter((r) => r.kind !== "reasoning" || r.text.trim() !== "")),
   );
-  const folded = foldAgentTurns(entries, isCollapsed);
+  const folded = foldAgentTurns(entries, isCollapsed, liveTurn);
   const ids = new Set<string>();
   for (const entry of folded.rows) {
     if (entry.kind === "row") ids.add(entry.row.id);

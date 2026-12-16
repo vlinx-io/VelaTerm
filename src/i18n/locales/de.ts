@@ -1088,6 +1088,7 @@ const de: typeof en = {
   "settings.fontPreviewText": "Victor jagt zwölf Boxkämpfer quer über den großen Sylter Deich. 0123456789",
   "settings.fontPreviewChat": "Ich habe die Einstellungsseite aktualisiert. Jede Schrifteinstellung wird sofort wirksam, und Sie können die Standardwerte jederzeit wiederherstellen.",
   "settings.fontResetGroup": "Standardschriften wiederherstellen",
+  "settings.collapseAgentSteps": "Agentenschritte standardmäßig einklappen",
   "settings.chatImages": "Bilder",
   "settings.chatImageMaxMb": "Maximale Bildgröße",
   "settings.chatImageMaxMbHint": "Bilder mit mehr als 1568 Pixeln Kantenlänge oder über diesem Limit werden vor dem Senden automatisch verkleinert und komprimiert. Nur Bilder, die nicht dekodiert werden können oder das Limit weiterhin überschreiten, werden übersprungen.",

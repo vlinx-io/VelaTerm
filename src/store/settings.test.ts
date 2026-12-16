@@ -451,6 +451,22 @@ describe("independent dark and light accent preferences", () => {
   });
 });
 
+it("keeps agent steps expanded by default and persists the preference", () => {
+  expect(loadSettings().collapseAgentSteps).toBe(false);
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const prev = useTermStore.getState().collapseAgentSteps;
+  try {
+    useTermStore.getState().setCollapseAgentSteps(true);
+    expect(loadSettings().collapseAgentSteps).toBe(true);
+    useTermStore.setState({ collapseAgentSteps: false });
+    useTermStore.getState().hydrateSettingsFromCache();
+    expect(useTermStore.getState().collapseAgentSteps).toBe(true);
+  } finally {
+    useTermStore.setState({ collapseAgentSteps: prev });
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("conversation image size limit preference", () => {
   beforeEach(() => localStorage.clear());
 
