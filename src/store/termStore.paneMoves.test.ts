@@ -177,6 +177,26 @@ describe("openSessionInSplit", () => {
 });
 
 describe("openSessionInPane", () => {
+  it("evicts the oldest viewed tab when a single-tab switch exceeds the limit", () => {
+    seed(["A", "B", "C"]);
+    useTermStore.setState({
+      maxLiveTabs: 1,
+      runtimes: {
+        A: { status: "running", agent: "claude", agentState: "waiting" },
+        B: { status: "running", agent: "claude", agentState: "waiting" },
+      },
+    });
+    const { openSession } = useTermStore.getState();
+    openSession("A");
+    openSession("B");
+    openSession("C");
+
+    const state = useTermStore.getState();
+    expect(state.liveTabs).toEqual(["B"]);
+    expect(state.liveEvictNotice?.label).toBe("A");
+    expect(state.liveEvictAsk).toBe(false);
+  });
+
   it("keeps the displaced named session alive in a background tab", () => {
     seed(["A", "B"]);
     const st = useTermStore.getState();

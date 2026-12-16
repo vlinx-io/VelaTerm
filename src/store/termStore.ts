@@ -171,7 +171,7 @@ const RIGHT_MAX = 520;
 
 /**
  * Selects the oldest inactive background tab for eviction. A tab is active if any session is working,
- * asking, waiting, or has an unread notification. Return `null` when all are active so the UI can ask first.
+ * asking, doing background work, or has an unread notification. Return `null` when all are active so the UI can ask first.
  */
 function pickEvictTab(
   liveTabs: string[],
@@ -187,7 +187,6 @@ function pickEvictTab(
       return (
         st === "working" ||
         st === "asking" ||
-        st === "waiting" ||
         st === "background" ||
         sid in notifications
       );
