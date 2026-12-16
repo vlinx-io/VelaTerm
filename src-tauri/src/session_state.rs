@@ -47,6 +47,8 @@ const COALESCE: Duration = Duration::from_millis(100);
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionState {
+    /// Native unread revision displayed by clients and echoed when the user reads a Codex reply.
+    pub codex_read_receipt: Option<CodexReadReceipt>,
     /// A result is waiting for someone to look at it.
     ///
     /// This is a property of the session, not of the window it happens to be displayed in. Whether to
@@ -92,6 +94,29 @@ pub struct SessionState {
     pub workflow_wait: Option<String>,
     /// Milliseconds since the epoch of the last change, for clients that need to order records.
     pub updated_at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexReadReceipt {
+    pub thread_id: String,
+    pub revision: String,
+}
+
+pub(crate) fn set_codex_read_receipt(ctx: &AppCtx, session_id: &str, receipt: Option<CodexReadReceipt>) {
+    update(ctx, session_id, |s| s.codex_read_receipt = receipt);
+}
+
+pub(crate) fn codex_read_receipt(session_id: &str) -> Option<CodexReadReceipt> {
+    hub().lock().unwrap().states.get(session_id).and_then(|state| state.codex_read_receipt.clone())
+}
+
+pub(crate) fn replace_codex_read_receipt(ctx: &AppCtx, session_id: &str, expected: Option<&CodexReadReceipt>, next: Option<CodexReadReceipt>) {
+    update(ctx, session_id, |state| {
+        if state.codex_read_receipt.as_ref() == expected {
+            state.codex_read_receipt = next;
+        }
+    });
 }
 
 /// How long a `working` result holds the display against a result that ends the turn.
