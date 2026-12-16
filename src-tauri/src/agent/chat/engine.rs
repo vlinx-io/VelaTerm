@@ -40,6 +40,7 @@ mod auth;
 mod claude_identity;
 mod codex;
 mod codex_identity;
+mod codex_read_state;
 mod generation;
 mod opencode;
 mod outgoing_wire;
@@ -1083,6 +1084,7 @@ struct ChatProcess {
     /// Why the running Codex turn is about to fail: the `error` notification arrives before the
     /// `turn/completed` that ends the turn, and the reason is shown once, when it does.
     codex_turn_error: Mutex<Option<String>>,
+    codex_read_state: Mutex<codex_read_state::ReadState>,
     /// See `ClaudeExtras`.
     extras: Mutex<ClaudeExtras>,
     /// The catalogue Claude answered `list_models` with, as sent. Empty until it answers.
@@ -1386,6 +1388,35 @@ impl SubmissionFailure {
 }
 
 impl ChatManager {
+    /// Acknowledge only the native revision the client actually displayed.
+    pub fn mark_codex_read(&self, app: &AppCtx, session_id: &str, receipt: &crate::session_state::CodexReadReceipt) {
+        let proc = self.sessions.lock().unwrap().get(session_id).cloned();
+        if let Some(proc) = proc {
+            codex_read_state::mark_read(app, session_id, &proc, receipt);
+        } else {
+            let session = {
+                let conn = app.db().conn.lock().unwrap();
+                crate::db::repo::get_session(&conn, session_id).ok().flatten()
+            };
+            if let Some(session) = session.filter(|session| session.kind == SessionKind::Codex
+                && session.agent_session_id.as_deref() == Some(&receipt.thread_id)) {
+                let bin = crate::agent::executable::for_session(app, &session);
+                codex_read_state::mark_stored(app, session_id, &bin, receipt);
+            }
+        }
+    }
+
+    pub fn refresh_codex_read(&self, app: &AppCtx, session: &str, thread: &str, bin: &str) {
+        let proc = self.sessions.lock().unwrap().get(session).cloned();
+        if let Some(proc) = proc {
+            if proc.kind == SessionKind::Codex && !proc.alive.load(Ordering::Relaxed)
+                && proc.agent_session_id.lock().unwrap().as_deref() == Some(thread) {
+                codex_read_state::load(app, session, &proc, thread);
+            }
+        } else {
+            codex_read_state::load_stored(app, session, bin, thread);
+        }
+    }
     /// Application exit stops every agent this backend owns and releases its conversation lease.
     pub fn shutdown(&self, app: &AppCtx) {
         self.closing.store(true,Ordering::Relaxed);
@@ -2202,6 +2233,7 @@ impl ChatManager {
             service_tier: Mutex::new(service_tier),
             personality: Mutex::new(personality),
             codex_turn_error: Mutex::new(None),
+            codex_read_state: Mutex::new(codex_read_state::ReadState::default()),
             extras: Mutex::new(ClaudeExtras { fast_mode, ..ClaudeExtras::default() }),
             claude_models: Mutex::new(Vec::new()),
             // A resumed transcript is already addressable before the provider emits its first user turn.
@@ -5909,6 +5941,14 @@ fn handle_codex_response(
     error: Option<String>,
 ) {
     let kind = proc.pending.lock().unwrap().remove(request_id);
+    if kind == Some("read_state_read") {
+        codex_read_state::loaded(app, session_id, proc, request_id, &result, error.as_deref());
+        return;
+    }
+    if kind == Some("read_state_update") {
+        codex_read_state::response(app, session_id, proc, request_id, &result, error.as_deref());
+        return;
+    }
     if auth::response(app, session_id, proc, kind, request_id, &result, error.as_deref()) { return; }
     let sent_mode = proc.codex_permission_state.lock().unwrap().requests.remove(request_id);
     if let Some(waiter) = proc.waiters.lock().unwrap().remove(request_id) {
@@ -6108,6 +6148,7 @@ fn handle_codex_response(
                 .map(str::to_string);
             if !verify_native_identity(app,session_id,proc,&thread_id) { return; }
             remember_codex_thread(app, session_id, proc, &thread_id, model, effort);
+            codex_read_state::load(app, session_id, proc, &thread_id);
             proc.ready.store(true, Ordering::Relaxed);
             start_waiting_message(app, session_id, proc);
         }
@@ -6143,6 +6184,10 @@ fn remember_codex_thread(
     model: Option<String>,
     effort: Option<String>,
 ) {
+    if proc.agent_session_id.lock().unwrap().as_deref() != Some(thread_id) {
+        *proc.codex_read_state.lock().unwrap() = codex_read_state::ReadState::default();
+        crate::session_state::set_codex_read_receipt(app, session_id, None);
+    }
     *proc.agent_session_id.lock().unwrap() = Some(thread_id.to_string());
     // A start/resume response describes the thread's stored defaults. Explicit controls supplied by this
     // pane are turn overrides and remain authoritative; otherwise a restarted process would visibly jump
@@ -6472,6 +6517,11 @@ fn handle_codex_notification(
         return;
     }
     match method {
+        "thread/readState/changed" => {
+            if let Some(thread_id) = params["threadId"].as_str() {
+                codex_read_state::observe(app, session_id, proc, thread_id, &params["readState"]);
+            }
+        }
         "thread/started" => {
             let thread = params.get("thread").unwrap_or(&params);
             if let Some(id) = thread.get("id").and_then(Value::as_str) {
@@ -8555,6 +8605,7 @@ mod tests {
             service_tier: Mutex::new(None),
             personality: Mutex::new(None),
             codex_turn_error: Mutex::new(None),
+            codex_read_state: Mutex::new(codex_read_state::ReadState::default()),
             extras: Mutex::new(ClaudeExtras::default()),
             claude_models: Mutex::new(Vec::new()),
             agent_session_id: Mutex::new(None),
@@ -10649,6 +10700,7 @@ mod tests {
             service_tier: Mutex::new(None),
             personality: Mutex::new(None),
             codex_turn_error: Mutex::new(None),
+            codex_read_state: Mutex::new(codex_read_state::ReadState::default()),
             extras: Mutex::new(ClaudeExtras::default()),
             claude_models: Mutex::new(Vec::new()),
             agent_session_id: Mutex::new(None),

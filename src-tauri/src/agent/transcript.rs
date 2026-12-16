@@ -557,7 +557,7 @@ pub struct CodexUsage {
 /// Start a short-lived stdio app-server, initialize, query account/rateLimits/read, then close. Unsupported old CLIs,
 /// logged-out state, or network failure return Err for fallback to rollout.
 pub fn live_codex_rate_limits(bin_path: Option<&str>) -> Result<CodexUsage, String> {
-    let response = codex_account_request(bin_path, "account/rateLimits/read", Value::Null)?;
+    let response = codex_request(bin_path, "account/rateLimits/read", Value::Null)?;
     parse_live_codex_rate_limits(&response)
         .ok_or_else(|| "Codex app-server returned no account usage data".to_string())
 }
@@ -568,7 +568,7 @@ pub fn consume_codex_reset_credit(
     idempotency_key: &str,
 ) -> Result<CodexResetOutcome, String> {
     uuid::Uuid::parse_str(idempotency_key).map_err(|_| "Invalid reset request UUID".to_string())?;
-    let response = codex_account_request(
+    let response = codex_request(
         bin_path,
         "account/rateLimitResetCredit/consume",
         serde_json::json!({ "idempotencyKey": idempotency_key }),
@@ -586,7 +586,7 @@ pub enum CodexResetOutcome {
     NoCredit,
 }
 
-fn codex_account_request(
+pub(crate) fn codex_request(
     bin_path: Option<&str>,
     method: &str,
     params: Value,
@@ -664,7 +664,7 @@ fn codex_account_request(
                 )
             })
             .and_then(|_| input.flush())
-            .map_err(|e| format!("failed to send Codex account request: {e}"))?;
+            .map_err(|e| format!("failed to send Codex request: {e}"))?;
         wait_app_server_response(&rx, 1, Duration::from_secs(12))
     })();
 

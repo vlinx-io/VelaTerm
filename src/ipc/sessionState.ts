@@ -10,11 +10,12 @@
 //! implementation.
 
 import { invoke } from "./transport";
-import type { AgentKind, AgentState, WorkflowWait } from "../types";
+import type { AgentKind, AgentState, CodexReadReceipt, WorkflowWait } from "../types";
 import type { BackgroundRun } from "./runs";
 
 /** One session's authoritative record. Absent from a batch means "nothing known", not "false". */
 export interface SessionStateRecord {
+  codexReadReceipt?: CodexReadReceipt | null;
   /** A result is waiting for someone to look at it. */
   unread?: boolean;
   /** The marker was set by hand from the session menu; clients show it but pop no system notification. */
@@ -61,8 +62,8 @@ export function sessionStates(): Promise<SessionStateBatch> {
  * That is the point of moving the marker to the backend: reading a reply in the browser has to clear
  * the dot on the desktop, or the desktop keeps insisting the session still matches an unread filter.
  */
-export function markSessionRead(sessionId: string): Promise<void> {
-  return invoke<void>("session_mark_read", { sessionId });
+export function markSessionRead(sessionId: string, codexReadReceipt?: CodexReadReceipt | null): Promise<void> {
+  return invoke<void>("session_mark_read", { sessionId, ...(codexReadReceipt ? { codexReadReceipt } : {}) });
 }
 
 /**
