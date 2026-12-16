@@ -1089,6 +1089,7 @@ const es: typeof en = {
   "settings.fontPreviewText": "El veloz murciélago hindú comía feliz cardillo y kiwi. 0123456789",
   "settings.fontPreviewChat": "He actualizado la página de ajustes. Cada ajuste de fuente se aplica de inmediato y puede restablecer los valores predeterminados en cualquier momento.",
   "settings.fontResetGroup": "Restablecer las fuentes predeterminadas",
+  "settings.collapseAgentSteps": "Contraer los pasos del agente de forma predeterminada",
   "settings.chatImages": "Imágenes",
   "settings.chatImageMaxMb": "Tamaño máx. de imagen",
   "settings.chatImageMaxMbHint": "Antes de enviarlas, las imágenes que superen los 1568 píxeles de lado largo o este límite se redimensionan y comprimen automáticamente. Solo se omiten si no se pueden decodificar o si siguen superando el límite.",

@@ -1078,6 +1078,7 @@ const zhCN: typeof en = {
   "settings.fontPreviewText": "敏捷的棕色狐狸跳过了那只懒狗。The quick brown fox 0123456789",
   "settings.fontPreviewChat": "设置页面已更新。每项字体设置都会立即生效，你也可以随时恢复默认值。",
   "settings.fontResetGroup": "恢复默认字体",
+  "settings.collapseAgentSteps": "默认折叠智能体步骤",
   "settings.chatImages": "图片",
   "settings.chatImageMaxMb": "图片大小上限",
   "settings.chatImageMaxMbHint": "发送前会将长边超过 1568 像素或体积超过该上限的图片自动缩放并压缩。仅当图片无法解码或压缩后仍超出上限时才会跳过。",

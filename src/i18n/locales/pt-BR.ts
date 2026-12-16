@@ -1089,6 +1089,7 @@ const ptBR: typeof en = {
   "settings.fontPreviewText": "Um pequeno jabuti xereta viu dez cegonhas felizes. 0123456789",
   "settings.fontPreviewChat": "Atualizei a página de configurações. Cada configuração de fonte entra em vigor imediatamente, e você pode restaurar os padrões a qualquer momento.",
   "settings.fontResetGroup": "Restaurar as fontes padrão",
+  "settings.collapseAgentSteps": "Recolher passos do agente por padrão",
   "settings.chatImages": "Imagens",
   "settings.chatImageMaxMb": "Tamanho máx. da imagem",
   "settings.chatImageMaxMbHint": "Antes do envio, imagens com mais de 1568 pixels no lado maior ou acima desse limite são redimensionadas e comprimidas automaticamente. Apenas imagens que não puderem ser decodificadas ou que ainda excedam o limite são ignoradas.",

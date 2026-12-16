@@ -613,19 +613,24 @@ export function ChatPane({
   const [dismissed, setDismissed] = useState<string | null>(null);
   /** Folded tool runs the reader has opened, by the id of the run's first call. */
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
-  /** Whether agent turns hide their interim work unless the reader chose otherwise for a turn. */
-  const [foldAll, setFoldAll] = useState(false);
-  /** Per-turn choices that differ from `foldAll`, by turn id; the pane-wide control clears them. */
+  const collapseAgentSteps = useTermStore((s) => s.collapseAgentSteps);
+  const [foldAll, setFoldAll] = useState<boolean>();
   const [foldOverrides, setFoldOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  const foldStateRef = useRef({ foldAll, foldOverrides });
-  foldStateRef.current = { foldAll, foldOverrides };
-  const isTurnCollapsed = useCallback(
-    (turnId: string) => foldStateRef.current.foldOverrides.get(turnId) ?? foldStateRef.current.foldAll,
-    [],
+  // Only the live edge can contain a turn still in progress. Explicit choices take precedence.
+  const liveTurn = collapseAgentSteps && turnStartedAt !== undefined && !hasNewer;
+  const shouldFold = useCallback(
+    (id: string) => foldOverrides.get(id) ?? foldAll ?? collapseAgentSteps,
+    [foldOverrides, foldAll, collapseAgentSteps],
   );
+  const foldStateRef = useRef({ shouldFold, liveTurn });
+  foldStateRef.current = { shouldFold, liveTurn };
+  const visibleIdsFor = useCallback((list: readonly ChatRow[]) => {
+    const state = foldStateRef.current;
+    return visibleRowIds(list, state.shouldFold, state.liveTurn);
+  }, []);
   const windowOptionsFor = useCallback(
-    (list: readonly ChatRow[]) => ({ visibleIds: visibleRowIds(list, isTurnCollapsed) }),
-    [isTurnCollapsed],
+    (list: readonly ChatRow[]) => ({ visibleIds: visibleIdsFor(list) }),
+    [visibleIdsFor],
   );
   /** Whether the view is parked away from the end, which is the only time the "back to the end" button is worth showing. */
   const [away, setAway] = useState(false);
@@ -1458,7 +1463,7 @@ export function ChatPane({
     const generation = historyGeneration.current;
     const ensureVisibleGrowth = options?.ensureVisibleGrowth === true;
     const baselineVisibleCount = ensureVisibleGrowth
-      ? visibleRowIds(rowsRef.current, isTurnCollapsed).size
+      ? visibleIdsFor(rowsRef.current).size
       : 0;
     let needRefresh = false;
     const request = (async () => {
@@ -1481,7 +1486,7 @@ export function ChatPane({
           const nextCursor = page.rows[0]?.id;
           if (!ensureVisibleGrowth || !page.hasMore || !nextCursor || nextCursor === cursor) break;
           const previewMerged = mergeRows(accumulated, rowsRef.current);
-          const previewVisible = visibleRowIds(previewMerged, isTurnCollapsed);
+          const previewVisible = visibleIdsFor(previewMerged);
           if (previewVisible.size > baselineVisibleCount) break;
           const previewWindow = page.protocolVersion === 2
             ? limitHistoryWindow(previewMerged, "older", { visibleIds: previewVisible })
@@ -1551,7 +1556,7 @@ export function ChatPane({
     const generation = historyGeneration.current;
     const ensureVisibleGrowth = options?.ensureVisibleGrowth === true;
     const baselineVisibleCount = ensureVisibleGrowth
-      ? visibleRowIds(rowsRef.current, isTurnCollapsed).size
+      ? visibleIdsFor(rowsRef.current).size
       : 0;
     try {
       let cursor: string | undefined = after;
@@ -1568,7 +1573,7 @@ export function ChatPane({
         const nextCursor = page.rows.at(-1)?.id;
         if (!ensureVisibleGrowth || !page.hasNewer || !nextCursor || nextCursor === cursor) break;
         const previewMerged = mergeRows(rowsRef.current, accumulated);
-        const previewVisible = visibleRowIds(previewMerged, isTurnCollapsed);
+        const previewVisible = visibleIdsFor(previewMerged);
         if (previewVisible.size > baselineVisibleCount) break;
         const previewWindow = limitHistoryWindow(previewMerged, "newer", { visibleIds: previewVisible });
         if (previewWindow.droppedBefore || previewWindow.rows.length >= ACTIVE_HISTORY_MAX_RAW_ROWS) break;
@@ -1709,8 +1714,8 @@ export function ChatPane({
   // Turns the reader collapsed keep only their answer. Search still reads `turnEntries`, so a match inside
   // hidden work is found and its turn opened.
   const folded = useMemo(
-    () => foldAgentTurns(turnEntries, (id) => foldOverrides.get(id) ?? foldAll),
-    [turnEntries, foldOverrides, foldAll],
+    () => foldAgentTurns(turnEntries, shouldFold, liveTurn),
+    [turnEntries, shouldFold, liveTurn],
   );
   const display = useMemo(() => [...folded.rows, ...unconfirmedSubmissionRows(rows, queue, pendingSubmissions)
     .map(row => ({ kind: "row" as const, id: row.id, row }))], [folded.rows, rows, queue, pendingSubmissions]);
@@ -2033,7 +2038,7 @@ export function ChatPane({
     const next = !allTurnsCollapsed;
     const scroll = scrollRef.current;
     if (scroll && !pinnedRef.current) {
-      const kept = new Set(foldAgentTurns(turnEntries, () => next).rows.map(entry => entry.id));
+      const kept = new Set(foldAgentTurns(turnEntries, () => next, liveTurn).rows.map(entry => entry.id));
       const viewport = scroll.getBoundingClientRect();
       const anchor = Array.from(scroll.querySelectorAll<HTMLElement>(".sv-item[data-search-id]"))
         .find(element => kept.has(element.dataset.searchId!) && element.getBoundingClientRect().bottom > viewport.top);
@@ -2117,7 +2122,7 @@ export function ChatPane({
   // there is no scrollbar to trigger scroll-up loading; fill the viewport automatically instead of
   // stranding a single message between manual buttons.
   const autoFillPages = useRef(0);
-  useEffect(() => { autoFillPages.current = 0; }, [session.id, foldAll, foldOverrides]);
+  useEffect(() => { autoFillPages.current = 0; }, [session.id, shouldFold, liveTurn]);
   useEffect(() => {
     if (hidden || syncState !== "ready" || !hasMore || hasNewer || historyLoading || historyError) return;
     if (autoFillPages.current >= 4) return;
@@ -2126,7 +2131,7 @@ export function ChatPane({
     if (scroll.scrollHeight > scroll.clientHeight + 40) return;
     autoFillPages.current += 1;
     void loadHistory(undefined, { unpin: false, ensureVisibleGrowth: true });
-  }, [hidden, syncState, hasMore, hasNewer, historyLoading, historyError, rows, foldAll, foldOverrides]);
+  }, [hidden, syncState, hasMore, hasNewer, historyLoading, historyError, rows, shouldFold, liveTurn]);
 
   // A session stays working between turns while its background tasks run. That hold is not a turn, so the
   // composer's stop control and queueing do not follow it.

@@ -1087,6 +1087,7 @@ const ja: typeof en = {
   "settings.fontPreviewText": "いろはにほへと ちりぬるを。The quick brown fox 0123456789",
   "settings.fontPreviewChat": "設定画面を更新しました。各フォント設定はすぐに反映され、いつでもデフォルトに戻せます。",
   "settings.fontResetGroup": "フォントをデフォルトに戻す",
+  "settings.collapseAgentSteps": "エージェントのステップをデフォルトで折りたたむ",
   "settings.chatImages": "画像",
   "settings.chatImageMaxMb": "画像サイズの上限",
   "settings.chatImageMaxMbHint": "送信前に、長辺が 1568 ピクセルを超える画像やこの上限を超える画像は自動的に縮小・圧縮されます。デコードできない場合や、圧縮後も上限を超える場合のみ添付されません。",
