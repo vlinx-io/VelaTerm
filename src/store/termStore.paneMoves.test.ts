@@ -177,6 +177,45 @@ describe("openSessionInSplit", () => {
 });
 
 describe("openSessionInPane", () => {
+  it("resolves an open overflow prompt when a background tab becomes viewed", async () => {
+    seed(["A", "B", "C"]);
+    const working = { status: "running", agent: "claude", agentState: "working" } as const;
+    useTermStore.setState({ maxLiveTabs: 1, runtimes: { A: working, B: working } });
+    const { openSession } = useTermStore.getState();
+    openSession("A");
+    openSession("B");
+    openSession("C");
+    expect(useTermStore.getState().liveEvictAsk).toBe(true);
+
+    useTermStore.setState({ runtimes: { A: { ...working, agentState: "waiting" }, B: working } });
+    await Promise.resolve();
+
+    const state = useTermStore.getState();
+    expect(state.liveTabs).toEqual(["B"]);
+    expect(state.liveEvictAsk).toBe(false);
+    expect(state.liveEvictNotice?.label).toBe("A");
+  });
+
+  it("evicts the oldest viewed tab when a single-tab switch exceeds the limit", () => {
+    seed(["A", "B", "C"]);
+    useTermStore.setState({
+      maxLiveTabs: 1,
+      runtimes: {
+        A: { status: "running", agent: "claude", agentState: "waiting" },
+        B: { status: "running", agent: "claude", agentState: "waiting" },
+      },
+    });
+    const { openSession } = useTermStore.getState();
+    openSession("A");
+    openSession("B");
+    openSession("C");
+
+    const state = useTermStore.getState();
+    expect(state.liveTabs).toEqual(["B"]);
+    expect(state.liveEvictNotice?.label).toBe("A");
+    expect(state.liveEvictAsk).toBe(false);
+  });
+
   it("keeps the displaced named session alive in a background tab", () => {
     seed(["A", "B"]);
     const st = useTermStore.getState();
