@@ -5914,6 +5914,34 @@ export const useTermStore = create<TermStore>((set, get) => ({
 // Do not probe shells at module scope: remote windows would call the backend before login and race an
 // unauthenticated WebSocket connection. `App.tsx` runs the probe after authenticated mount.
 
+// A protected tab can become idle while the overflow dialog is open.
+useTermStore.subscribe((state, previous) => {
+  if (!state.liveEvictAsk || state.liveTabs.length <= state.maxLiveTabs) return;
+  if (state.runtimes === previous.runtimes && state.notifications === previous.notifications) return;
+  queueMicrotask(() => {
+    const current = useTermStore.getState();
+    if (!current.liveEvictAsk || current.liveTabs.length <= current.maxLiveTabs) return;
+    const paneTrees = { ...current.paneTrees };
+    const eviction = evictLiveOverflow(
+      current.liveTabs,
+      paneTrees,
+      current.maxLiveTabs,
+      current.runtimes,
+      current.notifications,
+      new Map(current.sessions.map((session) => [session.id, session])),
+    );
+    if (!eviction.notice) return;
+    useTermStore.setState({
+      paneTrees,
+      liveTabs: eviction.liveTabs,
+      liveEvictNotice: eviction.notice,
+      liveEvictAsk: eviction.ask,
+    });
+    useTermStore.getState().pruneEphemeral();
+    saveLayoutTick();
+  });
+});
+
 // Keep single-selection highlighting synchronized with the active session through one subscription. This
 // prevents stale and active sessions from both appearing selected while leaving Cmd/Shift multi-selection intact.
 {
