@@ -1949,6 +1949,16 @@ export function ProjectTree(h: TreeHandlers) {
     const existing = sessionsById.get(sessionId);
     return !!existing && existing.projectId === projectId && !existing.groupId && !existing.parentSessionId;
   };
+  const groupDropOrder = (target: Group, count: number): number | undefined => {
+    if (!newSessionsAtTop) return undefined;
+    let first = Infinity;
+    for (const session of rawSessions) {
+      if (session.projectId === target.projectId && session.groupId === target.id && !session.parentSessionId) {
+        first = Math.min(first, session.sortOrder);
+      }
+    }
+    return Number.isFinite(first) ? first - Math.max(1000, count) : undefined;
+  };
   const dropOnGroup = (target: Group) => (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1964,13 +1974,19 @@ export function ProjectTree(h: TreeHandlers) {
         ? p.ids.filter((id) => canAcceptDirectSession(target.projectId, id))
         : p.ids;
       if (ids.length === 0) return;
-      void moveMany(ids, target.projectId, gid, null);
+      const order = zone === "center" ? groupDropOrder(target, ids.length) : undefined;
+      if (order === undefined) {
+        void moveMany(ids, target.projectId, gid, null);
+      } else {
+        void moveMany(ids, target.projectId, gid, null, order);
+      }
       return;
     }
 
     if (zone === "center") {
       if (p.kind === "session") {
-        void moveNode("session", p.id, target.projectId, target.id, null, Date.now());
+        const order = groupDropOrder(target, 1) ?? Date.now();
+        void moveNode("session", p.id, target.projectId, target.id, null, order);
       } else {
         // Groups may change project; the backend re-homes their nested groups and sessions with them.
         if (isInSubtree(p.id, target)) return;
