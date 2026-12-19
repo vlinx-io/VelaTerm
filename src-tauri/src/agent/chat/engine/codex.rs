@@ -399,6 +399,32 @@ fn command_text(command: &Value) -> Option<String> {
     }
 }
 
+/// Only app approvals offer an app-wide lifetime. Audio and ordinary MCP forms use the default card.
+fn app_approval(params: &Value) -> Option<Value> {
+    let meta = params.get("_meta")?;
+    if params["mode"] == "url"
+        || meta["codex_approval_kind"] != "mcp_tool_call"
+        || meta["connector_id"] != "computer-use"
+    {
+        return None;
+    }
+    let app = meta["tool_params"]["app"].as_str()?.trim();
+    let scopes = meta["persist"].as_array()?;
+    if app.is_empty() || !scopes.iter().any(|scope| scope == "session") {
+        return None;
+    }
+    let name = meta["tool_params_display"].as_array()
+        .and_then(|items| items.iter().find(|item| item["name"] == "app"))
+        .and_then(|item| item["value"].as_str())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(app);
+    Some(json!({
+        "name": name,
+        "always": scopes.iter().any(|scope| scope == "always"),
+        "subtitle": meta["subtitle"].as_str(),
+    }))
+}
+
 /// The card for an MCP server asking the person something, in the shape the elicitation card reads.
 ///
 /// A form carries its schema and is filled in field by field; a URL asks for something to be completed
@@ -411,6 +437,7 @@ pub(super) fn elicitation_payload(key: &str, params: &Value) -> Value {
     json!({
         "id":key,
         "subtype":"elicitation",
+        "app_approval":app_approval(params),
         "tool_name":"MCP",
         "display_name":"Codex",
         "mcp_server_name":params.get("serverName").cloned().unwrap_or(Value::Null),
@@ -809,6 +836,45 @@ mod tests {
         let plugin = json!({"name":"plugin","runtimeStatus":"connected","pluginId":"x"});
         assert_eq!(mcp_server_row(&plugin, Some(&json!({})))["canToggle"], false);
         for name in ["", "a.b", "x\"", "x\n"] { assert!(!config_key_name(name)); }
+    }
+
+    #[test]
+    fn elicitation_computer_use_approval_only_returns_an_offered_lifetime_on_accept() {
+        let mut params = json!({
+            "serverName":"cua_repl", "mode":"form",
+            "requestedSchema":{"type":"object","properties":{}},
+            "_meta":{
+                "codex_approval_kind":"mcp_tool_call", "connector_id":"computer-use",
+                "tool_params":{"app":"org.example.editor"},
+                "tool_params_display":[{"name":"app","value":"Editor"}],
+                "persist":["session","always"], "subtitle":"Can edit files"
+            }
+        });
+        let answer = |params: &Value, allow: bool, scope: &str| {
+            let mut request = elicitation_payload("9", params);
+            request["_codexMethod"] = json!("mcpServer/elicitation/request");
+            request["_codexRequestId"] = json!(9);
+            let rules = json!([{"type":"codexAppApproval","persist":scope}]);
+            codex_protocol::permission_response(&request, allow, None, Some(&rules), None)["result"].clone()
+        };
+        assert_eq!(app_approval(&params), Some(json!({
+            "name":"Editor", "always":true, "subtitle":"Can edit files"
+        })));
+        for scope in ["session", "always"] {
+            assert_eq!(answer(&params, true, scope), json!({
+                "action":"accept", "content":{}, "_meta":{"persist":scope}
+            }));
+            assert_eq!(answer(&params, false, scope)["_meta"], Value::Null);
+        }
+        assert_eq!(answer(&params, true, "unknown")["_meta"], Value::Null);
+        params["_meta"]["persist"] = json!(["session"]);
+        assert_eq!(answer(&params, true, "always")["_meta"], Value::Null);
+        assert_eq!(answer(&params, true, "session")["_meta"]["persist"], "session");
+        params["mode"] = json!("url");
+        assert!(app_approval(&params).is_none());
+        params["mode"] = json!("form");
+        params["_meta"]["tool_params"] = json!({});
+        assert_eq!(answer(&params, true, "session")["_meta"], Value::Null);
     }
 
     #[test]

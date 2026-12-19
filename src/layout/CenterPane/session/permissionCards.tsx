@@ -187,6 +187,13 @@ function ElicitationCard({
   const isUrl = request.mode === "url" && typeof request.url === "string";
   const complete = isUrl || isElicitationComplete(fields, values);
   const server = request.mcp_server_name ?? "";
+  const app = request.app_approval;
+  const submit = (persist?: "session" | "always") =>
+    onAnswer(request, {
+      allow: true,
+      updatedInput: isUrl ? undefined : buildElicitationContent(fields, values),
+      ...(persist && { updatedPermissions: [{ type: "codexAppApproval", persist }] }),
+    });
   const title = request.title ?? request.display_name;
   const set = (name: string, value: ElicitationValue) => setValues((prev) => ({ ...prev, [name]: value }));
   return (
@@ -201,6 +208,7 @@ function ElicitationCard({
           <Markdown text={request.message} />
         </div>
       ) : null}
+      {app?.subtitle && <div className="sv-elicit-message">{app.subtitle}</div>}
       {isUrl ? (
         <a className="sv-elicit-url" href={request.url} target="_blank" rel="noreferrer">
           <Icons.external size={12} />
@@ -218,17 +226,13 @@ function ElicitationCard({
         <button className="sv-deny" onClick={() => onAnswer(request, { allow: false })}>
           {t("chat.elicitation.decline")}
         </button>
-        <button
-          className="sv-allow"
-          disabled={!complete}
-          onClick={() =>
-            onAnswer(request, {
-              allow: true,
-              updatedInput: isUrl ? undefined : buildElicitationContent(fields, values),
-            })
-          }
-        >
-          {isUrl ? t("chat.elicitation.done") : t("chat.elicitation.submit")}
+        {app?.always && (
+          <button className="sv-deny" disabled={!complete} onClick={() => submit("always")}>
+            {t("chat.suggest.dirAlways", app.name)}
+          </button>
+        )}
+        <button className="sv-allow" disabled={!complete} onClick={() => submit(app ? "session" : undefined)}>
+          {app ? t("chat.suggest.dirSession", app.name) : isUrl ? t("chat.elicitation.done") : t("chat.elicitation.submit")}
         </button>
       </div>
     </div>
