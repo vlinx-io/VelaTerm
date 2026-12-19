@@ -234,6 +234,7 @@ export interface ChatPermission {
   url?: string;
   title?: string;
   requested_schema?: unknown;
+  app_approval?: { name: string; always: boolean; subtitle: string | null } | null;
   tool_name?: string;
   display_name?: string;
   /** Short human-readable subject, such as the file about to be written. */
