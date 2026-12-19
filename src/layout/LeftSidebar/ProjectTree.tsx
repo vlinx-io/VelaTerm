@@ -1949,6 +1949,16 @@ export function ProjectTree(h: TreeHandlers) {
     const existing = sessionsById.get(sessionId);
     return !!existing && existing.projectId === projectId && !existing.groupId && !existing.parentSessionId;
   };
+  const sessionDropOrder = (projectId: string, groupId: string | null, count: number): number | undefined => {
+    if (!newSessionsAtTop) return undefined;
+    let first = Infinity;
+    for (const session of rawSessions) {
+      if (session.projectId === projectId && (session.groupId ?? null) === groupId && !session.parentSessionId) {
+        first = Math.min(first, session.sortOrder);
+      }
+    }
+    return Number.isFinite(first) ? first - Math.max(1000, count) : undefined;
+  };
   const dropOnGroup = (target: Group) => (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1964,13 +1974,19 @@ export function ProjectTree(h: TreeHandlers) {
         ? p.ids.filter((id) => canAcceptDirectSession(target.projectId, id))
         : p.ids;
       if (ids.length === 0) return;
-      void moveMany(ids, target.projectId, gid, null);
+      const order = zone === "center" ? sessionDropOrder(target.projectId, target.id, ids.length) : undefined;
+      if (order === undefined) {
+        void moveMany(ids, target.projectId, gid, null);
+      } else {
+        void moveMany(ids, target.projectId, gid, null, order);
+      }
       return;
     }
 
     if (zone === "center") {
       if (p.kind === "session") {
-        void moveNode("session", p.id, target.projectId, target.id, null, Date.now());
+        const order = sessionDropOrder(target.projectId, target.id, 1) ?? Date.now();
+        void moveNode("session", p.id, target.projectId, target.id, null, order);
       } else {
         // Groups may change project; the backend re-homes their nested groups and sessions with them.
         if (isInSubtree(p.id, target)) return;
@@ -2027,26 +2043,14 @@ export function ProjectTree(h: TreeHandlers) {
       return;
     }
 
-    // Batch drop moves all sessions to the ungrouped project root (refused on collections that forbid direct sessions).
-    if (p.ids && p.ids.length >= 2) {
-      if (!allowsDirectSessions(target)) return;
-      void moveMany(p.ids, projectId, null, null);
-      return;
-    }
-
-    if (zone === "center") {
-      if (p.kind === "session") {
-        if (!allowsDirectSessions(target)) return;
-        void moveNode("session", p.id, projectId, null, null, Date.now());
-      } else {
-        void moveNode("group", p.id, projectId, null, null, Date.now());
-      }
-      return;
-    }
-    // top/bottom: session/group dropped at edge of project → move into project root
     if (p.kind === "session") {
       if (!allowsDirectSessions(target)) return;
-      void moveNode("session", p.id, projectId, null, null, Date.now());
+      const order = sessionDropOrder(projectId, null, p.ids?.length ?? 1);
+      if (p.ids && p.ids.length >= 2) {
+        void moveMany(p.ids, projectId, null, null, order);
+      } else {
+        void moveNode("session", p.id, projectId, null, null, order ?? Date.now());
+      }
     } else {
       void moveNode("group", p.id, projectId, null, null, Date.now());
     }

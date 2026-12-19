@@ -1560,6 +1560,7 @@ interface TermStore {
     targetProjectId: string,
     targetGroupId: string | null,
     targetParentSessionId: string | null,
+    startOrder?: number,
   ) => Promise<void>;
   toggleCollapsed: (
     kind: "project" | "group" | "session",
@@ -3218,9 +3219,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
     targetProjectId,
     targetGroupId,
     targetParentSessionId,
+    startOrder = Date.now(),
   ) => {
     // Move sequentially with increasing sort order, then reload once. Avoid concurrent refresh races and rerender loops.
-    let order = Date.now();
+    let order = startOrder;
     for (const id of ids) {
       await tree
         .moveNode(

@@ -19,7 +19,7 @@ const storeState = vi.hoisted(() => ({
     {
       id: "s1",
       projectId: "pc",
-      groupId: null,
+      groupId: null as string | null,
       parentSessionId: null,
       name: "Shell",
       kind: "terminal",
@@ -28,6 +28,7 @@ const storeState = vi.hoisted(() => ({
       createdAt: 0,
     },
   ],
+  newSessionsAtTop: false,
   treeLoaded: true,
   ephemeralSessions: {},
   notifications: {},
@@ -177,8 +178,69 @@ describe("ProjectTree drag and drop", () => {
     storeState.moveNode.mockClear();
     storeState.moveMany.mockClear();
     shareMock.isShareSurface = false;
+    storeState.newSessionsAtTop = false;
   });
   afterEach(cleanup);
+
+  it.each([true, false])("drops a session into a group with New Session on Top set to %s", (enabled) => {
+    storeState.newSessionsAtTop = enabled;
+    storeState.sessions.push({
+      ...storeState.sessions[0],
+      id: "in-group",
+      groupId: "g1",
+      name: "Existing session",
+      sortOrder: 500,
+    });
+    const now = 1_700_000_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      render(<ProjectTree {...handlers} />);
+      dragTo(rowOf("Shell"), rowOf("Tools"), ROW_HEIGHT / 2);
+      expect(storeState.moveNode).toHaveBeenCalledWith(
+        "session", "s1", "pc", "g1", null, enabled ? -500 : now,
+      );
+    } finally {
+      clock.mockRestore();
+      storeState.sessions.pop();
+    }
+  });
+
+  it.each([true, false])("drops a session back onto its project with New Session on Top set to %s", (enabled) => {
+    storeState.newSessionsAtTop = enabled;
+    storeState.sessions.push({
+      ...storeState.sessions[0], id: "s2", name: "Second shell", sortOrder: 500,
+    });
+    const now = 1_700_000_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      render(<ProjectTree {...handlers} />);
+      dragTo(rowOf("Second shell"), rowOf("Gamma"), ROW_HEIGHT / 2);
+      expect(storeState.moveNode).toHaveBeenCalledWith(
+        "session", "s2", "pc", null, null, enabled ? -1000 : now,
+      );
+    } finally {
+      clock.mockRestore();
+      storeState.sessions.pop();
+    }
+  });
+
+  it("drops selected sessions together at the start of the target group", () => {
+    storeState.newSessionsAtTop = true;
+    storeState.sessions.push({
+      ...storeState.sessions[0], id: "s2", name: "Second shell",
+    }, {
+      ...storeState.sessions[0], id: "in-group", groupId: "g1", sortOrder: 500,
+    });
+    storeState.selection = [{ kind: "session", id: "s1" }, { kind: "session", id: "s2" }];
+    try {
+      render(<ProjectTree {...handlers} />);
+      dragTo(rowOf("Shell"), rowOf("Tools"), ROW_HEIGHT / 2);
+      expect(storeState.moveMany).toHaveBeenCalledWith(["s1", "s2"], "pc", "g1", null, -500);
+    } finally {
+      storeState.selection = [];
+      storeState.sessions.splice(-2);
+    }
+  });
 
   it("makes project rows draggable, but not on the share surface", () => {
     render(<ProjectTree {...handlers} />);
