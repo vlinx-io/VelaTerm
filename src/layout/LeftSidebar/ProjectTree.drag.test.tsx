@@ -205,6 +205,25 @@ describe("ProjectTree drag and drop", () => {
     }
   });
 
+  it.each([true, false])("drops a session back onto its project with New Session on Top set to %s", (enabled) => {
+    storeState.newSessionsAtTop = enabled;
+    storeState.sessions.push({
+      ...storeState.sessions[0], id: "s2", name: "Second shell", sortOrder: 500,
+    });
+    const now = 1_700_000_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      render(<ProjectTree {...handlers} />);
+      dragTo(rowOf("Second shell"), rowOf("Gamma"), ROW_HEIGHT / 2);
+      expect(storeState.moveNode).toHaveBeenCalledWith(
+        "session", "s2", "pc", null, null, enabled ? -1000 : now,
+      );
+    } finally {
+      clock.mockRestore();
+      storeState.sessions.pop();
+    }
+  });
+
   it("drops selected sessions together at the start of the target group", () => {
     storeState.newSessionsAtTop = true;
     storeState.sessions.push({
