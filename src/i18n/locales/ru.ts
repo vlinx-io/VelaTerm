@@ -3730,6 +3730,9 @@ const ru: typeof en = {
   "tree.gitNoRemote": "Удалённый репозиторий или отслеживаемая ветка не настроены.",
   "tree.gitSyncDirtyError": "Незафиксированные изменения препятствуют выполнению операции. Сначала зафиксируйте или отмените их на панели Git.",
   "tree.gitSyncFailed": "Не удалось завершить синхронизацию. Проверьте подключение к сети или откройте панель Git.",
+  "settings.chatPromptSuggestions": "Предложения сообщений",
+  "settings.chatPromptSuggestionsHint": "Показывать подсказки для следующего сообщения в Claude Code. Изменения настроек генерации подсказок вступят в силу при следующем запуске Claude Code.",
+  "chat.promptSuggestionHint": "Tab — вставить",
 };
 
 export default ru;

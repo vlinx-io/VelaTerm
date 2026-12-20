@@ -217,6 +217,7 @@ export interface PersistedSettings {
   markdownComposer: boolean;
   /** Maximum size in MB that pasted or dropped conversation images are compressed down to before sending. */
   chatImageMaxMb: ChatImageMaxMb;
+  chatPromptSuggestions: boolean;
   /** Global shortcut overrides from action ID to chord; missing entries use shortcutRegistry defaults. */
   shortcutOverrides: Record<string, string>;
   /** Defaults by agent type, serving as global templates for new local-agent sessions. Explicit
@@ -387,6 +388,7 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   chatLetterSpacing: null,
   markdownComposer: false,
   chatImageMaxMb: DEFAULT_CHAT_IMAGE_MAX_MB,
+  chatPromptSuggestions: true,
   shortcutOverrides: {},
   agentDefaults: {},
   spawnConfirm: true,
@@ -520,6 +522,7 @@ export function loadSettings(): PersistedSettings {
     merged.markdownComposer = parsed.markdownComposer === true;
     merged.collapseAgentSteps = parsed.collapseAgentSteps === true;
     merged.chatImageMaxMb = normalizeChatImageMaxMb(parsed.chatImageMaxMb);
+    merged.chatPromptSuggestions = parsed.chatPromptSuggestions !== false;
     merged.termLineHeight = normalizeTextLineHeight(merged.termLineHeight);
     merged.leftOptionAsMeta = merged.leftOptionAsMeta === true;
     merged.rightOptionAsMeta = merged.rightOptionAsMeta === true;

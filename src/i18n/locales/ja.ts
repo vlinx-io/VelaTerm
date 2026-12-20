@@ -3697,6 +3697,9 @@ const ja: typeof en = {
   "tree.gitNoRemote": "リモートリポジトリまたは上流ブランチが設定されていません。",
   "tree.gitSyncDirtyError": "未コミットの変更があるため実行できません。先に Git パネルでコミットまたは破棄してください。",
   "tree.gitSyncFailed": "同期を完了できませんでした。ネットワーク接続を確認するか、Git パネルを開いて状態を確認してください。",
+  "settings.chatPromptSuggestions": "プロンプトの提案",
+  "settings.chatPromptSuggestionsHint": "Claude Code で次のメッセージの候補を表示します。候補の生成設定は次回の Claude Code 起動時に反映されます。",
+  "chat.promptSuggestionHint": "Tab で挿入",
 };
 
 export default ja;

@@ -3725,6 +3725,9 @@ const fr: typeof en = {
   "tree.gitNoRemote": "Aucun dépôt distant ni branche amont n’est configuré.",
   "tree.gitSyncDirtyError": "Des modifications non validées bloquent cette opération. Validez-les ou annulez-les d’abord dans le panneau Git.",
   "tree.gitSyncFailed": "Impossible de terminer la synchronisation. Vérifiez votre connexion réseau ou ouvrez le panneau Git.",
+  "settings.chatPromptSuggestions": "Suggestions de messages",
+  "settings.chatPromptSuggestionsHint": "Afficher des suggestions pour votre prochain message dans Claude Code. Les modifications de la génération des suggestions prennent effet au prochain démarrage de Claude Code.",
+  "chat.promptSuggestionHint": "Tab pour insérer",
 };
 
 export default fr;

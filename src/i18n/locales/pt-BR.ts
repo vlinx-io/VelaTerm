@@ -3719,6 +3719,9 @@ const ptBR: typeof en = {
   "tree.gitNoRemote": "Nenhum repositório remoto ou branch de upstream está configurado.",
   "tree.gitSyncDirtyError": "Alterações não confirmadas impedem esta operação. Faça commit ou descarte-as primeiro no painel do Git.",
   "tree.gitSyncFailed": "Não foi possível concluir a sincronização. Verifique sua conexão de rede ou abra o painel do Git.",
+  "settings.chatPromptSuggestions": "Sugestões de mensagens",
+  "settings.chatPromptSuggestionsHint": "Mostra sugestões para sua próxima mensagem no Claude Code. As alterações na geração de sugestões entram em vigor na próxima vez que o Claude Code for iniciado.",
+  "chat.promptSuggestionHint": "Tab para inserir",
 };
 
 export default ptBR;

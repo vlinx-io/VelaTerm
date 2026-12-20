@@ -3634,6 +3634,9 @@ const zhCN: typeof en = {
   "tree.gitNoRemote": "当前未配置远端仓库或上游分支。",
   "tree.gitSyncDirtyError": "工作区存在未提交改动，请先在 Git 面板中提交或丢弃改动。",
   "tree.gitSyncFailed": "同步未能完成，请检查网络连接或打开 Git 面板查看状态。",
+  "settings.chatPromptSuggestions": "提示词建议",
+  "settings.chatPromptSuggestionsHint": "在 Claude Code 中显示下一条消息的建议。建议生成设置的更改将在下次启动 Claude Code 时生效。",
+  "chat.promptSuggestionHint": "Tab 插入",
 };
 
 export default zhCN;

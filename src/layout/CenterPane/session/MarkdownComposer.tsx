@@ -31,6 +31,7 @@ export type MarkdownComposerProps = {
   caret: number;
   disabled: boolean;
   placeholderText: string;
+  title?: string;
   label: string;
   style?: CSSProperties;
   onChange: (value: string, caret: number) => void;
@@ -115,6 +116,7 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
     ref={host}
     className="sv-markdown-composer"
     data-empty={value.length === 0 ? "true" : undefined}
+    title={props.title}
     data-placeholder={value.length === 0 ? placeholderText : undefined}
     style={props.style}
     onKeyDownCapture={event => {

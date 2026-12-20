@@ -3714,6 +3714,9 @@ const de: typeof en = {
   "tree.gitNoRemote": "Es ist kein Remote-Repository oder Upstream-Branch konfiguriert.",
   "tree.gitSyncDirtyError": "Nicht committete Änderungen blockieren diesen Vorgang. Bitte committen oder verwerfen Sie diese zuerst im Git-Bereich.",
   "tree.gitSyncFailed": "Synchronisierung konnte nicht abgeschlossen werden. Prüfen Sie Ihre Netzwerkverbindung oder öffnen Sie den Git-Bereich.",
+  "settings.chatPromptSuggestions": "Prompt-Vorschläge",
+  "settings.chatPromptSuggestionsHint": "Vorschläge für deine nächste Nachricht in Claude Code anzeigen. Änderungen an der Generierung werden beim nächsten Start von Claude Code wirksam.",
+  "chat.promptSuggestionHint": "Tab zum Einfügen",
 };
 
 export default de;

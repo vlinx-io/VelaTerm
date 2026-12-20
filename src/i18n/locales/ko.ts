@@ -3680,6 +3680,9 @@ const ko: typeof en = {
   "tree.gitNoRemote": "원격 저장소 또는 업스트림 브랜치가 설정되어 있지 않습니다.",
   "tree.gitSyncDirtyError": "커밋하지 않은 변경 사항 때문에 이 작업을 진행할 수 없습니다. 먼저 Git 패널에서 커밋하거나 버리세요.",
   "tree.gitSyncFailed": "동기화를 완료하지 못했습니다. 네트워크 연결을 확인하거나 Git 패널을 열어 상태를 확인하세요.",
+  "settings.chatPromptSuggestions": "프롬프트 제안",
+  "settings.chatPromptSuggestionsHint": "Claude Code에서 다음 메시지 제안을 표시합니다. 제안 생성 설정은 다음에 Claude Code를 시작할 때 적용됩니다.",
+  "chat.promptSuggestionHint": "Tab으로 삽입",
 };
 
 export default ko;

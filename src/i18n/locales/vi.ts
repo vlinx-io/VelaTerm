@@ -3662,6 +3662,9 @@ const vi: typeof en = {
   "tree.gitNoRemote": "Chưa cấu hình kho từ xa hoặc nhánh thượng nguồn.",
   "tree.gitSyncDirtyError": "Các thay đổi chưa commit đang chặn thao tác này. Vui lòng commit hoặc hủy bỏ chúng trong bảng Git trước.",
   "tree.gitSyncFailed": "Không thể hoàn tất đồng bộ. Vui lòng kiểm tra kết nối mạng hoặc mở bảng Git.",
+  "settings.chatPromptSuggestions": "Gợi ý lời nhắn",
+  "settings.chatPromptSuggestionsHint": "Hiển thị gợi ý cho tin nhắn tiếp theo trong Claude Code. Thay đổi về cách tạo gợi ý sẽ có hiệu lực vào lần khởi động Claude Code tiếp theo.",
+  "chat.promptSuggestionHint": "Tab để chèn",
 };
 
 export default vi;

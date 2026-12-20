@@ -3723,6 +3723,9 @@ const es: typeof en = {
   "tree.gitNoRemote": "No hay ningún repositorio remoto ni rama de seguimiento configurados.",
   "tree.gitSyncDirtyError": "Los cambios sin confirmar impiden esta operación. Confírmalos o descártalos primero en el panel de Git.",
   "tree.gitSyncFailed": "No se pudo completar la sincronización. Comprueba la conexión de red o abre el panel de Git.",
+  "settings.chatPromptSuggestions": "Sugerencias de mensajes",
+  "settings.chatPromptSuggestionsHint": "Muestra sugerencias para tu próximo mensaje en Claude Code. Los cambios en la generación de sugerencias se aplican al volver a iniciar Claude Code.",
+  "chat.promptSuggestionHint": "Tab para insertar",
 };
 
 export default es;
