@@ -3,11 +3,8 @@
 //! and more reliable from inside mainland China.
 //!
 //! The choice is the synchronized preference `vlx-server-region`. The backend reads the same app_settings key
-//! for update checks, update downloads, vela-server downloads and the model catalog (`server_region.rs`); this
-//! module covers the website links the page opens itself.
-//!
-//! Account features (sign-in, Remote, public sharing) stay on velaterm.com in both regions, because their
-//! sessions and relay tunnels are bound to that origin.
+//! for account sign-in, authorization codes, Remote sharing, mobile push, update checks, downloads, and the
+//! model catalog (`server_region.rs`); this module covers the website links the page opens itself.
 
 import { useSyncExternalStore } from "react";
 

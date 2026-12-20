@@ -651,6 +651,18 @@ const de: typeof en = {
   "settings.agentDefaultView": "Standardansicht", // Default view
   "settings.agentDefaultViewHint":
     "Die Ansicht, in der neue Sitzungen dieses Agenten geöffnet werden. Bestehende Sitzungen behalten die Ansicht, mit der sie erstellt wurden.", // Agent default view hint
+  "settings.agentShowInMenu": "Im +-Menü anzeigen",
+  "settings.agentShowInMenuHint":
+    "Diesen Agenten im Menü für neue Sitzungen in der Seitenleiste anzeigen. Bestehende Sitzungen bleiben sichtbar und funktionieren weiter.",
+  "envVars.label": "Umgebungsvariablen (optional)",
+  "envVars.keyPlaceholder": "VARIABLENNAME",
+  "envVars.valuePlaceholder": "Wert (leer = aus Shell entfernen)",
+  "envVars.add": "Variable hinzufügen",
+  "envVars.remove": "Variable entfernen",
+  "envVars.hint":
+    "Wird beim Start dieses Agenten oder dieser Sitzung angewendet (z. B. ANTHROPIC_BASE_URL oder OPENAI_BASE_URL für ein lokales KI-Gateway). Ein leerer Wert hebt eine aus der Shell geerbte Variable auf.",
+  "envVars.invalidKey": (k: string) => `Ungültiger Variablenname: ${k}`,
+  "envVars.protectedKey": (k: string) => `${k} wird von VelaTerm verwaltet und kann nicht überschrieben werden.`,
   "settings.deepseekApiTitle": "DeepSeek API",
   "settings.deepseekApiDesc":
     "DeepSeek-Konversationen laufen über OpenCode. Tragen Sie hier API-Adresse und Schlüssel ein, um für alle Konversationen dieselbe Anmeldung zu verwenden.",
@@ -1128,7 +1140,15 @@ const de: typeof en = {
   "settings.serverRegionGlobal": "International", // International
   "settings.serverRegionChina": "Festlandchina", // Mainland China
   "settings.serverRegionHint":
-    "Wird für die Suche nach Updates, für Downloads und für Links zur Website verwendet. Mit „Festlandchina“ nutzt VelaTerm velaterm.cn, das innerhalb Chinas schneller erreichbar ist und dieselben Versionen bereitstellt. Kontofunktionen verwenden immer velaterm.com.",
+    "Wird für Kontoanmeldung, Remote-Freigabe, Updatesuche, Downloads und Website-Links verwendet. Mit „Festlandchina“ nutzt VelaTerm velaterm.cn, das innerhalb Chinas schneller erreichbar ist und dasselbe Konto sowie dieselben Versionen bereitstellt.",
+  "settings.networkProxy": "HTTP/HTTPS-Proxy",
+  "settings.networkProxyPlaceholder": "http://127.0.0.1:7890 (leer für Systemstandard)",
+  "settings.networkNoProxy": "Proxy umgehen für",
+  "settings.networkNoProxyPlaceholder": "localhost, 127.0.0.1, .corp.local",
+  "settings.networkProxyHint":
+    "Gilt für ausgehende Anfragen von VelaTerm (Updates, Agenten-Downloads, Modellkatalog und Übersetzung). Leer lassen, um Umgebungsvariablen oder den Systemproxy zu verwenden. Lokale Loopback-Verbindungen umgehen den Proxy immer.",
+  "settings.networkProxyInvalid": "Geben Sie eine gültige http://- oder https://-Proxy-URL ein oder lassen Sie das Feld leer.",
+  "settings.networkProxySaved": "Proxy-Einstellungen gespeichert.",
   "settings.langAuto": "Auto (System)", // Auto (system)
   "settings.skillLabel": "Vela Skills",
   "settings.skillInstall": "Install", // Install
@@ -2572,6 +2592,18 @@ const de: typeof en = {
   "chat.mode.fullAccess": "Vollzugriff",
   "chat.placeholder": "Nachricht an den Agenten, oder /Befehle, /Skills und @Dateien nutzen",
   "chat.command.clearDescription": "Diese Sitzung archivieren und eine neue Unterhaltung beginnen",
+  "chat.command.resumeDescription": "Eine frühere Claude-Unterhaltung in diesem Verzeichnis fortsetzen",
+  "chat.resume.title": "Frühere Claude-Unterhaltung fortsetzen",
+  "chat.resume.searchPlaceholder": "Nach Titel oder Unterhaltungs-ID filtern…",
+  "chat.resume.empty": "Für dieses Verzeichnis wurden keine früheren Claude-Unterhaltungen gefunden.",
+  "chat.resume.current": "Aktuell",
+  "chat.resume.resuming": "Wird fortgesetzt…",
+  "chat.command.renameDescription": "Diesen Sitzungs-Tab umbenennen",
+  "chat.command.renameHint": "<neuer Name>",
+  "chat.command.renameEmpty": "Geben Sie nach /rename einen neuen Namen an.",
+  "chat.command.colorDescription": "Diesen Sitzungs-Tab farblich einfärben (default zum Zurücksetzen)",
+  "chat.command.colorHint": "<red|blue|green|yellow|purple|orange|pink|cyan|default>",
+  "chat.command.colorInvalid": "Wählen Sie eine der folgenden Farben: red, blue, green, yellow, purple, orange, pink, cyan oder default.",
   "chat.command.rewindDescription": "Auswählen, was ab der letzten Benutzernachricht zurückgesetzt wird",
   "chat.command.rewindUnavailable":
     "Zum Zurücksetzen muss eine Benutzernachricht abgeschlossen sein; außerdem dürfen keine Runde, Nachrichten oder Berechtigungsanfragen offen sein.",

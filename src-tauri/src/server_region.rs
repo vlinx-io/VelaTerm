@@ -9,8 +9,9 @@
 //! here so main-thread callers such as the native menu can read it without touching SQLite: it is loaded
 //! once when the database opens and updated whenever `set_app_settings` writes the key.
 //!
-//! Account features (sign-in, Remote, public sharing, mobile push) stay on velaterm.com in either region:
-//! their sessions and relay tunnels are bound to that origin.
+//! Account features (sign-in, authorization codes, Remote, public sharing, mobile push) also honor
+//! the selected server region so hosts in mainland China route through velaterm.cn while sharing
+//! the same backend account and device records.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -64,6 +65,14 @@ impl Region {
     }
 }
 
+/// Whether `origin` is one of the official VelaTerm origins (`velaterm.com` or `velaterm.cn`).
+pub fn is_official_origin(origin: &str) -> bool {
+    matches!(
+        origin.trim_end_matches('/'),
+        "https://velaterm.com" | "https://velaterm.cn"
+    )
+}
+
 /// 0 = global, 1 = China.
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
@@ -111,5 +120,14 @@ mod tests {
         assert_eq!(Region::China.localize_download_url(other), other);
         let lookalike = "https://dl.velaterm.com.evil.test/x";
         assert_eq!(Region::China.localize_download_url(lookalike), lookalike);
+    }
+
+    #[test]
+    fn recognizes_official_site_origins_only() {
+        assert!(is_official_origin("https://velaterm.com"));
+        assert!(is_official_origin("https://velaterm.cn"));
+        assert!(is_official_origin("https://velaterm.cn/"));
+        assert!(!is_official_origin("http://127.0.0.1:18799"));
+        assert!(!is_official_origin("https://velaterm.cn.evil.test"));
     }
 }

@@ -125,7 +125,7 @@ pub(super) fn translate(protected: &text::Protected,source: &str,target: &str) -
 
 fn translate_at(protected: &text::Protected,source: &str,target: &str,base: &str,client: &Client) -> Result<(Vec<String>,String),String> {
     let deadline=Instant::now()+Duration::from_secs(90);
-    let agent=ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).redirects(0).build();
+    let agent=crate::net_proxy::ureq_builder_for(base).timeout(Duration::from_secs(10)).redirects(0).build();
     let mut lines=vec![String::new();protected.lines.len()];let mut detected=source.to_string();
     for fragment in fragments(protected) {
         let mut translated=fragment.text.clone();

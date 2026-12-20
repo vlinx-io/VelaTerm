@@ -166,7 +166,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 .m-row:active { background: var(--bg-active); }
-.m-row-dot { width: 12px; flex: none; display: grid; place-items: center; }
+.m-row-dot { width: 16px; flex: none; display: grid; place-items: center; }
 .m-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-fs-lg); color: var(--text); }
 .m-row-kind { flex: none; font-size: var(--ui-fs-xs); color: var(--text-faint); }
 .m-empty { padding: 48px 20px; text-align: center; color: var(--text-dim); font-size: var(--ui-fs); line-height: 1.7; }

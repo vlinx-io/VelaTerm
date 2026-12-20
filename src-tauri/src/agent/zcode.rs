@@ -9,7 +9,7 @@
 //! VelaTerm drives only the agent's protocol server (`app-server --stdio`), from the conversation view; ZCode
 //! has no terminal session, hooks, or plugin of VelaTerm's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -65,6 +65,16 @@ struct RefreshEntry {
 
 static REFRESH_STATE: Mutex<Option<HashMap<PathBuf, RefreshEntry>>> = Mutex::new(None);
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct IncompatibleBuiltinKey {
+    bin: PathBuf,
+    bin_stamp: Option<FileStamp>,
+    builtin: PathBuf,
+    builtin_stamp: Option<FileStamp>,
+}
+
+static INCOMPATIBLE_BUILTINS: Mutex<Option<HashSet<IncompatibleBuiltinKey>>> = Mutex::new(None);
+
 /// The desktop release's resource directory beside its main binary: `Contents/Resources` in a macOS app
 /// bundle, `resources` in a Windows install. Only one that carries the agent bundle counts.
 pub(crate) fn desktop_resources(bin: &Path) -> Option<PathBuf> {
@@ -117,6 +127,13 @@ pub(crate) fn velaterm_shim_root(bin: &Path) -> Option<PathBuf> {
 /// Whether `bin` is a ZCode launcher shim installed by VelaTerm.
 pub(crate) fn is_velaterm_shim(bin: &Path) -> bool {
     velaterm_shim_root(bin).is_some()
+}
+
+/// Whether `bin` is a VelaTerm-managed ZCode shim installed before `release-tag` tracking existed.
+/// Offering a one-click update lets legacy shims upgrade to the latest desktop release and write
+/// `release-tag` so future checks compare desktop versions on the same scale.
+pub(crate) fn is_legacy_velaterm_shim(bin: &Path) -> bool {
+    is_velaterm_shim(bin) && installed_release_version(bin).is_none()
 }
 
 /// The underlying agent bundle (`glm/zcode.cjs`) that determines the version of a desktop binary or
@@ -287,6 +304,10 @@ fn zcode_runtime_builtin_candidates(base: &Path, platform: &str, origin: &str) -
 /// Validate a built-in provider config payload and return its positive `revision`.
 fn validate_builtin_bytes(bytes: &[u8]) -> Option<u64> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    validate_builtin_value(&value)
+}
+
+fn validate_builtin_value(value: &serde_json::Value) -> Option<u64> {
     if value.get("schemaVersion").and_then(serde_json::Value::as_u64) != Some(1) {
         return None;
     }
@@ -300,24 +321,122 @@ fn validate_builtin_bytes(bytes: &[u8]) -> Option<u64> {
     Some(revision)
 }
 
+/// Extract `(access.type, access.mode)` pairs declared across provider and template rules so older ZCode
+/// binaries do not load a newer cloud config containing access modes their schema rejects.
+fn builtin_access_pairs(value: &serde_json::Value) -> HashSet<(String, String)> {
+    let mut pairs = HashSet::new();
+    for ptr in [
+        "/config/providerConfigRules/providerRules",
+        "/config/providerConfigRules/templateRules",
+    ] {
+        let Some(rules) = value.pointer(ptr).and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        for rule in rules {
+            let Some(access) = rule.pointer("/config/access") else { continue };
+            let kind = access.get("type").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            let mode = access.get("mode").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            if !kind.is_empty() || !mode.is_empty() {
+                pairs.insert((kind.to_string(), mode.to_string()));
+            }
+        }
+    }
+    pairs
+}
+
+fn parse_valid_builtin(path: &Path) -> Option<(u64, serde_json::Value)> {
+    let bytes = std::fs::read(path).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let rev = validate_builtin_value(&value)?;
+    Some((rev, value))
+}
+
 fn builtin_revision(path: &Path) -> Option<u64> {
     let bytes = std::fs::read(path).ok()?;
     validate_builtin_bytes(&bytes)
 }
 
+fn incompatible_builtin_key(bin: &Path, builtin: &Path) -> IncompatibleBuiltinKey {
+    let stamp_target = version_stamp_target(bin).unwrap_or_else(|| bin.to_path_buf());
+    let resolved_bin = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
+    let resolved_builtin = std::fs::canonicalize(builtin).unwrap_or_else(|_| builtin.to_path_buf());
+    IncompatibleBuiltinKey {
+        bin: resolved_bin,
+        bin_stamp: file_stamp(&stamp_target),
+        builtin: resolved_builtin,
+        builtin_stamp: file_stamp(builtin),
+    }
+}
+
+/// Whether `stderr` indicates ZCode rejected the pinned built-in provider config during startup.
+pub(crate) fn is_builtin_release_error(stderr: &str) -> bool {
+    let lower = stderr.to_lowercase();
+    lower.contains("zcode built-in release")
+        || (lower.contains("built-in release") && (lower.contains("bundled") || lower.contains("active")))
+}
+
+/// Record that the installed `bin` rejected `builtin` so subsequent launches fall back to a compatible copy
+/// (typically the release's shipped `zcode-builtin.json`) until either the binary or the config changes.
+pub(crate) fn mark_builtin_incompatible(bin: &str, builtin: &Path) {
+    let key = incompatible_builtin_key(Path::new(bin), builtin);
+    let inserted = {
+        let mut guard = INCOMPATIBLE_BUILTINS.lock().unwrap();
+        guard.get_or_insert_with(HashSet::new).insert(key)
+    };
+    if inserted {
+        invalidate_models_cache();
+        crate::diagnostics::record("WARN", "zcode_builtin_config_incompatible", serde_json::json!({
+            "bin": bin,
+            "path": builtin.to_string_lossy(),
+        }));
+    }
+}
+
+pub(crate) fn is_builtin_incompatible(bin: &str, builtin: &Path) -> bool {
+    let key = incompatible_builtin_key(Path::new(bin), builtin);
+    let guard = INCOMPATIBLE_BUILTINS.lock().unwrap();
+    guard.as_ref().is_some_and(|set| set.contains(&key))
+}
+
+/// If `cmd` is using a non-shipped cached/runtime `zcode-builtin.json` selected by VelaTerm (not an explicit
+/// user environment override), return that path so callers can fall back to the shipped file on rejection.
+pub(crate) fn active_remote_builtin(bin: &str, cmd: &std::process::Command) -> Option<PathBuf> {
+    use crate::agent::zcode_account::{env_of, BUILTIN_CONFIG};
+    if exported(BUILTIN_CONFIG).is_some() {
+        return None;
+    }
+    let active = PathBuf::from(env_of(cmd, BUILTIN_CONFIG)?);
+    let bin_path = Path::new(bin);
+    let resources = desktop_resources(bin_path);
+    let shipped = shipped_config(bin_path, resources.as_deref())?;
+    let active_canon = std::fs::canonicalize(&active).unwrap_or_else(|_| active.clone());
+    let shipped_canon = std::fs::canonicalize(&shipped).unwrap_or(shipped);
+    (active_canon != shipped_canon).then_some(active)
+}
+
 /// Pick the built-in provider config with the highest valid revision among the shipped copy, VelaTerm's
-/// cached remote copy, and any ZCode runtime cache. Never downgrades below `shipped`, and returns `shipped`
+/// cached remote copy, and any ZCode runtime cache. Never downgrades below `shipped`, skips candidates that
+/// introduce access modes absent from `shipped` or were previously rejected by `bin`, and returns `shipped`
 /// untouched when `shipped` is absent (e.g. synthetic test paths).
-fn best_builtin_config(shipped: PathBuf, base: &Path, platform: &str, origin: &str) -> PathBuf {
-    let Some(shipped_rev) = builtin_revision(&shipped) else {
+fn best_builtin_config(bin: &Path, shipped: PathBuf, base: &Path, platform: &str, origin: &str) -> PathBuf {
+    let Some((shipped_rev, shipped_val)) = parse_valid_builtin(&shipped) else {
         return shipped;
     };
+    let shipped_access = builtin_access_pairs(&shipped_val);
+    let bin_str = bin.to_string_lossy();
     let mut best_rev = shipped_rev;
     let mut best_path = shipped;
     let mut candidates = vec![velaterm_builtin_cache_path(base, platform, origin)];
     candidates.extend(zcode_runtime_builtin_candidates(base, platform, origin));
     for candidate in candidates {
-        if let Some(rev) = builtin_revision(&candidate) {
+        if is_builtin_incompatible(&bin_str, &candidate) {
+            continue;
+        }
+        if let Some((rev, val)) = parse_valid_builtin(&candidate) {
+            let candidate_access = builtin_access_pairs(&val);
+            if !shipped_access.is_empty() && !candidate_access.is_subset(&shipped_access) {
+                continue;
+            }
             if rev > best_rev {
                 best_rev = rev;
                 best_path = candidate;
@@ -359,7 +478,7 @@ fn read_bounded(resp: ureq::Response, max_bytes: usize) -> Result<Vec<u8>, Strin
 }
 
 fn fetch_remote_builtin(origin: &str, platform: &str, reuse_url: Option<&str>) -> Result<RemoteFetch, String> {
-    let agent = ureq::AgentBuilder::new().redirects(0).timeout(HTTP_TIMEOUT).build();
+    let agent = crate::net_proxy::ureq_builder_for(origin).redirects(0).timeout(HTTP_TIMEOUT).build();
     let mut config_url = url::Url::parse(origin)
         .and_then(|base| base.join("/api/v1/client/configs"))
         .map_err(|_| "invalid endpoint origin".to_string())?;
@@ -555,9 +674,10 @@ pub fn command(bin: &str) -> std::process::Command {
     }
     let base = exported("ZCODE_DATA_BASE_DIR").map(PathBuf::from).or_else(crate::host::home_dir);
     let builtin = exported(BUILTIN_CONFIG).map(PathBuf::from).or_else(|| {
-        let shipped = shipped_config(Path::new(bin), resources.as_deref())?;
+        let bin_path = Path::new(bin);
+        let shipped = shipped_config(bin_path, resources.as_deref())?;
         Some(match base.as_deref() {
-            Some(base) => best_builtin_config(shipped, base, &client_platform(), &endpoint_origin()),
+            Some(base) => best_builtin_config(bin_path, shipped, base, &client_platform(), &endpoint_origin()),
             None => shipped,
         })
     });
@@ -759,13 +879,7 @@ pub(crate) fn peek_cached_models(bin: &str, cmd: &std::process::Command) -> Opti
     (Instant::now() < entry.expires_at && !entry.models.is_empty()).then(|| entry.models.clone())
 }
 
-/// The model catalogue a short-lived `zcode app-server` reports, for a conversation with no running process.
-///
-/// Results are cached in-process and deduplicated via single-flight keyed on executable metadata, active
-/// built-in config revision, and credential/personal config stamps, so concurrent `chat_models` and readiness
-/// probes share one process instead of competing for `~/.zcode/cli/db/db.sqlite`.
-pub fn list_models(bin: &str, cwd: &str) -> Result<Vec<serde_json::Value>, String> {
-    refresh_builtin_config_async(bin);
+fn build_list_models_command(bin: &str, cwd: &str) -> std::process::Command {
     let mut cmd = command(bin);
     cmd.arg("app-server").arg("--stdio").current_dir(cwd);
     crate::login_env::refresh_command(&mut cmd);
@@ -773,27 +887,69 @@ pub fn list_models(bin: &str, cwd: &str) -> Result<Vec<serde_json::Value>, Strin
     for key in crate::pty::manager::AGENT_HARNESS_MARKERS {
         cmd.env_remove(key);
     }
-    let key = models_cache_key(bin, &cmd);
-    list_models_cached(key, move || probe_models_via_app_server(bin, cmd, cwd))
+    cmd
+}
+
+/// The model catalogue a short-lived `zcode app-server` reports, for a conversation with no running process.
+///
+/// Results are cached in-process and deduplicated via single-flight keyed on executable metadata, active
+/// built-in config revision, and credential/personal config stamps, so concurrent `chat_models` and readiness
+/// probes share one process instead of competing for `~/.zcode/cli/db/db.sqlite`.
+pub fn list_models(bin: &str, cwd: &str) -> Result<Vec<serde_json::Value>, String> {
+    refresh_builtin_config_async(bin);
+    for attempt in 0..2 {
+        let cmd = build_list_models_command(bin, cwd);
+        let remote_builtin = active_remote_builtin(bin, &cmd);
+        let key = models_cache_key(bin, &cmd);
+        let bad_candidate = remote_builtin.clone();
+        let result = list_models_cached(key, move || {
+            match probe_models_via_app_server(bin, cmd, cwd) {
+                Ok(models) => Ok(models),
+                Err((msg, stderr)) => {
+                    if let Some(bad) = bad_candidate.as_deref() {
+                        if is_builtin_release_error(&stderr) {
+                            mark_builtin_incompatible(bin, bad);
+                        }
+                    }
+                    Err(msg)
+                }
+            }
+        });
+        if result.is_ok()
+            || attempt > 0
+            || !remote_builtin.as_deref().is_some_and(|bad| is_builtin_incompatible(bin, bad))
+        {
+            return result;
+        }
+    }
+    Err("ZCode did not report its model catalogue".to_string())
 }
 
 fn probe_models_via_app_server(
     bin: &str,
     mut cmd: std::process::Command,
     cwd: &str,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<Vec<serde_json::Value>, (String, String)> {
     use crate::agent::chat::zcode_protocol::{self as wire, Incoming};
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
 
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let account_handle = crate::agent::zcode_account::Account::for_command(&cmd);
     let account = account_handle.as_ref().and_then(|account| account.config());
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to start ZCode {bin:?} to read its model catalogue: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("ZCode has no input stream")?;
-    let stdout = child.stdout.take().ok_or("ZCode has no output stream")?;
+        .map_err(|e| (format!("Failed to start ZCode {bin:?} to read its model catalogue: {e}"), String::new()))?;
+    let mut stdin = child.stdin.take().ok_or_else(|| ("ZCode has no input stream".to_string(), String::new()))?;
+    let stdout = child.stdout.take().ok_or_else(|| ("ZCode has no output stream".to_string(), String::new()))?;
+    let stderr_pipe = child.stderr.take();
+    let stderr_handle = stderr_pipe.map(|pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.take(8 * 1024).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -851,7 +1007,8 @@ fn probe_models_via_app_server(
     std::thread::sleep(std::time::Duration::from_millis(200));
     let _ = child.kill();
     let _ = child.wait();
-    let available = found.ok_or("ZCode did not report its model catalogue")?;
+    let stderr = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    let available = found.ok_or_else(|| ("ZCode did not report its model catalogue".to_string(), stderr))?;
     Ok(wire::to_chat_models(&available))
 }
 
@@ -1186,6 +1343,7 @@ mod tests {
     #[test]
     fn best_builtin_config_prefers_higher_revision_and_never_downgrades() {
         let home = temp_home("builtin-best");
+        let bin = home.join("bin/zcode");
         let shipped = home.join("shipped").join("zcode-builtin.json");
         std::fs::create_dir_all(shipped.parent().unwrap()).unwrap();
         std::fs::write(&shipped, sample_builtin(44)).unwrap();
@@ -1197,17 +1355,17 @@ mod tests {
 
         // Older or equal cache keeps the shipped file.
         std::fs::write(&cached, sample_builtin(43)).unwrap();
-        assert_eq!(best_builtin_config(shipped.clone(), &home, platform, origin), shipped);
+        assert_eq!(best_builtin_config(&bin, shipped.clone(), &home, platform, origin), shipped);
         std::fs::write(&cached, sample_builtin(44)).unwrap();
-        assert_eq!(best_builtin_config(shipped.clone(), &home, platform, origin), shipped);
+        assert_eq!(best_builtin_config(&bin, shipped.clone(), &home, platform, origin), shipped);
 
         // Corrupt cache is ignored.
         std::fs::write(&cached, "{not json").unwrap();
-        assert_eq!(best_builtin_config(shipped.clone(), &home, platform, origin), shipped);
+        assert_eq!(best_builtin_config(&bin, shipped.clone(), &home, platform, origin), shipped);
 
         // Newer VelaTerm cache wins.
         std::fs::write(&cached, sample_builtin(47)).unwrap();
-        assert_eq!(best_builtin_config(shipped.clone(), &home, platform, origin), cached);
+        assert_eq!(best_builtin_config(&bin, shipped.clone(), &home, platform, origin), cached);
 
         // Even newer ZCode Desktop runtime cache wins over both.
         let runtime = home
@@ -1218,7 +1376,137 @@ mod tests {
             .join("zcode-builtin.json");
         std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
         std::fs::write(&runtime, sample_builtin(48)).unwrap();
-        assert_eq!(best_builtin_config(shipped.clone(), &home, platform, origin), runtime);
+        assert_eq!(best_builtin_config(&bin, shipped.clone(), &home, platform, origin), runtime);
+
+        // Marking the runtime cache incompatible falls back to the next highest compatible candidate.
+        mark_builtin_incompatible(bin.to_str().unwrap(), &runtime);
+        assert_eq!(best_builtin_config(&bin, shipped.clone(), &home, platform, origin), cached);
+
+        // Marking the VelaTerm cache incompatible too falls back to the shipped file.
+        mark_builtin_incompatible(bin.to_str().unwrap(), &cached);
+        assert_eq!(best_builtin_config(&bin, shipped.clone(), &home, platform, origin), shipped);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn best_builtin_config_skips_candidates_with_unknown_access_modes_and_recovers_after_upgrade() {
+        let home = temp_home("builtin-compat");
+        let agent_root = home.join("agent");
+        let cjs = agent_root.join("glm/zcode.cjs");
+        let shipped = agent_root.join("config/provider/zcode-builtin.json");
+        std::fs::create_dir_all(cjs.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(shipped.parent().unwrap()).unwrap();
+        std::fs::write(&cjs, "// zcode 0.16.9").unwrap();
+        let shim = home.join("bin/zcode");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::write(
+            &shim,
+            format!("#!/bin/sh\n# Installed by VelaTerm.\nroot='{}'\nexec node \"$root/glm/zcode.cjs\" \"$@\"\n", agent_root.display()),
+        ).unwrap();
+
+        let make_cfg = |revision: u64, modes: &[&str]| {
+            let rules: Vec<serde_json::Value> = modes
+                .iter()
+                .map(|mode| serde_json::json!({
+                    "providerId": format!("account:bigmodel-{mode}"),
+                    "config": { "access": { "type": "zhipu-account", "mode": mode } }
+                }))
+                .collect();
+            serde_json::json!({
+                "schemaVersion": 1,
+                "revision": revision,
+                "config": {
+                    "providerConfigRules": { "providerRules": rules },
+                    "modelConfigRules": {}
+                }
+            })
+            .to_string()
+        };
+
+        let platform = "darwin-aarch64";
+        let origin = "https://zcode.z.ai";
+        let cached = velaterm_builtin_cache_path(&home, platform, origin);
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+
+        // Shipped r30 only knows individual-coding-plan and off-peak; cloud r52 adds highspeed.
+        std::fs::write(&shipped, make_cfg(30, &["individual-coding-plan", "off-peak"])).unwrap();
+        std::fs::write(&cached, make_cfg(52, &["individual-coding-plan", "off-peak", "highspeed"])).unwrap();
+        assert_eq!(best_builtin_config(&shim, shipped.clone(), &home, platform, origin), shipped);
+
+        // Once ZCode upgrades and ships r44 (which includes highspeed), cloud r52 is accepted again.
+        std::fs::write(&shipped, make_cfg(44, &["individual-coding-plan", "off-peak", "highspeed"])).unwrap();
+        assert_eq!(best_builtin_config(&shim, shipped.clone(), &home, platform, origin), cached);
+
+        // If runtime rejects r52 for the current bundle, it falls back to shipped until zcode.cjs changes.
+        assert!(is_builtin_release_error("Error: Bundled 与 Active ZCode Built-in Release 均不可用"));
+        assert!(!is_builtin_release_error("Error: Protocol input closed"));
+        mark_builtin_incompatible(shim.to_str().unwrap(), &cached);
+        assert_eq!(best_builtin_config(&shim, shipped.clone(), &home, platform, origin), shipped);
+
+        // Upgrading zcode.cjs changes the bundle stamp, allowing r52 to be used again.
+        std::fs::write(&cjs, "// zcode 0.18.0 upgraded bundle").unwrap();
+        assert_eq!(best_builtin_config(&shim, shipped.clone(), &home, platform, origin), cached);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_models_retries_with_shipped_builtin_when_remote_config_is_rejected() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = temp_home("list-models-fallback");
+        let agent_root = home.join("agent");
+        let cjs = agent_root.join("glm/zcode.cjs");
+        let shipped = agent_root.join("config/provider/zcode-builtin.json");
+        std::fs::create_dir_all(cjs.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(shipped.parent().unwrap()).unwrap();
+        std::fs::write(&cjs, "// fake zcode bundle").unwrap();
+        std::fs::write(&shipped, sample_builtin(44)).unwrap();
+
+        let platform = client_platform();
+        let origin = endpoint_origin();
+        let cached = velaterm_builtin_cache_path(&home, &platform, &origin);
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, sample_builtin(52)).unwrap();
+
+        let shim = home.join("bin/zcode");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        // Reject the cached remote config with ZCode's exact error, and serve a model catalogue on shipped.
+        let script = format!(
+            "#!/bin/sh\n# Installed by VelaTerm.\nroot='{}'\nif [ \"$ZCODE_BUILTIN_PROVIDER_CONFIG_FILE\" = '{}' ]; then\n  echo 'Error: Bundled 与 Active ZCode Built-in Release 均不可用' >&2\n  exit 1\nfi\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *'\"id\":\"vlx-catalog\"'*)\n      printf '%s\\n' '{{\"id\":\"vlx-catalog\",\"result\":{{\"session\":{{\"sessionId\":\"draft-1\"}},\"settings\":{{\"model\":{{\"available\":[{{\"ref\":{{\"providerId\":\"account:bigmodel-individual-coding-plan\",\"modelId\":\"GLM-5.4\"}},\"label\":\"GLM-5.4\"}}]}}}}}}}}'\n      exit 0\n      ;;\n  esac\ndone\n",
+            agent_root.display(),
+            cached.display()
+        );
+        std::fs::write(&shim, script).unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Point ZCODE_DATA_BASE_DIR to the temp home via a helper probe so we do not mutate process env.
+        let mut cmd = crate::host::command(shim.to_str().unwrap());
+        cmd.arg("app-server")
+            .arg("--stdio")
+            .current_dir(&home)
+            .env("ZCODE_DATA_BASE_DIR", &home)
+            .env("ZCODE_BUILTIN_PROVIDER_CONFIG_FILE", &cached)
+            .env("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", home.join(".zcode/v2/provider_config.json"));
+        assert_eq!(active_remote_builtin(shim.to_str().unwrap(), &cmd).as_deref(), Some(cached.as_path()));
+        let err = probe_models_via_app_server(shim.to_str().unwrap(), cmd, home.to_str().unwrap()).unwrap_err();
+        assert!(is_builtin_release_error(&err.1), "expected built-in release error, got {:?}", err.1);
+        mark_builtin_incompatible(shim.to_str().unwrap(), &cached);
+        assert_eq!(best_builtin_config(&shim, shipped.clone(), &home, &platform, &origin), shipped);
+
+        let mut retry_cmd = crate::host::command(shim.to_str().unwrap());
+        retry_cmd
+            .arg("app-server")
+            .arg("--stdio")
+            .current_dir(&home)
+            .env("ZCODE_DATA_BASE_DIR", &home)
+            .env("ZCODE_BUILTIN_PROVIDER_CONFIG_FILE", &shipped)
+            .env("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", home.join(".zcode/v2/provider_config.json"));
+        assert_eq!(active_remote_builtin(shim.to_str().unwrap(), &retry_cmd), None);
+        let models = probe_models_via_app_server(shim.to_str().unwrap(), retry_cmd, home.to_str().unwrap()).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0]["id"], "account:bigmodel-individual-coding-plan/GLM-5.4");
 
         let _ = std::fs::remove_dir_all(&home);
     }

@@ -680,6 +680,9 @@ impl PtyManager {
             match crate::agent::executable::resolve_launch_binary(&app, &id, kind)? {
                 crate::agent::executable::LaunchBinary::Path(path) => {
                     crate::agent::managed::notify_managed_use(&app, kind, &path);
+                    if kind == SessionKind::Claude && crate::agent::managed::is_managed_binary(&app, &path) {
+                        cmd.env("DISABLE_AUTOUPDATER", "1");
+                    }
                     (Some(path), false)
                 }
                 crate::agent::executable::LaunchBinary::Broken => (None, true),
@@ -852,6 +855,10 @@ impl PtyManager {
         for (k, v) in &agent_spawn.env {
             cmd.env(k, v);
         }
+        // Apply per-kind and per-session user environment variables after agent injection so gateway
+        // overrides (e.g. ANTHROPIC_BASE_URL, OPENAI_BASE_URL) take effect while protected keys stay safe.
+        let user_env = crate::agent::env_vars::resolve_for_session(&app, &id, kind);
+        crate::agent::env_vars::apply_to_pty_command(&mut cmd, &user_env);
 
         // OpenCode receives inline configuration pointing to the installed state-bridge plugin. It reads
         // injected `VLX_*` values and reports session, idle, and permission events. Installation failure

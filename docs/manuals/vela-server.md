@@ -2,6 +2,8 @@
 
 Created: 2026-12-10 13:55
 
+Updated: 2026-12-20 13:29
+
 > `vela-server` is the standalone headless daemon and CLI for running VelaTerm terminal and AI coding agent sessions on remote Linux, macOS, Windows, and Docker hosts without a desktop environment.
 
 ## 1. When to use `vela-server`
@@ -17,7 +19,34 @@ By default, standalone `vela-server` stores its SQLite database, credentials, an
 
 All official packages are signed with VelaTerm's release key and listed on the [Download page](/download#server).
 
-### 2.1 Linux and macOS (one-line script)
+### 2.1 npm (Linux, macOS, and Windows)
+
+Install globally with npm (Node.js 18+) and start in one command:
+
+```sh
+npm install -g @velaterm/server && vela-server
+```
+
+For hosts in Mainland China, prefer the `dl.velaterm.cn` CDN mirror:
+
+```sh
+VELA_MIRROR=cn npm install -g @velaterm/server && vela-server
+```
+
+`@velaterm/server` downloads the signed native `vela-server` release archive for your OS and CPU from `dl.velaterm.com` (with automatic fallback to `dl.velaterm.cn`), verifies both the SHA-256 digest and the Ed25519 minisign signature using Node.js built-in crypto, and unpacks it locally. If install scripts are disabled (such as with `--ignore-scripts`, `pnpm` default script policy, or `npx`), the same verified download runs automatically on first launch. It installs only the `vela-server` command (never `vela`), so it coexists cleanly with desktop VelaTerm.
+
+To upgrade or uninstall an npm-managed installation:
+
+```sh
+npm install -g @velaterm/server@latest && vela-server restart
+```
+
+```sh
+vela-server uninstall          # Stops daemon and removes OS background service
+npm uninstall -g @velaterm/server
+```
+
+### 2.2 Linux and macOS (one-line script)
 
 The POSIX `sh` installer verifies the `.zip` archive's SHA-256 digest and minisign signature, unpacks `vela-server` into `~/.velaterm/bin` without requiring `root`, and adds the directory to your shell `PATH`:
 
@@ -33,7 +62,7 @@ curl -fsSL https://dl.velaterm.cn/server/install.sh | sh -s -- --mirror cn
 
 Supported flags via `sh -s --`: `--version <v>`, `--dir <path>`, `--mirror <global or cn>`, and `--no-modify-path`.
 
-### 2.2 Windows (PowerShell)
+### 2.3 Windows (PowerShell)
 
 Run in PowerShell 5.1+ or PowerShell 7+ (no Administrator privileges required):
 
@@ -49,7 +78,7 @@ $env:VELA_MIRROR='cn'; irm https://dl.velaterm.cn/server/install.ps1 | iex
 
 The script verifies the SHA-256 checksum, installs `vela-server.exe` into `%USERPROFILE%\.velaterm\bin`, and updates your user-level `PATH`.
 
-### 2.3 Homebrew (macOS and Linuxbrew)
+### 2.4 Homebrew (macOS and Linuxbrew)
 
 ```sh
 brew install vlinx-io/tap/vela-server
@@ -58,7 +87,7 @@ brew services start vela-server
 
 The `vlinx-io/tap/vela-server` formula installs only `vela-server` and its shell completions (`bash`, `zsh`, and `fish`). It never installs a `vela` binary, so it coexists cleanly on the same Mac with `brew install --cask velaterm`.
 
-### 2.4 Docker and persistent agent logins
+### 2.5 Docker and persistent agent logins
 
 Mount `/home/vela` as a named volume so the SQLite database, managed agent runtimes, SSH keys, and AI coding agent credentials and hooks — including **Claude Code (`~/.claude`)**, **Codex (`~/.codex`)**, and **Antigravity (`~/.gemini/config/hooks.json` and login state)** — survive container image upgrades:
 
@@ -77,12 +106,18 @@ To expose direct browser HTTPS access from Docker as well, set `-e VELA_MODE=bot
 
 ## 3. Quick start and serving modes
 
-Run `vela-server` with no arguments for a single-step start: if the host is not yet linked to a VelaTerm account, it prints a device verification URL (or accepts `--code` / `--code-stdin`) and immediately starts the account relay. Run `vela-server init` when you prefer a guided interactive wizard that walks through mode selection, browser password setup, terminal QR pairing, and OS service installation.
+Run `vela-server` with no arguments for a single-step start:
+
+```sh
+vela-server
+```
+
+On first run, `vela-server` automatically enables local/LAN HTTPS access (`both` mode), starts the daemon in the background with zero prompts, and displays a one-click end-to-end encrypted `#pair=` URL so you can connect immediately (pass `vela-server --qr` to also display a terminal QR code). Run `vela-server` again anytime to view the pairing link, run `vela-server link` whenever you want remote/mobile relay access from anywhere, add an optional second-factor password with `vela-server password set`, or run `vela-server init` for a guided multi-step wizard.
 
 | Mode | Inbound firewall ports | How clients connect | Typical scenario |
 |------|------------------------|---------------------|------------------|
 | `relay` | None (outbound WebSocket only) | Sign in to your VelaTerm account on desktop, mobile, or web | Home labs, NAT/CGNAT hosts, cloud VMs, and containers |
-| `web` | TCP `8799` (configurable) | Open the `#pair=` HTTPS link or scan the QR code and enter your password | Private LANs, VPN/Tailscale networks, or air-gapped teams |
+| `web` | TCP `8799` (configurable) | Open the `#pair=` HTTPS link or scan the QR code (plus password if configured) | Private LANs, VPN/Tailscale networks, or air-gapped teams |
 | `both` | TCP `8799` for LAN plus outbound relay | Both account devices and browser `#pair=` links work simultaneously | Workstation or devbox accessed locally on LAN and remotely on mobile |
 
 For details on browser pairing, certificate fingerprints, and mobile layout behavior, see [Remote Development & Management](/docs/remote-development).
@@ -131,7 +166,7 @@ Global options accepted by every command: `--data-dir <DIR>` (alias `--home`), `
 
 | Command | Description |
 |---------|-------------|
-| `vela-server` | Link to your VelaTerm account on first run if needed, then run the account relay |
+| `vela-server` | Start the background HTTPS server immediately (auto-generating a one-time access password on first run), print its pairing URL + QR code, and optionally link your VelaTerm account |
 | `vela-server init` | Interactive wizard for mode, account link or web password, QR code, and service install |
 | `vela-server start` / `stop` / `restart` | Start, stop, or restart the background daemon (`--mode`, `--port`, `--bind`, `--password-file`, `--qr`) |
 | `vela-server run` | Run the server in the foreground for containers and service supervisors |
@@ -146,9 +181,9 @@ Global options accepted by every command: `--data-dir <DIR>` (alias `--home`), `
 | `vela-server password set` | Prompt for (or read via `--stdin`) the browser remote-access password and save its Argon2id verifier |
 | `vela-server config <action>` | `show`, `get <key>`, `set <key> <value>`, or `reset <key>` in SQLite `app_settings` |
 | `vela-server doctor` | Verify SQLite integrity, disk space, ports, TLS keys, service state, and AI coding agent runtimes |
-| `vela-server update [<version>]` | Check (`--check`) or install a signed `.zip` update and automatically restart the active daemon or service |
+| `vela-server update [<version>]` | Check (`--check`) or install a signed `.zip` update and automatically restart the active daemon or service (npm-managed installs direct you to `npm install -g @velaterm/server@latest`) |
 | `vela-server completions <shell>` | Emit completion scripts for `bash`, `zsh`, `fish`, or `powershell` |
-| `vela-server uninstall` | Stop daemon, remove OS service, and delete binary (add `--purge` to delete `<data_dir>`) |
+| `vela-server uninstall` | Stop daemon, remove OS service, and delete binary — or keep package files intact when managed by npm (add `--purge` to delete `<data_dir>`) |
 
 ## 6. Configuration, regional mirrors, and AI agent diagnostics
 

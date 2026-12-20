@@ -106,7 +106,7 @@ fn fetch() {
 }
 
 fn download() -> Option<HashMap<String, u64>> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).redirects(0).build();
+    let agent = crate::net_proxy::ureq_builder_for(URL).timeout(Duration::from_secs(10)).redirects(0).build();
     let response = agent.get(URL).set("Accept", "application/json").call().ok()?;
     if response.status() != 200 {
         return None;

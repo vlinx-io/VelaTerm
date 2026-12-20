@@ -577,14 +577,25 @@ async fn handshake(
         }
         return None;
     };
-    // Only a holder of the current pairing token may trigger the expensive Argon2 verify; the token check
-    // is constant-time and cheap, so unauthenticated strangers cost the server nothing memory-hard.
-    // `verified` carries the still-open reservation back only when the password matched.
-    let verified = match password.as_deref() {
-        Some(p) if ctx.auth.validate_pairing_token(&token) => ctx.auth.verify_attempt(p, attempt).await,
-        _ => {
+    // Only a holder of the current pairing token may proceed; in pairing-token-only mode (zero-config
+    // `vela-server` with no explicit password), the 256-bit constant-time token check authenticates directly.
+    // Otherwise, the memory-hard Argon2 password verification runs as a second factor.
+    let verified = if ctx.auth.is_pairing_token_only() {
+        if ctx.auth.validate_pairing_token(&token) {
+            Some(attempt)
+        } else {
             attempt.failure();
             None
+        }
+    } else {
+        match password.as_deref() {
+            Some(p) if ctx.auth.validate_pairing_token(&token) => {
+                ctx.auth.verify_attempt(p, attempt).await
+            }
+            _ => {
+                attempt.failure();
+                None
+            }
         }
     };
     // Reject revoked devices even with a valid pairing token and password, blocking reconnect and re-pairing.

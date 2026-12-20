@@ -651,6 +651,18 @@ const ko: typeof en = {
   "settings.agentDefaultView": "기본 보기", // Default view
   "settings.agentDefaultViewHint":
     "이 에이전트의 새 세션이 열리는 보기입니다. 기존 세션은 만들 때의 보기를 유지합니다.", // Agent default view hint
+  "settings.agentShowInMenu": "+ 메뉴에 표시",
+  "settings.agentShowInMenuHint":
+    "사이드바의 새 세션 메뉴에 이 에이전트를 표시합니다. 숨겨도 기존 세션은 유지되며 계속 정상 동작합니다.",
+  "envVars.label": "환경 변수(선택 사항)",
+  "envVars.keyPlaceholder": "변수 이름",
+  "envVars.valuePlaceholder": "값(비워 두면 상속 해제)",
+  "envVars.add": "변수 추가",
+  "envVars.remove": "변수 제거",
+  "envVars.hint":
+    "이 에이전트 또는 세션을 시작할 때 적용됩니다(예: 로컬 AI 게이트웨이용 ANTHROPIC_BASE_URL 또는 OPENAI_BASE_URL). 값을 비워 두면 셸에서 상속된 변수를 명시적으로 해제합니다.",
+  "envVars.invalidKey": (k: string) => `유효하지 않은 환경 변수 이름: ${k}`,
+  "envVars.protectedKey": (k: string) => `${k} 변수는 VelaTerm에서 관리하므로 덮어쓸 수 없습니다.`,
   "settings.deepseekApiTitle": "DeepSeek API",
   "settings.deepseekApiDesc":
     "DeepSeek 대화는 OpenCode를 통해 실행됩니다. 여기에 API 주소와 키를 입력하면 모든 대화에서 동일한 로그인 정보를 사용합니다.",
@@ -1127,7 +1139,15 @@ const ko: typeof en = {
   "settings.serverRegionGlobal": "국제", // International
   "settings.serverRegionChina": "중국 본토", // Mainland China
   "settings.serverRegionHint":
-    "업데이트 확인, 다운로드, 웹사이트 링크에 사용됩니다. ‘중국 본토’를 선택하면 velaterm.cn을 사용하며, 중국 내에서 더 빠르게 접속할 수 있고 제공되는 버전은 동일합니다. 계정 관련 기능은 항상 velaterm.com을 사용합니다.",
+    "계정 로그인, 원격 공유, 업데이트 확인, 다운로드 및 웹사이트 링크에 사용됩니다. ‘중국 본토’를 선택하면 velaterm.cn을 사용하며, 중국 내에서 더 빠르게 접속할 수 있고 동일한 계정과 버전을 이용할 수 있습니다.",
+  "settings.networkProxy": "HTTP/HTTPS 프록시",
+  "settings.networkProxyPlaceholder": "http://127.0.0.1:7890 (비워 두면 시스템 기본값)",
+  "settings.networkNoProxy": "프록시 제외 주소",
+  "settings.networkNoProxyPlaceholder": "localhost, 127.0.0.1, .corp.local",
+  "settings.networkProxyHint":
+    "VelaTerm의 외부 요청(업데이트 확인, 에이전트 다운로드, 모델 목록, 번역 등)에 적용됩니다. 비워 두면 환경 변수나 시스템 프록시를 따릅니다. 로컬 루프백 연결은 항상 직접 연결됩니다.",
+  "settings.networkProxyInvalid": "유효한 http:// 또는 https:// 프록시 URL을 입력하거나 비워 두세요.",
+  "settings.networkProxySaved": "프록시 설정이 저장되었습니다.",
   "settings.langAuto": "자동 (시스템)", // Auto (system)
   "settings.skillLabel": "Vela Skills",
   "settings.skillInstall": "Install", // Install
@@ -2545,6 +2565,18 @@ const ko: typeof en = {
   "chat.mode.fullAccess": "전체 접근",
   "chat.placeholder": "에이전트에게 메시지, /명령·/스킬·@파일도 사용 가능",
   "chat.command.clearDescription": "현재 세션을 보관하고 새 대화 시작",
+  "chat.command.resumeDescription": "이 디렉터리의 이전 Claude 대화 이어서 하기",
+  "chat.resume.title": "이전 Claude 대화 이어서 하기",
+  "chat.resume.searchPlaceholder": "제목 또는 대화 ID로 검색…",
+  "chat.resume.empty": "이 디렉터리에서 이어서 할 수 있는 Claude 대화가 없습니다.",
+  "chat.resume.current": "현재",
+  "chat.resume.resuming": "불러오는 중…",
+  "chat.command.renameDescription": "이 세션 탭 이름 바꾸기",
+  "chat.command.renameHint": "<새 이름>",
+  "chat.command.renameEmpty": "/rename 뒤에 새 이름을 입력해 주세요.",
+  "chat.command.colorDescription": "이 세션 탭에 색상 적용(default로 초기화)",
+  "chat.command.colorHint": "<red|blue|green|yellow|purple|orange|pink|cyan|default>",
+  "chat.command.colorInvalid": "red, blue, green, yellow, purple, orange, pink, cyan 또는 default 중 하나를 선택해 주세요.",
   "chat.command.rewindDescription": "가장 최근 사용자 메시지부터 되돌릴 범위 선택",
   "chat.command.rewindUnavailable":
     "완료된 사용자 메시지가 있고 진행 중인 턴, 대기 메시지, 권한 요청이 없을 때 되돌릴 수 있습니다.",

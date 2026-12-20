@@ -138,6 +138,8 @@ export interface CreateSessionInput {
   agentPresetId?: string | null;
   /** Executable for this session's agent, overriding the per-kind default. */
   agentPath?: string | null;
+  /** Per-session environment variables as JSON object (`{ "KEY": "VAL" }`); empty value unsets. */
+  envJson?: string | null;
   /**
    * How the agent is driven from the start: its own terminal interface, or the chat engine.
    *
@@ -165,6 +167,7 @@ export function createSession(input: CreateSessionInput): Promise<Session> {
     permissionMode: input.permissionMode ?? null,
     agentPresetId: input.agentPresetId ?? null,
     agentPath: input.agentPath ?? null,
+    envJson: input.envJson ?? null,
     engine: input.engine ?? null,
   });
 }
@@ -218,6 +221,16 @@ export function setNodeMark(
   return invoke("set_node_mark", { kind, id, mark: mark ?? "" });
 }
 
+/** Set or clear a session's tab tint color (e.g. from Claude `/color`). Empty/null clears it. */
+export function setSessionTabColor(sessionId: string, color: string | null): Promise<void> {
+  return invoke("set_session_tab_color", { sessionId, color: color ?? "" });
+}
+
+/** Pull any new Claude `/rename` (`custom-title`) or `/color` (`agent-color`) records from disk. */
+export function syncClaudeSessionMeta(sessionId: string): Promise<boolean> {
+  return invoke<boolean>("sync_claude_session_meta", { sessionId });
+}
+
 /** Record activity on a session for the sidebar's activity order. Resolves to whether the timestamp was
  *  written; the backend coalesces bursts to one write per second per session and broadcasts the tree only then. */
 export function touchSessionActivity(id: string): Promise<boolean> {
@@ -233,6 +246,8 @@ export interface UpdateSessionInput {
   agentArgs?: string | null;
   /** Permission mode: `"skip"` bypasses confirmations; empty/`"default"` asks incrementally. */
   permissionMode?: string | null;
+  /** Per-session environment variables as JSON object (`{ "KEY": "VAL" }`); omit to leave unchanged. */
+  envJson?: string | null;
 }
 
 export function updateSession(
@@ -247,6 +262,7 @@ export function updateSession(
     initCmd: input.initCmd ?? null,
     agentArgs: input.agentArgs ?? null,
     permissionMode: input.permissionMode ?? null,
+    ...(input.envJson !== undefined ? { envJson: input.envJson } : {}),
   });
 }
 

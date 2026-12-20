@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Group, Project, Session } from "../../types";
 import type { TreeHandlers } from "./ProjectTree";
@@ -50,6 +50,7 @@ vi.mock("../../sharing/sessionNavigation", () => ({
 }));
 
 import { ProjectTree } from "./ProjectTree";
+import { reorderSiblingListForWorktree } from "./worktreeNodes";
 
 const project = (id: string, name: string, sortOrder: number, collectionId: string | null, collapsed = true): Project => ({
   id,
@@ -267,5 +268,120 @@ describe("worktree rows", () => {
       dataTransfer: { getData: () => payload, types: ["text/plain"] },
     });
     expect(mocks.state.moveNode).toHaveBeenCalledWith("session", "other", "p1", "g1", null, expect.any(Number));
+  });
+
+  it("triggers hover add and context menu on a worktree row with its container metadata", () => {
+    mocks.state.sessions = [session("wt-a-1", 1, { worktreePath: WT_A })];
+    const onAddInWorktree = vi.fn();
+    const onWorktreeContext = vi.fn();
+    const { container, rerender } = render(
+      <ProjectTree {...handlers({ onAddInWorktree, onWorktreeContext })} />,
+    );
+    const row = rowOf("app-aaa");
+    const addBtn = row.querySelector(".meta .add") as HTMLElement;
+    expect(addBtn).toBeTruthy();
+
+    fireEvent.click(addBtn, { clientX: 42, clientY: 84 });
+    expect(onAddInWorktree).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "worktree",
+        path: WT_A,
+        name: "app-aaa",
+        projectId: "p1",
+        groupId: "g1",
+        parentSessionId: null,
+      }),
+      42,
+      84,
+    );
+    // Clicking the hover add button must not collapse the worktree row.
+    expect(names(container)).toEqual(["app", "Feature", "app-aaa", "wt-a-1"]);
+
+    fireEvent.contextMenu(row, { clientX: 11, clientY: 22 });
+    expect(onWorktreeContext).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "worktree",
+        path: WT_A,
+        name: "app-aaa",
+        projectId: "p1",
+        groupId: "g1",
+        parentSessionId: null,
+      }),
+      11,
+      22,
+    );
+
+    const wtId = onWorktreeContext.mock.calls[0][0].id as string;
+    rerender(<ProjectTree {...handlers({ onAddInWorktree, onWorktreeContext, contextId: wtId })} />);
+    expect(rowOf("app-aaa").className).toContain("context");
+  });
+
+  it("reorders worktree members as a contiguous block when dragging a worktree node above another (#190)", () => {
+    const moves = reorderSiblingListForWorktree(
+      [
+        { id: "a1", sortOrder: 1, worktreePath: WT_A },
+        { id: "a2", sortOrder: 2, worktreePath: WT_A },
+        { id: "b1", sortOrder: 3, worktreePath: WT_B },
+        { id: "b2", sortOrder: 4, worktreePath: WT_B },
+      ],
+      WT_B,
+      { kind: "worktree", path: WT_A },
+      "before",
+    );
+    expect(moves).toEqual([
+      { id: "b1", sortOrder: 1000 },
+      { id: "b2", sortOrder: 2000 },
+      { id: "a1", sortOrder: 3000 },
+      { id: "a2", sortOrder: 4000 },
+    ]);
+
+    mocks.state.sessions = [
+      session("a1", 1, { worktreePath: WT_A }),
+      session("a2", 2, { worktreePath: WT_A }),
+      session("b1", 3, { worktreePath: WT_B }),
+      session("b2", 4, { worktreePath: WT_B }),
+    ];
+    render(<ProjectTree {...handlers()} />);
+    const rowB = rowOf("app-bbb");
+    const rowA = rowOf("app-aaa");
+    expect(rowB.getAttribute("draggable")).toBe("true");
+
+    let dragData = "";
+    const dt = {
+      types: ["text/plain"],
+      effectAllowed: "",
+      dropEffect: "",
+      setData: (_k: string, v: string) => {
+        dragData = v;
+      },
+      getData: () => dragData,
+      setDragImage: vi.fn(),
+    };
+    fireEvent.dragStart(rowB, { dataTransfer: dt });
+    vi.spyOn(rowA, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 30,
+      height: 30,
+      left: 0,
+      right: 200,
+      width: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    // Hover upper half -> top edge, then drop (define clientY explicitly because jsdom DragEvent omits MouseEvent coords).
+    const overEv = createEvent.dragOver(rowA);
+    Object.defineProperty(overEv, "clientY", { value: 5 });
+    Object.defineProperty(overEv, "dataTransfer", { value: dt });
+    fireEvent(rowA, overEv);
+    const dropEv = createEvent.drop(rowA);
+    Object.defineProperty(dropEv, "clientY", { value: 5 });
+    Object.defineProperty(dropEv, "dataTransfer", { value: dt });
+    fireEvent(rowA, dropEv);
+
+    expect(mocks.state.moveNode).toHaveBeenCalledWith("session", "b1", "p1", "g1", null, 1000);
+    expect(mocks.state.moveNode).toHaveBeenCalledWith("session", "b2", "p1", "g1", null, 2000);
+    expect(mocks.state.moveNode).toHaveBeenCalledWith("session", "a1", "p1", "g1", null, 3000);
+    expect(mocks.state.moveNode).toHaveBeenCalledWith("session", "a2", "p1", "g1", null, 4000);
   });
 });

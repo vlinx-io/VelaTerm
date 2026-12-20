@@ -605,3 +605,61 @@ describe("session orchestration submenu entry", () => {
     window.history.replaceState(null, "", "/");
   });
 });
+
+describe("hide unused agents in the + menu (#239)", () => {
+  it("omits agents with showInMenu=false from quick shortcuts and the New Agent Session submenu", () => {
+    const prevDefaults = testState.state.agentDefaults;
+    const prevSessions = testState.state.sessions;
+    testState.state.agentDefaults = {
+      codex: { showInMenu: false },
+      opencode: { showInMenu: false },
+      antigravity: { showInMenu: false },
+    };
+    testState.state.sessions = [
+      { id: "s-codex", kind: "codex", name: "Codex", projectId: "project-1", groupId: null, createdAt: 300 } as unknown as Session,
+      { id: "s-agy", kind: "antigravity", name: "Antigravity", projectId: "project-1", groupId: null, createdAt: 200 } as unknown as Session,
+      { id: "s-claude", kind: "claude", name: "Claude", projectId: "project-1", groupId: null, createdAt: 100 } as unknown as Session,
+    ];
+    try {
+      const { result, unmount } = renderHook(() => useSessionMenu());
+      const items = result.current.newSessionItems("project-1", null, null, { withTerminal: true });
+      const group = items.find((i) => i.label === "tree.newAgentSessionGroup");
+      const submenu = group?.submenu ?? [];
+
+      // Collect the agent kinds invoked by submenu entries (between agentPicker separator and custom separator).
+      testState.addSession.mockClear();
+      const agentEntries = submenu.filter((i) => i.label === "tree.newAgentSession");
+      expect(agentEntries.length).toBe(15); // 18 built-in agents minus 3 hidden
+      for (const entry of agentEntries) {
+        act(() => {
+          entry.onClick?.({} as React.MouseEvent);
+        });
+      }
+      const createdKinds = testState.addSession.mock.calls.map((c) => c[0]?.kind);
+      expect(createdKinds).toContain("claude");
+      expect(createdKinds).not.toContain("codex");
+      expect(createdKinds).not.toContain("opencode");
+      expect(createdKinds).not.toContain("antigravity");
+
+      // Quick shortcuts on the first level also exclude hidden agents even if they were used most recently.
+      testState.addSession.mockClear();
+      const topQuickEntries = items.filter((i) => i.label === "tree.newAgentSession");
+      expect(topQuickEntries.length).toBe(3);
+      for (const entry of topQuickEntries) {
+        act(() => {
+          entry.onClick?.({} as React.MouseEvent);
+        });
+      }
+      const quickKinds = testState.addSession.mock.calls.map((c) => c[0]?.kind);
+      expect(quickKinds).toContain("claude");
+      expect(quickKinds).not.toContain("codex");
+      expect(quickKinds).not.toContain("opencode");
+      expect(quickKinds).not.toContain("antigravity");
+
+      unmount();
+    } finally {
+      testState.state.agentDefaults = prevDefaults;
+      testState.state.sessions = prevSessions;
+    }
+  });
+});

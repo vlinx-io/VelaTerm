@@ -163,5 +163,9 @@
   "authCode.invalid": "授權碼無效或已過期，請確認授權碼或重新產生。",
   "authCode.invalidRequest": "目前裝置設定無法完成登入，請稍後再試。",
   "authCode.alreadyLinked": "此裝置已完成登入，請重新整理面板以檢視帳號狀態。",
-  "authCode.authRequired": "您的登入狀態已失效，請重新登入。"
+  "authCode.authRequired": "您的登入狀態已失效，請重新登入。",
+  "account.offlineTitle": "暫時無法連線至帳號服務",
+  "account.offlineBody": "此裝置已登入，但無法連線至 {server}。請檢查網路連線或在「設定」中切換伺服器後重試。",
+  "account.signOutLocal": "僅在本機登出",
+  "account.signOutLocalHint": "僅清除本機儲存的登入憑證，不向伺服器發送登出請求。"
 }

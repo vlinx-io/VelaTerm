@@ -318,6 +318,9 @@ pub struct Session {
     /// Additional root directories attached to this session when it lives in a collection rather than a folder project.
     #[serde(default)]
     pub extra_roots: Vec<String>,
+    /// Optional tab accent color (e.g. from Claude `/color`: red, blue, green, yellow, purple, orange, pink, cyan).
+    #[serde(default)]
+    pub tab_color: Option<String>,
     /// Primary orchestration workflow role when this session participates in any `plan_execute_runs`
     /// workflow (`planner`, `reviewer`, `executor`, or `owner`). Populated by `list_tree`; absent
     /// for ordinary sessions.

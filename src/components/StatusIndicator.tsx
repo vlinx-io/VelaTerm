@@ -1,10 +1,12 @@
 //! Vlinx-style session status indicator shared by the left project tree and center tabs for consistent icons.
 //! Color semantics: ready (running) = blue; working = breathing green; awaiting action (asking) = breathing yellow;
-//! replied (waiting) = magenta; replied with background work still running (background) = steady cyan, since it needs no user action; idle = no indicator.
-//! Unread notifications take precedence as a rippling magenta dot and clear when the session opens.
+//! replied (waiting) = magenta; replied with background work still running (background) = steady cyan, since it needs no user action;
+//! workflow waits = borderless glyphs (cyan waving dots for awaiting_children, steady green check for reported, slate hourglass for awaiting_parent);
+//! idle = no indicator. Unread notifications take precedence as a rippling yellow dot and clear when the session opens.
 
 import { t } from "../i18n";
 import type { DisplayStatus } from "../types";
+import { isWorkflowDisplayStatus, WorkflowStatusGlyph } from "./StatusDot";
 
 export function StatusIndicator({
   status,
@@ -23,19 +25,15 @@ export function StatusIndicator({
   if (status === "waiting") {
     return <span className="status-dot st-waiting" title={status} />;
   }
-  if (status === "awaiting_parent" || status === "awaiting_children" || status === "reported") {
-    return (
-      <span
-        className="status-dot st-workflow-wait"
-        title={t(
-          status === "reported"
-            ? "status.reported"
-            : status === "awaiting_parent"
-              ? "status.awaitingParent"
-              : "status.awaitingChildren",
-        )}
-      />
+  if (isWorkflowDisplayStatus(status)) {
+    const title = t(
+      status === "reported"
+        ? "status.reported"
+        : status === "awaiting_parent"
+          ? "status.awaitingParent"
+          : "status.awaitingChildren",
     );
+    return <WorkflowStatusGlyph status={status} title={title} />;
   }
   if (status === "background") {
     return <span className="status-dot st-background" title={t("status.background")} />;

@@ -692,6 +692,11 @@ fn remove_staging_children(dir: &Path) {
 /// whether a newer official release exists. Honors `autoUpdateManagedAgents` (default `true`),
 /// enforces a 2 GiB free-space floor, and retains the currently executing old version directory
 /// on disk so live sessions suffer zero disruption.
+/// Whether `resolved_bin` points inside VelaTerm's managed runtime store.
+pub fn is_managed_binary(app: &AppCtx, resolved_bin: &str) -> bool {
+    app.data_dir().ok().is_some_and(|dir| is_managed_path(&dir, resolved_bin))
+}
+
 pub fn notify_managed_use(app: &AppCtx, kind: SessionKind, resolved_bin: &str) {
     if !supports_managed_on_host(kind) {
         return;
@@ -933,12 +938,15 @@ fn status_with_settings(
 
     let minimum_version = super::version::minimum_chat_version(kind);
     let outdated = !broken && super::version::is_below_minimum(kind, installed_version.as_deref());
-    // ZCode release tags follow desktop semver rather than CLI semver; compare only when the desktop release
-    // tag is known so a CLI version such as 0.17.1 is never compared against a desktop tag such as 4.0.0.
-    let zcode_release = (kind == SessionKind::Zcode)
-        .then(|| executable_path.as_deref().and_then(|p| super::zcode::installed_release_version(std::path::Path::new(p))))
+    // ZCode release tags follow desktop semver rather than CLI semver; compare desktop tags when known, offer
+    // an update for legacy VelaTerm shims installed before `release-tag` existed, and skip cross-scale
+    // comparison for external source-built CLIs.
+    let zcode_path = (kind == SessionKind::Zcode)
+        .then(|| executable_path.as_deref().map(std::path::Path::new))
         .flatten();
-    let latest_version = if kind == SessionKind::Zcode && zcode_release.is_none() {
+    let zcode_release = zcode_path.and_then(super::zcode::installed_release_version);
+    let zcode_legacy_shim = zcode_path.is_some_and(super::zcode::is_legacy_velaterm_shim);
+    let latest_version = if kind == SessionKind::Zcode && zcode_release.is_none() && !zcode_legacy_shim {
         None
     } else {
         super::version::cached_latest(kind)
@@ -950,6 +958,7 @@ fn status_with_settings(
     };
     let update_available = !broken
         && (outdated
+            || (zcode_legacy_shim && latest_version.is_some())
             || super::version::is_newer_than(compare_version, latest_version.as_deref()));
 
     let operation = job_key(kind).and_then(|key| jobs().lock().unwrap().get(key).map(|j| j.snapshot()));
@@ -1372,7 +1381,7 @@ fn download_and_verify_once(
             op.total_bytes = pin.expected_bytes;
         });
     }
-    let client = ureq::AgentBuilder::new()
+    let client = crate::net_proxy::ureq_builder_for(&pin.url)
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(120))
         .build();
@@ -1621,6 +1630,7 @@ fn validate_staged_executable(kind: SessionKind, exe_path: &Path) -> Result<(), 
         .env("NO_COLOR", "1")
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .env("KIMI_CODE_NO_AUTO_UPDATE", "1")
+        .env("DISABLE_AUTOUPDATER", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -1883,6 +1893,7 @@ fn validate_staged_executable_with_node(
         .env("NO_COLOR", "1")
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .env("KIMI_CODE_NO_AUTO_UPDATE", "1")
+        .env("DISABLE_AUTOUPDATER", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -2060,7 +2071,7 @@ fn kill_process_tree(pid: u32) {
 // ── Upstream release metadata resolution ──
 
 fn http_get_text_once(url: &str) -> Result<String, JobFailure> {
-    let response = match ureq::AgentBuilder::new()
+    let response = match crate::net_proxy::ureq_builder_for(url)
         .timeout(Duration::from_secs(25))
         .build()
         .get(url)

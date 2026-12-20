@@ -648,6 +648,18 @@ const zhTW: typeof en = {
   "settings.agentDefaultView": "預設檢視", // Default view
   "settings.agentDefaultViewHint":
     "該智慧體新增會話時開啟的檢視。既有會話維持建立時的檢視。", // Agent default view hint
+  "settings.agentShowInMenu": "在 + 選單中顯示",
+  "settings.agentShowInMenuHint":
+    "在側邊欄新增會話選單中列出此智慧體。關閉後隱藏，既有會話仍會保留並正常運作。",
+  "envVars.label": "環境變數（選填）",
+  "envVars.keyPlaceholder": "變數名稱",
+  "envVars.valuePlaceholder": "變數值（留空表示取消繼承）",
+  "envVars.add": "新增變數",
+  "envVars.remove": "移除變數",
+  "envVars.hint":
+    "在啟動此智慧體或會話時套用（例如設定本機 AI 閘道的 ANTHROPIC_BASE_URL 或 OPENAI_BASE_URL）。值留空會明確取消從 Shell 繼承的同名變數。",
+  "envVars.invalidKey": (k: string) => `無效的環境變數名稱：${k}`,
+  "envVars.protectedKey": (k: string) => `${k} 由 VelaTerm 管理，無法覆寫。`,
   "settings.deepseekApiTitle": "DeepSeek API",
   "settings.deepseekApiDesc":
     "DeepSeek 會話由 OpenCode 驅動。在這裡填入 API 位址與金鑰，所有會話即可共用同一份登入資訊。",
@@ -1119,7 +1131,15 @@ const zhTW: typeof en = {
   "settings.serverRegionGlobal": "國際", // International
   "settings.serverRegionChina": "中國大陸", // Mainland China
   "settings.serverRegionHint":
-    "用於檢查更新、下載及開啟官網。選擇「中國大陸」後改用 velaterm.cn，在中國大陸境內連線更快，提供的版本與國際伺服器完全相同。帳號相關功能一律使用 velaterm.com。",
+    "用於帳號登入、遠端共享、檢查更新、下載及開啟官網。選擇「中國大陸」後改用 velaterm.cn，在中國大陸境內連線更快，並與國際伺服器互通同一帳號與相同版本。",
+  "settings.networkProxy": "HTTP/HTTPS 代理",
+  "settings.networkProxyPlaceholder": "http://127.0.0.1:7890（留空則跟隨系統或環境變數）",
+  "settings.networkNoProxy": "略過代理的位址",
+  "settings.networkNoProxyPlaceholder": "localhost, 127.0.0.1, .corp.local",
+  "settings.networkProxyHint":
+    "套用於 VelaTerm 自身的對外網路請求（更新檢查、智慧體下載、模型目錄與翻譯等）。留空時會自動跟隨環境變數或系統代理；本機迴路連線一律直連。",
+  "settings.networkProxyInvalid": "請輸入有效的 http:// 或 https:// 代理位址，或留空。",
+  "settings.networkProxySaved": "代理設定已儲存。",
   "settings.langAuto": "自動（跟隨系統）", // Auto (system)
   "settings.skillLabel": "Vela 技能",
   "settings.skillInstall": "安裝", // Install
@@ -2505,6 +2525,18 @@ const zhTW: typeof en = {
   "chat.mode.fullAccess": "完整存取",
   "chat.placeholder": "傳訊息給智慧體，可用 /命令、/技能 與 @檔案",
   "chat.command.clearDescription": "封存目前工作階段並開始全新對話",
+  "chat.command.resumeDescription": "恢復目前目錄下的歷史 Claude 對話",
+  "chat.resume.title": "恢復歷史 Claude 對話",
+  "chat.resume.searchPlaceholder": "依標題或會話 ID 篩選…",
+  "chat.resume.empty": "目前目錄下找不到可恢復的 Claude 歷史對話。",
+  "chat.resume.current": "目前",
+  "chat.resume.resuming": "恢復中…",
+  "chat.command.renameDescription": "重新命名目前會話分頁",
+  "chat.command.renameHint": "<新名稱>",
+  "chat.command.renameEmpty": "請在 /rename 後輸入新的會話名稱。",
+  "chat.command.colorDescription": "為目前會話分頁設定顏色（輸入 default 可恢復預設）",
+  "chat.command.colorHint": "<red|blue|green|yellow|purple|orange|pink|cyan|default>",
+  "chat.command.colorInvalid": "請選擇以下顏色之一：red、blue、green、yellow、purple、orange、pink、cyan 或 default。",
   "chat.command.rewindDescription": "從最近一則使用者訊息選擇要回復的內容",
   "chat.command.rewindUnavailable":
     "必須先有已完成的使用者訊息，且目前沒有進行中的回合、佇列訊息或權限要求，才能回復。",

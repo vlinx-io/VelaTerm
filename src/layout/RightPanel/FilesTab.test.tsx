@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FilesTab } from "./FilesTab";
 import { resetFileClipboardForTest } from "./fileClipboard";
+import { DRAG_ENTRIES_TYPE, DRAG_TYPE, draggedFileEntries, draggedPaths } from "../CenterPane/fileDrop";
 
 type Change = { root: string; dirs: string[] | null; git: boolean };
 const mocks = vi.hoisted(() => ({
@@ -794,5 +795,60 @@ describe("Files multi-root folders", () => {
     expect(mocks.list).toHaveBeenCalledWith("/ext");
     expect(mocks.list).not.toHaveBeenCalledWith("/repo");
     expect(screen.getByText("b.ts")).toBeTruthy();
+  });
+
+  it("drags folders, files, and multi-selections with internal file-drop payloads while keeping missing roots non-draggable", async () => {
+    mocks.list.mockImplementation(async (path: string) => {
+      if (path === "/repo") {
+        return [
+          { name: "src", isDir: true, isHidden: false, gitBadge: null },
+          { name: "README.md", isDir: false, isHidden: false, gitBadge: null },
+        ];
+      }
+      if (path === "/gone") throw new Error("No such file or directory (os error 2)");
+      return [];
+    });
+
+    render(<FilesTab rootPath="/repo" rootName="MainRepo" extraRoots={["/gone"]} />);
+    await act(async () => {});
+
+    const srcRow = screen.getByText("src").closest(".file-row") as HTMLElement;
+    const readmeRow = screen.getByText("README.md").closest(".file-row") as HTMLElement;
+    const missingRow = screen.getByText("gone").closest(".file-row") as HTMLElement;
+
+    expect(srcRow.getAttribute("draggable")).toBe("true");
+    expect(readmeRow.getAttribute("draggable")).toBe("true");
+    expect(missingRow.getAttribute("draggable")).toBe("false");
+
+    const makeTransfer = () => {
+      const store = new Map<string, string>();
+      return {
+        effectAllowed: "uninitialized",
+        get types() { return Array.from(store.keys()); },
+        setData: (type: string, value: string) => { store.set(type, value); },
+        getData: (type: string) => store.get(type) ?? "",
+      } as unknown as DataTransfer;
+    };
+
+    // Dragging a single folder populates both structured and path-only drag types without text/plain.
+    const singleTransfer = makeTransfer();
+    fireEvent.dragStart(srcRow, { dataTransfer: singleTransfer });
+    expect(singleTransfer.getData("text/plain")).toBe("");
+    expect(singleTransfer.getData(DRAG_TYPE)).toBe(JSON.stringify(["/repo/src"]));
+    expect(singleTransfer.getData(DRAG_ENTRIES_TYPE)).toBe(
+      JSON.stringify([{ path: "/repo/src", isDir: true }]),
+    );
+
+    // Multi-selecting both rows and dragging one carries the full active selection.
+    fireEvent.click(srcRow);
+    await act(async () => {});
+    fireEvent.click(readmeRow, { ctrlKey: true });
+    const multiTransfer = makeTransfer();
+    fireEvent.dragStart(srcRow, { dataTransfer: multiTransfer });
+    expect(draggedPaths(multiTransfer)).toEqual(["/repo/src", "/repo/README.md"]);
+    expect(draggedFileEntries(multiTransfer)).toEqual([
+      { path: "/repo/src", isDir: true },
+      { path: "/repo/README.md", isDir: false },
+    ]);
   });
 });

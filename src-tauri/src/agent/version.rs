@@ -41,13 +41,19 @@ pub fn for_session(app: &AppCtx, id: &str, check_updates: bool) -> Result<AgentV
     let cli_version = live.unwrap_or_else(|| installed(&bin));
     let opencode_v2 = session.kind.uses_opencode() && super::opencode::is_v2_version(cli_version.as_deref());
     // ZCode's GitHub releases use desktop version tags (e.g. 3.15.x / 4.0.x), while `zcode --version` reports
-    // the bundled CLI version (e.g. 0.17.1). Only compare desktop release versions on the same scale so a
-    // source-built CLI or legacy shim never triggers a false update prompt.
+    // the bundled CLI version (e.g. 0.17.1). Compare desktop releases directly when known, offer an update for
+    // legacy VelaTerm shims created before `release-tag` existed (upgrading writes `release-tag`), and never
+    // compare cross-scale versions for external source-built CLIs.
     let (version, latest, update_available) = if session.kind == SessionKind::Zcode {
-        if let Some(release_ver) = super::zcode::installed_release_version(std::path::Path::new(&bin)) {
+        let bin_path = std::path::Path::new(&bin);
+        if let Some(release_ver) = super::zcode::installed_release_version(bin_path) {
             let latest = latest(SessionKind::Zcode, check_updates);
             let update = newer(Some(&release_ver), latest.version.as_deref());
             (Some(release_ver), latest, update)
+        } else if super::zcode::is_legacy_velaterm_shim(bin_path) {
+            let latest = latest(SessionKind::Zcode, check_updates);
+            let update = latest.version.is_some();
+            (cli_version, latest, update)
         } else {
             (cli_version, Latest::default(), false)
         }
@@ -288,7 +294,7 @@ fn latest(kind: SessionKind, check: bool) -> Latest {
 
 fn fetch(kind: SessionKind) -> Option<String> {
     let (url, field) = source(kind)?;
-    let mut req = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build()
+    let mut req = crate::net_proxy::ureq_builder_for(&url).timeout(Duration::from_secs(8)).build()
         .get(&url).set("User-Agent", "VelaTerm agent version check");
     if field != "_plain_text" {
         req = req.set("Accept", "application/json");
@@ -323,7 +329,7 @@ fn latest_opencode_v2(check: bool) -> Latest {
     let ttl=if entry.version.is_some(){Duration::from_secs(6*3600)}else{Duration::from_secs(300)};
     if check && entry.checked_at.is_none_or(|at|at.elapsed()>=ttl) {
         entry.version=(|| {
-            let response=ureq::get("https://registry.npmjs.org/@opencode-ai/cli/beta")
+            let response=crate::net_proxy::ureq_get("https://registry.npmjs.org/@opencode-ai/cli/beta")
                 .set("User-Agent","VelaTerm agent version check").timeout(Duration::from_secs(8)).call().ok()?;
             let mut bytes=Vec::new();response.into_reader().take(262_145).read_to_end(&mut bytes).ok()?;
             if bytes.len()>262_144{return None;}
@@ -498,8 +504,26 @@ mod tests {
         };
         let app = AppCtx::Headless(Arc::new(HeadlessHost::new(dir.clone(), db)));
 
-        // Without `release-tag`, CLI version 0.18.0 must NEVER be compared against desktop release 4.0.0.
-        let without_tag = for_session(&app, &session.id, false).unwrap();
+        // A legacy VelaTerm shim installed before `release-tag` tracking existed must still prompt to update
+        // so one-click upgrade installs the latest release and writes `release-tag`.
+        let legacy_shim = for_session(&app, &session.id, false).unwrap();
+        assert_eq!(legacy_shim.version.as_deref(), Some("0.18.0"));
+        assert!(legacy_shim.update_available);
+        assert_eq!(legacy_shim.latest_version.as_deref(), Some("4.0.0"));
+        if cfg!(target_os = "macos") {
+            assert!(legacy_shim.update_command.is_some());
+        }
+
+        // An external source-built CLI without `release-tag` must NEVER be compared against desktop release 4.0.0.
+        let external = dir.join("external-zcode");
+        std::fs::write(&external, "#!/bin/sh\necho 0.18.0\n").unwrap();
+        std::fs::set_permissions(&external, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ext_session = {
+            let conn = app.db().conn.lock().unwrap();
+            repo::create_session_full(&conn, &session.project_id, None, "ZCode Ext", SessionKind::Zcode,
+                None, None, None, None, None, None, None, None, None, Some(external.to_str().unwrap()), Some("chat")).unwrap()
+        };
+        let without_tag = for_session(&app, &ext_session.id, false).unwrap();
         assert_eq!(without_tag.version.as_deref(), Some("0.18.0"));
         assert!(!without_tag.update_available);
         assert_eq!(without_tag.latest_version, None);

@@ -191,6 +191,8 @@ fn map_session(row: &Row) -> rusqlite::Result<Session> {
         last_active_at: row.get(27)?,
         // Append attached multi-root directories at index 28.
         extra_roots: parse_extra_roots(row.get(28)?),
+        // Append optional tab tint color (e.g. Claude /color) at index 29.
+        tab_color: row.get(29)?,
         orchestration_role: None,
     })
 }
@@ -200,7 +202,7 @@ const SESSION_COLUMNS: &str = "id, project_id, group_id, name, shell, cwd, env_j
      hotkey, sort_order, created_at, kind, agent_session_id, \
      parent_session_id, collapsed, worktree_path, archived_at, browser_url, agent_args, \
      permission_mode, worktree_base_ref, mark, agent_preset_id, agent_path, engine, collaboration_mode, legacy_agent_session_id, \
-     last_active_at, extra_roots";
+     last_active_at, extra_roots, tab_color";
 
 /// Import an existing directory as a project, using its directory name.
 pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, String> {
@@ -617,6 +619,7 @@ pub fn create_session_identified(
         browser_url: None,
         mark: None,
         extra_roots: Vec::new(),
+        tab_color: None,
         orchestration_role: None,
         last_active_at: None,
         // A preset's launch values are copied here by the caller; this ID is display data only.
@@ -710,6 +713,7 @@ pub fn create_fresh_chat_session(
         browser_url: None,
         mark: source.mark.clone(),
         extra_roots: source.extra_roots.clone(),
+        tab_color: source.tab_color.clone(),
         orchestration_role: None,
         // A fresh line of work starts without activity, even when the source has a timestamp.
         last_active_at: None,
@@ -812,6 +816,7 @@ pub fn persist_session(
         browser_url: None,
         mark: None,
         extra_roots: Vec::new(),
+        tab_color: None,
         orchestration_role: None,
         last_active_at: None,
         sort_order: new_session_sort_order(conn, project_id, group_id, parent_session_id)?,
@@ -1166,6 +1171,50 @@ pub fn get_agent_path(conn: &Connection, id: &str) -> Result<Option<String>, Str
     .optional()
     .map(|opt| opt.flatten())
     .map_err(|e| format!("Failed to read agent path: {e}"))
+}
+
+/// Read this session's per-session custom environment variable map (`sessions.env_json`), if any.
+pub fn get_session_env_json(conn: &Connection, id: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT env_json FROM sessions WHERE id = ?1",
+        params![id],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map(|opt| opt.flatten())
+    .map_err(|e| format!("Failed to read session environment variables: {e}"))
+}
+
+/// Update a session's per-session custom environment variable map (`sessions.env_json`).
+pub fn set_session_env_json(conn: &Connection, id: &str, env_json: Option<&str>) -> Result<(), String> {
+    conn.execute(
+        "UPDATE sessions SET env_json = ?1 WHERE id = ?2",
+        params![env_json, id],
+    )
+    .map_err(|e| format!("Failed to save session environment variables: {e}"))?;
+    Ok(())
+}
+
+/// Read a session's optional tab accent color (`sessions.tab_color`).
+pub fn get_session_tab_color(conn: &Connection, id: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT tab_color FROM sessions WHERE id = ?1",
+        params![id],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map(|opt| opt.flatten())
+    .map_err(|e| format!("Failed to read session tab color: {e}"))
+}
+
+/// Persist or clear a session's tab accent color (`sessions.tab_color`).
+pub fn set_session_tab_color(conn: &Connection, id: &str, color: Option<&str>) -> Result<(), String> {
+    conn.execute(
+        "UPDATE sessions SET tab_color = ?1 WHERE id = ?2",
+        params![color, id],
+    )
+    .map_err(|e| format!("Failed to save session tab color: {e}"))?;
+    Ok(())
 }
 
 /// Read permission mode for inject::permission_flag, returning Ok(None) when absent or unset.
@@ -1605,6 +1654,7 @@ pub fn fork_session(conn: &Connection, source_id: &str) -> Result<Session, Strin
         // A fork continues the same line of work, so it keeps the source's marker.
         mark: source.mark.clone(),
         extra_roots: source.extra_roots.clone(),
+        tab_color: source.tab_color.clone(),
         orchestration_role: None,
         last_active_at: None,
         sort_order: new_session_sort_order(

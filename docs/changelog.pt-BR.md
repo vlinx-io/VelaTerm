@@ -1,3 +1,17 @@
+## v0.3.11 — 2026-12-20
+
+- 🌏 A região China Continental (`velaterm.cn`) agora oferece suporte completo a login de conta, códigos de autorização, compartilhamento Remote e notificações push móveis com reconexão automática de túnel ao trocar de região, além de orientação offline e saída local para recuperação.
+- 🌐 Adicionadas configurações de proxy HTTP/HTTPS e regras de exceção em Configurações ▸ Geral para atualizações, downloads de agentes gerenciados, catálogos de modelos e tradução, mantendo conexões locais de loopback sempre diretas.
+- 🖥️ Agora é possível iniciar o `vela-server` com um único comando `npx @velaterm/server` e parear navegadores ou dispositivos móveis diretamente por meio de links e códigos QR com criptografia ponta a ponta, sem senha e sem etapas extras.
+- 💬 Adicionado `/resume` nas conversas do Claude para pesquisar e retomar conversas anteriores no mesmo diretório, junto com `/rename` para renomear a aba e `/color` para colorir a aba da sessão.
+- 🌿 Projetos de pasta na barra lateral agora exibem worktrees Git existentes como linhas interativas onde você pode criar sessões de agente ou terminal diretamente no worktree e executar ações de branch, sincronização, mesclagem e remoção pelo menu de contexto.
+- ⚙️ Adicionadas variáveis de ambiente personalizadas por agente e por sessão (valores em branco removem variáveis herdadas, com mascaramento no acesso remoto) em todos os agentes de conversa e terminal, além de uma opção em Configurações ▸ Agentes para ocultar agentes não utilizados no menu `+` da barra lateral.
+- 📎 Agora você pode arrastar arquivos ou pastas — inclusive seleções múltiplas — do painel Arquivos diretamente para o campo de entrada da conversa para inserir menções `@file` (segure `Shift` para caminhos absolutos).
+- 🧭 Redesenhados os indicadores de espera da orquestração em três ícones distintos sem borda (aguardando subtarefas, reportado e aguardando sessão pai), adicionada a opção «Recolher etapas do agente por padrão» em Configurações ▸ Conversa e exibidas as tarefas em segundo plano ativas nas sessões executoras bloqueadas.
+- ⚡ Aprimoradas as conversas do ZCode para preservar o histórico visível ao enviar uma mensagem logo após reabrir, retornar automaticamente à configuração integrada caso a remota seja incompatível e oferecer atualização em um clique para instalações anteriores do VelaTerm.
+- ⌨️ Ancorada a pré-visualização de composição IME do terminal exatamente na posição do cursor, concluídos blocos de código Markdown de forma confiável após composição IME no editor de conversa e adicionada memória de aprovação de aplicativos por sessão para o Codex Computer Use.
+- 🛠️ Permitida a reciclagem de abas inativas já visualizadas ao atingir o limite de abas em segundo plano, o arraste de sessões para projetos ou grupos passou a respeitar «Novas sessões no topo», runtimes gerenciados do Claude deixam de se autoatualizar fora de controle e o Thin LTO foi ativado para reduzir o tamanho dos binários de lançamento.
+
 ## v0.3.10 — 2026-12-13
 
 - ⏰ Adicionadas tarefas agendadas integradas com área dedicada na barra de atividades e CLI `vcron` para executar comandos shell ou sessões nativas de agentes de IA (incluindo Antigravity, Claude, Codex e todos os agentes com visualização de conversa) em agendamentos cron, por intervalo ou únicos, com compensação de execuções perdidas.

@@ -66,6 +66,7 @@ coverage/
 
 # Local vela-server build output for the lightweight SSH remote server.
 /dist-server/
+/dist-npm/
 
 marketing
 vlx-term-server

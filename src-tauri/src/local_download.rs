@@ -165,7 +165,7 @@ fn fetch<R: Runtime>(
     cancel: &AtomicBool,
     progress: &mut Progress,
 ) -> Result<(), Stop> {
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::net_proxy::ureq_builder_for(source.as_str())
         .timeout_connect(Duration::from_secs(10))
         // A stalled stream fails rather than hanging; it also bounds how long a cancel waits on a blocked read.
         .timeout_read(Duration::from_secs(30))

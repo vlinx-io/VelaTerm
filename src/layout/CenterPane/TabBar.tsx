@@ -972,6 +972,7 @@ export function TabBar() {
             key={tabKey}
             ref={(el) => { tabRefs.current[tabKey] = el; }}
             className={tabClass(tabKey, isActive)}
+            data-tab-color={session.tabColor || undefined}
             title={pathTitle}
             onClick={() => setActiveTab(tabId)}
             onContextMenu={(e) => openTabMenu(e, tabKey)}

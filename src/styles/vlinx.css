@@ -73,6 +73,7 @@
   --text: oklch(0.93 0.004 260);
   --text-on-accent: #fff;
   --accent-green-swatch: #3fcf8e;
+  --slate: oklch(0.73 0.045 250);
 }
 /* Light startup fallback used only before data-theme is written. Equal specificity lets the later
    [data-theme] rules override it after initialization. */
@@ -82,6 +83,7 @@
     --opencode-brand-color: #3b82f6;
     --antigravity-stop-1: #4285f4; --antigravity-stop-2: #4285f4; --antigravity-stop-3: #4285f4;
     --antigravity-stop-4: #4285f4; --antigravity-stop-5: #4285f4;
+    --slate: oklch(0.5 0.045 250);
   }
 }
 /* Unified UI typography ladder anchored to --ui-fs. Shared with .m-app so mobile's root
@@ -135,7 +137,7 @@
   --term-out: oklch(0.78 0.006 260);
   --green: oklch(0.78 0.14 158); --yellow: oklch(0.82 0.13 90);
   --red: oklch(0.7 0.16 22); --cyan: oklch(0.78 0.1 215); --mag: oklch(0.74 0.13 320);
-  --blue: oklch(0.72 0.13 250);
+  --blue: oklch(0.72 0.13 250); --slate: oklch(0.73 0.045 250);
   /* Muted file-type colors for Files outline icons, with reduced chroma for dark themes. */
   --c-blue: oklch(0.72 0.08 250); --c-yellow: oklch(0.82 0.07 90); --c-cyan: oklch(0.78 0.06 215);
   --c-mag: oklch(0.74 0.07 320); --c-red: oklch(0.7 0.09 22); --c-green: oklch(0.78 0.08 158);
@@ -169,7 +171,7 @@
   --term-out: oklch(0.4 0.008 260);
   --green: oklch(0.58 0.14 158); --yellow: oklch(0.62 0.13 75);
   --red: oklch(0.56 0.18 25); --cyan: oklch(0.55 0.1 230); --mag: oklch(0.55 0.15 320);
-  --blue: oklch(0.55 0.14 250);
+  --blue: oklch(0.55 0.14 250); --slate: oklch(0.5 0.045 250);
   /* Muted file-type colors with lower lightness for contrast in the light theme. */
   --c-blue: oklch(0.55 0.09 250); --c-yellow: oklch(0.6 0.08 75); --c-cyan: oklch(0.55 0.07 230);
   --c-mag: oklch(0.55 0.09 320); --c-red: oklch(0.56 0.11 25); --c-green: oklch(0.55 0.09 158);
@@ -744,12 +746,29 @@ svg { display: block; }
 .row .add { width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center; }
 .row .add:hover { background: var(--bg-active); color: var(--accent); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+/* Keep 8px status dots centered on the same vertical axis as 14px workflow glyphs inside sidebar rows. */
+.row > .status-dot { margin: 0 3px; }
 /* Status colors: ready blue, working pulsing green, attention pulsing yellow, replied magenta. */
 .st-ready { background: var(--blue); }
 .st-working { background: var(--green); box-shadow: 0 0 0 2px var(--accent-soft); }
 .st-attention { background: var(--yellow); }
 .st-waiting { background: var(--mag); }
-.st-workflow-wait { box-sizing: border-box; background: transparent; border: 1.5px solid var(--status-workflow-wait); }
+/* Borderless workflow indicators: cyan waving dots (awaiting children), steady green check (reported),
+   and slate-blue hourglass (standby / awaiting parent). */
+.status-glyph { width: 14px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.st-workflow-children { gap: 2px; color: var(--status-workflow-children); }
+.st-workflow-children i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; display: block; animation: workflow-dot-wave 1.5s ease-in-out infinite; }
+.st-workflow-children i:nth-child(2) { animation-delay: 0.22s; }
+.st-workflow-children i:nth-child(3) { animation-delay: 0.44s; }
+.st-workflow-reported { color: var(--status-workflow-reported); }
+.st-workflow-standby { color: var(--status-workflow-standby); }
+@keyframes workflow-dot-wave {
+  0%, 100% { opacity: 0.35; transform: translateY(0); }
+  45%      { opacity: 1;    transform: translateY(-1.5px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-workflow-children i { animation: none; opacity: 0.9; }
+}
 .st-background { background: var(--cyan); }
 .st-idle { background: var(--text-faint); }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
@@ -796,6 +815,20 @@ svg { display: block; }
 .tab:hover { background: var(--bg-hover); color: var(--text-mid); }
 .tab.on { background: var(--bg-0); color: var(--text); }
 .tab.on::after { content:""; position:absolute; left:0; right:0; top:0; height:2px; background: var(--accent); }
+/* Claude /color tab tinting (#229): subtle surface tint + straight-line top rail. */
+.tab[data-tab-color="red"] { --tab-tint: #e5534b; }
+.tab[data-tab-color="blue"] { --tab-tint: #4c8dff; }
+.tab[data-tab-color="green"] { --tab-tint: #3fb950; }
+.tab[data-tab-color="yellow"] { --tab-tint: #d29922; }
+.tab[data-tab-color="purple"] { --tab-tint: #a371f7; }
+.tab[data-tab-color="orange"] { --tab-tint: #f0883e; }
+.tab[data-tab-color="pink"] { --tab-tint: #db61a2; }
+.tab[data-tab-color="cyan"] { --tab-tint: #39c5cf; }
+.tab[data-tab-color] { background: color-mix(in srgb, var(--tab-tint) 11%, transparent); }
+.tab[data-tab-color]:hover { background: color-mix(in srgb, var(--tab-tint) 17%, var(--bg-hover)); }
+.tab[data-tab-color]::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; border-radius: 0; background: color-mix(in srgb, var(--tab-tint) 65%, transparent); }
+.tab[data-tab-color].on { background: color-mix(in srgb, var(--tab-tint) 20%, var(--bg-0)); color: var(--text); }
+.tab[data-tab-color].on::after { background: var(--tab-tint); }
 .tab .tnm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab .x { width: 20px; height: 20px; border-radius: 4px; display: grid; place-items: center; color: var(--text-faint); flex: none; }
 .tab .x:hover { background: var(--bg-active); color: var(--text); }

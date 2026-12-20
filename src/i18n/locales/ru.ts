@@ -661,6 +661,18 @@ const ru: typeof en = {
   "settings.agentDefaultView": "Вид по умолчанию", // Default view
   "settings.agentDefaultViewHint":
     "Вид, в котором открываются новые сессии этого агента. Уже созданные сессии сохраняют вид, с которым были созданы.", // Agent default view hint
+  "settings.agentShowInMenu": "Показывать в меню +",
+  "settings.agentShowInMenuHint":
+    "Отображать этого агента в меню создания сессии на боковой панели. При скрытии существующие сессии остаются видимыми и продолжают работать.",
+  "envVars.label": "Переменные окружения (необязательно)",
+  "envVars.keyPlaceholder": "ИМЯ_ПЕРЕМЕННОЙ",
+  "envVars.valuePlaceholder": "Значение (пусто — сбросить)",
+  "envVars.add": "Добавить переменную",
+  "envVars.remove": "Удалить переменную",
+  "envVars.hint":
+    "Применяются при запуске агента или сессии (например, ANTHROPIC_BASE_URL или OPENAI_BASE_URL для локального AI-шлюза). Пустое значение удаляет унаследованную переменную из оболочки.",
+  "envVars.invalidKey": (k: string) => `Недопустимое имя переменной: ${k}`,
+  "envVars.protectedKey": (k: string) => `Переменная ${k} управляется VelaTerm и не может быть переопределена.`,
   "settings.deepseekApiTitle": "DeepSeek API",
   "settings.deepseekApiDesc":
     "Диалоги DeepSeek работают через OpenCode. Укажите здесь адрес и ключ API, чтобы все диалоги использовали одни и те же учётные данные.",
@@ -1137,7 +1149,15 @@ const ru: typeof en = {
   "settings.serverRegionGlobal": "Международный", // International
   "settings.serverRegionChina": "Материковый Китай", // Mainland China
   "settings.serverRegionHint":
-    "Используется для проверки обновлений, загрузок и ссылок на сайт. При выборе «Материковый Китай» VelaTerm использует velaterm.cn: из Китая он доступен быстрее и предлагает те же версии. Функции учётной записи всегда используют velaterm.com.",
+    "Используется для входа в учётную запись, удалённого доступа, проверки обновлений, загрузок и ссылок на сайт. При выборе «Материковый Китай» VelaTerm использует velaterm.cn: из Китая он доступен быстрее и работает с той же учётной записью и теми же версиями.",
+  "settings.networkProxy": "HTTP/HTTPS-прокси",
+  "settings.networkProxyPlaceholder": "http://127.0.0.1:7890 (пусто — системные настройки)",
+  "settings.networkNoProxy": "Исключения прокси",
+  "settings.networkNoProxyPlaceholder": "localhost, 127.0.0.1, .corp.local",
+  "settings.networkProxyHint":
+    "Применяется к исходящим запросам VelaTerm (обновления, загрузка агентов, каталог моделей и перевод). Если оставить пустым, используются переменные окружения или системный прокси. Локальные адреса всегда подключаются напрямую.",
+  "settings.networkProxyInvalid": "Введите корректный URL прокси http:// или https:// либо оставьте поле пустым.",
+  "settings.networkProxySaved": "Настройки прокси сохранены.",
   "settings.langAuto": "Авто (система)", // Auto (system)
   "settings.skillLabel": "Vela Skills",
   "settings.skillInstall": "Install", // Install
@@ -2583,6 +2603,18 @@ const ru: typeof en = {
   "chat.mode.fullAccess": "Полный доступ",
   "chat.placeholder": "Сообщение агенту, доступны /команды, /навыки и @файлы",
   "chat.command.clearDescription": "Архивировать эту сессию и начать новый диалог",
+  "chat.command.resumeDescription": "Возобновить предыдущий диалог Claude в этом каталоге",
+  "chat.resume.title": "Возобновить предыдущий диалог Claude",
+  "chat.resume.searchPlaceholder": "Фильтр по названию или ID диалога…",
+  "chat.resume.empty": "Предыдущие диалоги Claude для этого каталога не найдены.",
+  "chat.resume.current": "Текущий",
+  "chat.resume.resuming": "Возобновление…",
+  "chat.command.renameDescription": "Переименовать вкладку этой сессии",
+  "chat.command.renameHint": "<новое имя>",
+  "chat.command.renameEmpty": "Укажите новое имя после /rename.",
+  "chat.command.colorDescription": "Окрасить вкладку этой сессии (default — сбросить)",
+  "chat.command.colorHint": "<red|blue|green|yellow|purple|orange|pink|cyan|default>",
+  "chat.command.colorInvalid": "Выберите один из вариантов: red, blue, green, yellow, purple, orange, pink, cyan или default.",
   "chat.command.rewindDescription": "Выбрать, что откатить от последнего сообщения пользователя",
   "chat.command.rewindUnavailable":
     "Для отката нужно завершённое сообщение пользователя; не должно быть активного хода, сообщений в очереди или запросов разрешений.",

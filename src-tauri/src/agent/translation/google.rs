@@ -89,7 +89,7 @@ fn translate_at(protected: &text::Protected,source: &str,target: &str,endpoint: 
     let deadline=Instant::now()+Duration::from_secs(90);
     let mut url=url::Url::parse(endpoint).map_err(|_|"translation:url")?;
     url.query_pairs_mut().append_pair("sl",source).append_pair("tl",if target=="pt-BR" {"pt"} else {target});
-    let agent=ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).redirects(0).build();
+    let agent=crate::net_proxy::ureq_builder_for(endpoint).timeout(Duration::from_secs(10)).redirects(0).build();
     let mut fragments=fragments(protected);
     let pending:Vec<_>=fragments.iter().enumerate().filter_map(|(index,f)|(!f.query.is_empty()).then_some(index)).collect();
     let mut detected=source.to_string();let mut offset=0;

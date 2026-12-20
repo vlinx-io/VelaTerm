@@ -19,7 +19,7 @@ pub enum AuthCodeInput {
     name = "vela-server",
     version = crate::VERSION,
     about = "VelaTerm headless server and daemon CLI",
-    long_about = "Run and manage VelaTerm Server on Linux, macOS, and Windows — connect through your VelaTerm account relay, host the browser workspace over HTTPS/E2EE, or run both."
+    long_about = "Run `vela-server` with no arguments to start the background HTTPS workspace server immediately with a direct browser pairing link (pass `--qr` to also display a terminal QR code), with optional VelaTerm account relay."
 )]
 pub struct Cli {
     /// Server data directory (overrides VELA_DATA_DIR / VELA_HOME)
@@ -65,6 +65,10 @@ pub struct Cli {
     /// Read a one-time authorization code from standard input
     #[arg(long = "code-stdin", global = true)]
     pub code_stdin: bool,
+
+    /// Display a terminal QR code for the pairing link below the startup summary
+    #[arg(long)]
+    pub qr: bool,
 
     #[command(subcommand)]
     pub command: Option<Commands>,
@@ -549,6 +553,26 @@ mod tests {
         // `--code=` with an empty value must fail validation.
         let empty = parse_argv(&["link", "--code="]).unwrap();
         assert!(empty.auth_code_input().is_err());
+    }
+
+    #[test]
+    fn parses_top_level_and_subcommand_qr_flags_without_conflict() {
+        let bare = parse_argv(&[]).unwrap();
+        assert!(!bare.qr);
+
+        let with_qr = parse_argv(&["--qr"]).unwrap();
+        assert!(with_qr.qr);
+        assert!(with_qr.command.is_none());
+
+        let start_qr = parse_argv(&["start", "--qr"]).unwrap();
+        assert!(!start_qr.qr);
+        assert!(matches!(start_qr.command, Some(Commands::Start(ref a)) if a.qr));
+
+        let show_qr = parse_argv(&["pairing", "show", "--qr"]).unwrap();
+        assert!(matches!(
+            show_qr.command,
+            Some(Commands::Pairing { action: PairingAction::Show { qr: true, .. } })
+        ));
     }
 
     #[test]

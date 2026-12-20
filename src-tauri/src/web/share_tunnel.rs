@@ -26,7 +26,10 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex, OnceLock,
+};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -34,6 +37,29 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// Tracks data directories whose outbound relay WebSocket is currently established.
 static CONNECTED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+/// Generation counter incremented whenever the selected server region changes so live tunnels
+/// and backoff timers reconnect immediately to the new region's endpoint.
+static REGION_GENERATION: AtomicU64 = AtomicU64::new(0);
+static REGION_NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
+
+/// Signals running relay tunnels to switch immediately to the newly selected server region.
+pub fn notify_region_changed() {
+    REGION_GENERATION.fetch_add(1, Ordering::SeqCst);
+    if let Some(notify) = REGION_NOTIFY.get() {
+        notify.notify_waiters();
+    }
+}
+
+async fn wait_region_change(seen: u64) {
+    let notify = REGION_NOTIFY.get_or_init(tokio::sync::Notify::new);
+    loop {
+        let notified = notify.notified();
+        if REGION_GENERATION.load(Ordering::SeqCst) != seen {
+            return;
+        }
+        notified.await;
+    }
+}
 
 struct ConnectedGuard(Option<PathBuf>);
 
@@ -119,20 +145,42 @@ pub fn start(
 
 /// Reconnect loop: dial, serve until the socket drops, then back off and retry while the account stays
 /// linked. A missing or replaced configuration file ends the loop so a logged-out device stops dialing.
+/// Changing the server region interrupts either an active tunnel or the backoff delay so it reconnects
+/// immediately to the selected region's origin.
 async fn run(app: AppCtx, origin: String, token: String, share_port: u16, tunnel_secret: String) {
     let mut backoff = 1u64;
     loop {
-        match connect_once(&app, &origin, &token, share_port, &tunnel_secret).await {
-            Ok(()) => backoff = 1,
-            Err(e) => {
+        let generation = REGION_GENERATION.load(Ordering::SeqCst);
+        let active_origin = super::public_relay::account_origin(&app)
+            .unwrap_or_else(|| origin.clone());
+        let outcome = tokio::select! {
+            result = connect_once(&app, &active_origin, &token, share_port, &tunnel_secret) => Some(result),
+            _ = wait_region_change(generation) => None,
+        };
+        match outcome {
+            None => {
+                backoff = 1;
+                if !config_matches(&app, &token) {
+                    return;
+                }
+                continue;
+            }
+            Some(Ok(())) => backoff = 1,
+            Some(Err(e)) => {
                 crate::diagnostic_warn!("share tunnel disconnected: {e}");
             }
         }
         if !config_matches(&app, &token) {
             return;
         }
-        tokio::time::sleep(Duration::from_secs(backoff)).await;
-        backoff = (backoff * 2).min(30);
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(backoff)) => {
+                backoff = (backoff * 2).min(30);
+            }
+            _ = wait_region_change(generation) => {
+                backoff = 1;
+            }
+        }
     }
 }
 

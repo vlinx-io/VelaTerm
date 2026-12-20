@@ -163,5 +163,9 @@
   "authCode.invalid": "The authorization code is invalid or expired. Check the code or generate a new one.",
   "authCode.invalidRequest": "Unable to sign in with this device configuration. Please try again.",
   "authCode.alreadyLinked": "This device is already signed in. Refresh the panel to view your account.",
-  "authCode.authRequired": "Your sign-in session is no longer valid. Please sign in again."
+  "authCode.authRequired": "Your sign-in session is no longer valid. Please sign in again.",
+  "account.offlineTitle": "Account service unreachable",
+  "account.offlineBody": "This device is signed in, but VelaTerm could not reach {server}. Check your network connection or server setting in Settings, then try again.",
+  "account.signOutLocal": "Sign out on this device",
+  "account.signOutLocalHint": "Signing out locally clears this device's saved credential without contacting the server."
 }

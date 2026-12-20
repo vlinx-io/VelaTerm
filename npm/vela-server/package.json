@@ -1,0 +1,43 @@
+{
+  "name": "@velaterm/server",
+  "version": "0.3.11",
+  "description": "Headless daemon and CLI for VelaTerm remote sessions and AI coding agents",
+  "license": "MIT",
+  "author": "VLINX Software",
+  "type": "commonjs",
+  "homepage": "https://velaterm.com/docs/vela-server",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vlinx-io/VelaTerm.git",
+    "directory": "npm/vela-server"
+  },
+  "bugs": {
+    "url": "https://github.com/vlinx-io/VelaTerm/issues"
+  },
+  "keywords": [
+    "velaterm",
+    "vela-server",
+    "terminal",
+    "cli",
+    "daemon",
+    "remote",
+    "ai-agent"
+  ],
+  "bin": {
+    "vela-server": "bin/vela-server.js"
+  },
+  "scripts": {
+    "postinstall": "node ./lib/postinstall.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

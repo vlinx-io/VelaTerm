@@ -2086,6 +2086,10 @@ impl ChatManager {
             // Scrub inherited COPILOT_ALLOW_ALL so `default` permission mode still asks for approval.
             cmd.env_remove("COPILOT_ALLOW_ALL");
         }
+        if kind == SessionKind::Claude && crate::agent::managed::is_managed_binary(app, bin) {
+            // Keep Claude Code's own self-updater from racing with VelaTerm's managed runtime.
+            cmd.env("DISABLE_AUTOUPDATER", "1");
+        }
         if kind == SessionKind::Kimi {
             cmd.env("KIMI_CODE_NO_AUTO_UPDATE", "1");
         }
@@ -2099,6 +2103,10 @@ impl ChatManager {
             // Prevent headless RPC sessions from hanging on interactive PTY bash overlays.
             cmd.env("PI_NO_PTY", "1");
         }
+        // Apply per-kind and per-session user environment variables (local AI gateways, custom API
+        // endpoints, empty-value unsets) across all chat-engine agents including Antigravity.
+        let user_env = crate::agent::env_vars::resolve_for_session(app, session_id, kind);
+        crate::agent::env_vars::apply_to_std_command(&mut cmd, &user_env);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
         let (service_tier, personality) = {
@@ -2111,6 +2119,9 @@ impl ChatManager {
         crate::agent::executable::prepare_command(&mut cmd, bin);
         // Read with the environment the agent gets, which decides where its account is kept.
         let zcode_account = (kind == SessionKind::Zcode).then(|| crate::agent::zcode_account::Account::for_command(&cmd)).flatten();
+        let zcode_remote_builtin = (kind == SessionKind::Zcode)
+            .then(|| crate::agent::zcode::active_remote_builtin(bin, &cmd))
+            .flatten();
         let zcode_cached_models = (kind == SessionKind::Zcode)
             .then(|| crate::agent::zcode::peek_cached_models(bin, &cmd))
             .flatten()
@@ -2193,7 +2204,7 @@ impl ChatManager {
             codex_pending_child_events: Mutex::new(HashMap::new()),
             opencode: Mutex::new(opencode::OpencodeState::default()),
             pi: Mutex::new(pi::PiState::default()),
-            zcode: Mutex::new(zcode::ZcodeState::default()),
+            zcode: Mutex::new(zcode::ZcodeState::with_remote_builtin(zcode_remote_builtin)),
             acp: Mutex::new(acp::AcpState::with_antigravity_launch(
                 (kind == SessionKind::Antigravity)
                     .then(crate::agent::antigravity::auth_epoch)
@@ -2265,6 +2276,8 @@ impl ChatManager {
 
         if let Some(native) = resume.filter(|_| acp_protocol::supported(kind)) {
             acp::prefill(app, &proc, native);
+        } else if let Some(native) = resume.filter(|_| kind == SessionKind::Zcode && !fork) {
+            zcode::prefill(&proc, native);
         }
 
         let restored_auth = self.sessions.lock().unwrap().get(session_id)
@@ -5318,6 +5331,13 @@ fn spawn_stdout_reader(
         emit_queue(&app, &session_id, &proc);
         let stderr = proc.stderr.lock().unwrap().clone();
         let released = proc.released.load(Ordering::Relaxed);
+        if proc.kind == SessionKind::Zcode && !released && code != 0
+            && crate::agent::zcode::is_builtin_release_error(&stderr)
+        {
+            if let Some(bad) = proc.zcode.lock().unwrap().remote_builtin.take() {
+                crate::agent::zcode::mark_builtin_incompatible(&proc.bin, &bad);
+            }
+        }
         emit(
             &app,
             &session_id,
@@ -5635,6 +5655,7 @@ fn handle_line(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, line: &s
         }
         Incoming::LocalCommand { id, text } => {
             proc.timeline.lock().unwrap().upsert(ChatRow::Command { id, text });
+            crate::agent::server::sync_claude_meta_from_disk(app, session_id);
         }
         Incoming::User { message, parent } => {
             handle_tool_results(proc, &message, parent.as_deref())
@@ -9510,6 +9531,141 @@ mod tests {
         stdout.read_line(&mut line).unwrap();
         let catalog_req: Value = serde_json::from_str(line.trim()).unwrap();
         assert_eq!(catalog_req["method"], "session/create");
+    }
+
+    /// Reopening a ZCode conversation prefills its recorded history before the startup reset so a message
+    /// parked during handshake never blanks the timeline down to just that last message; when the V4
+    /// snapshot arrives it swaps out the prefilled rows atomically without duplicates, and paged older
+    /// rows from `rowsRange` still prepend in front of the snapshot window.
+    #[test]
+    fn zcode_resumed_prefill_keeps_history_visible_during_parked_send_and_pages_older_rows() {
+        use std::io::BufRead as _;
+        let app = ctx("zcode-prefill-parked-history");
+        let mut proc = inert_process(SessionKind::Zcode);
+        Arc::get_mut(&mut proc).unwrap().cwd = Some("/w".into());
+        *proc.agent_session_id.lock().unwrap() = Some("sess_1".into());
+        proc.ready.store(false, Ordering::Relaxed);
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        *proc.stdin.lock().unwrap() = Some(child.stdin.take().unwrap());
+        *proc.child.lock().unwrap() = child;
+        app.chat().sessions.lock().unwrap().insert("s".into(), proc.clone());
+
+        zcode::test_prefill(&proc, vec![
+            ChatRow::User { id: "h-0".into(), text: "older".into(), images: Vec::new(), at: None },
+            ChatRow::Assistant { id: "h-1".into(), text: "old reply".into(), streaming: false, at: None, duration_ms: None, model: None },
+            ChatRow::User { id: "h-2".into(), text: "earlier".into(), images: Vec::new(), at: None },
+            ChatRow::Assistant { id: "h-3".into(), text: "reply".into(), streaming: false, at: None, duration_ms: None, model: None },
+        ]);
+        let initial_reset = reset_event(&proc);
+        assert_eq!(initial_reset["rows"].as_array().unwrap().len(), 4, "startup reset preserves prefilled history");
+
+        // Sending while still handshaking appends after the prefilled history instead of showing only the new prompt.
+        let delivery = app.chat().send(&app, "s", "follow up", vec![], "queue").unwrap();
+        assert_eq!(delivery, "sent");
+        {
+            let rows = &proc.timeline.lock().unwrap().rows;
+            assert_eq!(rows.len(), 5, "all prefilled messages stay visible above the parked prompt");
+            assert_eq!(rows[0].id(), "h-0");
+            assert_eq!(rows[3].id(), "h-3");
+            assert!(matches!(&rows[4], ChatRow::User { text, .. } if text == "follow up"));
+        }
+
+        // Subscribe and deliver a trailing-window snapshot (`totalCount > window.len()`).
+        zcode::bootstrap(&proc, None, false);
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let cap_req: Value = serde_json::from_str(line.trim()).unwrap();
+        zcode::handle_line(&app, "s", &proc, &json!({"id": cap_req["id"], "result": {}}).to_string());
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        let sub_req: Value = serde_json::from_str(line.trim()).unwrap();
+        zcode::handle_line(&app, "s", &proc, &json!({"id": sub_req["id"], "result": {"ack": {"subscriptionId": "sub-1", "logEpoch": "e1"}}}).to_string());
+
+        let snapshot = json!({"method":"v4/conversation/frame","params":{"wireVersion":3,"kind":"complete",
+            "frame":{"topic":"conversation/sess_1","fromSeq":0,"toSeq":2,"payload":{"kind":"snapshot","snapshot":{
+                "revision":5,"logEpoch":"e1","control":{"phase":"idle","lastError":null},"pendingInteractions":[],
+                "rows":{"window":[
+                    {"rowId":3,"kind":"userInput","origin":"realUser","text":"earlier","visibility":"visible"},
+                    {"rowId":4,"kind":"assistantText","text":"reply","state":"complete","visibility":"visible"},
+                ],"totalCount":4}}}}}}).to_string();
+        zcode::handle_line(&app, "s", &proc, &snapshot);
+
+        // Immediately after the snapshot, offline `h-*` rows are gone (no duplicates) and the parked prompt is last.
+        {
+            let rows = &proc.timeline.lock().unwrap().rows;
+            assert!(!rows.iter().any(|row| row.id().starts_with("h-")), "prefilled rows must not duplicate V4 rows");
+            assert!(rows.iter().any(|row| row.id() == "z-3"));
+            assert!(rows.iter().any(|row| row.id() == "z-4"));
+            assert!(matches!(rows.last(), Some(ChatRow::User { text, .. }) if text == "follow up"));
+        }
+
+        // Answer `v4/conversation/rowsRange` and `v4/command` (`sendText`) in whichever order worker threads write them.
+        let mut answered_rows_range = false;
+        let mut answered_send = false;
+        while !answered_rows_range || !answered_send {
+            line.clear();
+            stdout.read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(line.trim()).unwrap();
+            match req["method"].as_str() {
+                Some("v4/conversation/rowsRange") => {
+                    assert_eq!(req["params"]["beforeRowId"], 3);
+                    zcode::handle_line(&app, "s", &proc, &json!({
+                        "id": req["id"],
+                        "result": {
+                            "hasMore": false,
+                            "rows": [
+                                {"rowId":1,"kind":"userInput","origin":"realUser","text":"older","visibility":"visible"},
+                                {"rowId":2,"kind":"assistantText","text":"old reply","state":"complete","visibility":"visible"},
+                            ]
+                        }
+                    }).to_string());
+                    answered_rows_range = true;
+                }
+                Some("v4/command") => {
+                    zcode::handle_line(&app, "s", &proc, &json!({"id": req["id"], "result": {"status": "accepted"}}).to_string());
+                    answered_send = true;
+                }
+                _ => {}
+            }
+        }
+
+        // Older paged rows must prepend cleanly in front of the snapshot window even after `replace_all`.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            let ids: Vec<String> = proc.timeline.lock().unwrap().rows.iter().map(|row| row.id().to_string()).collect();
+            if ids.len() == 5 {
+                assert_eq!(&ids[..4], ["z-1", "z-2", "z-3", "z-4"]);
+                assert!(matches!(&proc.timeline.lock().unwrap().rows[4], ChatRow::User { text, .. } if text == "follow up"));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("older paged rows were not prepended; timeline ids: {:?}", proc.timeline.lock().unwrap().rows.iter().map(|r| r.id().to_string()).collect::<Vec<_>>());
+    }
+
+    /// Even when no message was parked during startup, the first V4 snapshot swaps out prefilled offline
+    /// rows cleanly instead of duplicating them beside the live `z-*` rows.
+    #[test]
+    fn zcode_resumed_prefill_replaces_offline_rows_without_parked_prompt() {
+        let app = ctx("zcode-prefill-no-parked");
+        let proc = inert_process(SessionKind::Zcode);
+        *proc.agent_session_id.lock().unwrap() = Some("sess_1".into());
+        zcode::test_prefill(&proc, vec![
+            ChatRow::User { id: "h-0".into(), text: "earlier".into(), images: Vec::new(), at: None },
+            ChatRow::Assistant { id: "h-1".into(), text: "reply".into(), streaming: false, at: None, duration_ms: None, model: None },
+        ]);
+        let snapshot = json!({"method":"v4/conversation/frame","params":{"wireVersion":3,"kind":"complete",
+            "frame":{"topic":"conversation/sess_1","fromSeq":0,"toSeq":2,"payload":{"kind":"snapshot","snapshot":{
+                "revision":5,"logEpoch":"e1","control":{"phase":"idle","lastError":null},"pendingInteractions":[],
+                "rows":{"window":[
+                    {"rowId":1,"kind":"userInput","origin":"realUser","text":"earlier","visibility":"visible"},
+                    {"rowId":2,"kind":"assistantText","text":"reply","state":"complete","visibility":"visible"},
+                ],"totalCount":2}}}}}}).to_string();
+        zcode::handle_line(&app, "s", &proc, &snapshot);
+
+        let ids: Vec<String> = proc.timeline.lock().unwrap().rows.iter().map(|row| row.id().to_string()).collect();
+        assert_eq!(ids, ["z-1", "z-2"], "offline prefilled rows must be replaced cleanly by V4 rows");
     }
 
     /// A failed `v4/conversation/subscribe` aborts startup, returns the parked prompt, and stops the dead

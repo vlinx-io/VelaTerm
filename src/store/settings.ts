@@ -60,6 +60,41 @@ export interface AgentDefaultConfig {
   /** View a new session of this agent opens in. Missing uses the agent's built-in default
    * (`defaultEngineFor`): conversation for Claude/Codex/Antigravity, terminal for other agents. */
   engine?: SessionEngine;
+  /** Whether this agent appears in the sidebar "+" new-session menu. Missing or true means shown;
+   * false hides it from quick shortcuts and the agent submenu while leaving existing sessions intact. */
+  showInMenu?: boolean;
+  /** Default environment variables applied to sessions of this agent kind (empty value unsets). */
+  env?: Record<string, string>;
+}
+
+/** Normalize a user-provided env map for persistence: trims keys, drops invalid/protected entries,
+ * and keeps empty-string values (which mean `env_remove`). Returns undefined when empty. */
+export function sanitizeEnvMap(env?: Record<string, string>): Record<string, string> | undefined {
+  if (!env || typeof env !== "object") return undefined;
+  const out: Record<string, string> = {};
+  for (const [rawK, rawV] of Object.entries(env)) {
+    const k = rawK.trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) continue;
+    const upper = k.toUpperCase();
+    if (
+      upper.startsWith("VLX_") ||
+      upper.startsWith("DYLD_") ||
+      ["PATH", "TERM", "HOME", "USER", "USERNAME", "SHELL", "LANG", "LC_ALL", "LD_PRELOAD", "LD_LIBRARY_PATH", "TMPDIR", "TEMP", "TMP", "COMSPEC", "SYSTEMROOT"].includes(upper)
+    ) {
+      continue;
+    }
+    if (typeof rawV !== "string") continue;
+    out[k] = rawV.replace(/[\r\n\0]/g, "");
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Whether an agent kind is shown in the sidebar "+" new-session menu (true by default). */
+export function isAgentShownInMenu(
+  kind: string,
+  agentDefaults: Record<string, AgentDefaultConfig>,
+): boolean {
+  return agentDefaults[kind]?.showInMenu !== false;
 }
 
 /** View a newly created session of this agent opens in: its saved per-agent choice, then its built-in

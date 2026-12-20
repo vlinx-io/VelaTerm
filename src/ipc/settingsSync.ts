@@ -37,6 +37,7 @@ export const SYNCED_KEYS = [
   "vlx-record-sessions",
   "vlx-settings",
   "vlx-server-region",
+  "vlx-network-proxy",
   "vlx-conversation-view-hint-0.2.0-dismissed",
   "vlx-onboarding-completed",
 ] as const;

@@ -77,6 +77,8 @@ mod server_supply;
 pub use server_supply::run_verify_update;
 // International (velaterm.com) or China mirror (velaterm.cn) for updates, downloads and website links.
 mod server_region;
+// Configurable outbound HTTP/HTTPS proxy with loopback bypass, no_proxy rules, and OS system-proxy fallback.
+mod net_proxy;
 // vela-server daemon and host subcommands: lifecycle, cross-platform service, pairing, config, doctor, update.
 #[cfg_attr(feature = "gui", allow(dead_code))]
 mod server_cli;
@@ -1086,6 +1088,7 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
             let db = Db::open(&data_dir.join("vlx-term.db"))?;
             db::system_collections::ensure(&db.conn.lock().unwrap())?;
             server_region::load(&db);
+            net_proxy::load(&db);
 
             // When cleanup is enabled, remove pasted images older than 24h left by crashes. Normal exit
             // removes this process's files precisely; disabling the setting skips both paths.
@@ -2336,6 +2339,7 @@ fn serve_main(args: &ServeArgs) -> Result<(), String> {
     let db = Db::open(&data_dir.join("vlx-term.db"))?;
     db::system_collections::ensure(&db.conn.lock().unwrap())?;
     server_region::load(&db);
+    net_proxy::load(&db);
 
     // Match GUI cleanup of stale pasted images from abnormal exits when enabled.
     if pasted_image_cleanup_enabled(&db) {

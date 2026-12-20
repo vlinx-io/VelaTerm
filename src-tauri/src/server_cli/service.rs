@@ -183,11 +183,22 @@ fn resolve_explicit_dir(data_dir: &Path, explicit_flag: Option<&str>) -> Result<
         .map_err(|e| format!("cannot resolve data directory {}: {e}", data_dir.display()))
 }
 
+/// Detect whether `exe` lives inside an ephemeral `npx` cache directory.
+pub(crate) fn is_ephemeral_npx_path(exe: &Path) -> bool {
+    exe.components()
+        .any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("_npx"))
+}
+
 /// Install the user-level background service and start it immediately.
 pub fn install(data_dir: &Path, explicit_flag: Option<&str>, out: OutputMode) -> Result<(), String> {
     let exe = std::env::current_exe()
         .and_then(|p| p.canonicalize())
         .map_err(|e| format!("cannot locate vela-server executable: {e}"))?;
+    if is_ephemeral_npx_path(&exe) {
+        out.say(
+            "Warning: vela-server is running from a temporary npx cache; install globally with `npm install -g @velaterm/server` so the service path remains valid.",
+        );
+    }
     let explicit_dir = resolve_explicit_dir(data_dir, explicit_flag)?;
 
     // Stop any standalone foreground/background daemon holding `daemon.lock` so the service manager can
@@ -650,5 +661,15 @@ mod tests {
 
         let win = render_windows_task_command(Path::new(r"C:\Users\vela\.velaterm\bin\vela-server.exe"), None);
         assert_eq!(win, r#""C:\Users\vela\.velaterm\bin\vela-server.exe" daemon run"#);
+    }
+
+    #[test]
+    fn detects_ephemeral_npx_cache_paths() {
+        assert!(is_ephemeral_npx_path(Path::new(
+            "/Users/me/.npm/_npx/1234abcd/node_modules/@velaterm/server-darwin-arm64/bin/vela-server"
+        )));
+        assert!(!is_ephemeral_npx_path(Path::new(
+            "/usr/local/lib/node_modules/@velaterm/server-darwin-arm64/bin/vela-server"
+        )));
     }
 }

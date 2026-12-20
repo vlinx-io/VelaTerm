@@ -377,6 +377,9 @@ pub enum StartAuth {
     Password(String),
     /// Persisted Argon2id PHC verifier string used by auto-start, where no plaintext exists anymore.
     PasswordHash(String),
+    /// Pairing-token-only E2EE mode for zero-config `vela-server`: the 256-bit `#pair=` token and
+    /// Curve25519 key exchange authenticate browser/mobile clients directly without a separate password.
+    PairingTokenOnly,
     /// Tunnel-only mode for the public share server: no password is disclosed, every request must carry the
     /// tunnel secret, and WebSocket visitors are authorized by the share scope on the request headers.
     Tunnel { secret: String },
@@ -474,26 +477,27 @@ impl WebServer {
         // Normalize both password variants to an Argon2id PHC verifier; plaintext never outlives this
         // scope. Tunnel-only mode hashes a random throwaway password so the same AuthState plumbing
         // applies while no usable password ever exists.
-        let (verifier_phc, tunnel_secret) = match auth {
+        let (verifier_phc, tunnel_secret, pairing_token_only) = match auth {
             StartAuth::Password(pw) => {
                 if pw.trim().is_empty() {
                     return Err("Please set an access password first".into());
                 }
-                (auth::hash_password(&pw)?, None)
+                (auth::hash_password(&pw)?, None, false)
             }
             StartAuth::PasswordHash(phc) => {
                 if phc.trim().is_empty() {
                     return Err("Please set an access password first".into());
                 }
-                (phc, None)
+                (phc, None, false)
             }
+            StartAuth::PairingTokenOnly => (String::new(), None, true),
             StartAuth::Tunnel { secret } => {
                 let throwaway = format!(
                     "{}{}",
                     uuid::Uuid::new_v4().simple(),
                     uuid::Uuid::new_v4().simple()
                 );
-                (auth::hash_password(&throwaway)?, Some(secret))
+                (auth::hash_password(&throwaway)?, Some(secret), false)
             }
         };
         let mut guard = self.inner.lock().unwrap();
@@ -538,7 +542,11 @@ impl WebServer {
         // Remove the obsolete per-device-token registry, replaced by one rotation token and the persisted
         // pairing state in access_store.
         let _ = std::fs::remove_file(data_dir.join("vlx-devices.json"));
-        let auth = Arc::new(AuthState::load_or_create(&verifier_phc, &data_dir)?);
+        let auth = Arc::new(if pairing_token_only {
+            AuthState::load_or_create_pairing_only(&data_dir)?
+        } else {
+            AuthState::load_or_create(&verifier_phc, &data_dir)?
+        });
         let ctx = Ctx {
             app,
             auth: auth.clone(),
@@ -669,6 +677,15 @@ impl WebServer {
         self.inner.lock().unwrap().as_ref().map(|r| r.verifier_phc.clone())
     }
 
+    /// Whether the running Web listener currently accepts passwordless E2EE pairing links.
+    pub fn is_pairing_token_only(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|r| r.auth.is_pairing_token_only())
+    }
+
     /// Restarts the running LAN instance on a new listen configuration with the same port, mode, and password
     /// verifier, so the owner never retypes the password. Pairing token, device registry, E2EE key, and
     /// certificate live in the data directory and survive; clients reconnect as after any restart.
@@ -773,11 +790,11 @@ impl WebServer {
             .or_else(|| running.hosts.first().cloned())
             .unwrap_or_else(|| "localhost".to_string());
         // Put token and server public key in the URL fragment so they never reach the server, proxy logs, or Referer.
-        let offer = serde_json::json!({
-            "t": token,
-            "k": running.e2ee_keys.public_key_b64(),
-        });
-        let code = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(offer.to_string());
+        let code = encode_pairing_fragment(
+            &token,
+            &running.e2ee_keys.public_key_b64(),
+            running.auth.is_pairing_token_only(),
+        );
         let url = format!("{scheme}://{host}:{}/#pair={code}", running.port);
         Ok(PairingInfo {
             url,
@@ -801,6 +818,57 @@ impl WebServer {
             Some(r) => r.auth.block_device(device_id),
             None => Ok(false),
         }
+    }
+}
+
+/// Encode pairing credentials for `#pair=<code>` using a compact binary layout:
+/// `[flags, server_pub(32), token_bytes(16..=32)]` base64url-encoded without padding.
+/// Byte 0 uses version 1 (`0x01`, plus `0x02` when passwordless), which never collides with legacy
+/// JSON offers starting with `{` (`0x7b`). Falls back to legacy JSON if a non-hex token is supplied.
+pub fn encode_pairing_fragment(token: &str, pubkey_b64: &str, no_password: bool) -> String {
+    use base64::Engine;
+    if let (Ok(pub_bytes), Some(tok_bytes)) = (
+        base64::engine::general_purpose::STANDARD.decode(pubkey_b64),
+        decode_hex_bytes(token),
+    ) {
+        if pub_bytes.len() == 32 && (16..=32).contains(&tok_bytes.len()) {
+            let mut buf = Vec::with_capacity(1 + pub_bytes.len() + tok_bytes.len());
+            buf.push(0x01 | if no_password { 0x02 } else { 0x00 });
+            buf.extend_from_slice(&pub_bytes);
+            buf.extend_from_slice(&tok_bytes);
+            return base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&buf);
+        }
+    }
+    let mut offer = serde_json::json!({
+        "t": token,
+        "k": pubkey_b64,
+    });
+    if no_password {
+        offer["np"] = serde_json::json!(true);
+    }
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(offer.to_string())
+}
+
+fn decode_hex_bytes(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let bytes = hex.as_bytes();
+    for pair in bytes.chunks_exact(2) {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Some(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -1110,6 +1178,7 @@ async fn audit_http(mut request: axum::extract::Request, next: axum::middleware:
 async fn mode_info(State(ctx): State<Ctx>, headers: axum::http::HeaderMap) -> impl IntoResponse {
     let mut info = serde_json::json!({
         "requirePairing": ctx.mode == ServeMode::LanTls,
+        "pairingPasswordRequired": !ctx.auth.is_pairing_token_only(),
     });
     if ctx.mode == ServeMode::ShareTunnel {
         info["requirePairing"] = serde_json::json!(true);
@@ -2163,5 +2232,33 @@ mod tests {
         assert_eq!(gone.status(), StatusCode::NOT_FOUND);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn encode_pairing_fragment_uses_compact_binary_v1_layout() {
+        use base64::Engine;
+        let pub_bytes = [0x42u8; 32];
+        let pub_b64 = base64::engine::general_purpose::STANDARD.encode(pub_bytes);
+
+        let tok16 = "0123456789abcdef0123456789abcdef";
+        let code_np = super::encode_pairing_fragment(tok16, &pub_b64, true);
+        assert_eq!(code_np.len(), 66);
+        let raw_np = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(&code_np)
+            .unwrap();
+        assert_eq!(raw_np.len(), 49);
+        assert_eq!(raw_np[0], 0x03);
+        assert_eq!(&raw_np[1..33], &pub_bytes);
+
+        let code_pw = super::encode_pairing_fragment(tok16, &pub_b64, false);
+        let raw_pw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(&code_pw)
+            .unwrap();
+        assert_eq!(raw_pw[0], 0x01);
+
+        // Legacy 256-bit hex tokens still pack compactly into 65 bytes (87 base64url chars).
+        let tok32 = format!("{tok16}{tok16}");
+        let code32 = super::encode_pairing_fragment(&tok32, &pub_b64, true);
+        assert_eq!(code32.len(), 87);
     }
 }

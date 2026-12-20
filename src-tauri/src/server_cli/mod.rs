@@ -121,6 +121,7 @@ fn execute(cli: Cli, env_password: Option<String>) -> Result<(), String> {
             cli.name.as_deref(),
             auth_code.as_ref(),
             env_password,
+            cli.qr,
             out,
         ),
         Some(Commands::Init) => run_init_wizard(
@@ -272,6 +273,7 @@ fn build_start_overrides(
         bind,
         password_file: a.password_file.clone(),
         env_password,
+        generated_password: None,
         print_pairing: a.print_pairing,
         qr: a.qr,
         region_override,
@@ -290,6 +292,7 @@ fn build_run_overrides(
         bind,
         password_file: a.password_file.clone(),
         env_password,
+        generated_password: None,
         print_pairing: a.print_pairing,
         qr: a.qr,
         region_override,
@@ -308,6 +311,7 @@ fn build_restart_overrides(
         bind,
         password_file: a.password_file.clone(),
         env_password,
+        generated_password: None,
         print_pairing: a.print_pairing,
         qr: a.qr,
         region_override,
@@ -353,15 +357,89 @@ fn linked(app: &AppCtx) -> Result<bool, String> {
     Ok(public_relay::link_status(app)?.is_some_and(|status| status["linked"] == true))
 }
 
-/// Zero-subcommand `vela-server`: 1-step status display when already running, or 1-step link & serve.
+/// Ensure first-run defaults are persisted in SQLite before starting the background server.
+/// On an unconfigured host, enables `both` (passwordless E2EE HTTPS pairing + optional account relay)
+/// without prompting or requiring a password up front.
+pub(crate) fn ensure_first_run_ready(ctx: &AppCtx) -> Result<ServerMode, String> {
+    let settings = core::get_app_settings(ctx)?;
+    let mode = if settings.contains_key(core::SERVER_MODE_KEY) {
+        config::effective_mode(ctx, &settings)
+    } else {
+        core::set_app_settings(
+            ctx,
+            HashMap::from([(core::SERVER_MODE_KEY.to_string(), ServerMode::Both.as_str().to_string())]),
+        )?;
+        ServerMode::Both
+    };
+    Ok(mode)
+}
+
+/// Render the minimal Paseo-style card for zero-argument `vela-server`: status line, direct browser
+/// URL, one-line hints, and an optional compact QR code below when `--qr` is requested (leaving full
+/// ops telemetry to `vela-server status`).
+fn render_paseo_card(data_dir: &Path, show_qr: bool, out: OutputMode) -> Result<(), String> {
+    let DaemonProbe::Running { descriptor, health } = daemon::probe_daemon(data_dir) else {
+        return Err("vela-server daemon is not running".into());
+    };
+    let pairing_url = daemon::fetch_live_pairing_url(data_dir);
+    let relay_linked = health["relay"]["linked"] == true;
+    let mode_str = health["mode"].as_str().unwrap_or(&descriptor.mode);
+
+    if out.json {
+        let mut payload = json!({
+            "running": true,
+            "pid": descriptor.pid,
+            "version": descriptor.version,
+            "mode": mode_str,
+            "relayLinked": relay_linked,
+        });
+        if std::io::stdout().is_terminal() {
+            if let Some(ref url) = pairing_url {
+                payload["pairingUrl"] = json!(url);
+            }
+        }
+        return print_json(&payload);
+    }
+    if out.quiet {
+        return Ok(());
+    }
+
+    println!("VelaTerm Server {} is running", descriptor.version);
+    println!();
+    if let Some(ref url) = pairing_url {
+        println!("  Open:    {url}");
+    }
+    if relay_linked {
+        println!("  Remote:  linked (open in VelaTerm: Connect -> Remote)");
+    } else {
+        println!("  Remote:  vela-server link  (optional, for access outside LAN)");
+    }
+    println!("  Manage:  vela-server --qr · vela-server status · vela-server stop");
+    if show_qr {
+        if let Some(ref url) = pairing_url {
+            if let Ok(art) = qr::render_utf8(url) {
+                println!("\n{art}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Zero-subcommand `vela-server`: Paseo-style one-command startup.
+/// - Starts the background daemon silently if stopped (zero questions, passwordless E2EE pairing by default).
+/// - Prints the direct browser link + 2-line hints (and an optional compact QR code with `--qr`), returning immediately.
+/// - Explicit `--code` / `--code-stdin` preserves non-interactive relay link & foreground run for automation.
 fn first_run(
     data_dir: &Path,
     region_override: Option<Region>,
     name: Option<&str>,
     auth_code: Option<&AuthCodeInput>,
     env_password: Option<String>,
+    show_qr: bool,
     out: OutputMode,
 ) -> Result<(), String> {
+    let is_tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+
     if matches!(daemon::probe_daemon(data_dir), DaemonProbe::Running { .. }) {
         if let Some(code_input) = auth_code {
             let ctx = config::open_headless_ctx(data_dir, region_override)?;
@@ -372,48 +450,71 @@ fn first_run(
                 let _ = daemon::try_reload_running(data_dir);
             }
         }
-        daemon::status_daemon(data_dir, region_override, out)?;
-        if !out.json && !out.quiet {
-            println!();
-            println!(
-                "Commands: `vela-server logs -f`, `vela-server pairing show --qr`, `vela-server doctor`, `vela-server stop`"
-            );
+        return render_paseo_card(data_dir, show_qr, out);
+    }
+
+    // Preserve zero-interaction `--code` / `--code-stdin` link + foreground flow for automation scripts.
+    if let Some(code_input) = auth_code {
+        let ctx = config::open_headless_ctx(data_dir, region_override)?;
+        persist_region_if_unset(&ctx, region_override);
+        let settings = core::get_app_settings(&ctx)?;
+        let mode = config::effective_mode(&ctx, &settings);
+        if mode.includes_relay() && !linked(&ctx)? {
+            link_with_code(&ctx, name, code_input, out)?;
         }
-        return Ok(());
+        if mode.includes_relay() && linked(&ctx)? {
+            public_relay::ensure_workspace_share(&ctx)?;
+        }
+        drop(ctx);
+        out.say("Tip: run `vela-server service install` (or `vela-server start`) to keep vela-server running in the background.");
+        return daemon::run_foreground(
+            data_dir,
+            DaemonRunOverrides {
+                env_password,
+                region_override,
+                ..DaemonRunOverrides::default()
+            },
+        );
     }
 
     let ctx = config::open_headless_ctx(data_dir, region_override)?;
     persist_region_if_unset(&ctx, region_override);
-    let settings = core::get_app_settings(&ctx)?;
-    let mode = config::effective_mode(&ctx, &settings);
+    let mode = ensure_first_run_ready(&ctx)?;
+    let mut is_linked = linked(&ctx)?;
 
-    if mode.includes_relay() && !linked(&ctx)? {
-        if let Some(code_input) = auth_code {
-            link_with_code(&ctx, name, code_input, out)?;
-        } else {
-            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-                return Err(
-                    "this machine is not linked yet. Run `vela-server link` in a terminal first, or pass `--code-stdin`."
-                        .into(),
-                );
-            }
-            link_interactive(&ctx, name, false, out)?;
+    // If the user explicitly configured relay-only mode, complete account linking before starting.
+    if mode == ServerMode::Relay && !is_linked {
+        if !is_tty {
+            return Err(
+                "this machine is not linked yet. Run `vela-server link` in a terminal first, or pass `--code-stdin`."
+                    .into(),
+            );
         }
+        link_interactive(&ctx, name, true, out)?;
+        is_linked = linked(&ctx)?;
     }
-    if mode.includes_relay() && linked(&ctx)? {
+    if mode.includes_relay() && is_linked {
         public_relay::ensure_workspace_share(&ctx)?;
     }
     drop(ctx);
 
-    out.say("Tip: run `vela-server service install` (or `vela-server start`) to keep vela-server running in the background.");
-    daemon::run_foreground(
+    let quiet_start = OutputMode {
+        json: false,
+        quiet: true,
+        verbose: out.verbose,
+    };
+    daemon::start_background(
         data_dir,
         DaemonRunOverrides {
+            mode: Some(mode),
             env_password,
             region_override,
             ..DaemonRunOverrides::default()
         },
-    )
+        quiet_start,
+    )?;
+
+    render_paseo_card(data_dir, show_qr, out)
 }
 
 /// Interactive multi-step setup wizard (`vela-server init`).
@@ -918,20 +1019,28 @@ fn uninstall_cmd(
     let exe = std::env::current_exe()
         .and_then(|p| p.canonicalize().or_else(|_| Ok(p)))
         .map_err(|e| format!("cannot locate vela-server executable: {e}"))?;
+    let npm_pkg = update::detect_npm_package(&exe);
 
     if !yes {
-        let prompt = if purge {
-            format!(
+        let prompt = match (&npm_pkg, purge) {
+            (Some(pkg), true) => format!(
+                "Stop vela-server, remove its OS service, AND permanently delete data directory {}? (Remove the npm package separately with `npm uninstall -g {pkg}`.)",
+                data_dir.display()
+            ),
+            (Some(pkg), false) => format!(
+                "Stop vela-server and remove its OS service? (Data directory {} will be kept; remove the npm package with `npm uninstall -g {pkg}`.)",
+                data_dir.display()
+            ),
+            (None, true) => format!(
                 "Uninstall vela-server ({}) AND permanently delete data directory {}?",
                 exe.display(),
                 data_dir.display()
-            )
-        } else {
-            format!(
+            ),
+            (None, false) => format!(
                 "Uninstall vela-server ({})? (Your data directory {} will be kept.)",
                 exe.display(),
                 data_dir.display()
-            )
+            ),
         };
         if !prompt_yes_no(&prompt, false)? {
             out.say("Canceled.");
@@ -947,47 +1056,49 @@ fn uninstall_cmd(
     let _ = service::uninstall(data_dir, quiet);
     let _ = daemon::stop_daemon(data_dir, true, Duration::from_secs(10), quiet);
 
-    // Remove `~/.local/bin/vela-server` only when it is a symlink targeting this executable.
-    if let Some(home) = crate::host::home_dir() {
-        let link = home.join(".local").join("bin").join("vela-server");
-        if let Ok(target) = std::fs::read_link(&link) {
-            let resolved = if target.is_absolute() {
-                target
-            } else {
-                link.parent().unwrap_or(Path::new(".")).join(target)
-            };
-            if resolved.canonicalize().ok().as_ref() == Some(&exe) || resolved == exe {
-                let _ = std::fs::remove_file(&link);
+    let mut removed_binary = false;
+    if npm_pkg.is_none() {
+        // Remove `~/.local/bin/vela-server` only when it is a symlink targeting this executable.
+        if let Some(home) = crate::host::home_dir() {
+            let link = home.join(".local").join("bin").join("vela-server");
+            if let Ok(target) = std::fs::read_link(&link) {
+                let resolved = if target.is_absolute() {
+                    target
+                } else {
+                    link.parent().unwrap_or(Path::new(".")).join(target)
+                };
+                if resolved.canonicalize().ok().as_ref() == Some(&exe) || resolved == exe {
+                    let _ = std::fs::remove_file(&link);
+                }
             }
         }
-    }
 
-    let mut removed_binary = false;
-    #[cfg(unix)]
-    {
-        if std::fs::remove_file(&exe).is_ok() {
-            removed_binary = true;
+        #[cfg(unix)]
+        {
+            if std::fs::remove_file(&exe).is_ok() {
+                removed_binary = true;
+            }
         }
-    }
-    #[cfg(windows)]
-    {
-        let trash = exe.with_file_name(".vela-server.uninstall.exe");
-        let _ = std::fs::remove_file(&trash);
-        let _ = std::fs::remove_file(exe.with_file_name(".vela-server.old.exe"));
-        if std::fs::rename(&exe, &trash).is_ok() {
-            removed_binary = true;
-            let _ = crate::host::command("cmd")
-                .args([
-                    "/C",
-                    &format!(
-                        "ping 127.0.0.1 -n 2 > nul & del /F /Q \"{}\"",
-                        trash.display()
-                    ),
-                ])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
+        #[cfg(windows)]
+        {
+            let trash = exe.with_file_name(".vela-server.uninstall.exe");
+            let _ = std::fs::remove_file(&trash);
+            let _ = std::fs::remove_file(exe.with_file_name(".vela-server.old.exe"));
+            if std::fs::rename(&exe, &trash).is_ok() {
+                removed_binary = true;
+                let _ = crate::host::command("cmd")
+                    .args([
+                        "/C",
+                        &format!(
+                            "ping 127.0.0.1 -n 2 > nul & del /F /Q \"{}\"",
+                            trash.display()
+                        ),
+                    ])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            }
         }
     }
 
@@ -999,15 +1110,24 @@ fn uninstall_cmd(
     }
 
     if out.json {
-        return print_json(&json!({
+        let mut payload = json!({
             "ok": true,
             "executable": exe.to_string_lossy(),
             "removedBinary": removed_binary,
             "purgedDataDir": purged_data,
             "dataDir": data_dir.to_string_lossy(),
-        }));
+        });
+        if let Some(ref pkg) = npm_pkg {
+            payload["managedBy"] = json!("npm");
+            payload["uninstallCommand"] = json!(format!("npm uninstall -g {pkg}"));
+        }
+        return print_json(&payload);
     }
-    if removed_binary {
+    if let Some(pkg) = npm_pkg {
+        out.say(&format!(
+            "Stopped daemon and removed service. This installation is managed by npm; remove the package with:\n  npm uninstall -g {pkg}"
+        ));
+    } else if removed_binary {
         out.say(&format!("Removed vela-server binary at {}.", exe.display()));
     } else {
         out.say(&format!(
@@ -1033,5 +1153,56 @@ mod tests {
         assert!(format_auth_code_error("account_auth_code_rate_limited".into()).contains("wait"));
         assert!(format_auth_code_error("account_service_unavailable".into()).contains("temporarily unavailable"));
         assert!(!format_auth_code_error("raw internal stack".into()).contains("raw internal stack"));
+    }
+
+    #[test]
+    fn generated_web_password_uses_unambiguous_grouped_format() {
+        let a = daemon::generate_web_access_password();
+        let b = daemon::generate_web_access_password();
+        assert_eq!(a.len(), 19);
+        assert_ne!(a, b);
+        let groups: Vec<&str> = a.split('-').collect();
+        assert_eq!(groups.len(), 4);
+        for g in groups {
+            assert_eq!(g.len(), 4);
+            assert!(g.chars().all(|c| c.is_ascii_alphanumeric() && !"0O1Il".contains(c)));
+        }
+    }
+
+    #[test]
+    fn first_run_auto_initializes_both_mode_without_forcing_password() {
+        let dir = std::env::temp_dir().join(format!(
+            "vlx-first-run-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ctx = config::open_headless_ctx(&dir, None).expect("open headless ctx");
+
+        // Fresh DB defaults to `both` with passwordless E2EE pairing (no forced password).
+        let mode = ensure_first_run_ready(&ctx).expect("first run ready");
+        assert_eq!(mode, ServerMode::Both);
+        let settings = core::get_app_settings(&ctx).expect("settings");
+        assert_eq!(settings.get(core::SERVER_MODE_KEY).map(String::as_str), Some("both"));
+        assert!(!settings.contains_key(core::REMOTE_PASSWORD_HASH_KEY));
+
+        // Second run reuses persisted config.
+        let mode2 = ensure_first_run_ready(&ctx).expect("second run ready");
+        assert_eq!(mode2, ServerMode::Both);
+
+        // Explicit `relay` mode is preserved.
+        let dir_relay = std::env::temp_dir().join(format!(
+            "vlx-first-run-relay-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ctx_relay = config::open_headless_ctx(&dir_relay, None).expect("open relay ctx");
+        core::set_app_settings(
+            &ctx_relay,
+            HashMap::from([(core::SERVER_MODE_KEY.to_string(), "relay".to_string())]),
+        )
+        .expect("set relay mode");
+        let relay_mode = ensure_first_run_ready(&ctx_relay).expect("relay ready");
+        assert_eq!(relay_mode, ServerMode::Relay);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir_relay);
     }
 }

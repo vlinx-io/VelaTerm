@@ -163,5 +163,9 @@
   "authCode.invalid": "Der Autorisierungscode ist ungültig oder abgelaufen. Prüfen Sie den Code oder erstellen Sie einen neuen.",
   "authCode.invalidRequest": "Anmeldung mit dieser Gerätekonfiguration nicht möglich. Bitte versuchen Sie es erneut.",
   "authCode.alreadyLinked": "Dieses Gerät ist bereits angemeldet. Aktualisieren Sie die Ansicht, um Ihr Konto anzuzeigen.",
-  "authCode.authRequired": "Ihre Anmeldesitzung ist nicht mehr gültig. Bitte melden Sie sich erneut an."
+  "authCode.authRequired": "Ihre Anmeldesitzung ist nicht mehr gültig. Bitte melden Sie sich erneut an.",
+  "account.offlineTitle": "Kontodienst nicht erreichbar",
+  "account.offlineBody": "Dieses Gerät ist angemeldet, aber VelaTerm konnte {server} nicht erreichen. Prüfen Sie Ihre Netzwerkverbindung oder die Servereinstellung in den Einstellungen und versuchen Sie es erneut.",
+  "account.signOutLocal": "Auf diesem Gerät lokal abmelden",
+  "account.signOutLocalHint": "Die lokale Abmeldung löscht die gespeicherten Zugangsdaten auf diesem Gerät, ohne den Server zu kontaktieren."
 }

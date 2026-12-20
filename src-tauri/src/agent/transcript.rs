@@ -60,6 +60,63 @@ const CONTEXT_TAIL_BYTES: u64 = 512 * 1024;
 /// Default Grok Build context window when session signals omit an explicit limit.
 const GROK_CONTEXT_LIMIT_DEFAULT: u64 = 500_000;
 
+/// Metadata written to a Claude JSONL recording by `/rename` (`custom-title` / `agent-name`)
+/// and `/color` (`agent-color`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClaudeSessionMeta {
+    pub custom_title: Option<String>,
+    /// `Some(Some("blue"))` when set to a color, `Some(None)` when explicitly reset to default,
+    /// `None` when no `/color` entry appears in the scanned transcript tail.
+    pub tab_color: Option<Option<String>>,
+}
+
+/// Extract the latest `/rename` and `/color` records from Claude JSONL text.
+pub fn parse_claude_session_meta(text: &str) -> ClaudeSessionMeta {
+    let mut meta = ClaudeSessionMeta::default();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !trimmed.starts_with('{') {
+            continue;
+        }
+        // Fast pre-filter before full JSON parsing on large transcripts.
+        if !trimmed.contains("custom-title")
+            && !trimmed.contains("agent-name")
+            && !trimmed.contains("agent-color")
+        {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else { continue };
+        match v.get("type").and_then(Value::as_str).unwrap_or("") {
+            "custom-title" => {
+                if let Some(title) = v.get("customTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    meta.custom_title = Some(title.to_string());
+                }
+            }
+            "agent-name" => {
+                if let Some(title) = v.get("agentName").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    meta.custom_title = Some(title.to_string());
+                }
+            }
+            "agent-color" => {
+                if let Some(raw) = v.get("agentColor").and_then(Value::as_str) {
+                    if let Ok(normalized) = super::server::normalize_tab_color(raw) {
+                        meta.tab_color = Some(normalized);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    meta
+}
+
+/// Read the latest `/rename` and `/color` entries from a Claude session's JSONL transcript on disk.
+pub fn claude_session_meta(agent_session_id: &str) -> Option<ClaudeSessionMeta> {
+    let path = resume::find_claude_transcript(agent_session_id)?;
+    let tail = read_tail(&path, CONTEXT_TAIL_BYTES).ok()?;
+    Some(parse_claude_session_meta(&tail))
+}
+
 /// Queries model, context usage, and current tool for the Info panel.
 pub fn context_info(kind: SessionKind, agent_session_id: &str) -> Result<AgentContextInfo, String> {
     if kind == SessionKind::Kiro { return super::kiro_info::context_info(agent_session_id); }
@@ -1465,6 +1522,21 @@ printf '%s\n' '{"id":1,"result":{"outcome":"alreadyRedeemed"}}'
 
     /// Claude merges user strings and multi-row assistant text/tool_use into messages while skipping tool results,
     /// sidechains, and attachments.
+    #[test]
+    fn claude_session_meta_parses_rename_and_color() {
+        let log = r#"{"type":"user","message":{"content":"hi"}}
+{"type":"custom-title","customTitle":"Refactor Auth","sessionId":"s1"}
+{"type":"agent-color","agentColor":"Purple","sessionId":"s1"}
+{"type":"custom-title","customTitle":"Fix OAuth Bug","sessionId":"s1"}
+"#;
+        let meta = parse_claude_session_meta(log);
+        assert_eq!(meta.custom_title.as_deref(), Some("Fix OAuth Bug"));
+        assert_eq!(meta.tab_color, Some(Some("purple".to_string())));
+
+        let reset = parse_claude_session_meta(r#"{"type":"agent-color","agentColor":"default"}"#);
+        assert_eq!(reset.tab_color, Some(None));
+    }
+
     #[test]
     fn claude_lines_parse_and_merge() {
         let lines = [

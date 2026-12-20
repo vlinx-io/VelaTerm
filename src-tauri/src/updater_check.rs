@@ -33,11 +33,14 @@ pub async fn updater_check(
 ) -> Result<Option<UpdateMetadata>, String> {
     let region = crate::server_region::current();
     let endpoint = format!("{}{ENDPOINT_PATH}", region.site_origin());
-    let endpoint = endpoint.parse().map_err(|e| format!("Invalid update endpoint: {e}"))?;
+    let endpoint: url::Url = endpoint.parse().map_err(|e| format!("Invalid update endpoint: {e}"))?;
     let mut builder = webview
         .updater_builder()
-        .endpoints(vec![endpoint])
+        .endpoints(vec![endpoint.clone()])
         .map_err(|e| format!("Update check failed: {e}"))?;
+    if let Some(proxy_url) = crate::net_proxy::proxy_url_for(endpoint.as_str()).and_then(|u| u.parse().ok()) {
+        builder = builder.proxy(proxy_url);
+    }
     for (key, value) in headers.unwrap_or_default() {
         builder = builder.header(key, value).map_err(|e| format!("Update check failed: {e}"))?;
     }

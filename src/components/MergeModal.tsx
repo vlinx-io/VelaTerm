@@ -32,10 +32,25 @@ export function MergeModal() {
   const projects = useTermStore((s) => s.projects);
   const close = useTermStore((s) => s.closeMerge);
 
+  if (!target) return null;
+  // Direct directory targets (such as virtual worktree rows) skip entity lookup.
+  if (typeof target !== "string") {
+    const directDir = target.repoDir.trim();
+    if (!directDir) return null;
+    return (
+      <RepositoryMergeModal
+        key={`dir:${directDir}`}
+        repoDir={directDir}
+        displayName={target.displayName ?? ""}
+        onClose={close}
+      />
+    );
+  }
+
   // mergeTarget may identify a session, group, or project whose directory is mergeable.
-  const session = target ? sessions.find((s) => s.id === target) : undefined;
-  const group = target && !session ? groups.find((g) => g.id === target) : undefined;
-  const project = target && !session && !group ? projects.find((p) => p.id === target) : undefined;
+  const session = sessions.find((s) => s.id === target);
+  const group = !session ? groups.find((g) => g.id === target) : undefined;
+  const project = !session && !group ? projects.find((p) => p.id === target) : undefined;
   const entity = session ?? group ?? project;
   // Resolve the repository directory from worktree first, then session cwd, then project root.
   // A group uses the worktree bound on it or an ancestor, else the project root, matching the sidebar Git menu. Under
@@ -51,7 +66,7 @@ export function MergeModal() {
     ""
   ).trim();
 
-  if (!target || !entity) return null;
+  if (!entity) return null;
   return <RepositoryMergeModal key={target} repoDir={repoDir} displayName={entity.name} onClose={close} />;
 }
 

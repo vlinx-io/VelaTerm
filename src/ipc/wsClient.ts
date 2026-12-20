@@ -118,14 +118,51 @@ export function bytesToB64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-/** E2EE pairing data for one connection: device token and 32-byte server public key. */
+/** E2EE pairing data for one connection: device token, 32-byte server public key, and optional passwordless flag. */
 interface Pairing {
   token: string;
   serverPub: Uint8Array;
+  noPassword?: boolean;
 }
 
 /**
- * Read pairing data from the URL fragment (`#pair=<base64url(JSON{t,k})>`) and cache it in
+ * Decode a `#pair=<code>` fragment payload. Supports both the compact binary v1 layout
+ * (`[flags, serverPub(32), tokenBytes(16..=32)]` where bit 1 of flags marks passwordless mode)
+ * and legacy base64url JSON (`{ t, k, np }`) for backward compatibility.
+ */
+export function decodePairingCode(code: string): Pairing | null {
+  try {
+    const rawB64 = code.replace(/-/g, "+").replace(/_/g, "/");
+    const pad = rawB64.length % 4;
+    const padded = pad === 0 ? rawB64 : rawB64 + "=".repeat(4 - pad);
+    const bytes = b64ToBytes(padded);
+    if (bytes.length === 0) return null;
+    if (bytes[0] === 0x7b) {
+      const o = JSON.parse(textDecoder.decode(bytes)) as {
+        t?: string;
+        k?: string;
+        np?: boolean;
+      };
+      if (!o.t || !o.k) return null;
+      return { token: o.t, serverPub: b64ToBytes(o.k), noPassword: o.np === true };
+    }
+    if ((bytes[0] & 0xfd) === 0x01 && bytes.length >= 49) {
+      const noPassword = (bytes[0] & 0x02) !== 0;
+      const serverPub = bytes.slice(1, 33);
+      let token = "";
+      for (let i = 33; i < bytes.length; i++) {
+        token += bytes[i].toString(16).padStart(2, "0");
+      }
+      return { token, serverPub, noPassword };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read pairing data from the URL fragment (`#pair=<code>`) and cache it in
  * sessionStorage so refreshes still work. Fragments are not sent to the server or included in
  * logs/Referer headers. Return null when no pairing data exists, selecting the token flow.
  */
@@ -135,18 +172,24 @@ function readPairing(): Pairing | null {
       ? location.hash.slice(1)
       : location.hash;
     const code = new URLSearchParams(hash).get("pair");
-    let json: string | null = null;
     if (code) {
-      const b64 = code.replace(/-/g, "+").replace(/_/g, "/");
-      json = atob(b64);
-      sessionStorage.setItem("vlx-pair", json);
-    } else {
-      json = sessionStorage.getItem("vlx-pair");
+      const parsed = decodePairingCode(code);
+      if (!parsed) return null;
+      sessionStorage.setItem(
+        "vlx-pair",
+        JSON.stringify({
+          t: parsed.token,
+          k: bytesToB64(parsed.serverPub),
+          ...(parsed.noPassword ? { np: true } : {}),
+        }),
+      );
+      return parsed;
     }
+    const json = sessionStorage.getItem("vlx-pair");
     if (!json) return null;
-    const o = JSON.parse(json) as { t?: string; k?: string };
+    const o = JSON.parse(json) as { t?: string; k?: string; np?: boolean };
     if (!o.t || !o.k) return null;
-    return { token: o.t, serverPub: b64ToBytes(o.k) };
+    return { token: o.t, serverPub: b64ToBytes(o.k), noPassword: o.np === true };
   } catch {
     return null;
   }
@@ -306,9 +349,14 @@ class WsClient {
     }
   }
 
-  /** Whether URL-fragment pairing data selects E2EE mode; LoginGate then requests a password. */
+  /** Whether URL-fragment pairing data selects E2EE mode; LoginGate then requests a password unless passwordless. */
   isPairingMode(): boolean {
     return this.pairing !== null;
+  }
+
+  /** Whether the active pairing link authenticates via the 256-bit token alone without a separate password. */
+  isPasswordlessPairing(): boolean {
+    return this.pairing?.noPassword === true;
   }
 
   /** Set the E2EE second-factor password collected by LoginGate for the ensure() handshake. */
@@ -394,7 +442,7 @@ class WsClient {
     // Pairing mode must wait for its second-factor password. An empty-password handshake would be
     // rejected, causing endless reconnects and a false "wrong password" message before the user
     // can type one. Public share visits have no password at all, so they bypass this gate.
-    if (this.pairing && !this.password && !this.shareMode) {
+    if (this.pairing && !this.pairing.noPassword && !this.password && !this.shareMode) {
       return new Promise<void>(() => {});
     }
     // Token gate: outside pairing mode, **never create a connection** without a token. Queue it

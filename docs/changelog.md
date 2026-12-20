@@ -1,11 +1,25 @@
 # Changelog
 
-> Created: 2026-07-09 16:10 · Updated: 2026-12-13
+> Created: 2026-07-09 16:10 · Updated: 2026-12-20
 
 All notable changes to VelaTerm are documented here, newest first.
 v0.1.91 is the first public release; earlier version numbers were internal iterations and are not covered.
 
 ---
+
+## v0.3.11 — 2026-12-20
+
+- 🌏 Mainland China (`velaterm.cn`) now supports account sign-in, authorization codes, Remote sharing, and mobile push notifications with automatic tunnel reconnection when switching regions, plus offline status guidance and local sign-out recovery.
+- 🌐 Added configurable HTTP/HTTPS proxy and bypass rules in Settings ▸ General for updates, managed agent downloads, model catalogs, and translation, while always keeping local loopback connections direct.
+- 🖥️ You can now launch `vela-server` with a single `npx @velaterm/server` command and pair browsers or mobile devices directly through zero-prompt, passwordless end-to-end encrypted links and QR codes.
+- 💬 Added `/resume` in Claude conversations to search and resume earlier conversations in the same directory, along with `/rename` to rename the tab and `/color` to tint the session tab.
+- 🌿 Folder projects in the sidebar now display existing Git worktrees as interactive rows where you can create new agent or terminal sessions directly inside a worktree and run branch, sync, merge, and removal actions from the context menu.
+- ⚙️ Added per-agent and per-session custom environment variables (with blank values to unset inherited variables and masked remote viewing) across all chat and terminal agents, plus a Settings ▸ Agents toggle to hide unused agents from the sidebar `+` menu.
+- 📎 You can now drag files or folders—including multi-selections—from the Files panel directly into the conversation input to insert `@file` mentions (hold `Shift` for absolute paths).
+- 🧭 Redesigned orchestration wait indicators into three distinct borderless icons (waiting on children, reported, and standing by for parent), added a Collapse agent steps by default option in Settings ▸ Conversation, and displayed running background tasks on locked executor sessions.
+- ⚡ Improved ZCode conversations to preserve visible history when sending a message immediately after reopening, fall back automatically if a remote runtime config is incompatible, and surface one-click updates for earlier VelaTerm installs.
+- ⌨️ Anchored terminal IME composition previews directly to the cursor position, completed Markdown code fences cleanly after IME composition in the conversation editor, and added session-level app approval memory for Codex Computer Use.
+- 🛠️ Allowed viewed idle tabs to recycle at the background tab limit, made dragging sessions into projects or groups honor New Session on Top, prevented managed Claude runtimes from self-updating out of band, and enabled Thin LTO to shrink release binaries.
 
 ## v0.3.10 — 2026-12-13
 

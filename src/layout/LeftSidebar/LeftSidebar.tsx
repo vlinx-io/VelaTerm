@@ -49,6 +49,7 @@ import {
   ProjectTree,
   type TreeHandlers,
   type TreeNodeRef,
+  type WorktreeNodeRef,
 } from "./ProjectTree";
 import {
   collectSidebarViewIds,
@@ -705,6 +706,8 @@ export function LeftSidebar() {
   // Session action menu and dialogs shared with the tab bar through a common hook.
   const {
     newSessionItems,
+    buildWorktreeAddItems,
+    buildWorktreeItems,
     buildSessionItems,
     buildScratchItems,
     buildMoveToMany,
@@ -716,7 +719,7 @@ export function LeftSidebar() {
   } = useSessionMenu({ groupNavigation: true });
 
   const [menu, setMenu] = useState<{
-    node: TreeNodeRef;
+    node: TreeNodeRef | WorktreeNodeRef;
     viewId: string;
     x: number;
     y: number;
@@ -828,13 +831,22 @@ export function LeftSidebar() {
     setNewSessionMenu({ x, y, items: newSessionItems(projectId, groupId, parent, { withTerminal: true }) });
   };
 
+  // Hover add on a virtual worktree row creates sessions/terminals directly inside that worktree.
+  const onAddInWorktree = (wt: WorktreeNodeRef, x: number, y: number) => {
+    const items = buildWorktreeAddItems(wt);
+    if (items.length > 0) setNewSessionMenu({ x, y, items });
+  };
+
   // Hover add creates top-level groups under projects or child groups under groups.
   const onAddGroup = (node: TreeNodeRef) => {
     const parentGroupId = node.kind === "group" ? node.id : null;
     openDialog({ type: "newGroup", projectId: node.projectId, parentGroupId });
   };
 
-  const buildMenu = (node: TreeNodeRef): MenuItem[] => {
+  const buildMenu = (node: TreeNodeRef | WorktreeNodeRef): MenuItem[] => {
+    if (node.kind === "worktree") {
+      return buildWorktreeItems(node);
+    }
     // Multiselection batch menu.
     if (selection.length >= 2 && selection.some((s) => s.id === node.id)) {
       const items: MenuItem[] = [];
@@ -1490,6 +1502,10 @@ export function LeftSidebar() {
                     setActiveTreeView?.(view.id);
                     setMenu({ node, viewId: view.id, x, y });
                   },
+                  onWorktreeContext: (node, x, y) => {
+                    setActiveTreeView?.(view.id);
+                    setMenu({ node, viewId: view.id, x, y });
+                  },
                   contextId: menu?.viewId === view.id ? menu.node.id : null,
                   renamingId: renaming?.viewId === view.id ? renaming.id : null,
                   renameVal,
@@ -1498,6 +1514,7 @@ export function LeftSidebar() {
                   commitRename,
                   cancelRename,
                   onAddSession,
+                  onAddInWorktree,
                   onAddGroup,
                 }}
               />

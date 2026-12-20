@@ -163,5 +163,9 @@
   "authCode.invalid": "인증 코드가 잘못되었거나 만료되었습니다. 코드를 확인하거나 새 코드를 생성하세요.",
   "authCode.invalidRequest": "현재 기기 설정으로 로그인할 수 없습니다. 다시 시도하세요.",
   "authCode.alreadyLinked": "이 기기는 이미 로그인되어 있습니다. 패널을 새로고침하여 계정을 확인하세요.",
-  "authCode.authRequired": "로그인 세션이 더 이상 유효하지 않습니다. 다시 로그인하세요."
+  "authCode.authRequired": "로그인 세션이 더 이상 유효하지 않습니다. 다시 로그인하세요.",
+  "account.offlineTitle": "계정 서비스에 연결할 수 없습니다",
+  "account.offlineBody": "이 기기는 로그인되어 있지만 {server}에 연결할 수 없습니다. 네트워크 연결이나 설정의 서버 선택을 확인한 후 다시 시도하세요.",
+  "account.signOutLocal": "이 기기에서 로컬 로그아웃",
+  "account.signOutLocalHint": "서버에 연결하지 않고 이 기기에 저장된 로그인 자격 증명만 삭제합니다."
 }

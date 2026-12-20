@@ -293,4 +293,140 @@ describe("ChatPane centralized orchestration v2", () => {
     expect(document.querySelector(".sv-composer")).toBeNull();
     openSpy.mockRestore();
   });
+
+  it("shows the Tasks chip inside the executor lock bar only while background tasks exist", async () => {
+    snapshotOverrides = { running: true, backgroundTasks: [] };
+    useTermStore.setState({
+      runtimes: {
+        "exec-1": {
+          status: "running",
+          agent: "antigravity",
+          agentState: "working",
+          workflowWait: "exec_active",
+        },
+      },
+    });
+    const openTaskSpy = vi.spyOn(useTermStore.getState(), "openTaskTab").mockImplementation(() => {});
+
+    render(
+      <ChatPane
+        session={{
+          id: "exec-1",
+          projectId: "proj-1",
+          parentSessionId: "plan-1",
+          name: "Exec Agy",
+          kind: "antigravity",
+          engine: "chat",
+          collapsed: false,
+          sortOrder: 0,
+          createdAt: 0,
+        }}
+        area={{}}
+        hidden={false}
+        focused
+        multi={false}
+        onActivate={() => {}}
+        onSplit={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const lockBar = await screen.findByRole("region", { name: /coordinated by the command session/ });
+    expect(lockBar.querySelector(".sv-chip")).toBeNull();
+
+    // Background task starts -> Tasks chip appears in the lock bar with the running badge.
+    const task = {
+      task_id: "bg-render-1",
+      task_type: "local_bash",
+      description: "batch_render.py (1-50)",
+      status: "running",
+      finished: false,
+      can_stop: false,
+    };
+    await act(async () => {
+      emitChat("exec-1", {
+        type: "extras",
+        extras: { backgroundTasks: [task] },
+      });
+    });
+
+    const tasksBtn = await screen.findByRole("button", { name: /Tasks/ });
+    expect(lockBar.contains(tasksBtn)).toBe(true);
+    expect(tasksBtn.classList.contains("sv-tasks-running")).toBe(true);
+    expect(tasksBtn.querySelector(".sv-chip-badge")?.textContent).toBe("1");
+
+    fireEvent.click(tasksBtn);
+    const taskItem = await screen.findByText("batch_render.py (1-50)");
+    fireEvent.click(taskItem);
+    expect(openTaskSpy).toHaveBeenCalledWith("exec-1", task);
+
+    // Once background tasks are pruned, the chip leaves the lock bar again.
+    await act(async () => {
+      emitChat("exec-1", {
+        type: "extras",
+        extras: { backgroundTasks: [] },
+      });
+    });
+    expect(screen.queryByRole("button", { name: /Tasks/ })).toBeNull();
+    openTaskSpy.mockRestore();
+  });
+
+  it("lets users inspect and stop Claude background tasks directly from the executor lock bar", async () => {
+    const task = {
+      task_id: "bg-claude-1",
+      task_type: "local_bash",
+      description: "python3 batch_render.py",
+      status: "running",
+      finished: false,
+      can_stop: true,
+    };
+    snapshotOverrides = { running: true, backgroundTasks: [task] };
+    useTermStore.setState({
+      runtimes: {
+        "exec-claude": {
+          status: "running",
+          agent: "claude",
+          agentState: "background",
+          workflowWait: "exec_active",
+        },
+      },
+    });
+
+    render(
+      <ChatPane
+        session={{
+          id: "exec-claude",
+          projectId: "proj-1",
+          parentSessionId: "plan-1",
+          name: "Exec Claude",
+          kind: "claude",
+          engine: "chat",
+          collapsed: false,
+          sortOrder: 0,
+          createdAt: 0,
+        }}
+        area={{}}
+        hidden={false}
+        focused
+        multi={false}
+        onActivate={() => {}}
+        onSplit={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const lockBar = await screen.findByRole("region", { name: /coordinated by the command session/ });
+    const tasksBtn = await screen.findByRole("button", { name: /Tasks/ });
+    expect(lockBar.contains(tasksBtn)).toBe(true);
+
+    fireEvent.click(tasksBtn);
+    await screen.findByText("python3 batch_render.py");
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+
+    await waitFor(() => {
+      const stopCall = vi.mocked(invoke).mock.calls.find(([cmd]) => cmd === "chat_stop_task");
+      expect(stopCall).toBeTruthy();
+      expect(stopCall?.[1]).toMatchObject({ sessionId: "exec-claude", taskId: "bg-claude-1" });
+    });
+  });
 });

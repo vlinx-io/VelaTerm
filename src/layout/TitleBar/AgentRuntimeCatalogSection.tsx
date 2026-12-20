@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { normalizeArgDashes } from "../../args";
 import { AgentPermissionSelect } from "../../components/AgentPermissionSelect";
+import { EnvVarsEditor } from "../../components/EnvVarsEditor";
 import { Icons } from "../../components/Icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -491,6 +492,30 @@ export function AgentRuntimeCatalogSection({
                 <div className="agent-catalog-drawer-hint">{t("settings.agentDefaultViewHint")}</div>
               </div>
             )}
+
+            <div className="agent-catalog-drawer-field">
+              <div className="agent-catalog-drawer-label">{t("envVars.label")}</div>
+              <EnvVarsEditor
+                key={kind}
+                value={cfg.env ?? {}}
+                ariaLabelPrefix={meta.label}
+                onChange={(nextEnv) => setAgentDefault(kind, { env: nextEnv })}
+              />
+            </div>
+
+            <div className="agent-catalog-drawer-field">
+              <Field label={t("settings.agentShowInMenu")}>
+                <Seg<"on" | "off">
+                  value={cfg.showInMenu === false ? "off" : "on"}
+                  options={[
+                    ["on", t("common.on")],
+                    ["off", t("common.off")],
+                  ]}
+                  onChange={(v) => setAgentDefault(kind, { showInMenu: v === "on" ? undefined : false })}
+                />
+              </Field>
+              <div className="agent-catalog-drawer-hint">{t("settings.agentShowInMenuHint")}</div>
+            </div>
 
             {status?.source && (
               <div className="agent-catalog-drawer-footer">

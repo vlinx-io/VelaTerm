@@ -5,10 +5,10 @@ import { useTermStore, type NewSessionTab, type NewSessionTarget } from "../../s
 import { memoryNavigate, useMemoryLocation } from "../Memory/navigation";
 import { activeAgentLocation } from "../NewAgentSession/navigation";
 
-const PARAMS = ["newSession", "newSessionProject", "newSessionGroup", "newSessionParent"];
+const PARAMS = ["newSession", "newSessionProject", "newSessionGroup", "newSessionParent", "newSessionWorktree"];
 const ID_PREFIX = "new-session-";
 
-export function newSessionUrl(tab?: Pick<NewSessionTab, "id" | "projectId" | "groupId" | "parentSessionId"> | null): string {
+export function newSessionUrl(tab?: Pick<NewSessionTab, "id" | "projectId" | "groupId" | "parentSessionId" | "worktreePath"> | null): string {
   const url = new URL(window.location.href);
   PARAMS.forEach((key) => url.searchParams.delete(key));
   if (tab) {
@@ -16,6 +16,7 @@ export function newSessionUrl(tab?: Pick<NewSessionTab, "id" | "projectId" | "gr
     if (tab.projectId) url.searchParams.set("newSessionProject", tab.projectId);
     if (tab.groupId) url.searchParams.set("newSessionGroup", tab.groupId);
     if (tab.parentSessionId) url.searchParams.set("newSessionParent", tab.parentSessionId);
+    if (tab.worktreePath) url.searchParams.set("newSessionWorktree", tab.worktreePath);
   }
   return url.href;
 }
@@ -37,7 +38,8 @@ export function openNewSessionHere() {
 /** Link target for menus that offer New Session: a fresh tab ID, so opening it in place of a click still works. */
 export function newSessionHref(target: NewSessionTarget): string {
   return newSessionUrl({ id: `${ID_PREFIX}link`, projectId: target.projectId,
-    groupId: target.groupId ?? null, parentSessionId: target.parentSessionId ?? null });
+    groupId: target.groupId ?? null, parentSessionId: target.parentSessionId ?? null,
+    worktreePath: target.worktreePath ?? null });
 }
 
 /** Keeps the URL and the active New Session tab in step, in both directions. */
@@ -59,6 +61,7 @@ export function NewSessionNavigation() {
           projectId: params.get("newSessionProject") ?? "",
           groupId: params.get("newSessionGroup"),
           parentSessionId: params.get("newSessionParent"),
+          worktreePath: params.get("newSessionWorktree"),
         }, state.newSessionTabs[id] || id !== `${ID_PREFIX}link` ? id : undefined);
         // A menu link carries a placeholder ID; record the real one without adding a history entry.
         if (opened !== id) {

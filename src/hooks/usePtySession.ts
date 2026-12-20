@@ -28,6 +28,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { ClipboardAddon, type IClipboardProvider } from "@xterm/addon-clipboard";
 import { ImageAddon } from "@xterm/addon-image";
 import { reportInterrupt } from "../ipc/sessionState";
+import { syncClaudeSessionMeta } from "../ipc/tree";
 import type { UnlistenFn } from "../ipc/transport";
 import { terminalLinkHandler, webLinkActivate } from "../terminal/openLink";
 
@@ -78,6 +79,7 @@ import { installChromiumImeFix, needsChromiumImeFix } from "../terminal/imeChrom
 import { installMacOptionKeyHandler } from "../terminal/macOptionKey";
 import { installImeAnchor } from "../terminal/imeAnchor";
 import { installImeCaret } from "../terminal/imeCaret";
+import { installImePosition } from "../terminal/imePosition";
 import { detectAgentScreen, readScreenTail } from "../terminal/screenDetect";
 import { remapGrokDayCanvasToWhite } from "../terminal/grokBgRemap";
 import { fontStack, resolveTheme, xtermTheme } from "../theme";
@@ -277,6 +279,18 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
       : null;
     const completion = session.kind === "terminal"
       ? installCompletion(term, data => ptyWrite(session.id, data), session.id) : undefined;
+    // Honor Claude `/rename` and `/color` in terminal view: when Claude updates the OSC terminal title,
+    // debounce a lightweight read of its JSONL transcript so custom-title and agent-color mirror onto the tab.
+    let claudeMetaTimer: ReturnType<typeof setTimeout> | undefined;
+    const claudeTitleDisp = session.kind === "claude"
+      ? term.onTitleChange(() => {
+          if (claudeMetaTimer) clearTimeout(claudeMetaTimer);
+          claudeMetaTimer = setTimeout(() => {
+            claudeMetaTimer = undefined;
+            void syncClaudeSessionMeta(session.id).catch(() => {});
+          }, 300);
+        })
+      : undefined;
 
     // Keep Windows/Linux Ctrl+Alt+letter app shortcuts from reaching xterm as Meta escape sequences,
     // including edge cases where the global capture handler has no active session. Plain-browser
@@ -454,6 +468,9 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
     // Keep the helper textarea caret at the end outside composition so xterm slices the commit correctly
     // after ←/→ moved it. See imeAnchor.ts.
     const imeAnchor = term.textarea ? installImeAnchor(container, term.textarea) : null;
+    // Anchor the helper textarea and pre-edit overlay to the visual cursor (including Claude Code's
+    // synthetic inverse-video cursor when DECTCEM is hidden) so Windows 11 IME popups stay on target (#133).
+    const imePosition = installImePosition(term, container);
 
     let disposed = false;
     let unlistenExit: UnlistenFn | undefined;
@@ -1013,11 +1030,14 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
       searchIntentSub.dispose();
       imeCaret.dispose();
       imeAnchor?.dispose();
+      imePosition.dispose();
       imeFix?.dispose();
       chromiumImeFix?.dispose();
       writeParsedSub.dispose();
       dataSub.dispose();
       completion?.dispose();
+      if (claudeMetaTimer) clearTimeout(claudeMetaTimer);
+      claudeTitleDisp?.dispose();
       unlistenExit?.();
       unlistenKilled?.();
       unlistenStatus?.();

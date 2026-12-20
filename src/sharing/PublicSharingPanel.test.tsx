@@ -7,17 +7,19 @@ import { copyText } from "../ipc/info";
 import { invoke } from "../ipc/transport";
 import { platform } from "../platform";
 import { setLang } from "../i18n";
+import { saveServerRegion, SERVER_REGION_KEY } from "../ipc/serverRegion";
 import { PublicSharingPanel } from "../layout/TitleBar/PublicSharingPanel";
 let linked=false;
+let offline=false;
 beforeEach(() => {
-  vi.clearAllMocks(); setLang("en"); linked=false;
+  vi.clearAllMocks(); setLang("en"); localStorage.removeItem(SERVER_REGION_KEY); saveServerRegion("global"); linked=false; offline=false;
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
-    if(cmd==='public_account_status')return {linked,account:linked?{id:'account',displayName:'Signed-in user'}:undefined} as never;
+    if(cmd==='public_account_status')return {linked,offline:linked&&offline,account:linked&&!offline?{id:'account',displayName:'Signed-in user'}:undefined} as never;
     if(cmd==='public_remote_options')return {options:{scopes:['project']},projects:[],sessions:[]} as never;
     if(cmd==='public_account_remote_devices')return [] as never;
     if(cmd==='public_account_link')return {url:'https://velaterm.com/account/device?code=fixture',publicKey:'fixture-public-key'} as never;
     if(cmd==='public_account_poll'){linked=true;return {linked:true} as never;}
-    if(cmd==='public_account_logout'){linked=false;return undefined as never;}
+    if(cmd==='public_account_logout'){linked=false;offline=false;return undefined as never;}
     if(cmd==='public_account_redeem_code'){
       const code=(args as {code?:string}|undefined)?.code;
       if(code==='BAD-CODE')throw new Error('account_auth_code_invalid');
@@ -126,4 +128,23 @@ it('generates, copies, revokes, and clears an authorization code on logout', asy
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   await screen.findByRole('button', { name: 'Sign in to VelaTerm' });
   expect(screen.queryByText('K7M9-P2Q4-R8T3')).toBeNull();
+});
+it('uses velaterm.cn account links when Mainland China region is selected', async () => {
+  saveServerRegion('cn');
+  linked=true;
+  render(<PublicSharingPanel/>);
+  await screen.findByText('Signed-in user');
+  const accountLink = screen.getByRole('link', { name: 'Account' }) as HTMLAnchorElement;
+  expect(accountLink.href).toBe('https://velaterm.cn/account');
+});
+it('shows offline recovery controls and allows local sign-out when account service is unreachable', async () => {
+  saveServerRegion('cn');
+  linked=true;
+  offline=true;
+  render(<PublicSharingPanel/>);
+  await screen.findByText('Account service unreachable');
+  expect(screen.getByText(/velaterm\.cn/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out on this device' }));
+  await screen.findByRole('button', { name: 'Sign in to VelaTerm' });
+  expect(invoke).toHaveBeenCalledWith('public_account_logout', { localOnly: true });
 });

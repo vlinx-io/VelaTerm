@@ -138,3 +138,71 @@ export function useWorktreeCollapse(): [Record<string, boolean>, (id: string, co
   }, []);
   return [collapsed, setCollapsed];
 }
+
+export interface SortableWorktreeMember {
+  id: string;
+  sortOrder: number;
+  worktreePath: string;
+}
+
+export interface WorktreeOrderMove {
+  id: string;
+  sortOrder: number;
+}
+
+/**
+ * Reorder a sibling list (either groups or sessions within one container) by moving every member
+ * belonging to `draggedWorktree` as a contiguous block before or after `target` (another worktree
+ * path or a specific non-worktree sibling ID). Returns only entries whose `sortOrder` actually
+ * changes so callers can persist minimal `moveNode` updates with collision-free spacing.
+ */
+export function reorderSiblingListForWorktree(
+  siblings: readonly SortableWorktreeMember[],
+  draggedWorktree: string,
+  target: { kind: "worktree"; path: string } | { kind: "item"; id: string },
+  position: "before" | "after",
+): WorktreeOrderMove[] {
+  const draggedKey = normalizeWorktreePath(draggedWorktree);
+  if (!draggedKey) return [];
+  if (target.kind === "worktree" && normalizeWorktreePath(target.path) === draggedKey) return [];
+
+  const sorted = siblings.slice().sort((a, b) => a.sortOrder - b.sortOrder);
+  const moved = sorted.filter((s) => normalizeWorktreePath(s.worktreePath) === draggedKey);
+  if (moved.length === 0) return [];
+  const rest = sorted.filter((s) => normalizeWorktreePath(s.worktreePath) !== draggedKey);
+
+  let insertAt = -1;
+  if (target.kind === "worktree") {
+    const targetKey = normalizeWorktreePath(target.path);
+    if (position === "before") {
+      insertAt = rest.findIndex((s) => normalizeWorktreePath(s.worktreePath) === targetKey);
+    } else {
+      for (let i = rest.length - 1; i >= 0; i -= 1) {
+        if (normalizeWorktreePath(rest[i].worktreePath) === targetKey) {
+          insertAt = i + 1;
+          break;
+        }
+      }
+    }
+  } else {
+    const idx = rest.findIndex((s) => s.id === target.id);
+    if (idx >= 0) insertAt = position === "before" ? idx : idx + 1;
+  }
+
+  if (insertAt < 0) return [];
+
+  const nextOrder = [...rest.slice(0, insertAt), ...moved, ...rest.slice(insertAt)];
+  // Detect no-op when the resulting ID sequence is unchanged.
+  if (nextOrder.every((item, idx) => item.id === sorted[idx].id)) return [];
+
+  // Assign evenly spaced integer sortOrder values so repeated reorders never run out of gap space.
+  const STEP = 1000;
+  const moves: WorktreeOrderMove[] = [];
+  for (let i = 0; i < nextOrder.length; i += 1) {
+    const desired = (i + 1) * STEP;
+    if (nextOrder[i].sortOrder !== desired) {
+      moves.push({ id: nextOrder[i].id, sortOrder: desired });
+    }
+  }
+  return moves;
+}

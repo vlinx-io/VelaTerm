@@ -1009,6 +1009,25 @@ export function chatStop(sessionId: string): Promise<void> {
   return invoke("chat_stop", { sessionId });
 }
 
+export interface ResumableConversation {
+  agentSessionId: string;
+  title: string;
+  cwd: string;
+  updatedAt: number;
+  sizeBytes: number;
+  current: boolean;
+}
+
+/** List earlier Claude conversations in this session's working directory for `/resume` (#105). */
+export function chatListResumable(sessionId: string): Promise<ResumableConversation[]> {
+  return invoke<ResumableConversation[]>("chat_list_resumable", { sessionId });
+}
+
+/** Switch a Claude conversation session to resume an earlier native Claude conversation ID (#105). */
+export function chatResumeConversation(sessionId: string, agentSessionId: string): Promise<void> {
+  return invoke("chat_resume_conversation", { sessionId, agentSessionId });
+}
+
 /** Choose how a session is driven: its own terminal interface, or the chat engine. */
 export function setSessionEngine(
   sessionId: string,

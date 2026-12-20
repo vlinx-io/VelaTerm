@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   engine      TEXT NOT NULL DEFAULT 'tui',
   mark        TEXT,
   extra_roots TEXT,
+  tab_color   TEXT,
   sort_order  INTEGER NOT NULL DEFAULT 0,
   created_at  INTEGER NOT NULL
 );

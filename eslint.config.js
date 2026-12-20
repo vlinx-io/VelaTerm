@@ -177,6 +177,7 @@ export default [
     // branches, not to this one. Linting them reports problems no commit here can fix.
     ignores: [
       "dist/**",
+      "dist-npm/**",
       "node_modules/**",
       "src-tauri/**",
       "electron-poc/**",

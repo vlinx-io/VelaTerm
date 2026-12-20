@@ -476,7 +476,15 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         )?)?),
 
         // ── Tree management orchestrated by command_core ──
-        "list_tree" => to_value(core::list_tree(app)?),
+        "list_tree" => {
+            let mut tree = core::list_tree(app)?;
+            if origin == CallOrigin::Remote {
+                for s in &mut tree.sessions {
+                    s.env_json = crate::agent::env_vars::mask_env_json(s.env_json.as_deref());
+                }
+            }
+            to_value(tree)
+        }
         "import_project" => {
             let root_path = req_str(args, "rootPath")?;
             let collection_id = opt_str(args, "collectionId");
@@ -565,25 +573,37 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 .map_err(|e| format!("Invalid projects: {e}"))?;
             to_value(crate::agent::history::import_projects(app, items)?)
         }
-        "create_session" => to_value(core::create_session(
-            app,
-            &req_str(args, "projectId")?,
-            opt_str(args, "groupId").as_deref(),
-            &req_str(args, "name")?,
-            req_kind::<SessionKind>(args, "kind")?,
-            opt_str(args, "shell").as_deref(),
-            opt_str(args, "cwd").as_deref(),
-            opt_str(args, "initCmd").as_deref(),
-            opt_str(args, "parentSessionId").as_deref(),
-            opt_str(args, "worktreePath").as_deref(),
-            opt_str(args, "agentArgs").as_deref(),
-            opt_str(args, "permissionMode").as_deref(),
-            opt_str(args, "agentSessionId").as_deref(),
-            opt_str(args, "worktreeBaseRef").as_deref(),
-            opt_str(args, "agentPresetId").as_deref(),
-            opt_str(args, "agentPath").as_deref(),
-            opt_str(args, "engine").as_deref(),
-        )?),
+        "create_session" => {
+            let env_json = crate::agent::env_vars::validate_env_json(opt_str(args, "envJson").as_deref())?;
+            let mut created = core::create_session(
+                app,
+                &req_str(args, "projectId")?,
+                opt_str(args, "groupId").as_deref(),
+                &req_str(args, "name")?,
+                req_kind::<SessionKind>(args, "kind")?,
+                opt_str(args, "shell").as_deref(),
+                opt_str(args, "cwd").as_deref(),
+                opt_str(args, "initCmd").as_deref(),
+                opt_str(args, "parentSessionId").as_deref(),
+                opt_str(args, "worktreePath").as_deref(),
+                opt_str(args, "agentArgs").as_deref(),
+                opt_str(args, "permissionMode").as_deref(),
+                opt_str(args, "agentSessionId").as_deref(),
+                opt_str(args, "worktreeBaseRef").as_deref(),
+                opt_str(args, "agentPresetId").as_deref(),
+                opt_str(args, "agentPath").as_deref(),
+                opt_str(args, "engine").as_deref(),
+            )?;
+            if env_json.is_some() {
+                let conn = app.db().conn.lock().unwrap();
+                crate::db::repo::set_session_env_json(&conn, &created.id, env_json.as_deref())?;
+                created.env_json = env_json;
+            }
+            if origin == CallOrigin::Remote {
+                created.env_json = crate::agent::env_vars::mask_env_json(created.env_json.as_deref());
+            }
+            to_value(created)
+        }
         "persist_session" => to_value(core::persist_session(
             app,
             &req_str(args, "id")?,
@@ -598,9 +618,25 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         )?),
         "fork_session" => to_value(core::fork_session(app, &req_str(args, "sessionId")?)?),
         "update_session" => {
+            let sid = req_str(args, "id")?;
+            let next_env = if args.get("envJson").is_some() {
+                let incoming = opt_str(args, "envJson");
+                let resolved = if origin == CallOrigin::Remote {
+                    let existing = {
+                        let conn = app.db().conn.lock().unwrap();
+                        crate::db::repo::get_session_env_json(&conn, &sid)?
+                    };
+                    crate::agent::env_vars::merge_remote_env_json(existing.as_deref(), incoming.as_deref())?
+                } else {
+                    crate::agent::env_vars::validate_env_json(incoming.as_deref())?
+                };
+                Some(resolved)
+            } else {
+                None
+            };
             core::update_session(
                 app,
-                &req_str(args, "id")?,
+                &sid,
                 &req_str(args, "name")?,
                 opt_str(args, "shell").as_deref(),
                 opt_str(args, "cwd").as_deref(),
@@ -608,6 +644,12 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 opt_str(args, "agentArgs").as_deref(),
                 opt_str(args, "permissionMode").as_deref(),
             )?;
+            if let Some(env_opt) = next_env {
+                let conn = app.db().conn.lock().unwrap();
+                crate::db::repo::set_session_env_json(&conn, &sid, env_opt.as_deref())?;
+                drop(conn);
+                app.emit("tree://changed", ());
+            }
             Ok(Value::Null)
         }
         "session_title_options" => {
@@ -642,6 +684,21 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 opt_str(args, "mark").as_deref(),
             )?;
             Ok(Value::Null)
+        }
+        "set_session_tab_color" => {
+            let sid = req_str(args, "sessionId")?;
+            let raw = opt_str(args, "color").unwrap_or_default();
+            let normalized = crate::agent::server::normalize_tab_color(&raw)?;
+            {
+                let conn = app.db().conn.lock().unwrap();
+                crate::db::repo::set_session_tab_color(&conn, &sid, normalized.as_deref())?;
+            }
+            app.emit(crate::host::TREE_CHANGED, ());
+            Ok(Value::Null)
+        }
+        "sync_claude_session_meta" => {
+            let sid = req_str(args, "sessionId")?;
+            to_value(crate::agent::server::sync_claude_meta_from_disk(app, &sid))
         }
         // Record session activity for the sidebar's activity order. Returns whether the timestamp was written
         // (false while a burst is being coalesced); the core broadcasts tree://changed only on a real write.
@@ -764,6 +821,9 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             let mut settings = core::get_app_settings(app)?;
             if origin == CallOrigin::Remote {
                 settings.retain(|k, _| !is_protected_setting(k));
+                if let Some(vlx) = settings.get_mut("vlx-settings") {
+                    *vlx = crate::agent::env_vars::mask_vlx_settings_env(vlx);
+                }
             }
             to_value(settings)
         }
@@ -774,7 +834,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         // update server can count installations rather than IP addresses. Created on first call.
         "install_id" => to_value(core::install_id(app)?),
         "set_app_settings" => {
-            let entries = args
+            let mut entries = args
                 .get("entries")
                 .and_then(|v| {
                     serde_json::from_value::<std::collections::HashMap<String, String>>(v.clone())
@@ -786,6 +846,15 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             if origin == CallOrigin::Remote {
                 if let Some(key) = entries.keys().find(|k| is_protected_setting(k)) {
                     return Err(format!("remote_setting_forbidden:{key}"));
+                }
+                if let Some(incoming_vlx) = entries.get_mut("vlx-settings") {
+                    let existing_vlx = core::get_app_settings(app)
+                        .ok()
+                        .and_then(|m| m.get("vlx-settings").cloned());
+                    *incoming_vlx = crate::agent::env_vars::restore_masked_vlx_settings_env(
+                        existing_vlx.as_deref(),
+                        incoming_vlx,
+                    );
                 }
             }
             core::set_app_settings(app, entries)?;
@@ -1393,6 +1462,18 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "chat_attach" => to_value(core::chat_attach(app, &req_str(args, "sessionId")?)?),
         "chat_detach" => to_value(core::chat_detach(app, &req_str(args, "sessionId")?)?),
         "chat_stop" => to_value(core::chat_stop(app, &req_str(args, "sessionId")?)?),
+        "chat_list_resumable" => to_value(crate::agent::history::list_claude_resumable(
+            app,
+            &req_str(args, "sessionId")?,
+        )?),
+        "chat_resume_conversation" => {
+            crate::agent::history::resume_claude_conversation(
+                app,
+                &req_str(args, "sessionId")?,
+                &req_str(args, "agentSessionId")?,
+            )?;
+            Ok(Value::Null)
+        }
 
         "set_session_engine" => to_value(core::set_session_engine(
             app,

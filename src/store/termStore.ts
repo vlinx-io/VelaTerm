@@ -125,6 +125,7 @@ import {
   normalizeChatImageMaxMb,
   normalizeInputLatencyThreshold,
   sanitizeComposerInlineChips,
+  sanitizeEnvMap,
   saveSettings,
   visualOf,
   type AgentDefaultConfig,
@@ -1036,6 +1037,8 @@ export interface NewSessionTab {
   groupId: string | null;
   /** Session the new one is created under, or null for the project or group root. */
   parentSessionId: string | null;
+  /** Existing worktree directory to bind the new session to, when opened from a worktree row. */
+  worktreePath?: string | null;
   /** The pane to return to when this tab closes without creating anything. */
   returnTabId?: string;
   returnPaneId?: string;
@@ -1046,7 +1049,11 @@ export interface NewSessionTarget {
   projectId: string;
   groupId?: string | null;
   parentSessionId?: string | null;
+  worktreePath?: string | null;
 }
+
+/** Target for the unified Git merge dialog: an entity ID or an explicit repository/worktree path. */
+export type MergeTarget = SessionId | { repoDir: string; displayName?: string };
 
 /** Restore a task's source only within the selected tab; other navigation keeps the first-leaf fallback. */
 function taskReturnLeaf(tree: PaneNode, tabId: string, task?: Pick<TaskTab, "returnTabId" | "returnPaneId">) {
@@ -1094,8 +1101,8 @@ interface TermStore {
   /** FIFO spawn-confirmation queue processed one item at a time by `SpawnConfirmModal`. */
   pendingSpawns: SpawnRequest[];
   spawnReceipts: Record<string, SpawnReceipt>;
-  /** Target ID for the open merge dialog, or `null`. */
-  mergeTarget: SessionId | null;
+  /** Target for the open merge dialog (entity ID or explicit directory), or `null`. */
+  mergeTarget: MergeTarget | null;
   // Center tabs and split panes.
   openTabs: SessionId[]; // Visible tabs, identified by root session ID.
   activeTabId: SessionId | null; // Current tab.
@@ -1485,7 +1492,7 @@ interface TermStore {
   /** Removes a spawn card dismissed by another client. */
   handleSpawnResolved: (requestId: string, legacyPrompt?: string) => void;
   /** Opens branch merge for a session or group target. */
-  openMerge: (id: SessionId) => void;
+  openMerge: (target: MergeTarget) => void;
   /** Closes branch merge. */
   closeMerge: () => void;
   /** Opens the changes dialog for a working directory. */
@@ -3789,6 +3796,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
         projectId: target.projectId,
         groupId: target.groupId ?? null,
         parentSessionId: target.parentSessionId ?? null,
+        worktreePath: target.worktreePath ?? null,
         returnTabId: local ? local.returnTabId : state.activeTabId ?? undefined,
         returnPaneId: (local ? local.returnPaneId : undefined) ?? state.focusedPaneId ?? undefined,
       };
@@ -3810,6 +3818,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       if (!tab) return {};
       return { newSessionTabs: { ...state.newSessionTabs, [id]: { ...tab,
         projectId: target.projectId, groupId: target.groupId ?? null, parentSessionId: target.parentSessionId ?? null,
+        worktreePath: target.worktreePath ?? null,
       } } };
     }),
 
@@ -5720,6 +5729,9 @@ export const useTermStore = create<TermStore>((set, get) => ({
       const path = merged.path?.trim();
       if (path) clean.path = path;
       if (merged.engine === "chat" || merged.engine === "tui") clean.engine = merged.engine;
+      if (merged.showInMenu === false) clean.showInMenu = false;
+      const env = sanitizeEnvMap(merged.env);
+      if (env) clean.env = env;
       const next = { ...s.agentDefaults };
       if (Object.keys(clean).length) next[kind] = clean;
       else delete next[kind];

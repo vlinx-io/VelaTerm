@@ -576,6 +576,8 @@ pub struct AgentSessionRequest {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] pub worktree: bool,
     /// Name the new worktree's folder and branch are derived from; absent uses the session name.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub worktree_name: Option<String>,
+    /// Existing worktree directory to bind the session to; superseded when `worktree` creates a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub worktree_path: Option<String>,
     /// Explicit session title; absent falls back to preset name, prompt prefix, or numbered label.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub name: Option<String>,
     /// Explicit working directory (for example, a nested Git repository selected in the Git panel).
@@ -753,10 +755,16 @@ fn agent_launch(app: &AppCtx, conn: &Connection, request: &AgentSessionRequest, 
                 .filter_map(|s| s.name.strip_prefix(&prefix)?.parse::<u64>().ok()).max().unwrap_or(0).saturating_add(1);
             format!("{label} {next}")
         };
-    let cwd = request.cwd.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string).or(location.cwd);
+    let explicit_wt = request.worktree_path.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(str::to_string);
+    let cwd = request.cwd.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string)
+        .or_else(|| explicit_wt.clone()).or(location.cwd);
+    let (worktree, base) = match explicit_wt {
+        Some(path) => (Some(path), None),
+        None => (location.worktree, location.base),
+    };
     Ok(Launch { project_id: location.project_id, group_id: location.group_id, parent_id: location.parent_id,
         name, kind, cwd, selection, args, permission, engine,
-        preset_id: preset.as_ref().map(|p| p.id.clone()), agent_path: preset.and_then(|p| p.exec_path), worktree: location.worktree, base: location.base })
+        preset_id: preset.as_ref().map(|p| p.id.clone()), agent_path: preset.and_then(|p| p.exec_path), worktree, base })
 }
 
 /// Draft display choices are read from the same backend rules used at final creation.
@@ -1122,7 +1130,7 @@ mod tests {
     fn selector(f: &Fixture) -> AgentSessionRequest {
         AgentSessionRequest { request_id: uuid::Uuid::new_v4().to_string(), context: AgentSessionContext {
             project_id: Some(f.parent.project_id.clone()), group_id: None, active_session_id: Some(f.parent.id.clone()), placement: Placement::Child,
-        }, kind: Some("claude".into()), preset_id: None, engine: None, model: None, effort: None, permission_mode: None, worktree: false, worktree_name: None, name: None, cwd: None, prompt: None, images: Vec::new() }
+        }, kind: Some("claude".into()), preset_id: None, engine: None, model: None, effort: None, permission_mode: None, worktree: false, worktree_name: None, worktree_path: None, name: None, cwd: None, prompt: None, images: Vec::new() }
     }
 
     #[test]
@@ -1565,6 +1573,25 @@ mod tests {
             let created = create_agent_session(&f.app, &req).unwrap();
             assert_eq!(created.name, "Resolve conflicts");
             assert_eq!(created.cwd.as_deref(), Some(nested_str.as_str()));
+            assert_eq!(created.parent_session_id, None);
+        }
+    }
+
+    #[test]
+    fn explicit_worktree_path_binds_existing_worktree_for_all_first_class_agents() {
+        let f = fixture();
+        let wt_dir = f.directory.0.join(".vlx-worktrees/feature-1");
+        std::fs::create_dir_all(&wt_dir).unwrap();
+        let wt_str = wt_dir.to_string_lossy().to_string();
+        for kind in ["claude", "codex", "antigravity"] {
+            let mut req = selector(&f);
+            req.context.placement = Placement::Sibling;
+            req.kind = Some(kind.into());
+            req.worktree_path = Some(format!("  {wt_str}  "));
+            let created = create_agent_session(&f.app, &req).unwrap();
+            assert_eq!(created.cwd.as_deref(), Some(wt_str.as_str()));
+            assert_eq!(created.worktree_path.as_deref(), Some(wt_str.as_str()));
+            assert_eq!(created.worktree_base_ref, None);
             assert_eq!(created.parent_session_id, None);
         }
     }

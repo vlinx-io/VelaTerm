@@ -9,7 +9,7 @@ const listeners = new Map<string, Set<() => void>>();
 const setAgentDefault = vi.fn();
 const setAutoUpdateManagedAgents = vi.fn();
 let storeState = {
-  agentDefaults: {} as Record<string, { path?: string; args?: string; permissionMode?: string; engine?: "chat" | "tui" }>,
+  agentDefaults: {} as Record<string, { path?: string; args?: string; permissionMode?: string; engine?: "chat" | "tui"; showInMenu?: boolean }>,
   setAgentDefault,
   autoUpdateManagedAgents: true,
   setAutoUpdateManagedAgents,
@@ -231,4 +231,28 @@ it("promotes Antigravity from Available to Installed after install while preserv
   // Uncommitted draft arguments survived the move from Available to Installed!
   const preservedArgs = screen.getByLabelText("Antigravity Launch args (optional)") as HTMLTextAreaElement;
   expect(preservedArgs.value).toBe("--model gemini-pro");
+});
+
+it("toggles Show in + menu per agent (including Antigravity) via setAgentDefault", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+    if (cmd === "agent_runtime_catalog") {
+      return [
+        makeStatus({ agent: "claude", label: "Claude", source: "external", available: true }),
+        makeStatus({ agent: "antigravity", label: "Antigravity", source: null, available: false }),
+      ];
+    }
+    return null;
+  });
+
+  const { container } = render(<AgentRuntimeCatalogSection agents={TEST_AGENTS} />);
+  await screen.findByText("Installed (1)");
+
+  const agyRow = container.querySelector('[data-agent-row="antigravity"]') as HTMLElement;
+  fireEvent.click(within(agyRow).getByRole("button", { name: "Configure" }));
+
+  const showLabel = within(agyRow).getByText("Show in + menu");
+  const showField = showLabel.closest(".field") ?? showLabel.parentElement!;
+  const offBtn = within(showField as HTMLElement).getByRole("button", { name: "Off" });
+  fireEvent.click(offBtn);
+  expect(setAgentDefault).toHaveBeenCalledWith("antigravity", { showInMenu: false });
 });

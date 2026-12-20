@@ -1,6 +1,6 @@
 [package]
 name = "velaterm"
-version = "0.3.10"
+version = "0.3.11"
 description = "VelaTerm multi-session terminal manager"
 authors = ["vlinx"]
 edition = "2021"
@@ -61,6 +61,8 @@ debug = false
 [profile.release]
 # Strip desktop and minimal-server release artifacts without affecting development/debugging.
 strip = true
+# Cross-crate dead-code elimination and inlining to shrink release binaries without adding high-entropy blobs.
+lto = "thin"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

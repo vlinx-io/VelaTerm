@@ -525,6 +525,92 @@ pub(crate) fn rename_from_agent_title(app: &AppCtx, sid: &str, title: &str) -> b
     renamed
 }
 
+/// Supported Claude `/color` tab accent palette.
+pub const TAB_COLORS: &[&str] = &["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
+
+/// Validate and normalize a tab color name. Empty / `"default"` / `"reset"` / `"none"` / `"clear"`
+/// returns `Ok(None)` to clear tinting; recognized color names return `Ok(Some(canonical))`.
+pub fn normalize_tab_color(raw: &str) -> Result<Option<String>, String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() || matches!(lower.as_str(), "default" | "reset" | "none" | "clear") {
+        return Ok(None);
+    }
+    if TAB_COLORS.contains(&lower.as_str()) {
+        return Ok(Some(lower));
+    }
+    Err(format!(
+        "Unsupported tab color '{raw}'. Supported colors: {}, or default",
+        TAB_COLORS.join(", ")
+    ))
+}
+
+/// Mirror Claude's `/rename` (`custom-title`) and `/color` (`agent-color`) transcript records onto
+/// the VelaTerm session so the displayed session tab honors them immediately.
+pub(crate) fn sync_claude_meta_from_disk(app: &AppCtx, sid: &str) -> bool {
+    static LAST_SYNCED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (Option<String>, Option<Option<String>>)>>,
+    > = std::sync::OnceLock::new();
+
+    let native = {
+        let db = app.db();
+        let Ok(conn) = db.conn.lock() else { return false };
+        if crate::db::repo::get_session_kind(&conn, sid).ok().flatten() != Some(crate::models::SessionKind::Claude) {
+            return false;
+        }
+        match crate::db::repo::get_agent_session_id(&conn, sid) {
+            Ok(Some(id)) if !id.is_empty() => id,
+            _ => return false,
+        }
+    };
+    let Some(meta) = crate::agent::transcript::claude_session_meta(&native) else {
+        return false;
+    };
+
+    let map = LAST_SYNCED.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let prev = map.lock().ok().and_then(|m| m.get(sid).cloned()).unwrap_or((None, None));
+    let mut changed = false;
+
+    if let Some(ref raw_title) = meta.custom_title {
+        let clean: String = raw_title.trim().chars().take(AGENT_TITLE_CHARS).collect();
+        if crate::agent::session_title::is_valid_title(&clean) && prev.0.as_deref() != Some(clean.as_str()) {
+            let db = app.db();
+            if let Ok(conn) = db.conn.lock() {
+                let current = crate::db::repo::get_session_name(&conn, sid).ok().flatten();
+                if current.as_deref() != Some(clean.as_str())
+                    && crate::db::repo::rename_node(&conn, crate::models::NodeKind::Session, sid, &clean).is_ok()
+                {
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if let Some(ref next_color) = meta.tab_color {
+        if prev.1.as_ref() != Some(next_color) {
+            let db = app.db();
+            if let Ok(conn) = db.conn.lock() {
+                let current = crate::db::repo::get_session_tab_color(&conn, sid).ok().flatten();
+                if current.as_deref() != next_color.as_deref()
+                    && crate::db::repo::set_session_tab_color(&conn, sid, next_color.as_deref()).is_ok()
+                {
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if let Ok(mut guard) = map.lock() {
+        let next_title = meta.custom_title.as_deref().map(|t| t.trim().chars().take(AGENT_TITLE_CHARS).collect::<String>()).or(prev.0);
+        let next_col = meta.tab_color.or(prev.1);
+        guard.insert(sid.to_string(), (next_title, next_col));
+    }
+
+    if changed {
+        app.emit(crate::host::TREE_CHANGED, ());
+    }
+    changed
+}
+
 /// Mirror Grok's own conversation title into the sidebar.
 ///
 /// Grok persists `generated_title` to `summary.json` beside its recording, and refreshes it as the
@@ -798,6 +884,7 @@ fn persist_hook_metadata(ctx: &HookContext, sid: &str, url: &str, body: &str) {
     if let Some(app) = &ctx.app {
         if parse_url(url).is_some_and(|(_, _, event)| event == "waiting") {
             sync_grok_title_from_disk(app, sid);
+            sync_claude_meta_from_disk(app, sid);
         }
     }
 }

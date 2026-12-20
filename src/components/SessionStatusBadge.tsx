@@ -29,9 +29,9 @@ const STATUS_COLORS: Record<DisplayStatus, string> = {
   working: "var(--status-working)",
   asking: "var(--status-asking)",
   waiting: "var(--status-waiting)",
-  awaiting_parent: "var(--status-workflow-wait)",
-  awaiting_children: "var(--status-workflow-wait)",
-  reported: "var(--status-workflow-wait)",
+  awaiting_parent: "var(--status-workflow-standby)",
+  awaiting_children: "var(--status-workflow-children)",
+  reported: "var(--status-workflow-reported)",
   background: "var(--status-background)",
   unavailable: "var(--text-faint)",
 };

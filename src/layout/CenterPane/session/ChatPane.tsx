@@ -21,6 +21,7 @@ import { siMarkdown } from "simple-icons";
 
 import Icons from "../../../components/Icons";
 import { UserMessageRail } from "./UserMessageRail";
+import { ResumePickerModal } from "./ResumePickerModal";
 import { userMessageItems, type UserMessageItem } from "./userMessageRailItems";
 import { useUserMessageJump } from "./useUserMessageJump";
 import { ComposerOptionsButton, useComposerOptions } from "./ComposerOptions";
@@ -38,11 +39,13 @@ import { ModelCatalogStatus } from "./ModelCatalogStatus";
 import { useChatModels } from "./useChatModels";
 import { useT, type I18nKey } from "../../../i18n";
 import { onAntigravityModelsChanged } from "../../../ipc/events";
+import { renameNode, setSessionTabColor } from "../../../ipc/tree";
 import {
   chatAutoContinueCancel,
   chatInterrupt,
   chatPermission,
   chatQueueRemove,
+  chatResumeConversation,
   chatQueueSteer,
   chatQueueUpdate,
   chatQueueRead,
@@ -109,6 +112,12 @@ import {
   resolveClipboardFiles,
 } from "../../../terminal/clipboardFiles";
 import { pathsExcept } from "../../../terminal/dropPaths";
+import {
+  draggedFileEntries,
+  formatSpacedChatMentions,
+  hasDraggedFiles,
+  type DraggedFileEntry,
+} from "../fileDrop";
 import { imageFromNativeClipboard, imagesFromDrop } from "../../../terminal/imageInput";
 import { IS_MAC, IS_PLAIN_BROWSER, labelWithCombo } from "../../../hooks/shortcutRegistry";
 import { useMentionFiles } from "./fileMentions";
@@ -645,6 +654,7 @@ export function ChatPane({
   const [rewinding, setRewinding] = useState(false);
   const [rewindScopes, setRewindScopes] = useState<ChatRewindScope[]>([]);
   const [rewindGuideOpen, setRewindGuideOpen] = useState(false);
+  const [resumePicker, setResumePicker] = useState<{ initialQuery: string } | null>(null);
   useEffect(() => { setRewindGuideOpen(false); }, [session.id]);
   useEffect(() => {
     if (!rewindGuideOpen) return;
@@ -656,6 +666,14 @@ export function ChatPane({
   }, [rewindGuideOpen]);
   /** Prevents a second submit while `/clear` is replacing this mounted session. */
   const [clientCommandRunning, setClientCommandRunning] = useState(false);
+  /** Highlights the composer while dragging files or folders over it. */
+  const [composerDropOver, setComposerDropOver] = useState(false);
+  useEffect(() => {
+    if (!composerDropOver) return;
+    const clear = () => setComposerDropOver(false);
+    window.addEventListener("dragend", clear);
+    return () => window.removeEventListener("dragend", clear);
+  }, [composerDropOver]);
   /** A changing token opens the latest user's existing rewind menu, including after virtualization mounts it. */
   const [rewindRequest, setRewindRequest] = useState<{ rowId: string; token: number } | null>(null);
   const rewindRequestToken = useRef(0);
@@ -2387,6 +2405,59 @@ export function ChatPane({
       })();
       return;
     }
+    // Claude `/resume` opens a searchable picker of earlier Claude conversations in this working directory (#105).
+    const claudeResumeCommand =
+      session.kind === "claude" && behavior !== "steer" && attachments.length === 0
+        ? /^\/resume(?:\s+([\s\S]*))?$/.exec(text)
+        : null;
+    if (claudeResumeCommand) {
+      setError(null);
+      updateDraft("");
+      setCaret(0);
+      setDismissed(null);
+      setResumePicker({ initialQuery: (claudeResumeCommand[1] ?? "").trim() });
+      return;
+    }
+
+    // Claude `/rename <name>` and `/color <color>` update the displayed session tab directly (#229).
+    const claudeTabCommand =
+      session.kind === "claude" && behavior !== "steer" && attachments.length === 0
+        ? /^\/(rename|color)(?:\s+([\s\S]*))?$/.exec(text)
+        : null;
+    if (claudeTabCommand) {
+      const [, cmdName, rawArg] = claudeTabCommand;
+      const arg = (rawArg ?? "").trim();
+      if (cmdName === "rename") {
+        if (!arg) {
+          setError(t("chat.command.renameEmpty"));
+          return;
+        }
+        setError(null);
+        updateDraft("");
+        setCaret(0);
+        setDismissed(null);
+        void renameNode("session", session.id, arg)
+          .then(() => useTermStore.getState().loadTree())
+          .catch((err) => setError(String(err)));
+        return;
+      }
+      const VALID_COLORS = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
+      const lower = arg.toLowerCase();
+      const clearing = !lower || lower === "default" || lower === "reset" || lower === "none" || lower === "clear";
+      if (!clearing && !VALID_COLORS.has(lower)) {
+        setError(t("chat.command.colorInvalid"));
+        return;
+      }
+      setError(null);
+      updateDraft("");
+      setCaret(0);
+      setDismissed(null);
+      void setSessionTabColor(session.id, clearing ? null : lower)
+        .then(() => useTermStore.getState().loadTree())
+        .catch((err) => setError(String(err)));
+      return;
+    }
+
     // Paseo treats these as client commands: they change the surrounding session UI and must never be
     // forwarded to Claude or Codex as user prose. Arguments or attachments deliberately opt out.
     const localCommand =
@@ -2539,6 +2610,18 @@ export function ChatPane({
     updateDraft(value);
     setCaret(at);
     placeCaret.current = at;
+    focusInput();
+  };
+
+  /** Put files or folders dragged from an internal file tree into the draft as `@` mentions. */
+  const insertDroppedMentions = (entries: DraggedFileEntry[], absolute: boolean) => {
+    const current = latestDraft.current;
+    const { from: start, to: end } = inputSelection();
+    const { value, caret: at } = formatSpacedChatMentions(current, start, end, entries, { cwd, absolute });
+    updateDraft(value);
+    setCaret(at);
+    placeCaret.current = at;
+    if (paneId) onActivate(paneId, session.id);
     focusInput();
   };
 
@@ -2893,6 +2976,24 @@ export function ChatPane({
     const local: ChatCommand[] = [
       { name: "clear", description: t("chat.command.clearDescription") },
     ];
+    if (session.kind === "claude") {
+      local.push(
+        {
+          name: "resume",
+          description: t("chat.command.resumeDescription"),
+        },
+        {
+          name: "rename",
+          description: t("chat.command.renameDescription"),
+          argumentHint: t("chat.command.renameHint"),
+        },
+        {
+          name: "color",
+          description: t("chat.command.colorDescription"),
+          argumentHint: t("chat.command.colorHint"),
+        },
+      );
+    }
     if (session.kind === "antigravity") {
       local.push({ name: "rewind", description: t("chat.antigravity.rewindCommandDescription") });
     }
@@ -3267,17 +3368,25 @@ export function ChatPane({
       menuWidth={300}
     />
   ) });
-  if (session.kind === "claude" || session.kind === "opencode" || session.kind === "deepseek" || session.kind === "antigravity" || session.kind === "grok") composerChips.push({ id: "tasks", node: (
+  const backgroundTasks = extras.backgroundTasks ?? [];
+  const supportsTasksChip =
+    session.kind === "claude" ||
+    session.kind === "opencode" ||
+    session.kind === "deepseek" ||
+    session.kind === "antigravity" ||
+    session.kind === "grok";
+  const tasksChip = supportsTasksChip ? (
     <TasksChip
       sessionId={session.id}
-      tasks={extras.backgroundTasks ?? []}
+      tasks={backgroundTasks}
       busy={busy}
       disabled={!engineRunning}
       onStop={(taskId) => void chatStopTask(session.id, taskId).catch((err) => setError(String(err)))}
       onOpen={(task) => openTaskTab(session.id, task)}
       onBackgroundAll={session.kind === "antigravity" || session.kind === "grok" ? undefined : () => void chatBackgroundTasks(session.id).catch((err) => setError(String(err)))}
     />
-  ) });
+  ) : null;
+  if (tasksChip) composerChips.push({ id: "tasks", node: tasksChip });
   // DeepSeek's credentials belong to the conversation that uses them; the chip keeps the endpoint and
   // key one click away from the message box rather than in the app's Settings.
   if (session.kind === "deepseek") composerChips.push({ id: "deepseekApi", node: <DeepSeekApiChip /> });
@@ -3758,6 +3867,7 @@ export function ChatPane({
                   <span>{t("chat.orchestratedExecutorNotice")}</span>
                 </div>
                 <div className="sv-executor-lock-actions">
+                  {engineRunning && backgroundTasks.length > 0 && tasksChip}
                   <button
                     type="button"
                     className="vlx-btn"
@@ -3778,13 +3888,30 @@ export function ChatPane({
               </div>
             </div>
           ) : !readOnly && <div
-            className="sv-composer"
+            className={`sv-composer${composerDropOver ? " drop-target" : ""}`}
             ref={composerOptions.ref}
             data-options-expanded={mobile ? composerOptions.expanded : undefined}
             onDragOver={(e) => {
-              if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+              if (clientCommandRunning) return;
+              const internal = hasDraggedFiles(e.dataTransfer);
+              const external = Boolean(e.dataTransfer?.types?.includes("Files"));
+              if (!internal && !external) return;
+              e.preventDefault();
+              if (internal) e.dataTransfer.dropEffect = "copy";
+              setComposerDropOver(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setComposerDropOver(false);
             }}
             onDrop={(e) => {
+              setComposerDropOver(false);
+              if (clientCommandRunning) return;
+              const entries = e.dataTransfer ? draggedFileEntries(e.dataTransfer) : [];
+              if (entries.length) {
+                e.preventDefault();
+                insertDroppedMentions(entries, e.altKey);
+                return;
+              }
               if (!e.dataTransfer?.files?.length) return;
               e.preventDefault();
               onComposerDrop(e.dataTransfer);
@@ -4046,6 +4173,22 @@ export function ChatPane({
       </div>
       {engineConfirm}
       {permissionRestart.dialog}
+      {resumePicker && (
+        <ResumePickerModal
+          sessionId={session.id}
+          initialQuery={resumePicker.initialQuery}
+          onClose={() => setResumePicker(null)}
+          onSelect={async (picked) => {
+            await chatResumeConversation(session.id, picked.agentSessionId);
+            void useTermStore.getState().loadTree();
+            snapshotRef.current = undefined;
+            liveVersions.current.rows = 0;
+            liveVersions.current.queue = 0;
+            liveVersions.current.epoch = 0;
+            await refreshRef.current(true);
+          }}
+        />
+      )}
     </div>
     </MessageQuoteContext.Provider></SessionLinkDirectory.Provider></TranslationProvider></PopoverHiddenBoundary>
   );

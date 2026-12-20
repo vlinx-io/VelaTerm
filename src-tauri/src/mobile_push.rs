@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::{mpsc, Mutex, OnceLock}, time::{Duration, SystemTime, UNIX_EPOCH}};
 
-const ORIGIN: &str = "https://velaterm.com";
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS mobile_push_subscription (
     id TEXT PRIMARY KEY, publisher_token TEXT NOT NULL, authority TEXT, bound_at INTEGER NOT NULL
@@ -83,8 +82,10 @@ pub fn bind(app: &AppCtx, scope: Option<&ShareScope>, args: &Value) -> Result<Va
 }
 
 fn post(id: &str, token: &str, action: &str, body: &Value) -> Result<(u16, Value), String> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).redirects(0).build();
-    let result = agent.post(&format!("{ORIGIN}/api/mobile-push/subscriptions/{id}/{action}"))
+    let origin = crate::server_region::current().site_origin();
+    let agent = crate::net_proxy::ureq_builder_for(origin).timeout(Duration::from_secs(10)).redirects(0).build();
+    let result = agent.post(&format!("{origin}/api/mobile-push/subscriptions/{id}/{action}"))
+        .set("Origin", origin)
         .set("Authorization", &format!("Bearer {token}")).set("Content-Type", "application/json")
         .send_string(&body.to_string());
     match result {

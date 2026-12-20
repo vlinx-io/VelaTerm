@@ -1,3 +1,17 @@
+## v0.3.11 — 2026-12-20
+
+- 🌏 Khu vực Trung Quốc đại lục (`velaterm.cn`) nay hỗ trợ đầy đủ đăng nhập tài khoản, mã ủy quyền dùng một lần, chia sẻ Remote và thông báo đẩy trên di động với khả năng tự kết nối lại đường hầm khi đổi khu vực, kèm hướng dẫn ngoại tuyến và đăng xuất cục bộ để khôi phục.
+- 🌐 Bổ sung cấu hình proxy HTTP/HTTPS và quy tắc bỏ qua trong Cài đặt ▸ Chung cho kiểm tra cập nhật, tải agent được quản lý, danh mục mô hình và dịch thuật, đồng thời luôn giữ kết nối loopback cục bộ đi trực tiếp.
+- 🖥️ Nay bạn có thể khởi chạy `vela-server` chỉ với một lệnh `npx @velaterm/server` và ghép nối trực tiếp trình duyệt hoặc thiết bị di động qua liên kết và mã QR mã hóa đầu cuối không cần mật khẩu hay bước xác nhận thừa.
+- 💬 Bổ sung `/resume` trong cuộc trò chuyện Claude để tìm kiếm và tiếp tục các cuộc trò chuyện trước đó trong cùng thư mục, cùng với `/rename` để đổi tên thẻ và `/color` để tô màu thẻ phiên.
+- 🌿 Các dự án thư mục trên thanh bên nay hiển thị các Git worktree hiện có thành các dòng tương tác, cho phép tạo trực tiếp phiên agent hoặc thiết bị đầu cuối bên trong worktree và thực hiện chuyển nhánh, đồng bộ, hợp nhất và xóa từ menu ngữ cảnh.
+- ⚙️ Bổ sung biến môi trường tùy chỉnh theo từng agent và từng phiên (để trống giá trị để hủy biến kế thừa và tự động che khi xem từ xa) cho mọi agent trò chuyện và thiết bị đầu cuối, cùng nút bật/tắt trong Cài đặt ▸ Agent để ẩn các agent ít dùng khỏi menu `+` trên thanh bên.
+- 📎 Nay bạn có thể kéo tệp hoặc thư mục — kể cả khi chọn nhiều mục — từ bảng Tệp thả trực tiếp vào ô nhập cuộc trò chuyện để chèn tham chiếu `@file` (giữ `Shift` để chèn đường dẫn tuyệt đối).
+- 🧭 Thiết kế lại chỉ báo chờ điều phối thành ba biểu tượng không viền riêng biệt (đang chờ tác vụ con, đã báo cáo và đang chờ phiên cha), bổ sung tùy chọn «Thu gọn các bước của agent theo mặc định» trong Cài đặt ▸ Cuộc trò chuyện và hiển thị các tác vụ nền đang chạy trên phiên thực thi đang khóa.
+- ⚡ Cải thiện cuộc trò chuyện ZCode để giữ nguyên lịch sử hiển thị khi gửi tin nhắn ngay sau khi mở lại, tự động quay về cấu hình tích hợp nếu cấu hình chạy từ xa không tương thích và hiển thị cập nhật một nhấp cho các bản cài đặt VelaTerm trước đó.
+- ⌨️ Neo khung xem trước tổ hợp IME trong thiết bị đầu cuối chính xác vào vị trí con trỏ, tự động hoàn thiện khung mã Markdown ổn định sau khi chốt tổ hợp IME trong trình soạn thảo cuộc trò chuyện và bổ sung ghi nhớ phê duyệt ứng dụng theo phiên cho Codex Computer Use.
+- 🛠️ Cho phép thu hồi các thẻ nhàn rỗi đã xem khi đạt giới hạn thẻ nền, tôn trọng tùy chọn «Đưa phiên mới lên đầu» khi kéo phiên vào dự án hoặc nhóm, ngăn runtime Claude được quản lý tự cập nhật ngoài kiểm soát và bật Thin LTO để giảm kích thước tệp thực thi phát hành.
+
 ## v0.3.10 — 2026-12-13
 
 - ⏰ Bổ sung tác vụ hẹn giờ tích hợp kèm khu vực làm việc riêng trên thanh hoạt động và lệnh `vcron` để chạy lệnh shell hoặc phiên AI agent gốc (bao gồm Antigravity, Claude, Codex và mọi agent hỗ trợ chế độ trò chuyện) theo lịch cron, chu kỳ cố định hoặc chạy một lần kèm bù lượt bị bỏ lỡ.

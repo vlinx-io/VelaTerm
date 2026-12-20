@@ -4,6 +4,7 @@ import en from "../../i18n/locales/en";
 import type { LaunchModelCatalog, LaunchOption } from "../../ipc/launch";
 import type { AgentPreset, Group, Project, Session, SessionKind } from "../../types";
 import { NewSessionView } from "./NewSessionView";
+import { newSessionHref, newSessionUrl } from "./navigation";
 
 const fixture = vi.hoisted(() => ({
   prepare: vi.fn(),
@@ -377,5 +378,48 @@ describe("NewSessionView worktree location", () => {
     fireEvent.click(screen.getByRole("combobox", { name: en["newSession.location"] }));
     expect(screen.queryByRole("option", { name: /Collection/ })).toBeNull();
     expect(screen.getByRole("option", { name: /Plain/ })).toBeTruthy();
+  });
+
+  it("targets an explicit worktree path, hides Separate worktree, and sends worktreePath on creation", async () => {
+    const wtPath = "/tmp/repo/.vlx-worktrees/feature-1";
+    fixture.state.projects = [{ id: "p1", name: "Repo", rootPath: "/tmp/repo" } as Project];
+    fixture.state.groups = [];
+    fixture.git.mockImplementation((cwd: string | null) => ({ isRepo: cwd === wtPath, branch: "vlx/feature-1" }));
+    render(
+      <NewSessionView
+        tab={{ id: "tab-wt", projectId: "p1", groupId: null, parentSessionId: null, worktreePath: wtPath }}
+        hidden={false}
+      />,
+    );
+    await waitFor(() => expect(fixture.prepare).toHaveBeenCalled());
+
+    expect(fixture.git).toHaveBeenCalledWith(wtPath);
+    await waitFor(() => expect(fixture.models).toHaveBeenCalledWith("antigravity", expect.objectContaining({ cwd: wtPath })));
+    expect(screen.queryByRole("checkbox", { name: "Separate worktree" })).toBeNull();
+    expect(screen.getByText(/feature-1/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: en["newSession.start"] }));
+    await waitFor(() => expect(fixture.create).toHaveBeenCalled());
+    expect(fixture.create.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        worktreePath: wtPath,
+      }),
+    );
+    expect(fixture.create.mock.calls[0][0].worktree).toBeUndefined();
+  });
+
+  it("round-trips and clears newSessionWorktree cleanly under tauri://localhost", () => {
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: new URL("tauri://localhost?newSession=new-session-1&newSessionProject=p1&newSessionWorktree=%2Ftmp%2Fwt"),
+    });
+    try {
+      const href = newSessionHref({ projectId: "p1", worktreePath: "/tmp/wt" });
+      expect(href).toContain("newSessionWorktree=%2Ftmp%2Fwt");
+      expect(newSessionUrl(null)).toBe("tauri://localhost");
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
   });
 });

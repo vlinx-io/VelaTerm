@@ -467,6 +467,23 @@ it("keeps agent steps expanded by default and persists the preference", () => {
   }
 });
 
+it("persists per-agent showInMenu=false and clears it when re-enabled (#239)", () => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const prev = useTermStore.getState().agentDefaults;
+  try {
+    useTermStore.getState().setAgentDefault("antigravity", { showInMenu: false });
+    expect(useTermStore.getState().agentDefaults.antigravity?.showInMenu).toBe(false);
+    expect(loadSettings().agentDefaults.antigravity?.showInMenu).toBe(false);
+
+    useTermStore.getState().setAgentDefault("antigravity", { showInMenu: undefined });
+    expect(useTermStore.getState().agentDefaults.antigravity).toBeUndefined();
+    expect(loadSettings().agentDefaults.antigravity).toBeUndefined();
+  } finally {
+    useTermStore.setState({ agentDefaults: prev });
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("conversation image size limit preference", () => {
   beforeEach(() => localStorage.clear());
 

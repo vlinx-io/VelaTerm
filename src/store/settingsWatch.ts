@@ -19,6 +19,7 @@ import {
   ONBOARDING_COMPLETED_KEY,
 } from "../ipc/onboarding";
 import { onSettingsChanged } from "../ipc/events";
+import { NETWORK_PROXY_KEY, notifyNetworkProxyChanged } from "../ipc/netProxy";
 import { notifyServerRegionChanged, SERVER_REGION_KEY } from "../ipc/serverRegion";
 import { flushNow, reconcileSettings } from "../ipc/settingsSync";
 import type { UnlistenFn } from "../ipc/transport";
@@ -77,6 +78,7 @@ export async function refreshSettingsFromBackend(): Promise<void> {
     if (changed.size === 0) return;
     if (changed.has("vlx-lang")) setLang(loadLangChoice());
     if (changed.has(SERVER_REGION_KEY)) notifyServerRegionChanged();
+    if (changed.has(NETWORK_PROXY_KEY)) notifyNetworkProxyChanged();
     if (changed.has(CONVERSATION_VIEW_HINT_KEY)) notifyConversationViewHintChanged();
     if (changed.has(ONBOARDING_COMPLETED_KEY)) notifyOnboardingChanged();
     if (

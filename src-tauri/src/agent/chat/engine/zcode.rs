@@ -99,6 +99,8 @@ pub(super) struct ZcodeState {
     /// A resumed conversation becomes ready with its first snapshot, not with the subscription's answer:
     /// the answer arrives before the history it opens, and a message drawn in between would sit above it.
     ready_on_snapshot: bool,
+    /// Row ids inserted from ZCode's local SQLite store before the first V4 snapshot arrives.
+    prefilled_ids: HashSet<String>,
     /// First message accepted onto the timeline before the process becomes ready.
     pub(in crate::agent::chat::engine) startup_prompt: Option<StartupPrompt>,
     /// Set once startup fails so a concurrent or later send never parks a prompt on a dead handshake.
@@ -117,6 +119,15 @@ pub(super) struct ZcodeState {
     pending_edit: Option<PendingEdit>,
     /// The permission mode the session last reported. An edit carries no mode of its own.
     mode: Option<String>,
+    /// Non-shipped cached/runtime `zcode-builtin.json` pinned for this process, so a schema rejection on exit
+    /// can mark it incompatible and let the next start fall back to the release's shipped config.
+    pub(in crate::agent::chat::engine) remote_builtin: Option<std::path::PathBuf>,
+}
+
+impl ZcodeState {
+    pub(super) fn with_remote_builtin(remote_builtin: Option<std::path::PathBuf>) -> Self {
+        Self { remote_builtin, ..Self::default() }
+    }
 }
 
 /// A rewind of the latest message, waiting for the message that replaces it. ZCode moves a conversation back
@@ -176,6 +187,23 @@ fn workspace(proc: &ChatProcess) -> Result<String, String> {
         .clone()
         .filter(|cwd| !cwd.trim().is_empty())
         .ok_or_else(|| "ZCode needs a working directory for this conversation".to_string())
+}
+
+fn apply_prefill(proc: &ChatProcess, rows: Vec<ChatRow>) {
+    if rows.is_empty() {
+        return;
+    }
+    let ids: HashSet<String> = rows.iter().map(|row| row.id().to_string()).collect();
+    proc.zcode.lock().unwrap().prefilled_ids = ids;
+    proc.timeline.lock().unwrap().replace_all(rows);
+}
+
+/// Show the recorded conversation while `zcode app-server` boots and subscribes, so a resumed view does
+/// not go blank or show only a parked opening message before the first V4 snapshot arrives.
+pub(super) fn prefill(proc: &Arc<ChatProcess>, native: &str) {
+    if let Ok(rows) = super::super::history::replay(crate::models::SessionKind::Zcode, native) {
+        apply_prefill(proc, rows);
+    }
 }
 
 /// Send the opening requests: the saved account, without which the server holds no plan and lists no model,
@@ -730,32 +758,6 @@ fn handle_frame(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, frame: 
 }
 
 fn apply_snapshot(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, snapshot: &Value) {
-    apply_snapshot_rows(app, session_id, proc, snapshot);
-    // Keep any optimistically parked opening message at the tail of the replayed snapshot history.
-    let parked = proc.zcode.lock().unwrap().startup_prompt.clone();
-    if let Some(prompt) = parked {
-        let reordered = {
-            let mut timeline = proc.timeline.lock().unwrap();
-            let already_last = timeline.rows.last().is_some_and(|row| row.id() == prompt.id);
-            if !already_last {
-                let mut rows: Vec<ChatRow> = timeline.rows.iter().filter(|row| row.id() != prompt.id).cloned().collect();
-                rows.push(super::user_row(prompt.id.clone(), &prompt.text, prompt.images.clone(), Some(prompt.sent_at as i64)));
-                timeline.replace_all(rows);
-                true
-            } else {
-                false
-            }
-        };
-        if reordered {
-            emit(app, session_id, reset_event(proc));
-        }
-    }
-    if std::mem::take(&mut proc.zcode.lock().unwrap().ready_on_snapshot) {
-        mark_ready(app, session_id, proc);
-    }
-}
-
-fn apply_snapshot_rows(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, snapshot: &Value) {
     {
         let mut state = proc.zcode.lock().unwrap();
         state.revision = snapshot.get("revision").and_then(Value::as_u64).or(state.revision);
@@ -773,8 +775,69 @@ fn apply_snapshot_rows(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, 
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let mut converted: Vec<ChatRow> = Vec::with_capacity(window.len());
+    let mut converted_at: HashMap<String, usize> = HashMap::with_capacity(window.len());
+    let mut hydrate_targets: Vec<(i64, &Value)> = Vec::new();
     for row in &window {
-        upsert_raw(app, session_id, proc, row.clone());
+        let Some(raw_id) = row.get("rowId").and_then(Value::as_i64) else { continue };
+        proc.zcode.lock().unwrap().rows.insert(raw_id, row.clone());
+        if row.get("kind").and_then(Value::as_str) == Some("turnHeader") {
+            turn_header(app, session_id, proc, raw_id, row);
+            continue;
+        }
+        if let Some(view) = convert_visible_row(proc, raw_id, row) {
+            let id = view.id().to_string();
+            match converted_at.get(&id) {
+                Some(&idx) => converted[idx] = view,
+                None => {
+                    converted_at.insert(id, converted.len());
+                    converted.push(view);
+                }
+            }
+            hydrate_targets.push((raw_id, row));
+        }
+    }
+    // Atomically swap any offline prefilled rows for the authoritative V4 snapshot while keeping any
+    // optimistically parked opening message at the tail of the timeline.
+    let (prefilled_ids, parked) = {
+        let mut state = proc.zcode.lock().unwrap();
+        (std::mem::take(&mut state.prefilled_ids), state.startup_prompt.clone())
+    };
+    let replaced = if !prefilled_ids.is_empty() || parked.is_some() {
+        let mut timeline = proc.timeline.lock().unwrap();
+        let parked_id = parked.as_ref().map(|prompt| prompt.id.as_str());
+        let mut parked_row = None;
+        let mut extras = Vec::new();
+        for existing in timeline.rows.drain(..) {
+            let id = existing.id();
+            if Some(id) == parked_id {
+                parked_row = Some(existing);
+            } else if !prefilled_ids.contains(id) && !converted_at.contains_key(id) {
+                extras.push(existing);
+            }
+        }
+        let mut next = converted;
+        next.extend(extras);
+        if let Some(prompt) = parked {
+            next.push(parked_row.unwrap_or_else(|| {
+                super::user_row(prompt.id.clone(), &prompt.text, prompt.images.clone(), Some(prompt.sent_at as i64))
+            }));
+        }
+        timeline.replace_all(next);
+        true
+    } else {
+        let mut timeline = proc.timeline.lock().unwrap();
+        for view in converted {
+            timeline.upsert(view);
+        }
+        false
+    };
+    if replaced {
+        super::flush_timeline_now(app, session_id, proc);
+    }
+    for (raw_id, row) in hydrate_targets {
+        maybe_hydrate_user_images(app, session_id, proc, raw_id, row);
+        maybe_hydrate_subagent(app, session_id, proc, raw_id, row);
     }
     let total = snapshot.pointer("/rows/totalCount").and_then(Value::as_u64).unwrap_or(0) as usize;
     let first = window.first().and_then(|row| row.get("rowId")).and_then(Value::as_i64);
@@ -788,6 +851,9 @@ fn apply_snapshot_rows(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, 
                 spawn_history(app.clone(), session_id.to_string(), proc.clone(), first);
             }
         }
+    }
+    if std::mem::take(&mut proc.zcode.lock().unwrap().ready_on_snapshot) {
+        mark_ready(app, session_id, proc);
     }
 }
 
@@ -939,24 +1005,29 @@ fn attach_hydrated_state(proc: &ChatProcess, raw_id: i64, view: &mut ChatRow) {
     }
 }
 
-fn render(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, row: &Value) {
-    let Some(raw_id) = row.get("rowId").and_then(Value::as_i64) else { return };
+fn convert_visible_row(proc: &ChatProcess, raw_id: i64, row: &Value) -> Option<ChatRow> {
     {
         let state = proc.zcode.lock().unwrap();
         // The view already dropped the turn a pending rewind replaces; ZCode still holds it until the edit.
         if state.pending_edit.as_ref().is_some_and(|edit| raw_id >= edit.from) {
-            return;
+            return None;
         }
         if row.get("kind").and_then(Value::as_str) == Some("userInput") {
             let source = row.get("sourceCommandId").and_then(Value::as_str).unwrap_or("");
             // The bubble the engine drew when it sent this message is the one to keep: it holds the images.
             if state.own_inputs.contains_key(source) {
-                return;
+                return None;
             }
         }
     }
-    if let Some(mut view) = wire::convert_row(row, wire::row_id(raw_id)) {
-        attach_hydrated_state(proc, raw_id, &mut view);
+    let mut view = wire::convert_row(row, wire::row_id(raw_id))?;
+    attach_hydrated_state(proc, raw_id, &mut view);
+    Some(view)
+}
+
+fn render(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, row: &Value) {
+    let Some(raw_id) = row.get("rowId").and_then(Value::as_i64) else { return };
+    if let Some(view) = convert_visible_row(proc, raw_id, row) {
         proc.timeline.lock().unwrap().upsert(view);
         maybe_hydrate_user_images(app, session_id, proc, raw_id, row);
         maybe_hydrate_subagent(app, session_id, proc, raw_id, row);
@@ -1263,8 +1334,10 @@ fn spawn_history(app: AppCtx, session_id: String, proc: Arc<ChatProcess>, first:
             .flatten()
             .filter_map(|row| Some((row.get("rowId")?.as_i64()?, row)))
             .collect();
+        let edit_from = proc.zcode.lock().unwrap().pending_edit.as_ref().map(|edit| edit.from);
         let rows: Vec<ChatRow> = raw_rows
             .iter()
+            .filter(|(raw_id, _)| edit_from.is_none_or(|from| *raw_id < from))
             .filter_map(|(raw_id, row)| {
                 let mut view = wire::convert_row(row, wire::row_id(*raw_id))?;
                 // A replayed row belongs to work that has finished; it cannot still be streaming.
@@ -1277,8 +1350,27 @@ fn spawn_history(app: AppCtx, session_id: String, proc: Arc<ChatProcess>, first:
                 Some(view)
             })
             .collect();
-        if proc.timeline.lock().unwrap().restore_prefix(rows) {
-            emit(&app, &session_id, reset_event(&proc));
+        if proc.released.load(Ordering::Relaxed)
+            || !proc.alive.load(Ordering::Relaxed)
+            || !app.chat().owns_process(&session_id, &proc)
+            || proc.agent_session_id.lock().unwrap().as_deref() != Some(native.as_str())
+        {
+            return;
+        }
+        let prepended = {
+            let mut timeline = proc.timeline.lock().unwrap();
+            let current: HashSet<String> = timeline.rows.iter().map(|row| row.id().to_owned()).collect();
+            let mut prefix = rows;
+            prefix.retain(|row| !current.contains(row.id()));
+            if prefix.is_empty() {
+                false
+            } else {
+                timeline.prepend_history(prefix);
+                true
+            }
+        };
+        if prepended {
+            super::flush_timeline_now(&app, &session_id, &proc);
         }
         for (raw_id, row) in raw_rows {
             maybe_hydrate_user_images(&app, &session_id, &proc, raw_id, &row);
@@ -1927,4 +2019,10 @@ pub(super) fn test_fork(proc: &ChatProcess) {
 #[cfg(test)]
 pub(super) fn test_claimed(proc: &ChatProcess, row_id: &str) -> bool {
     proc.zcode.lock().unwrap().own_inputs.values().any(|row| row == row_id)
+}
+
+/// Seed prefilled offline rows directly, for tests exercising the prefill -> snapshot transition.
+#[cfg(test)]
+pub(super) fn test_prefill(proc: &ChatProcess, rows: Vec<ChatRow>) {
+    apply_prefill(proc, rows);
 }

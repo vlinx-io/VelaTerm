@@ -4,6 +4,7 @@ import Select from "../../components/Select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { getLocale, useT } from "../../i18n";
 import { copyText } from "../../ipc/info";
+import { siteUrl, useServerRegion } from "../../ipc/serverRegion";
 import { invoke } from "../../ipc/transport";
 import { platform } from "../../platform";
 import { sharingText } from "../../sharing/copy";
@@ -66,10 +67,13 @@ function ScopeIcon({ scope, size = 18 }: { scope: string; size?: number }) {
 
 export function PublicSharingPanel() {
   useT();
+  const region = useServerRegion();
+  const siteHost = region === "cn" ? "velaterm.cn" : "velaterm.com";
   const t = (message: string) => sharingText(message, getLocale());
   const scopeGroupId = useId();
   const [account, setAccount] = useState<{ id: string; displayName: string } | null>(null);
   const [linked, setLinked] = useState(false);
+  const [offline, setOffline] = useState(false);
   const [ready, setReady] = useState(false);
   const [linking, setLinking] = useState(false);
   const [publicKey, setPublicKey] = useState("");
@@ -94,12 +98,15 @@ export function PublicSharingPanel() {
     try {
       const status = await invoke<{
         linked: boolean;
+        offline?: boolean;
         deviceId?: string;
+        origin?: string;
         account?: { id: string; displayName: string };
       }>("public_account_status");
       setLinked(status.linked);
+      setOffline(Boolean(status.offline));
       setAccount(status.account ?? null);
-      if (!status.linked) {
+      if (!status.linked || status.offline) {
         setOptions(null);
         setLinks([]);
         return;
@@ -117,7 +124,7 @@ export function PublicSharingPanel() {
 
   useEffect(() => {
     void refresh().catch(() => setError(t("remote.load_failed")));
-  }, []);
+  }, [region]);
 
   useEffect(() => {
     if (!linking) return;
@@ -330,7 +337,9 @@ export function PublicSharingPanel() {
               <span className="public-sharing-section-icon"><Icons.key aria-hidden="true" size={15} /></span>
               <h4 id="public-sharing-code-login-title">{t("authCode.signInTitle")}</h4>
             </div>
-            <p className="public-sharing-auth-code-intro">{t("authCode.signInIntro")}</p>
+            <p className="public-sharing-auth-code-intro">
+              {t("authCode.signInIntro").replace("velaterm.com", siteHost)}
+            </p>
             {codeError && (
               <div className="public-sharing-inline-error" role="alert">
                 <Icons.info aria-hidden="true" size={15} />
@@ -362,6 +371,49 @@ export function PublicSharingPanel() {
             </form>
           </section>
         </div>
+      ) : offline ? (
+        <div className="public-sharing-sections">
+          <section className="public-sharing-card public-sharing-offline" aria-labelledby="public-sharing-offline-title">
+            <div className="public-sharing-section-heading">
+              <span className="public-sharing-section-icon"><Icons.info aria-hidden="true" size={16} /></span>
+              <h4 id="public-sharing-offline-title">{t("account.offlineTitle")}</h4>
+            </div>
+            <p className="public-sharing-auth-code-intro">
+              {t("account.offlineBody").replace("{server}", siteHost)}
+            </p>
+            <div className="public-sharing-auth-code-actions">
+              <button
+                className="public-sharing-button public-sharing-button-primary"
+                disabled={busy}
+                type="button"
+                onClick={() => void action(refresh, t("remote.load_failed"))}
+              >
+                {t("projects.retry")}
+              </button>
+              <button
+                className="public-sharing-button"
+                disabled={busy}
+                type="button"
+                onClick={() => void action(async () => {
+                  await invoke("public_account_logout", { localOnly: true });
+                  setLinked(false);
+                  setOffline(false);
+                  setAccount(null);
+                  setOptions(null);
+                  setLinks([]);
+                  setAuthCode(null);
+                  setAuthCodeExpired(false);
+                  setAuthCodeCopied(false);
+                  setAuthCodeError("");
+                  window.dispatchEvent(new Event("public-account-changed"));
+                })}
+              >
+                {t("account.signOutLocal")}
+              </button>
+            </div>
+            <p className="public-sharing-auth-code-warning">{t("account.signOutLocalHint")}</p>
+          </section>
+        </div>
       ) : (
         <div className="public-sharing-sections">
           {account && (
@@ -374,7 +426,7 @@ export function PublicSharingPanel() {
               <div className="public-sharing-account-actions">
                 <a
                   className="public-sharing-button"
-                  href="https://velaterm.com/account"
+                  href={siteUrl("/account", region)}
                   rel="noreferrer"
                   target="_blank"
                   onClick={(event) => {
@@ -392,6 +444,7 @@ export function PublicSharingPanel() {
                   onClick={() => void action(async () => {
                     await invoke("public_account_logout");
                     setLinked(false);
+                    setOffline(false);
                     setAccount(null);
                     setOptions(null);
                     setLinks([]);

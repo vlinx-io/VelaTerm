@@ -10,10 +10,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { authLostCbs, connCbs, pairingMode, session, wsClientMock } = vi.hoisted(() => {
+const { authLostCbs, connCbs, pairingMode, passwordlessPairing, session, wsClientMock } = vi.hoisted(() => {
   const authLostCbs = new Set<(reason?: "rate_limited" | "unauthorized") => void>();
   const connCbs = new Set<(state: string) => void>();
   const pairingMode = { value: true };
+  const passwordlessPairing = { value: false };
   // Stateful token so the mode-check effect's getSessionToken sees the token the autologin stored,
   // exactly like the real wsClient.
   const session = { token: null as string | null };
@@ -21,9 +22,11 @@ const { authLostCbs, connCbs, pairingMode, session, wsClientMock } = vi.hoisted(
     authLostCbs,
     connCbs,
     pairingMode,
+    passwordlessPairing,
     session,
     wsClientMock: {
       isPairingMode: () => pairingMode.value,
+      isPasswordlessPairing: () => passwordlessPairing.value,
       onAuthLost: (cb: (reason?: "rate_limited" | "unauthorized") => void) => {
         authLostCbs.add(cb);
         return () => authLostCbs.delete(cb);
@@ -59,6 +62,7 @@ afterEach(() => {
   connCbs.clear();
   delete (window as { __VELATERM_LOGIN__?: unknown }).__VELATERM_LOGIN__;
   pairingMode.value = true;
+  passwordlessPairing.value = false;
   session.token = null;
   delete (window as { __VLX_AUTOLOGIN__?: unknown }).__VLX_AUTOLOGIN__;
   vi.unstubAllGlobals();
@@ -92,6 +96,13 @@ describe("LoginGate E2EE handshake failures", () => {
     render(<LoginGate>app</LoginGate>);
     fireAuthLost();
     expect(screen.getByText("login.authFailed")).toBeTruthy();
+  });
+
+  it("enters directly without a password prompt for passwordless E2EE pairing links", () => {
+    passwordlessPairing.value = true;
+    render(<LoginGate>app</LoginGate>);
+    expect(screen.getByText("app")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("login.passwordPlaceholder")).toBeNull();
   });
 });
 

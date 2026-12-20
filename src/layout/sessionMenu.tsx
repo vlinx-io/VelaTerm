@@ -3,6 +3,7 @@
 //! tab and tree menus from drifting apart.
 
 import { AgentPermissionSelect } from "../components/AgentPermissionSelect";
+import { EnvVarsEditor, parseEnvJsonString, serializeEnvMapToJson } from "../components/EnvVarsEditor";
 import { Backdrop } from "../components/Backdrop";
 import { chatStop } from "../ipc/chat";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
@@ -42,6 +43,7 @@ import {
   refreshGitBranch,
 } from "../hooks/useGitBranch";
 import { isShareSurface } from "../ipc/shareBase";
+import { isAgentShownInMenu, type AgentDefaultConfig } from "../store/settings";
 import { type SelNode, useTermStore } from "../store/termStore";
 import { findLeaf } from "./CenterPane/paneTree";
 import { defaultEngineFor, effectivePermissionMode } from "../store/settings";
@@ -61,7 +63,7 @@ import {
   worktreeRepoRoot,
 } from "../types";
 import { MARK_LABEL_KEYS, NODE_MARKS, normalizeMark } from "../marks";
-import { type TreeNodeRef } from "./LeftSidebar/ProjectTree";
+import { type TreeNodeRef, type WorktreeNodeRef } from "./LeftSidebar/ProjectTree";
 import { lockGroupNavigation, navigateNewGroup, useNewGroupRoute } from "./LeftSidebar/groupNavigation";
 import { kindIconEl } from "./sessionViewers/sessionMeta";
 import { importSessionsUrl, openImportSessions } from "./ImportSessions";
@@ -73,7 +75,7 @@ import { clearPluginSearchParams, pluginNavigate, pluginUrl } from "../plugins/n
 import { rebasedPluginUrl, REBASED_PLUGIN_ID } from "../plugins/rebasedLink";
 import type { GitMenuSyncState } from "./sessionMenuDialogs";
 import { kindLabel, supportsAgentArgs } from "./sessionMenuShared";
-import { projectDisplayName } from "./LeftSidebar/systemCollections";
+import { allowsDirectSessions, projectDisplayName } from "./LeftSidebar/systemCollections";
 import {
   bindPlanExecuteUrl,
   navigateBindPlanExecute,
@@ -124,18 +126,45 @@ const QUICK_AGENT_KINDS: SessionKind[] = [
   "amp",
 ];
 
+/** Built-in local agent entries shown in the New Agent Session submenu in display order. */
+const BUILTIN_MENU_AGENTS: readonly (readonly [SessionKind, string])[] = [
+  ["claude", "Claude"],
+  ["codex", "Codex"],
+  ["antigravity", "Antigravity"],
+  ["opencode", "OpenCode"],
+  ["deepseek", "DeepSeek"],
+  ["zcode", "ZCode"],
+  ["pi", "Pi"],
+  ["omp", "OMP"],
+  ["copilot", "Copilot"],
+  ["cursor", "Cursor"],
+  ["cline", "Cline"],
+  ["crush", "Crush"],
+  ["kimi", "Kimi Code"],
+  ["kiro", "Kiro"],
+  ["grok", "Grok Build"],
+  ["droid", "Droid"],
+  ["amp", "Amp"],
+  ["zoo", "Zoo Code"],
+];
+
 /**
  * Chooses three direct New Session agent types from globally recent creations, deduplicated and filled from the
- * default Claude/Codex/OpenCode order. Frequently used types naturally rise to the first level.
+ * default Claude/Codex/OpenCode order, excluding agents hidden from the "+" menu in Settings.
  */
-function computeQuickAgents(sessions: Session[]): SessionKind[] {
+function computeQuickAgents(
+  sessions: Session[],
+  agentDefaults: Record<string, AgentDefaultConfig>,
+): SessionKind[] {
+  const visible = (k: SessionKind) => isAgentShownInMenu(k, agentDefaults);
   const recent = sessions
-    .filter((s) => QUICK_AGENT_KINDS.includes(s.kind))
+    .filter((s) => QUICK_AGENT_KINDS.includes(s.kind) && visible(s.kind))
     .slice()
     .sort((a, b) => b.createdAt - a.createdAt)
     .map((s) => s.kind);
   const ordered: SessionKind[] = [];
-  for (const k of [...recent, ...DEFAULT_QUICK_AGENTS]) {
+  for (const k of [...recent, ...DEFAULT_QUICK_AGENTS, ...QUICK_AGENT_KINDS]) {
+    if (!visible(k)) continue;
     if (!ordered.includes(k)) ordered.push(k);
     if (ordered.length === QUICK_AGENT_COUNT) break;
   }
@@ -184,12 +213,14 @@ export type Dialog =
       groupId: string | null;
       parentSessionId: string | null;
       initialWtMode?: "none" | "new" | "existing";
+      initialWtPath?: string | null;
     }
   | {
       type: "resumeSession";
       projectId: string;
       groupId: string | null;
       parentSessionId: string | null;
+      worktreePath?: string | null;
     }
   | { type: "editSession"; id: string; initial: Record<string, string> }
   | { type: "sessionInfo"; id: string; advanced?: boolean }
@@ -219,8 +250,12 @@ export interface SessionMenu {
     projectId: string,
     groupId: string | null,
     parentSessionId?: string | null,
-    opts?: { withTerminal?: boolean; withBrowser?: boolean },
+    opts?: { withTerminal?: boolean; withBrowser?: boolean; worktreePath?: string | null },
   ) => MenuItem[];
+  /** Hover-add items for a display-only worktree row, creating directly inside that worktree. */
+  buildWorktreeAddItems: (node: WorktreeNodeRef) => MenuItem[];
+  /** Context menu items for a display-only worktree row: direct creation plus flat worktree/Git actions. */
+  buildWorktreeItems: (node: WorktreeNodeRef) => MenuItem[];
   /** Per-session actions. Rename appears only with onRename; sidebar uses inline rename while tabs use Edit.
    *  statusViewId adds Refresh Status, which re-checks this session against that sidebar view's status filter;
    *  it is omitted for tabs and for views without an active status filter. */
@@ -279,6 +314,7 @@ export function canKillSessionProcess(
 export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMenu {
   const t = useT();
   const addSession = useTermStore((s) => s.addSession);
+  const agentDefaults = useTermStore((s) => s.agentDefaults);
   const agentPresets = useTermStore((s) => s.agentPresets);
   const openSession = useTermStore((s) => s.openSession);
   const openSessionInSplit = useTermStore((s) => s.openSessionInSplit);
@@ -499,10 +535,14 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       permissionMode?: string | null;
       /** Explicit working directory from the launch dialog; empty/absent leaves the backend default. */
       cwd?: string | null;
+      /** Explicit existing worktree to bind the new session to (for example, from a worktree row). */
+      worktreePath?: string | null;
       /** Preset this session came from; display data only. */
       agentPresetId?: string | null;
       /** Executable overriding the kind's default, copied from a preset or typed by the user. */
       agentPath?: string | null;
+      /** Per-session environment variables as JSON (`{ "KEY": "VAL" }`); empty value unsets. */
+      envJson?: string | null;
       /** How the agent is driven from the start; absent means its own terminal interface. */
       engine?: SessionEngine | null;
     },
@@ -566,8 +606,12 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     const rawArgs = opts?.agentArgs !== undefined ? opts.agentArgs : def.args ?? "";
     const rawPerm =
       opts?.permissionMode !== undefined ? opts.permissionMode : def.permissionMode ?? null;
+    // An explicit worktree target wins over group inheritance and typed directories.
+    const explicitWt = kind !== "browser" ? opts?.worktreePath?.trim() || null : null;
     // Inherit a group's cwd/worktreePath/baseRef when present.
-    const wt = groupWorktreeDefault(groupId, kind);
+    const wt = explicitWt
+      ? { cwd: explicitWt, worktreePath: explicitWt, worktreeBaseRef: null }
+      : groupWorktreeDefault(groupId, kind);
     // No explicit choice means the quick "New <agent> Session" path, whose view follows that agent's
     // default from its own settings. A session without a conversation view leaves the field unset.
     const engine =
@@ -584,6 +628,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       permissionMode: rawPerm || null,
       agentPresetId: opts?.agentPresetId ?? null,
       agentPath: opts?.agentPath ?? null,
+      envJson: opts?.envJson ?? null,
       engine,
       // A group worktree wins over a typed directory, because the session belongs to that worktree.
       ...(wt
@@ -606,7 +651,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     kind: SessionKind,
     agentSessionId: string,
     nameInput: string,
-    opts: { agentArgs: string; permissionMode: string | null },
+    opts: { agentArgs: string; permissionMode: string | null; worktreePath?: string | null },
   ) => {
     const sid = agentSessionId.trim();
     if (!sid) return;
@@ -624,8 +669,11 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
         }, 0);
       name = `${label} ${maxN + 1}`;
     }
-    // Resumed sessions inherit a group worktree just like new sessions.
-    const wt = groupWorktreeDefault(groupId, kind);
+    // Explicit worktree target wins; otherwise resumed sessions inherit a group worktree like new sessions.
+    const explicitWt = opts.worktreePath?.trim() || null;
+    const wt = explicitWt
+      ? { cwd: explicitWt, worktreePath: explicitWt, worktreeBaseRef: null }
+      : groupWorktreeDefault(groupId, kind);
     const created = await addSession({
       projectId,
       groupId,
@@ -656,6 +704,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       permissionMode: string | null;
       agentPresetId?: string | null;
       agentPath?: string | null;
+      envJson?: string | null;
       engine?: SessionEngine | null;
     },
   ) => {
@@ -680,6 +729,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       permissionMode: payload.permissionMode || null,
       agentPresetId: payload.agentPresetId ?? null,
       agentPath: payload.agentPath ?? null,
+      envJson: payload.envJson ?? null,
       engine: payload.engine ?? null,
     });
     if (created) openSession(created.id);
@@ -699,6 +749,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       permissionMode: string | null;
       agentPresetId?: string | null;
       agentPath?: string | null;
+      envJson?: string | null;
       engine?: SessionEngine | null;
     },
   ) => {
@@ -715,6 +766,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       permissionMode: payload.permissionMode || null,
       agentPresetId: payload.agentPresetId ?? null,
       agentPath: payload.agentPath ?? null,
+      envJson: payload.envJson ?? null,
       engine: payload.engine ?? null,
     });
     if (created) openSession(created.id);
@@ -726,8 +778,10 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     projectId: string,
     groupId: string | null,
     parentSessionId: string | null,
+    cwd?: string | null,
   ): MenuItem => {
     const target = { projectId, groupId, sessionId: parentSessionId };
+    const cwdOpt = cwd ? { cwd } : {};
     const defaultShell = shells.find((sh) => sh.isDefault);
     return shells.length
       ? {
@@ -738,18 +792,18 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
               label: defaultShell
                 ? t("tree.shellSystemDefaultWithName", defaultShell.label)
                 : t("tree.shellSystemDefault"),
-              onClick: () => void newScratchTab({ shell: null, target }),
+              onClick: () => void newScratchTab({ shell: null, target, ...cwdOpt }),
             },
             ...shells.map((sh) => ({
               label: sh.label,
-              onClick: () => void newScratchTab({ shell: sh.path, target }),
+              onClick: () => void newScratchTab({ shell: sh.path, target, ...cwdOpt }),
             })),
           ],
         }
       : {
           label: t("tree.newTerminalSession"),
           icon: kindIconEl("terminal"),
-          onClick: () => void newScratchTab({ target }),
+          onClick: () => void newScratchTab({ target, ...cwdOpt }),
         };
   };
 
@@ -768,14 +822,17 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
     projectId: string,
     groupId: string | null,
     parentSessionId: string | null = null,
-    opts?: { withTerminal?: boolean; withBrowser?: boolean },
-  ): MenuItem[] => [
+    opts?: { withTerminal?: boolean; withBrowser?: boolean; worktreePath?: string | null },
+  ): MenuItem[] => {
+    const worktreePath = opts?.worktreePath?.trim() || null;
+    const wtOpt = worktreePath ? { worktreePath } : undefined;
+    return [
     // New Session opens a tab for choosing the agent, model, view and worktree and typing the first task.
     {
       label: t("newSession.menu"),
       icon: <Icons.sparkle size={14} />,
-      href: newSessionHref({ projectId, groupId, parentSessionId }),
-      onClick: () => openNewSession({ projectId, groupId, parentSessionId }),
+      href: newSessionHref({ projectId, groupId, parentSessionId, worktreePath }),
+      onClick: () => openNewSession({ projectId, groupId, parentSessionId, worktreePath }),
     },
     ...(opts?.withBrowser && (env.isTauri || env.isElectron)
       ? [
@@ -786,120 +843,37 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
           },
         ]
       : []),
-    ...(opts?.withTerminal ? [newTerminalItem(projectId, groupId, parentSessionId)] : []),
+    ...(opts?.withTerminal ? [newTerminalItem(projectId, groupId, parentSessionId, worktreePath)] : []),
     // Show three recent/default direct agent shortcuts; the complete set, remote, and custom creation remain nested.
-    ...computeQuickAgents(sessions).map((k) => ({
+    ...computeQuickAgents(sessions, agentDefaults).map((k) => ({
       label: t("tree.newAgentSession", kindLabel(k)),
       icon: kindIconEl(k),
-      onClick: () => void handleNewSession(projectId, groupId, k, parentSessionId),
+      onClick: () => void handleNewSession(projectId, groupId, k, parentSessionId, null, wtOpt),
     })),
     // Group the full agent list under New Agent Session rather than occupying most of the top-level menu.
     {
       label: t("tree.newAgentSessionGroup"),
       icon: <Icons.bot size={14} />,
-      submenu: [
-        {
-          label: t("agentPicker.title"),
-          icon: <Icons.search size={14} />,
-          href: agentPickerUrl(newAgentPickerRoute({ projectId, groupId, anchorId: parentSessionId, placement: parentSessionId ? "child" : "sibling" })),
-          onClick: () => navigateAgentPicker(agentPickerUrl(newAgentPickerRoute({ projectId, groupId, anchorId: parentSessionId, placement: parentSessionId ? "child" : "sibling" }))),
-        },
-        { label: "", separator: true },
+      submenu: (() => {
+        const visibleAgents = BUILTIN_MENU_AGENTS.filter(([k]) => isAgentShownInMenu(k, agentDefaults));
+        return [
+        ...(!worktreePath
+          ? [
+              {
+                label: t("agentPicker.title"),
+                icon: <Icons.search size={14} />,
+                href: agentPickerUrl(newAgentPickerRoute({ projectId, groupId, anchorId: parentSessionId, placement: parentSessionId ? "child" : "sibling" })),
+                onClick: () => navigateAgentPicker(agentPickerUrl(newAgentPickerRoute({ projectId, groupId, anchorId: parentSessionId, placement: parentSessionId ? "child" : "sibling" }))),
+              },
+              ...(visibleAgents.length > 0 ? [{ label: "", separator: true } as MenuItem] : []),
+            ]
+          : []),
         // Local agents create immediately through the default fast path.
-        {
-          label: t("tree.newAgentSession", "Claude"),
-          icon: kindIconEl("claude"),
-          onClick: () => void handleNewSession(projectId, groupId, "claude", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Codex"),
-          icon: kindIconEl("codex"),
-          onClick: () => void handleNewSession(projectId, groupId, "codex", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Antigravity"),
-          icon: kindIconEl("antigravity"),
-          onClick: () =>
-            void handleNewSession(projectId, groupId, "antigravity", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "OpenCode"),
-          icon: kindIconEl("opencode"),
-          onClick: () => void handleNewSession(projectId, groupId, "opencode", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "DeepSeek"),
-          icon: kindIconEl("deepseek"),
-          onClick: () => void handleNewSession(projectId, groupId, "deepseek", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "ZCode"),
-          icon: kindIconEl("zcode"),
-          onClick: () => void handleNewSession(projectId, groupId, "zcode", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Pi"),
-          icon: kindIconEl("pi"),
-          onClick: () => void handleNewSession(projectId, groupId, "pi", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "OMP"),
-          icon: kindIconEl("omp"),
-          onClick: () => void handleNewSession(projectId, groupId, "omp", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Copilot"),
-          icon: kindIconEl("copilot"),
-          onClick: () =>
-            void handleNewSession(projectId, groupId, "copilot", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Cursor"),
-          icon: kindIconEl("cursor"),
-          onClick: () =>
-            void handleNewSession(projectId, groupId, "cursor", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Cline"),
-          icon: kindIconEl("cline"),
-          onClick: () =>
-            void handleNewSession(projectId, groupId, "cline", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Crush"),
-          icon: kindIconEl("crush"),
-          onClick: () => void handleNewSession(projectId, groupId, "crush", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Kimi Code"),
-          icon: kindIconEl("kimi"),
-          onClick: () => void handleNewSession(projectId, groupId, "kimi", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Kiro"),
-          icon: kindIconEl("kiro"),
-          onClick: () => void handleNewSession(projectId, groupId, "kiro", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Grok Build"),
-          icon: kindIconEl("grok"),
-          onClick: () => void handleNewSession(projectId, groupId, "grok", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Droid"),
-          icon: kindIconEl("droid"),
-          onClick: () => void handleNewSession(projectId, groupId, "droid", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Amp"),
-          icon: kindIconEl("amp"),
-          onClick: () => void handleNewSession(projectId, groupId, "amp", parentSessionId),
-        },
-        {
-          label: t("tree.newAgentSession", "Zoo Code"),
-          icon: kindIconEl("zoo"),
-          onClick: () => void handleNewSession(projectId, groupId, "zoo", parentSessionId),
-        },
+        ...visibleAgents.map(([k, label]): MenuItem => ({
+          label: t("tree.newAgentSession", label),
+          icon: kindIconEl(k),
+          onClick: () => void handleNewSession(projectId, groupId, k, parentSessionId, null, wtOpt),
+        })),
         // Saved presets, listed after the built-in agents they behave like. Each launches directly with
         // its own executable and defaults, which is the point of saving one.
         ...(agentPresets.length > 0
@@ -922,6 +896,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
                         permissionMode: p.permissionMode ?? null,
                         agentPresetId: p.id,
                         agentPath: p.execPath ?? null,
+                        ...wtOpt,
                       },
                     ),
                 }),
@@ -934,13 +909,20 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
           label: t("tree.newAgentSessionCustom"),
           icon: <Icons.sliders size={14} />,
           onClick: () =>
-            setDialog({ type: "newAgentSession", projectId, groupId, parentSessionId }),
+            setDialog({
+              type: "newAgentSession",
+              projectId,
+              groupId,
+              parentSessionId,
+              ...(worktreePath ? { initialWtMode: "existing" as const, initialWtPath: worktreePath } : {}),
+            }),
         },
-      ],
+        ];
+      })(),
     },
     // New Worktree Session shares the custom dialog but opens in new-worktree mode; users can change to existing/none.
-    // It needs a repository to branch from, so it is omitted inside a collection that has none.
-    ...(menuRepoRoot(projectId, groupId, parentSessionId)
+    // It needs a repository to branch from, so it is omitted inside a collection that has none or on a worktree row.
+    ...(!worktreePath && menuRepoRoot(projectId, groupId, parentSessionId)
       ? [
           {
             label: t("tree.newWorktreeSession"),
@@ -956,12 +938,14 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
           } as MenuItem,
         ]
       : []),
-    ...(() => {
-      const href = planExecuteUrl({ projectId, groupId, parentSessionId });
-      return [{ label: t("tree.newPlanExecuteSession"), icon: <Icons.planExecute size={14} />, href,
-        onClick: () => navigatePlanExecute(href) }];
-    })(),
-    ...(!groupId && !parentSessionId && useTermStore.getState().projects.some((p) => p.id === projectId && p.rootPath)
+    ...(!worktreePath
+      ? (() => {
+          const href = planExecuteUrl({ projectId, groupId, parentSessionId });
+          return [{ label: t("tree.newPlanExecuteSession"), icon: <Icons.planExecute size={14} />, href,
+            onClick: () => navigatePlanExecute(href) }];
+        })()
+      : []),
+    ...(!worktreePath && !groupId && !parentSessionId && useTermStore.getState().projects.some((p) => p.id === projectId && p.rootPath)
       ? [{
           label: `${t("importSessions.title")}…`,
           href: importSessionsUrl(projectId),
@@ -974,9 +958,82 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       label: t("tree.resumeSession"),
       icon: <Icons.restart size={14} />,
       onClick: () =>
-        setDialog({ type: "resumeSession", projectId, groupId, parentSessionId }),
+        setDialog({
+          type: "resumeSession",
+          projectId,
+          groupId,
+          parentSessionId,
+          ...(worktreePath ? { worktreePath } : {}),
+        }),
     },
   ];
+  };
+
+  // Hover-add menu for a virtual worktree row: creates persistent sessions inside the worktree when its container
+  // allows direct sessions; under a user collection root only a scratch terminal is offered.
+  const buildWorktreeAddItems = (wt: WorktreeNodeRef): MenuItem[] => {
+    if (isWorktreeGone(wt.path)) return [];
+    const st = useTermStore.getState();
+    const project = st.projects.find((p) => p.id === wt.projectId);
+    const canDirectSession =
+      wt.groupId !== null || wt.parentSessionId !== null || allowsDirectSessions(project);
+    if (!canDirectSession) {
+      return [newTerminalItem(wt.projectId, wt.groupId, wt.parentSessionId, wt.path)];
+    }
+    return newSessionItems(wt.projectId, wt.groupId, wt.parentSessionId, {
+      withTerminal: true,
+      worktreePath: wt.path,
+    });
+  };
+
+  // Context menu for a virtual worktree row: direct creation followed by flat worktree and Git actions.
+  const buildWorktreeItems = (wt: WorktreeNodeRef): MenuItem[] => {
+    const sep: MenuItem = { label: "", separator: true };
+    const gone = isWorktreeGone(wt.path);
+    const addItems = buildWorktreeAddItems(wt);
+    const deleteRepoRoot = gone
+      ? menuRepoRoot(wt.projectId, wt.groupId, wt.parentSessionId)
+      : wt.path;
+    return [
+      ...(addItems.length ? [...addItems, sep] : []),
+      {
+        label: t("tree.copyWorktreePath"),
+        onClick: () => void copyText(wt.path),
+      },
+      ...(!gone
+        ? [
+            {
+              label: t("tree.openWorktreeDir"),
+              onClick: () => void openDir(wt.path),
+            },
+            {
+              label: t("tree.viewChanges"),
+              icon: <Icons.docLines size={14} />,
+              onClick: () => openChanges(wt.path),
+            },
+            {
+              label: t("tree.merge"),
+              onClick: () => openMerge({ repoDir: wt.path, displayName: wt.name }),
+            },
+          ]
+        : []),
+      ...(deleteRepoRoot
+        ? [
+            sep,
+            {
+              label: t("tree.deleteWorktreeMenu"),
+              danger: true,
+              onClick: () =>
+                setDialog({
+                  type: "deleteWorktree",
+                  repoRoot: deleteRepoRoot,
+                  defaultPath: wt.path,
+                }),
+            },
+          ]
+        : []),
+    ];
+  };
 
   const runGitSync = (
     repoDir: string,
@@ -1477,6 +1534,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
               cwd: s?.cwd ?? "",
               initCmd: s?.initCmd ?? "",
               agentArgs: s?.agentArgs ?? "",
+              envJson: s?.envJson ?? "",
               // Show the permission the session launches with, including one inherited from the agent default.
               permissionMode: s ? effectivePermissionMode(s, useTermStore.getState().agentDefaults) ?? "" : "",
             },
@@ -1666,6 +1724,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
         initCmd: values.initCmd.trim() || null,
         // agentArgs appears only for agent sessions; undefined non-agent values become null.
         agentArgs: values.agentArgs?.trim() || null,
+        envJson: values.envJson?.trim() || null,
         // permissionMode appears only for supported agents; hidden maps to null. A session that was following
         // the agent default keeps following it unless the user picked something else.
         permissionMode:
@@ -1787,7 +1846,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
               kind,
               sessionId,
               name,
-              { agentArgs, permissionMode },
+              { agentArgs, permissionMode, worktreePath: dialog.worktreePath },
             );
             setDialog(null);
           }}
@@ -1821,6 +1880,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
           groupId={dialog.groupId}
           parentSessionId={dialog.parentSessionId}
           initialWtMode={dialog.initialWtMode}
+          initialWtPath={dialog.initialWtPath}
           onCancel={() => setDialog(null)}
           onConfirm={async ({
             kind,
@@ -1831,6 +1891,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
             worktree,
             cwd,
             execPath,
+            envJson,
             agentPresetId,
             savePreset,
           }) => {
@@ -1863,6 +1924,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
                   permissionMode,
                   agentPresetId: presetId,
                   agentPath: execPath,
+                  envJson,
                   engine,
                 },
               );
@@ -1879,6 +1941,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
                   permissionMode,
                   agentPresetId: presetId,
                   agentPath: execPath,
+                  envJson,
                   engine,
                 },
               );
@@ -1896,6 +1959,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
                   cwd,
                   agentPresetId: presetId,
                   agentPath: execPath,
+                  envJson,
                   engine,
                 },
               );
@@ -1986,6 +2050,8 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
 
   return {
     newSessionItems,
+    buildWorktreeAddItems,
+    buildWorktreeItems,
     buildSessionItems,
     buildScratchItems,
     shellSwitchItems,
@@ -2064,5 +2130,16 @@ const sessionFields = (
         },
       ]
     : []),
+  {
+    key: "envJson",
+    label: t("envVars.label"),
+    renderContainer: "group",
+    render: (value: string, onChange: (value: string) => void) => (
+      <EnvVarsEditor
+        value={parseEnvJsonString(value)}
+        onChange={(next) => onChange(serializeEnvMapToJson(next))}
+      />
+    ),
+  },
   ];
 };

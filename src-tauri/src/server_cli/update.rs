@@ -20,6 +20,72 @@ use super::output::{print_json, OutputMode};
 use super::service;
 
 const WINDOWS_OLD_EXE: &str = ".vela-server.old.exe";
+pub const DEFAULT_NPM_PACKAGE: &str = "@velaterm/server";
+
+/// Detect whether `exe` resides inside a `@velaterm/server` npm package directory
+/// (`node_modules/@velaterm/server/...`) or its user-level npm cache (`npm-cache`).
+pub fn detect_npm_package_from_path(exe: &Path) -> Option<String> {
+    let parts: Vec<String> = exe
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    for window in parts.windows(3) {
+        if window[0].eq_ignore_ascii_case("node_modules")
+            && window[1].eq_ignore_ascii_case("@velaterm")
+            && (window[2].eq_ignore_ascii_case("server")
+                || window[2].to_ascii_lowercase().starts_with("server-"))
+        {
+            return Some(DEFAULT_NPM_PACKAGE.to_string());
+        }
+    }
+    for window in parts.windows(2) {
+        if (window[0].eq_ignore_ascii_case(".velaterm")
+            || window[0].eq_ignore_ascii_case("velaterm"))
+            && window[1].eq_ignore_ascii_case("npm-cache")
+        {
+            return Some(DEFAULT_NPM_PACKAGE.to_string());
+        }
+    }
+    None
+}
+
+/// Return the owning npm package name when running from an npm-managed installation.
+/// Checks both launcher-injected environment variables and the resolved binary path so
+/// direct service invocations (`systemd` / `launchd` / Task Scheduler) are recognized too.
+pub fn detect_npm_package(exe: &Path) -> Option<String> {
+    if std::env::var("VELA_SERVER_INSTALL_METHOD")
+        .ok()
+        .is_some_and(|v| v.eq_ignore_ascii_case("npm"))
+    {
+        let pkg = std::env::var("VELA_SERVER_NPM_PACKAGE")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| DEFAULT_NPM_PACKAGE.to_string());
+        return Some(pkg);
+    }
+    detect_npm_package_from_path(exe)
+}
+
+/// Return the owning npm package name for the currently running `vela-server` executable.
+pub fn current_npm_package() -> Option<String> {
+    let exe = std::env::current_exe()
+        .ok()
+        .map(|p| p.canonicalize().unwrap_or(p));
+    match exe {
+        Some(path) => detect_npm_package(&path),
+        None => detect_npm_package(Path::new("")),
+    }
+}
+
+/// Build the user-facing npm global upgrade command for `pkg` and an optional version.
+pub fn npm_upgrade_command(pkg: &str, requested: Option<&str>) -> String {
+    let tag = requested
+        .map(|v| v.trim().trim_start_matches('v'))
+        .filter(|v| !v.is_empty())
+        .unwrap_or("latest");
+    format!("npm install -g {pkg}@{tag}")
+}
 
 /// Best-effort cleanup of `.vela-server.old.exe` left behind by a previous Windows self-update.
 pub fn cleanup_old_exe() {
@@ -45,7 +111,7 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 /// Bounded latest-version lookup used by `vela-server doctor` so offline machines do not block for 30s.
 pub fn fetch_latest_version_fast(timeout: Duration) -> Option<String> {
     let base = server_region::current().dl_base();
-    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    let agent = crate::net_proxy::ureq_builder_for(base).timeout(timeout).build();
     for path in ["server/latest.json", "latest.json"] {
         if let Ok(resp) = agent.get(&format!("{base}/{path}")).call() {
             if let Ok(body) = resp.into_string() {
@@ -141,6 +207,7 @@ pub fn run(
     };
 
     let current = crate::VERSION;
+    let npm_pkg = current_npm_package();
     let target = match requested {
         Some(v) => v.trim().trim_start_matches('v').to_string(),
         None => server_supply::fetch_latest_version()?,
@@ -149,21 +216,40 @@ pub fn run(
 
     if check_only {
         if out.json {
-            return print_json(&json!({
+            let mut payload = json!({
                 "currentVersion": current,
                 "latestVersion": target,
                 "updateAvailable": is_newer(&target, current),
                 "region": region_str,
-            }));
+            });
+            if let Some(ref pkg) = npm_pkg {
+                payload["managedBy"] = json!("npm");
+                payload["upgradeCommand"] = json!(npm_upgrade_command(pkg, None));
+            }
+            return print_json(&payload);
         }
         if is_newer(&target, current) {
-            out.say(&format!(
-                "Update available: vela-server {current} -> {target} (run `vela-server update` to install)."
-            ));
+            if let Some(ref pkg) = npm_pkg {
+                out.say(&format!(
+                    "Update available: vela-server {current} -> {target} (run `{}` to upgrade).",
+                    npm_upgrade_command(pkg, None)
+                ));
+            } else {
+                out.say(&format!(
+                    "Update available: vela-server {current} -> {target} (run `vela-server update` to install)."
+                ));
+            }
         } else {
             out.say(&format!("vela-server {current} is up to date."));
         }
         return Ok(());
+    }
+
+    if let Some(pkg) = npm_pkg {
+        let cmd = npm_upgrade_command(&pkg, requested);
+        return Err(format!(
+            "this vela-server installation is managed by npm ({pkg}). Upgrade it with:\n  {cmd}\nAfter upgrading, run `vela-server restart` if a background daemon or service is running."
+        ));
     }
 
     if !update_available {
@@ -304,5 +390,41 @@ mod tests {
         assert!(is_newer("0.4.0", "0.3.99"));
         assert!(!is_newer("0.3.9", "0.3.9"));
         assert!(!is_newer("0.3.8", "0.3.9"));
+    }
+
+    #[test]
+    fn detects_npm_managed_install_paths() {
+        assert_eq!(
+            detect_npm_package_from_path(Path::new(
+                "/usr/local/lib/node_modules/@velaterm/server/vendor/darwin-aarch64/vela-server"
+            )),
+            Some("@velaterm/server".to_string())
+        );
+        assert_eq!(
+            detect_npm_package_from_path(Path::new(
+                "/home/user/.velaterm/npm-cache/0.3.10/linux-x86_64/vela-server"
+            )),
+            Some("@velaterm/server".to_string())
+        );
+        assert_eq!(
+            detect_npm_package_from_path(Path::new("/Users/me/.velaterm/bin/vela-server")),
+            None
+        );
+        assert_eq!(
+            detect_npm_package_from_path(Path::new("/opt/homebrew/bin/vela-server")),
+            None
+        );
+    }
+
+    #[test]
+    fn formats_npm_upgrade_command() {
+        assert_eq!(
+            npm_upgrade_command("@velaterm/server", None),
+            "npm install -g @velaterm/server@latest"
+        );
+        assert_eq!(
+            npm_upgrade_command("@velaterm/server", Some("v0.3.11")),
+            "npm install -g @velaterm/server@0.3.11"
+        );
     }
 }

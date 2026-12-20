@@ -163,5 +163,9 @@
   "authCode.invalid": "授权码无效或已过期，请检查授权码或重新生成。",
   "authCode.invalidRequest": "当前设备配置无法完成登录，请稍后重试。",
   "authCode.alreadyLinked": "当前设备已登录，请刷新面板查看账号状态。",
-  "authCode.authRequired": "当前登录状态已失效，请重新登录。"
+  "authCode.authRequired": "当前登录状态已失效，请重新登录。",
+  "account.offlineTitle": "暂时无法连接账号服务",
+  "account.offlineBody": "当前设备已登录，但无法连接到 {server}。请检查网络连接或在「设置」中切换服务器后重试。",
+  "account.signOutLocal": "仅在本地退出登录",
+  "account.signOutLocalHint": "仅清除本机保存的登录凭据，不向服务器发送退出请求。"
 }

@@ -652,6 +652,18 @@ const es: typeof en = {
   "settings.agentDefaultView": "Vista predeterminada", // Default view
   "settings.agentDefaultViewHint":
     "Vista en la que se abren las sesiones nuevas de este agente. Las sesiones existentes conservan la vista con la que se crearon.", // Agent default view hint
+  "settings.agentShowInMenu": "Mostrar en el menú +",
+  "settings.agentShowInMenuHint":
+    "Incluir este agente en el menú de nueva sesión de la barra lateral. Al ocultarlo, las sesiones existentes siguen visibles y funcionan con normalidad.",
+  "envVars.label": "Variables de entorno (opcional)",
+  "envVars.keyPlaceholder": "NOMBRE_VARIABLE",
+  "envVars.valuePlaceholder": "Valor (vacío para desactivar herencia)",
+  "envVars.add": "Añadir variable",
+  "envVars.remove": "Eliminar variable",
+  "envVars.hint":
+    "Se aplica al iniciar este agente o sesión (por ejemplo, ANTHROPIC_BASE_URL u OPENAI_BASE_URL para una pasarela de IA local). Dejar el valor vacío anula cualquier variable heredada del shell.",
+  "envVars.invalidKey": (k: string) => `Nombre de variable no válido: ${k}`,
+  "envVars.protectedKey": (k: string) => `${k} es gestionada por VelaTerm y no puede sobrescribirse.`,
   "settings.deepseekApiTitle": "DeepSeek API",
   "settings.deepseekApiDesc":
     "Las conversaciones de DeepSeek se ejecutan mediante OpenCode. Introduce aquí la dirección y la clave de la API para usar el mismo inicio de sesión en todas las conversaciones.",
@@ -1129,7 +1141,15 @@ const es: typeof en = {
   "settings.serverRegionGlobal": "Internacional", // International
   "settings.serverRegionChina": "China continental", // Mainland China
   "settings.serverRegionHint":
-    "Se usa para buscar actualizaciones, descargar versiones y abrir el sitio web. Con «China continental», VelaTerm usa velaterm.cn, que es más rápido desde China y ofrece las mismas versiones. Las funciones de la cuenta siempre usan velaterm.com.",
+    "Se usa para iniciar sesión, compartir de forma remota, buscar actualizaciones, descargar versiones y abrir el sitio web. Con «China continental», VelaTerm usa velaterm.cn, más rápido desde China y conectado a la misma cuenta y las mismas versiones.",
+  "settings.networkProxy": "Proxy HTTP/HTTPS",
+  "settings.networkProxyPlaceholder": "http://127.0.0.1:7890 (vacío para usar el sistema)",
+  "settings.networkNoProxy": "Omitir proxy para",
+  "settings.networkNoProxyPlaceholder": "localhost, 127.0.0.1, .corp.local",
+  "settings.networkProxyHint":
+    "Se aplica a las solicitudes salientes de VelaTerm (actualizaciones, descargas de agentes, catálogo de modelos y traducción). Déjelo vacío para usar las variables de entorno o el proxy del sistema. Las conexiones locales siempre son directas.",
+  "settings.networkProxyInvalid": "Introduzca una URL de proxy http:// o https:// válida, o déjelo vacío.",
+  "settings.networkProxySaved": "Configuración de proxy guardada.",
   "settings.langAuto": "Auto (sistema)", // Auto (system)
   "settings.skillLabel": "Vela Skills",
   "settings.skillInstall": "Install", // Install
@@ -2580,6 +2600,18 @@ const es: typeof en = {
   "chat.mode.fullAccess": "Acceso total",
   "chat.placeholder": "Escribe al agente, o usa /comandos, /habilidades y @archivos",
   "chat.command.clearDescription": "Archivar esta sesión e iniciar una conversación nueva",
+  "chat.command.resumeDescription": "Reanudar una conversación anterior de Claude en este directorio",
+  "chat.resume.title": "Reanudar conversación anterior de Claude",
+  "chat.resume.searchPlaceholder": "Filtrar por título o ID de conversación…",
+  "chat.resume.empty": "No se encontraron conversaciones anteriores de Claude para este directorio.",
+  "chat.resume.current": "Actual",
+  "chat.resume.resuming": "Reanudando…",
+  "chat.command.renameDescription": "Cambiar el nombre de esta pestaña de sesión",
+  "chat.command.renameHint": "<nuevo nombre>",
+  "chat.command.renameEmpty": "Indique un nuevo nombre después de /rename.",
+  "chat.command.colorDescription": "Aplicar color a esta pestaña de sesión (default para restablecer)",
+  "chat.command.colorHint": "<red|blue|green|yellow|purple|orange|pink|cyan|default>",
+  "chat.command.colorInvalid": "Elija uno de: red, blue, green, yellow, purple, orange, pink, cyan o default.",
   "chat.command.rewindDescription": "Elegir qué revertir desde el último mensaje del usuario",
   "chat.command.rewindUnavailable":
     "Para revertir debe haber un mensaje del usuario completado y no puede haber turnos activos, mensajes en cola ni solicitudes de permiso.",

@@ -156,7 +156,7 @@ pub struct GiteaProbe {
 
 /// GET a URL with an optional token, returning status and error text to distinguish connectivity from auth.
 fn http_get(url: &str, token: Option<&str>) -> Result<String, (Option<u16>, String)> {
-    let mut req = ureq::get(url).timeout(Duration::from_secs(10));
+    let mut req = crate::net_proxy::ureq_get(url).timeout(Duration::from_secs(10));
     if let Some(t) = token {
         req = req.set("Authorization", &format!("token {t}"));
     }
@@ -393,7 +393,7 @@ pub fn open_pr(
     });
     // Send serialized JSON as a string because ureq's send_json requires an otherwise unused feature.
     let payload_str = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
-    let resp = ureq::post(&url)
+    let resp = crate::net_proxy::ureq_post(&url)
         .set("Authorization", &format!("token {token}"))
         .set("Content-Type", "application/json")
         .timeout(Duration::from_secs(20))

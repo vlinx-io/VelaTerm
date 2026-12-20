@@ -9,7 +9,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-use base64::Engine;
 use serde_json::{json, Value};
 
 use crate::command_core as core;
@@ -88,11 +87,7 @@ fn show_or_rotate(
 
     let keys = e2ee::ServerKeys::load_or_create(data_dir)?;
     let token = if rotate {
-        let fresh = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
+        let fresh = uuid::Uuid::new_v4().simple().to_string();
         access_store::save(
             data_dir,
             &access_store::PersistedAccess {
@@ -106,11 +101,7 @@ fn show_or_rotate(
         match access_store::load(data_dir) {
             Some(p) => p.pairing_token,
             None => {
-                let fresh = format!(
-                    "{}{}",
-                    uuid::Uuid::new_v4().simple(),
-                    uuid::Uuid::new_v4().simple()
-                );
+                let fresh = uuid::Uuid::new_v4().simple().to_string();
                 access_store::save(
                     data_dir,
                     &access_store::PersistedAccess {
@@ -124,11 +115,10 @@ fn show_or_rotate(
         }
     };
 
-    let offer = json!({
-        "t": token,
-        "k": keys.public_key_b64(),
-    });
-    let code = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(offer.to_string());
+    let has_saved_pw = settings
+        .get(core::REMOTE_PASSWORD_HASH_KEY)
+        .is_some_and(|h| !h.trim().is_empty());
+    let code = crate::web::encode_pairing_fragment(&token, &keys.public_key_b64(), !has_saved_pw);
     let url = format!("https://{chosen_host}:{port}/#pair={code}");
     let cert_fp = std::fs::read(data_dir.join("tls").join("cert.pem"))
         .ok()
@@ -245,11 +235,7 @@ pub fn revoke(data_dir: &Path, device_id: &str, out: OutputMode) -> Result<(), S
     std::fs::create_dir_all(data_dir)
         .map_err(|e| format!("cannot create data directory {}: {e}", data_dir.display()))?;
     let mut persisted = access_store::load(data_dir).unwrap_or_else(|| access_store::PersistedAccess {
-        pairing_token: format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        ),
+        pairing_token: uuid::Uuid::new_v4().simple().to_string(),
         blocked_devices: Vec::new(),
         devices: Vec::new(),
     });

@@ -124,7 +124,7 @@ pub fn claude_usage(force: bool) -> Result<ClaudeUsage, FetchError> {
 /// Read the token, call the endpoint, and parse the response.
 fn fetch() -> Result<ClaudeUsage, FetchError> {
     let token = read_oauth_token()?;
-    let body = ureq::get(USAGE_URL)
+    let body = crate::net_proxy::ureq_get(USAGE_URL)
         .set("Authorization", &format!("Bearer {token}"))
         .set("anthropic-beta", OAUTH_BETA)
         .set("Content-Type", "application/json")
@@ -333,7 +333,7 @@ fn fetch_grok_billing() -> Result<GrokUsage, String> {
 }
 
 fn request_grok_billing(token: &str) -> Result<String, u16> {
-    match ureq::get(GROK_BILLING_URL)
+    match crate::net_proxy::ureq_get(GROK_BILLING_URL)
         .set("Authorization", &format!("Bearer {token}"))
         .set("Accept", "application/json")
         .timeout(Duration::from_secs(10))
@@ -642,7 +642,7 @@ fn refresh_grok_token(refresh_token: &str, client_id: &str) -> Result<RefreshedT
         urlencoding_form(refresh_token),
         urlencoding_form(client_id)
     );
-    let body = ureq::post(GROK_TOKEN_URL)
+    let body = crate::net_proxy::ureq_post(GROK_TOKEN_URL)
         .set("Content-Type", "application/x-www-form-urlencoded")
         .set("Accept", "application/json")
         .timeout(Duration::from_secs(10))
@@ -741,7 +741,7 @@ pub fn zcode_usage(platform: &str, api_key: &str) -> Result<ZcodeUsage, FetchErr
         "bigmodel" => "https://open.bigmodel.cn",
         other => return Err(FetchError::from(format!("ZCode is signed in to an unknown platform ({other})"))),
     };
-    let body = ureq::get(&format!("{host}/api/monitor/usage/quota/limit"))
+    let body = crate::net_proxy::ureq_get(&format!("{host}/api/monitor/usage/quota/limit"))
         .set("Authorization", api_key)
         .set("Accept", "application/json")
         .set("Accept-Language", "en-US,en")

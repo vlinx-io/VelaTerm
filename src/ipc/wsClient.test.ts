@@ -16,7 +16,7 @@ vi.mock("../i18n", () => ({
 }));
 vi.mock("./reqLog", () => ({ recordRequestError: vi.fn() }));
 
-import { bytesToB64, wsClient } from "./wsClient";
+import { bytesToB64, decodePairingCode, wsClient } from "./wsClient";
 import type { PtySpawnArgs, PtySpawnResult } from "./transport";
 
 // The handler and its state are private by TypeScript convention only; the tests reach through on
@@ -417,5 +417,46 @@ describe("wsClient reconnect backoff", () => {
     backoff.goOnline(ws);
     vi.advanceTimersByTime(10_000);
     expect(backoff.reconnectAttempts).toBe(0);
+  });
+});
+
+describe("decodePairingCode", () => {
+  const toBase64Url = (bytes: Uint8Array) =>
+    bytesToB64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  it("decodes compact binary v1 payloads for both passwordless and password-protected links", () => {
+    const pub = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+    const tok16 = Uint8Array.from({ length: 16 }, (_, i) => 0xa0 + i);
+    const tokHex = Array.from(tok16, (b) => b.toString(16).padStart(2, "0")).join("");
+
+    const payloadNp = new Uint8Array(1 + 32 + 16);
+    payloadNp[0] = 0x03;
+    payloadNp.set(pub, 1);
+    payloadNp.set(tok16, 33);
+    const codeNp = toBase64Url(payloadNp);
+    expect(codeNp.length).toBe(66);
+    const parsedNp = decodePairingCode(codeNp);
+    expect(parsedNp).not.toBeNull();
+    expect(parsedNp?.noPassword).toBe(true);
+    expect(parsedNp?.token).toBe(tokHex);
+    expect(Array.from(parsedNp!.serverPub)).toEqual(Array.from(pub));
+
+    const payloadPw = new Uint8Array(payloadNp);
+    payloadPw[0] = 0x01;
+    const parsedPw = decodePairingCode(toBase64Url(payloadPw));
+    expect(parsedPw?.noPassword).toBe(false);
+    expect(parsedPw?.token).toBe(tokHex);
+  });
+
+  it("remains backward-compatible with legacy JSON pairing payloads", () => {
+    const pub = Uint8Array.from({ length: 32 }, (_, i) => 255 - i);
+    const jsonBytes = new TextEncoder().encode(
+      JSON.stringify({ t: "legacy-token", k: bytesToB64(pub), np: true }),
+    );
+    const parsed = decodePairingCode(toBase64Url(jsonBytes));
+    expect(parsed).not.toBeNull();
+    expect(parsed?.token).toBe("legacy-token");
+    expect(parsed?.noPassword).toBe(true);
+    expect(Array.from(parsed!.serverPub)).toEqual(Array.from(pub));
   });
 });

@@ -224,13 +224,17 @@ pub fn collect(data_dir: &Path, region_override: Option<Region>) -> Result<Docto
     match update::fetch_latest_version_fast(Duration::from_secs(3)) {
         Some(latest) => {
             let has_newer = update::is_newer(&latest, crate::VERSION);
+            let upgrade_hint = match update::current_npm_package() {
+                Some(pkg) => update::npm_upgrade_command(&pkg, None),
+                None => "vela-server update".to_string(),
+            };
             checks.push(DoctorCheck {
                 id: "version",
                 label: "vela-server version",
                 status: if has_newer { "warn" } else { "ok" },
                 detail: if has_newer {
                     format!(
-                        "{} ({}, region: {region_str}) — update {latest} available (`vela-server update`)",
+                        "{} ({}, region: {region_str}) — update {latest} available (`{upgrade_hint}`)",
                         crate::VERSION,
                         crate::GIT_COMMIT
                     )

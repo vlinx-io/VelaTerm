@@ -163,5 +163,9 @@
   "authCode.invalid": "Le code d’autorisation est invalide ou expiré. Vérifiez-le ou générez-en un nouveau.",
   "authCode.invalidRequest": "Impossible de se connecter avec cette configuration d’appareil. Veuillez réessayer.",
   "authCode.alreadyLinked": "Cet appareil est déjà connecté. Actualisez le panneau pour afficher votre compte.",
-  "authCode.authRequired": "Votre session de connexion n’est plus valide. Veuillez vous reconnecter."
+  "authCode.authRequired": "Votre session de connexion n’est plus valide. Veuillez vous reconnecter.",
+  "account.offlineTitle": "Service de compte inaccessible",
+  "account.offlineBody": "Cet appareil est connecté, mais VelaTerm n’a pas pu joindre {server}. Vérifiez votre connexion réseau ou le serveur choisi dans les Paramètres, puis réessayez.",
+  "account.signOutLocal": "Se déconnecter sur cet appareil",
+  "account.signOutLocalHint": "La déconnexion locale efface les identifiants enregistrés sur cet appareil sans contacter le serveur."
 }

@@ -15,6 +15,12 @@ const branchCacheMocks = vi.hoisted(() => ({
   peek: vi.fn<() => { isRepo: boolean } | undefined>(() => ({ isRepo: true })),
   prefetch: vi.fn(),
   refresh: vi.fn(),
+  isGone: vi.fn<(path?: string | null) => boolean>(() => false),
+}));
+
+const platformMocks = vi.hoisted(() => ({
+  copyText: vi.fn().mockResolvedValue(undefined),
+  openDir: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../ipc/commands", async (importOriginal) => ({
@@ -33,6 +39,13 @@ vi.mock("../hooks/useGitBranch", async (importOriginal) => ({
   peekGitBranchInfo: branchCacheMocks.peek,
   prefetchGitBranchInfo: branchCacheMocks.prefetch,
   refreshGitBranch: branchCacheMocks.refresh,
+  isWorktreeGone: branchCacheMocks.isGone,
+}));
+
+vi.mock("../ipc/info", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../ipc/info")>()),
+  copyText: platformMocks.copyText,
+  openDir: platformMocks.openDir,
 }));
 
 vi.mock("../ipc/events", async (importOriginal) => ({
@@ -55,6 +68,7 @@ describe("Git context menu and branch switching", () => {
       }),
     });
     branchCacheMocks.peek.mockReturnValue({ isRepo: true });
+    branchCacheMocks.isGone.mockReturnValue(false);
     useTermStore.setState({
       projects: [{ id: "proj-1", name: "Vela", rootPath: "/repos/vela", collapsed: false, sortOrder: 0, createdAt: 0 }],
       groups: [],
@@ -211,5 +225,139 @@ describe("Git context menu and branch switching", () => {
     await waitFor(() => {
       expect(cmdMocks.gitBranchList).toHaveBeenCalledWith("/repos/vela");
     });
+  });
+
+  it("resolves direct worktree directory targets in MergeModal", async () => {
+    cmdMocks.gitBranchList.mockResolvedValue({
+      isRepo: true,
+      current: "vlx/feature-1",
+      branches: [
+        { name: "main", checkoutDir: "/repos/vela" },
+        { name: "vlx/feature-1", checkoutDir: "/repos/vela/.vlx-worktrees/feature-1" },
+      ],
+    });
+    useTermStore.setState({
+      mergeTarget: { repoDir: "/repos/vela/.vlx-worktrees/feature-1", displayName: "feature-1" },
+    });
+
+    render(<MergeModal />);
+
+    await waitFor(() => {
+      expect(cmdMocks.gitBranchList).toHaveBeenCalledWith("/repos/vela/.vlx-worktrees/feature-1");
+    });
+  });
+
+  it("builds worktree add and context menus that create sessions/terminals inside the worktree and run flat Git actions", async () => {
+    const addSession = vi.fn().mockResolvedValue({ id: "created-1" });
+    const openSession = vi.fn();
+    const newScratchTab = vi.fn().mockResolvedValue(undefined);
+    const openChanges = vi.fn();
+    useTermStore.setState({
+      addSession,
+      openSession,
+      newScratchTab,
+      openChanges,
+      projects: [{ id: "proj-1", name: "Vela", rootPath: "/repos/vela", collapsed: false, sortOrder: 0, createdAt: 0 }],
+      groups: [{ id: "grp-1", projectId: "proj-1", parentGroupId: null, name: "Work", sortOrder: 0, collapsed: false, createdAt: 0 }],
+    });
+    const wt = {
+      kind: "worktree" as const,
+      id: "wt:grp-1:abc",
+      path: "/repos/vela/.vlx-worktrees/feature-1",
+      name: "feature-1",
+      projectId: "proj-1",
+      groupId: "grp-1",
+      parentSessionId: null,
+    };
+
+    const { result } = renderHook(() => useSessionMenu());
+    const addItems = result.current.buildWorktreeAddItems(wt);
+    const agentGroup = addItems.find((i) => i.submenu && i.label === "More Agent Session");
+    expect(agentGroup).toBeTruthy();
+
+    // First-class agents (Claude, Codex, Antigravity) all create directly in the worktree keeping parent/group.
+    for (const [label, kind] of [
+      ["New Claude Session", "claude"],
+      ["New Codex Session", "codex"],
+      ["New Antigravity Session", "antigravity"],
+    ] as const) {
+      const entry = agentGroup?.submenu?.find((i) => i.label === label);
+      expect(entry).toBeTruthy();
+      await act(async () => {
+        entry?.onClick?.({} as React.MouseEvent);
+      });
+      expect(addSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: "proj-1",
+          groupId: "grp-1",
+          parentSessionId: null,
+          kind,
+          cwd: wt.path,
+          worktreePath: wt.path,
+          worktreeBaseRef: null,
+        }),
+      );
+    }
+
+    // New Terminal opens directly in the worktree directory.
+    const termItem = addItems.find((i) => i.label === "New Terminal");
+    expect(termItem).toBeTruthy();
+    await act(async () => {
+      termItem?.onClick?.({} as React.MouseEvent);
+    });
+    expect(newScratchTab).toHaveBeenCalledWith({
+      target: { projectId: "proj-1", groupId: "grp-1", sessionId: null },
+      cwd: wt.path,
+    });
+
+    // Context menu exposes flat worktree and Git actions without nesting another Git submenu.
+    const ctxItems = result.current.buildWorktreeItems(wt);
+    const ctxLabels = ctxItems.filter((i) => !i.separator).map((i) => i.label);
+    expect(ctxLabels).toContain("Copy worktree path");
+    expect(ctxLabels).toContain("Open worktree folder");
+    expect(ctxLabels).toContain("View changes…");
+    expect(ctxLabels).toContain("Merge…");
+    expect(ctxLabels).toContain("Delete worktree…");
+    expect(ctxLabels).not.toContain("Git");
+
+    act(() => {
+      ctxItems.find((i) => i.label === "Copy worktree path")?.onClick?.({} as React.MouseEvent);
+      ctxItems.find((i) => i.label === "Open worktree folder")?.onClick?.({} as React.MouseEvent);
+      ctxItems.find((i) => i.label === "View changes…")?.onClick?.({} as React.MouseEvent);
+      ctxItems.find((i) => i.label === "Merge…")?.onClick?.({} as React.MouseEvent);
+    });
+    expect(platformMocks.copyText).toHaveBeenCalledWith(wt.path);
+    expect(platformMocks.openDir).toHaveBeenCalledWith(wt.path);
+    expect(openChanges).toHaveBeenCalledWith(wt.path);
+    expect(useTermStore.getState().mergeTarget).toEqual({ repoDir: wt.path, displayName: "feature-1" });
+  });
+
+  it("restricts collection-root worktrees to scratch terminals and falls back cleanly for gone worktrees", () => {
+    useTermStore.setState({
+      projects: [{ id: "col-1", name: "Collection", rootPath: "", collapsed: false, sortOrder: 0, createdAt: 0 }],
+      groups: [],
+    });
+    const colWt = {
+      kind: "worktree" as const,
+      id: "wt:col-1:abc",
+      path: "/repos/vela/.vlx-worktrees/feature-1",
+      name: "feature-1",
+      projectId: "col-1",
+      groupId: null,
+      parentSessionId: null,
+    };
+
+    const { result } = renderHook(() => useSessionMenu());
+    const colAdd = result.current.buildWorktreeAddItems(colWt);
+    expect(colAdd.map((i) => i.label)).toEqual(["New Terminal"]);
+
+    branchCacheMocks.isGone.mockReturnValue(true);
+    useTermStore.setState({
+      projects: [{ id: "proj-1", name: "Vela", rootPath: "/repos/vela", collapsed: false, sortOrder: 0, createdAt: 0 }],
+    });
+    const goneWt = { ...colWt, projectId: "proj-1" };
+    expect(result.current.buildWorktreeAddItems(goneWt)).toEqual([]);
+    const goneCtx = result.current.buildWorktreeItems(goneWt).filter((i) => !i.separator).map((i) => i.label);
+    expect(goneCtx).toEqual(["Copy worktree path", "Delete worktree…"]);
   });
 });

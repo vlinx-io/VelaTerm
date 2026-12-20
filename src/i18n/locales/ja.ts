@@ -651,6 +651,18 @@ const ja: typeof en = {
   "settings.agentDefaultView": "既定のビュー", // Default view
   "settings.agentDefaultViewHint":
     "このエージェントの新しいセッションを開くときのビューです。既存のセッションは作成時のビューのままです。", // Agent default view hint
+  "settings.agentShowInMenu": "+ メニューに表示",
+  "settings.agentShowInMenuHint":
+    "サイドバーの新規セッションメニューにこのエージェントを表示します。非表示にしても既存のセッションはそのまま利用できます。",
+  "envVars.label": "環境変数（任意）",
+  "envVars.keyPlaceholder": "変数名",
+  "envVars.valuePlaceholder": "値（空欄で継承を解除）",
+  "envVars.add": "変数を追加",
+  "envVars.remove": "変数を削除",
+  "envVars.hint":
+    "このエージェントまたはセッションの起動時に適用されます（例：ローカル AI ゲートウェイ用の ANTHROPIC_BASE_URL や OPENAI_BASE_URL）。値を空欄にすると、シェルから継承した同名変数を解除します。",
+  "envVars.invalidKey": (k: string) => `無効な環境変数名です：${k}`,
+  "envVars.protectedKey": (k: string) => `${k} は VelaTerm が管理しているため上書きできません。`,
   "settings.deepseekApiTitle": "DeepSeek API",
   "settings.deepseekApiDesc":
     "DeepSeek の会話は OpenCode 経由で実行されます。ここに API アドレスとキーを入力すると、すべての会話で同じ認証情報を使用できます。",
@@ -1127,7 +1139,15 @@ const ja: typeof en = {
   "settings.serverRegionGlobal": "国際", // International
   "settings.serverRegionChina": "中国本土", // Mainland China
   "settings.serverRegionHint":
-    "アップデートの確認、ダウンロード、公式サイトへのリンクに使用します。「中国本土」を選ぶと velaterm.cn を使用します。中国国内からの接続が速く、提供されるバージョンは同じです。アカウント関連の機能は常に velaterm.com を使用します。",
+    "アカウントサインイン、リモート共有、アップデートの確認、ダウンロード、公式サイトへのリンクに使用します。「中国本土」を選ぶと velaterm.cn を使用し、中国国内からより高速に接続でき、同じアカウントとバージョンを利用できます。",
+  "settings.networkProxy": "HTTP/HTTPS プロキシ",
+  "settings.networkProxyPlaceholder": "http://127.0.0.1:7890（空欄でシステム既定）",
+  "settings.networkNoProxy": "プロキシをバイパスするホスト",
+  "settings.networkNoProxyPlaceholder": "localhost, 127.0.0.1, .corp.local",
+  "settings.networkProxyHint":
+    "VelaTerm 自身の外部通信（アップデート確認、エージェントのダウンロード、モデル一覧、翻訳など）に適用されます。空欄の場合は環境変数またはシステムプロキシを使用します。ループバック接続は常に直接接続されます。",
+  "settings.networkProxyInvalid": "有効な http:// または https:// のプロキシ URL を入力するか、空欄にしてください。",
+  "settings.networkProxySaved": "プロキシ設定を保存しました。",
   "settings.langAuto": "自動（システム）", // Auto (system)
   "settings.skillLabel": "Vela Skills",
   "settings.skillInstall": "Install", // Install
@@ -2562,6 +2582,18 @@ const ja: typeof en = {
   "chat.mode.fullAccess": "フルアクセス",
   "chat.placeholder": "エージェントに送信。/コマンド・/スキル・@ファイル も使えます",
   "chat.command.clearDescription": "このセッションをアーカイブして新しい会話を始める",
+  "chat.command.resumeDescription": "このディレクトリの過去の Claude 会話を再開する",
+  "chat.resume.title": "過去の Claude 会話を再開",
+  "chat.resume.searchPlaceholder": "タイトルまたは会話 ID で絞り込み…",
+  "chat.resume.empty": "このディレクトリに再開できる Claude 会話はありません。",
+  "chat.resume.current": "現在",
+  "chat.resume.resuming": "再開中…",
+  "chat.command.renameDescription": "このセッションタブの名前を変更する",
+  "chat.command.renameHint": "<新しい名前>",
+  "chat.command.renameEmpty": "/rename の後に新しい名前を入力してください。",
+  "chat.command.colorDescription": "このセッションタブに色を付ける（default で元に戻す）",
+  "chat.command.colorHint": "<red|blue|green|yellow|purple|orange|pink|cyan|default>",
+  "chat.command.colorInvalid": "次のいずれかを指定してください：red、blue、green、yellow、purple、orange、pink、cyan、default。",
   "chat.command.rewindDescription": "直近のユーザーメッセージから巻き戻す範囲を選ぶ",
   "chat.command.rewindUnavailable":
     "完了済みのユーザーメッセージがあり、処理中のターン、待機中のメッセージ、権限確認がない場合に巻き戻せます。",

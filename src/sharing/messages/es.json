@@ -163,5 +163,9 @@
   "authCode.invalid": "El código de autorización no es válido o ha expirado. Compruébelo o genere uno nuevo.",
   "authCode.invalidRequest": "No se pudo iniciar sesión con esta configuración del dispositivo. Inténtelo de nuevo.",
   "authCode.alreadyLinked": "Este dispositivo ya tiene la sesión iniciada. Actualice el panel para ver su cuenta.",
-  "authCode.authRequired": "Su sesión ya no es válida. Vuelva a iniciar sesión."
+  "authCode.authRequired": "Su sesión ya no es válida. Vuelva a iniciar sesión.",
+  "account.offlineTitle": "Servicio de cuentas no disponible",
+  "account.offlineBody": "Este dispositivo tiene la sesión iniciada, pero VelaTerm no pudo conectarse a {server}. Compruebe su conexión de red o la configuración del servidor en Ajustes e inténtelo de nuevo.",
+  "account.signOutLocal": "Cerrar sesión en este dispositivo",
+  "account.signOutLocalHint": "Cerrar sesión localmente borra las credenciales guardadas en este dispositivo sin contactar con el servidor."
 }

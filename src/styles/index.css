@@ -25,9 +25,10 @@
   --text-primary: var(--text);
   --text-secondary: var(--text-mid);
   --text-muted: var(--text-dim);
-  /* Unified status colors, matching the left sidebar dots, menus, and bottom bar:
+  /* Unified status colors, matching the left sidebar indicators, menus, and bottom bar:
      running = blue / working = green / asking = yellow / waiting (replied) = magenta /
-     background (replied, background work still running) = cyan.
+     background (replied, background work still running) = cyan /
+     workflow waits = cyan waving dots (children), steady green check (reported), slate hourglass (parent).
      working is pinned to --green rather than --accent, so the semantic status colours do not drift
      when the accent skin changes. */
   --status-running: var(--blue);
@@ -36,7 +37,10 @@
   --status-working: var(--green);
   --status-asking: var(--yellow);
   --status-waiting: var(--mag);
-  --status-workflow-wait: var(--text-dim);
+  --status-workflow-wait: var(--slate);
+  --status-workflow-children: var(--cyan);
+  --status-workflow-reported: var(--green);
+  --status-workflow-standby: var(--slate);
   --status-background: var(--cyan);
 }
 
@@ -87,7 +91,7 @@ body {
 .xterm .composition-view {
   background: var(--bg-term);
   color: var(--text);
-  right: 0;
+  max-width: calc(100% - var(--vlx-ime-left, 0px));
   height: auto !important;
   white-space: pre-wrap;
   word-break: break-all;

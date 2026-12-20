@@ -85,7 +85,7 @@ fn endpoint() -> String {
 fn fetch(url: &str, previous: Option<&Catalog>) -> Result<Option<Catalog>, String> {
     let parsed = url::Url::parse(url).map_err(|_| "invalidUrl")?;
     if parsed.scheme() != "https" && !(parsed.scheme() == "http" && matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))) { return Err("invalidUrl".into()); }
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).redirects(0).build();
+    let agent = crate::net_proxy::ureq_builder_for(url).timeout(Duration::from_secs(10)).redirects(0).build();
     let mut request = agent.get(url).set("Accept", "application/json");
     let etag = previous.map(|c| format!("\"claude-{}\"", c.revision));
     if let Some(tag) = &etag { request = request.set("If-None-Match", tag); }

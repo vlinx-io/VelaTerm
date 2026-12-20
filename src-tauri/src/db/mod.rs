@@ -296,6 +296,10 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         conn.execute("ALTER TABLE sessions ADD COLUMN extra_roots TEXT", [])
             .map_err(|e| format!("Failed to migrate sessions.extra_roots: {e}"))?;
     }
+    if !column_exists(conn, "sessions", "tab_color") {
+        conn.execute("ALTER TABLE sessions ADD COLUMN tab_color TEXT", [])
+            .map_err(|e| format!("Failed to migrate sessions.tab_color: {e}"))?;
+    }
     migrate_project_folders(conn)?;
     // Create the parent index only after migration adds parent_session_id. Putting it in SCHEMA would fail
     // on old databases before ALTER runs; IF NOT EXISTS remains safe and idempotent for new databases.

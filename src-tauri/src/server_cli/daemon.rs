@@ -61,6 +61,8 @@ pub struct DaemonRunOverrides {
     pub bind: Option<BindChoice>,
     pub password_file: Option<String>,
     pub env_password: Option<String>,
+    /// One-time display of an auto-generated Web access password during zero-arg first run.
+    pub generated_password: Option<String>,
     pub print_pairing: bool,
     pub qr: bool,
     pub region_override: Option<Region>,
@@ -167,6 +169,34 @@ pub fn generate_control_password() -> String {
                 }
             }
         }
+    }
+    out
+}
+
+/// Generate a strong, human-typable Web access password (`XXXX-XXXX-XXXX-XXXX`, ~92 bits entropy)
+/// using an unambiguous alphanumeric alphabet (omitting `0/O/1/I/l`) from the OS CSPRNG.
+pub fn generate_web_access_password() -> String {
+    const ALPHABET: &[u8; 56] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz";
+    let mut raw = Vec::with_capacity(16);
+    let mut bytes = [0u8; 64];
+    while raw.len() < 16 {
+        OsRng.fill_bytes(&mut bytes);
+        for &b in &bytes {
+            // 224 is the largest multiple of 56 <= 255, avoiding modulo bias.
+            if b < 224 {
+                raw.push(ALPHABET[(b % 56) as usize] as char);
+                if raw.len() == 16 {
+                    break;
+                }
+            }
+        }
+    }
+    let mut out = String::with_capacity(19);
+    for (i, ch) in raw.into_iter().enumerate() {
+        if i > 0 && i % 4 == 0 {
+            out.push('-');
+        }
+        out.push(ch);
     }
     out
 }
@@ -445,6 +475,25 @@ pub fn try_reload_running(data_dir: &Path) -> Option<Result<Value, String>> {
     }
 }
 
+/// Best-effort fetch of the live `#pair=` browser URL from a running daemon's Web listener.
+pub fn fetch_live_pairing_url(data_dir: &Path) -> Option<String> {
+    let DaemonProbe::Running { descriptor, health } = probe_daemon(data_dir) else {
+        return None;
+    };
+    if health["web"]["running"] != true {
+        return None;
+    }
+    let res = control_request(
+        &descriptor,
+        "POST",
+        "/api/daemon/pairing",
+        Some(&json!({ "action": "show" })),
+        Duration::from_secs(3),
+    )
+    .ok()?;
+    res["url"].as_str().map(str::to_string)
+}
+
 /// Shared runtime state owned by a running foreground daemon and mutated during `/api/daemon/reload`.
 struct LiveDaemonState {
     started_at: u64,
@@ -510,6 +559,7 @@ impl LiveDaemonState {
 
     fn apply_services(&self, app: &AppCtx, initial_start: bool) -> Result<ServerMode, String> {
         server_region::load(app.db());
+        crate::net_proxy::load(app.db());
         let settings = core::get_app_settings(app)?;
         let mode = self
             .mode_override
@@ -522,7 +572,7 @@ impl LiveDaemonState {
                 .unwrap_or_else(|| config::effective_web_port(&settings));
             let listen = core::remote_listen_config(app, self.bind_override.clone())
                 .map_err(|e| crate::describe_listen_error_for_cli(&e))?;
-            let phc = self
+            let phc_opt = self
                 .password_hash_override
                 .clone()
                 .or_else(|| {
@@ -530,10 +580,7 @@ impl LiveDaemonState {
                         .get(core::REMOTE_PASSWORD_HASH_KEY)
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
-                })
-                .ok_or_else(|| {
-                    "Web mode requires an access password. Run `vela-server password set`, pass `--password-file <path>`, or set VELA_SERVE_PASSWORD.".to_string()
-                })?;
+                });
 
             let lan_http = settings.get(core::REMOTE_LAN_HTTP_KEY).map(String::as_str) == Some("1");
             if lan_http && crate::web::is_production_identifier(&crate::serve_identifier()) {
@@ -547,19 +594,35 @@ impl LiveDaemonState {
             } else {
                 ServeMode::LanTls
             };
+            if serve_mode == ServeMode::LanHttp && phc_opt.is_none() {
+                return Err(
+                    "Plaintext LAN mode requires an access password. Run `vela-server password set`, pass `--password-file <path>`, or set VELA_SERVE_PASSWORD.".to_string(),
+                );
+            }
 
             let cur = app.remote_web().status();
+            let auth_matches = match phc_opt.as_deref() {
+                Some(phc) => {
+                    !app.remote_web().is_pairing_token_only()
+                        && app.remote_web().verifier_phc().as_deref() == Some(phc)
+                }
+                None => app.remote_web().is_pairing_token_only(),
+            };
             let same_running = cur.running
                 && cur.port == Some(port)
                 && app.remote_web().listen_config().as_ref() == Some(&listen)
-                && app.remote_web().verifier_phc().as_deref() == Some(phc.as_str());
+                && auth_matches;
 
             if !same_running {
+                let start_auth = match phc_opt {
+                    Some(phc) => StartAuth::PasswordHash(phc),
+                    None => StartAuth::PairingTokenOnly,
+                };
                 let status = app
                     .remote_web()
                     .start_with_listen(
                         app.clone(),
-                        StartAuth::PasswordHash(phc),
+                        start_auth,
                         Some(port),
                         serve_mode,
                         listen.clone(),
@@ -648,6 +711,7 @@ pub fn run_foreground(data_dir: &Path, mut overrides: DaemonRunOverrides) -> Res
     let db = Db::open(&data_dir.join("vlx-term.db"))?;
     crate::db::system_collections::ensure(&db.conn.lock().unwrap())?;
     server_region::load(&db);
+    crate::net_proxy::load(&db);
     if let Some(region) = overrides.region_override {
         server_region::set(region);
     }
@@ -1061,6 +1125,9 @@ fn report_started(
         } else if let Some(ref url) = pairing_url {
             payload["pairingUrl"] = json!(url);
         }
+        if let Some(ref pw) = overrides.generated_password {
+            payload["generatedPassword"] = json!(pw);
+        }
         return print_json(&payload);
     }
 
@@ -1071,6 +1138,11 @@ fn report_started(
     if health["web"]["running"] == true {
         if let Some(ref p_url) = pairing_url {
             out.say(&format!("  Browser URL:  {p_url}"));
+            if let Some(ref pw) = overrides.generated_password {
+                out.say(&format!(
+                    "  Password:     {pw}  (shown once; change with `vela-server password set`)"
+                ));
+            }
             if overrides.qr {
                 if let Ok(art) = qr::render_utf8(p_url) {
                     out.say(&format!("\n{art}"));
@@ -1080,6 +1152,11 @@ fn report_started(
             out.say(&format!(
                 "  Browser URL:  {base_url} (run `vela-server pairing show` for pairing link)"
             ));
+            if let Some(ref pw) = overrides.generated_password {
+                out.say(&format!(
+                    "  Password:     {pw}  (shown once; change with `vela-server password set`)"
+                ));
+            }
         }
         if let Some(fp) = health["web"]["fingerprint"].as_str() {
             out.say(&format!("  TLS SHA-256:  {fp}"));

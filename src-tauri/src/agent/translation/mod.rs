@@ -97,7 +97,7 @@ fn call_engine(app: &AppCtx,cfg: &config::Config,prompt: &str) -> Result<(String
         let (base,model,key): (String,String,String)=app.db().conn.lock().unwrap().query_row(
             "SELECT base_url,model,api_key FROM translation_services WHERE id=?1",[&cfg.service_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(db_error)?;
         let endpoint=format!("{}/chat/completions",config::base_url(&base)?);
-        let agent=ureq::AgentBuilder::new().timeout(Duration::from_secs(90)).redirects(0).build();
+        let agent=crate::net_proxy::ureq_builder_for(&endpoint).timeout(Duration::from_secs(90)).redirects(0).build();
         let mut request=agent.post(&endpoint).set("Content-Type","application/json");
         if !key.is_empty() { request=request.set("Authorization",&format!("Bearer {key}")); }
         let body=json!({"model":model,"stream":false,"messages":[{"role":"user","content":prompt}]}).to_string();

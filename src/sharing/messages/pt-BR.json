@@ -163,5 +163,9 @@
   "authCode.invalid": "O código de autorização é inválido ou expirou. Verifique o código ou gere um novo.",
   "authCode.invalidRequest": "Não foi possível entrar com esta configuração de dispositivo. Tente novamente.",
   "authCode.alreadyLinked": "Este dispositivo já está conectado. Atualize o painel para visualizar sua conta.",
-  "authCode.authRequired": "Sua sessão não é mais válida. Entre novamente."
+  "authCode.authRequired": "Sua sessão não é mais válida. Entre novamente.",
+  "account.offlineTitle": "Serviço de conta inacessível",
+  "account.offlineBody": "Este dispositivo está conectado, mas o VelaTerm não conseguiu acessar {server}. Verifique sua conexão de rede ou a configuração de servidor em Configurações e tente novamente.",
+  "account.signOutLocal": "Sair neste dispositivo",
+  "account.signOutLocalHint": "Sair localmente remove a credencial salva neste dispositivo sem contatar o servidor."
 }

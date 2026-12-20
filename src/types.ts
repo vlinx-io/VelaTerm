@@ -412,6 +412,8 @@ export interface Session {
   mark?: string | null;
   /** Additional root directories attached to this session when it lives in a collection rather than a folder project. */
   extraRoots?: string[];
+  /** Optional tab tint color (e.g. from Claude `/color`: red, blue, green, yellow, purple, orange, pink, cyan). */
+  tabColor?: string | null;
   /** Primary orchestration workflow role when this session participates in any Plan/Execute workflow; absent for ordinary sessions. */
   orchestrationRole?: "planner" | "reviewer" | "executor" | "owner" | null;
   sortOrder: number;

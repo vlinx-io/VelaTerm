@@ -31,10 +31,10 @@ const VERSION_SPECS_L: [(usize, usize, usize, usize); 20] = [
     (861, 28, 3, 5),  // V20
 ];
 
-/// Render `text` into a compact UTF-8 half-block QR code string with a 2-module quiet zone.
+/// Render `text` into a compact UTF-8 half-block QR code string with a 1-module quiet zone.
 pub fn render_utf8(text: &str) -> Result<String, String> {
     let matrix = encode_matrix(text.as_bytes())?;
-    Ok(render_half_blocks(&matrix, 2))
+    Ok(render_half_blocks(&matrix, 1))
 }
 
 /// Encode raw bytes into a dark=true / light=false square QR module matrix.
@@ -487,6 +487,14 @@ mod tests {
         // Top-left 7x7 finder outer ring and center 3x3 must be dark.
         assert!(short[0][0] && short[0][6] && short[6][0] && short[6][6]);
         assert!(!short[1][1] && short[2][2] && short[3][3] && short[4][4]);
+
+        // Compact binary `#pair=` URL (~97 bytes) fits cleanly in QR Version 5 (37x37, 20 rows).
+        let compact_url = format!("https://10.10.10.66:8799/#pair={}", "A".repeat(66));
+        let compact_matrix = encode_matrix(compact_url.as_bytes()).unwrap();
+        assert_eq!(compact_matrix.len(), 37);
+        let compact_rendered = render_utf8(&compact_url).unwrap();
+        assert_eq!(compact_rendered.lines().count(), 20);
+        assert!(compact_rendered.contains('█'));
 
         // Long `#pair=` E2EE browser pairing URL (~165 bytes).
         let long_url = format!(

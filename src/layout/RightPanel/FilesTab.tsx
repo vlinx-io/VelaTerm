@@ -46,6 +46,7 @@ import {
 } from "./fileClipboard";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { FormModal } from "../../components/FormModal";
+import { setDraggedFileEntries, type DraggedFileEntry } from "../CenterPane/fileDrop";
 import { hasMod } from "../../hooks/shortcutRegistry";
 import { useT } from "../../i18n";
 import {
@@ -222,6 +223,7 @@ function FileRow({
   onOpen,
   onDir,
   onContext,
+  onDragStart,
   onDropFiles,
   onRemoveRoot,
 }: {
@@ -244,6 +246,8 @@ function FileRow({
   onOpen: (n: FileNodeT) => void;
   onDir: (n: FileNodeT, e?: React.MouseEvent, ownerRootPath?: string) => void;
   onContext: (e: React.MouseEvent, n: FileNodeT, ownerRootPath?: string) => void;
+  /** Starts an internal drag of this node (or the active multi-selection containing it). */
+  onDragStart: (n: FileNodeT, e: React.DragEvent) => void;
   /** An external file drop onto this row; null disables the drop target. */
   onDropFiles: ((n: FileNodeT, transfer: DataTransfer) => void) | null;
   /** Detaches an attached extra root folder without touching disk. */
@@ -272,6 +276,15 @@ function FileRow({
         },
       }
     : {};
+  const dragSourceProps = node.missing
+    ? { draggable: false }
+    : {
+        draggable: true,
+        onDragStart: (e: React.DragEvent) => {
+          e.stopPropagation();
+          onDragStart(node, e);
+        },
+      };
   const dropCls = dropOver ? " drop-target" : "";
   // Each depth gets a 13px indentation cell with a subtle `.ind` guide for legible nesting.
   const inds =
@@ -310,6 +323,7 @@ function FileRow({
           title={isRoot ? node.path : undefined}
           onClick={(e) => onDir(node, e, rootPath)}
           onContextMenu={(e) => onContext(e, node, rootPath)}
+          {...dragSourceProps}
           {...dragProps}
         >
           {inds}
@@ -324,6 +338,7 @@ function FileRow({
           {isExtraRoot && onRemoveRoot && (
             <button
               type="button"
+              draggable={false}
               className={"file-row-remove" + (node.missing ? " always" : "")}
               title={t("files.removeFolder")}
               aria-label={t("files.removeFolder")}
@@ -372,6 +387,7 @@ function FileRow({
                 onOpen={onOpen}
                 onDir={onDir}
                 onContext={onContext}
+                onDragStart={onDragStart}
                 onDropFiles={onDropFiles}
               />
             ))
@@ -393,6 +409,7 @@ function FileRow({
       onClick={(e) => onFile(node, e, rootPath)}
       onDoubleClick={() => onOpen(node)}
       onContextMenu={(e) => onContext(e, node, rootPath)}
+      {...dragSourceProps}
       {...dragProps}
     >
       {inds}
@@ -1211,6 +1228,24 @@ export function FilesTab({
       setErr(t("files.copyFailed"));
     }
     await reloadDir(dirPath);
+  };
+
+  // Dragging a selected row carries the full active selection; dragging an unselected row carries only itself.
+  const onDragStartNode = (node: FileNodeT, e: React.DragEvent) => {
+    if (node.missing) {
+      e.preventDefault();
+      return;
+    }
+    const entries: DraggedFileEntry[] = isPathInList(selPaths, node.path)
+      ? selPaths
+          .map((p) => findNodeInRoots(activeRoots, p))
+          .filter((n): n is FileNodeT => Boolean(n && !n.missing))
+          .map((n) => ({ path: n.path, isDir: n.isDir }))
+      : [{ path: node.path, isDir: node.isDir }];
+    setDraggedFileEntries(
+      e.dataTransfer,
+      entries.length ? entries : [{ path: node.path, isDir: node.isDir }],
+    );
   };
 
   // Dropping onto a file targets its containing directory, matching how the create actions resolve a target.
@@ -2184,6 +2219,7 @@ export function FilesTab({
               onOpen={onOpen}
               onDir={onDir}
               onContext={onContext}
+              onDragStart={onDragStartNode}
               onDropFiles={canDropFiles ? onDropFiles : null}
               onRemoveRoot={extra && onRemoveExtraRoot ? (p) => void onRemoveFolder(p) : undefined}
             />

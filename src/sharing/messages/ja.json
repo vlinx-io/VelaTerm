@@ -163,5 +163,9 @@
   "authCode.invalid": "認証コードが無効か、有効期限が切れています。コードを確認するか、新しく生成してください。",
   "authCode.invalidRequest": "このデバイスの設定ではログインできませんでした。もう一度お試しください。",
   "authCode.alreadyLinked": "このデバイスはすでにログインしています。パネルを更新してアカウントを確認してください。",
-  "authCode.authRequired": "ログインセッションが無効になっています。もう一度ログインしてください。"
+  "authCode.authRequired": "ログインセッションが無効になっています。もう一度ログインしてください。",
+  "account.offlineTitle": "アカウントサービスに接続できません",
+  "account.offlineBody": "このデバイスはログイン済みですが、{server} に接続できませんでした。ネットワーク接続または「設定」のサーバー設定を確認してから再試行してください。",
+  "account.signOutLocal": "このデバイスからローカルログアウト",
+  "account.signOutLocalHint": "サーバーに接続せず、このデバイスに保存された認証情報のみを削除します。"
 }

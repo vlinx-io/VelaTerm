@@ -3,6 +3,7 @@
 //! on demand, while shared helpers such as kindLabel, worktreeLabel, and InfoRow live in sessionMenuShared.
 
 import { AgentPermissionSelect } from "../components/AgentPermissionSelect";
+import { EnvVarsEditor, serializeEnvMapToJson } from "../components/EnvVarsEditor";
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, MessageSquare, Terminal, X } from "lucide-react";
 import { normalizeArgDashes } from "../args";
@@ -65,6 +66,7 @@ import type { AgentPreset } from "../types";
 import { lockGroupNavigation, navigateGroupProject, readGroupDraft, writeGroupDraft } from "./LeftSidebar/groupNavigation";
 import { navigateCollectionDialog } from "./LeftSidebar/collectionNavigation";
 import { isSystemCollection } from "./LeftSidebar/systemCollections";
+import { normalizeWorktreePath } from "./LeftSidebar/worktreeNodes";
 
 export function ConfirmDelete({
   name,
@@ -193,8 +195,12 @@ export function DeleteWorktree({
         if (!alive) return;
         const linked = all.filter((w) => !w.isMain && !w.isBare);
         setList(linked);
-        if (defaultPath && linked.some((w) => w.path === defaultPath)) {
-          setSelected(defaultPath);
+        const normDefault = normalizeWorktreePath(defaultPath);
+        const matched = normDefault
+          ? linked.find((w) => normalizeWorktreePath(w.path) === normDefault)
+          : undefined;
+        if (matched) {
+          setSelected(matched.path);
         }
       })
       .catch((e) => {
@@ -820,6 +826,7 @@ export interface WorktreeChoiceState {
 export function useWorktreeChoice(
   repoRoot: string | null,
   initialMode: WtMode = "none",
+  initialPath?: string | null,
 ): WorktreeChoiceState {
   const [mode, setMode] = useState<WtMode>(initialMode);
   const [name, setNameRaw] = useState("");
@@ -827,7 +834,9 @@ export function useWorktreeChoice(
   const [existing, setExisting] = useState<WorktreeEntry[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string>("");
+  const [selected, setSelected] = useState<string>(() =>
+    initialMode === "existing" && initialPath ? initialPath : "",
+  );
 
   useEffect(() => {
     if (mode !== "existing" || existing !== null || !repoRoot) return;
@@ -839,7 +848,15 @@ export function useWorktreeChoice(
         if (!alive) return;
         const linked = list.filter((w) => !w.isMain && !w.isBare);
         setExisting(linked);
-        if (linked.length > 0) setSelected((cur) => cur || linked[0].path);
+        if (linked.length > 0) {
+          setSelected((cur) => {
+            const target = normalizeWorktreePath(cur || initialPath);
+            const matched = target
+              ? linked.find((w) => normalizeWorktreePath(w.path) === target)
+              : undefined;
+            return matched ? matched.path : linked[0].path;
+          });
+        }
       })
       .catch((e) => {
         if (!alive) return;
@@ -852,7 +869,7 @@ export function useWorktreeChoice(
     return () => {
       alive = false;
     };
-  }, [mode, existing, repoRoot]);
+  }, [mode, existing, repoRoot, initialPath]);
 
   return {
     mode,
@@ -1312,6 +1329,7 @@ export function NewAgentSession({
   groupId = null,
   parentSessionId,
   initialWtMode = "none",
+  initialWtPath = null,
   onConfirm,
   onCancel,
 }: {
@@ -1320,6 +1338,8 @@ export function NewAgentSession({
   groupId?: string | null;
   parentSessionId: string | null;
   initialWtMode?: "none" | "new" | "existing";
+  /** Worktree preselected when opening in existing-worktree mode. */
+  initialWtPath?: string | null;
   onConfirm: (opts: {
     kind: SessionKind;
     name: string;
@@ -1332,6 +1352,8 @@ export function NewAgentSession({
     execPath: string;
     /** Working directory for the session; empty means the backend default. Ignored in worktree modes. */
     cwd: string;
+    /** Per-session environment variables as JSON (`{ "KEY": "VAL" }`); null when none. */
+    envJson: string | null;
     /** Preset this configuration came from, or null when a built-in kind was chosen directly. */
     agentPresetId: string | null;
     /** Set when the user asked to keep this configuration, so the caller saves it before creating. */
@@ -1345,6 +1367,7 @@ export function NewAgentSession({
   const [name, setName] = useState("");
   // Prefill arguments and permissions from this type's global agent template; users may override or clear.
   const [agentArgs, setAgentArgs] = useState(() => agentDefaults["claude"]?.args ?? "");
+  const [envMap, setEnvMap] = useState<Record<string, string>>({});
   const [permissionMode, setPermissionMode] = useState(
     () => agentDefaults["claude"]?.permissionMode ?? "",
   );
@@ -1380,9 +1403,13 @@ export function NewAgentSession({
     const parent = parentSessionId
       ? st.sessions.find((s) => s.id === parentSessionId)
       : null;
-    return worktreeRepoRoot(st.projects, st.groups, { projectId, groupId, parentCwd: parent?.cwd });
+    return (
+      worktreeRepoRoot(st.projects, st.groups, { projectId, groupId, parentCwd: parent?.cwd }) ||
+      initialWtPath ||
+      null
+    );
   });
-  const wt = useWorktreeChoice(repoRoot, initialWtMode);
+  const wt = useWorktreeChoice(repoRoot, initialWtMode, initialWtPath);
 
   // Working directory for this session. It starts at the repository above it — the parent session's directory, the
   // group's worktree, the project root or the bound project's root — and falls back to the home directory inside a collection with none of
@@ -1491,6 +1518,7 @@ export function NewAgentSession({
   const advancedActiveCount =
     (agentArgs.trim().length > 0 ? 1 : 0) +
     (execPath.trim().length > 0 ? 1 : 0) +
+    (Object.keys(envMap).length > 0 ? 1 : 0) +
     (savePreset ? 1 : 0) +
     (wt.mode === "none" && cwd.trim().length > 0 && cwd.trim() !== (repoRoot ?? "") ? 1 : 0);
 
@@ -1511,6 +1539,7 @@ export function NewAgentSession({
         worktree,
         cwd: cwd.trim(),
         execPath: execPath.trim(),
+        envJson: serializeEnvMapToJson(envMap) || null,
         agentPresetId: presetId,
         savePreset: savePreset
           ? { name: presetName.trim() || finalName, icon: presetIcon }
@@ -1767,6 +1796,13 @@ export function NewAgentSession({
                         className="font-[family-name:var(--font-mono)]"
                       />
                     </label>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <span className="text-ui-xs font-medium text-muted-foreground">
+                      {t("envVars.label")}
+                    </span>
+                    <EnvVarsEditor value={envMap} onChange={setEnvMap} />
                   </div>
 
                   {/* Working directory. A worktree mode supplies its own directory, so the field only shows in none mode. */}

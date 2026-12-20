@@ -1277,6 +1277,14 @@ a.sv-agent-version-update:hover, button.sv-agent-version-update:hover { text-dec
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent-line);
 }
+.sv-composer.drop-target .sv-box {
+  border-color: var(--accent);
+  background: color-mix(in oklch, var(--accent-soft), var(--bg-1) 65%);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+[data-theme="dark"] .sv-composer.drop-target .sv-box {
+  background: color-mix(in oklch, var(--accent-soft), var(--bg-2) 65%);
+}
 /* Grab strip on the box's top edge for dragging the text box taller or shorter. It stays clear of the
    rounded corners and draws nothing: the cursor is the affordance, the box border is the edge. */
 .sv-box-resize {
@@ -2456,6 +2464,7 @@ select.sv-pill {
 .sv-executor-lock-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   flex: none;
 }

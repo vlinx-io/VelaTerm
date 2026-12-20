@@ -87,6 +87,7 @@ pub fn open_headless_ctx(data_dir: &Path, region_override: Option<Region>) -> Re
         .map_err(|e| format!("cannot create data directory {}: {e}", data_dir.display()))?;
     let db = Db::open(&data_dir.join("vlx-term.db"))?;
     server_region::load(&db);
+    crate::net_proxy::load(&db);
     if let Some(region) = region_override {
         server_region::set(region);
     }

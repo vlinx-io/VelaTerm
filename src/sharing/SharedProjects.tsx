@@ -20,22 +20,30 @@ function useSharedAccount() {
   useEffect(() => {
     if (env.isBrowser) return;
     let stopped = false;
+    let mounted = false;
     let timer: ReturnType<typeof setTimeout>;
     let generation = 0;
     async function refresh() {
       const current = ++generation;
       clearTimeout(timer);
       try {
-        const status = await invoke<{ linked: boolean; account?: { id: string; displayName: string } }>(
-          "public_account_status",
-        );
+        const status = await invoke<{
+          linked: boolean;
+          offline?: boolean;
+          account?: { id: string; displayName: string };
+        }>("public_account_status");
         if (stopped || current !== generation) return;
         setAccount(status.account ?? null);
         setError(false);
+        mounted = true;
       } catch {
         if (!stopped && current === generation) {
-          setAccount(null);
-          setError(true);
+          // Once the panel is mounted, keep it mounted during transient refresh failures so inputs,
+          // login flows, and offline recovery controls stay accessible.
+          if (!mounted) {
+            setAccount(null);
+            setError(true);
+          }
         }
       } finally {
         if (!stopped && current === generation) {

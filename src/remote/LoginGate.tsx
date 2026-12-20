@@ -60,10 +60,14 @@ async function captureSessionToken(r: Response): Promise<boolean> {
 
 export function LoginGate({ children }: { children: ReactNode }) {
   const t = useT();
-  // Desktop clients are immediately ready. E2EE pairing links carry a token and public key rather than
-  // a session token, so proceed to the password page for second-factor handshake verification.
+  // Desktop clients and passwordless E2EE pairing links (`#pair=` with `np: true`) enter immediately;
+  // password-protected E2EE pairing links proceed to the password page for second-factor verification.
   const [phase, setPhase] = useState<Phase>(
-    isTauri ? "ready" : wsClient.isPairingMode() ? "need-login" : "checking",
+    isTauri || wsClient.isPasswordlessPairing()
+      ? "ready"
+      : wsClient.isPairingMode()
+        ? "need-login"
+        : "checking",
   );
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");

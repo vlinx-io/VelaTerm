@@ -39,10 +39,90 @@ static LINKING: OnceLock<Mutex<HashMap<PathBuf, Linking>>> = OnceLock::new();
 static RUNNING: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 const CONFIG: &str = "vlx-public-sharing.json";
-const DEFAULT_ORIGIN: &str = "https://velaterm.com";
 // 30 unambiguous uppercase alphanumeric characters (excludes 0, 1, I, L, O, U).
 const AUTH_CODE_ALPHABET: &str = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
 const AUTH_CODE_LEN: usize = 12;
+
+fn current_origin() -> String {
+    crate::server_region::current().site_origin().to_string()
+}
+
+/// Resolves the active account service origin. Official VelaTerm origins always follow the
+/// currently selected server region so switching between global and China takes effect immediately
+/// for already-linked hosts; non-official origins (local test servers) are preserved verbatim.
+fn effective_origin(saved: Option<&str>) -> String {
+    match saved {
+        Some(origin) if !crate::server_region::is_official_origin(origin) => origin.to_string(),
+        _ => current_origin(),
+    }
+}
+
+/// Notifies active relay tunnels that the server region preference changed.
+pub fn on_region_changed() {
+    super::share_tunnel::notify_region_changed();
+}
+
+fn safe_endpoint_label(path: &str) -> &'static str {
+    let base = path.split('?').next().unwrap_or(path);
+    if base == "/api/device-link" {
+        return "/api/device-link";
+    }
+    if base == "/api/device-link/redeem-code" {
+        return "/api/device-link/redeem-code";
+    }
+    if base == "/api/device-link/host/status" {
+        return "/api/device-link/host/status";
+    }
+    if base == "/api/device-link/host/logout" {
+        return "/api/device-link/host/logout";
+    }
+    if base == "/api/device-link/host/remote" {
+        return "/api/device-link/host/remote";
+    }
+    if base.starts_with("/api/device-link/host/remote/") {
+        return "/api/device-link/host/remote/:id";
+    }
+    if base == "/api/device-link/host/auth-code" {
+        return "/api/device-link/host/auth-code";
+    }
+    if base.starts_with("/api/device-link/host/auth-code/") {
+        return "/api/device-link/host/auth-code/:id";
+    }
+    if base == "/api/device-link/host/grants" {
+        return "/api/device-link/host/grants";
+    }
+    if base == "/api/device-link/host/shared-scopes" {
+        return "/api/device-link/host/shared-scopes";
+    }
+    if base == "/api/device-link/host/share-ready" {
+        return "/api/device-link/host/share-ready";
+    }
+    if base == "/api/device-link/host/browser-ticket" {
+        return "/api/device-link/host/browser-ticket";
+    }
+    if base.ends_with("/poll") && base.starts_with("/api/device-link/") {
+        return "/api/device-link/:code/poll";
+    }
+    "/api/device-link/other"
+}
+
+fn log_request_failure(method: &str, origin: &str, path: &str, kind: &str, status: Option<u16>) {
+    let host = url::Url::parse(origin)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".into());
+    crate::diagnostics::record(
+        "WARN",
+        "public_account_http_failure",
+        json!({
+            "method": method,
+            "host": host,
+            "endpoint": safe_endpoint_label(path),
+            "kind": kind,
+            "status": status,
+        }),
+    );
+}
 
 fn random() -> String {
     format!(
@@ -87,7 +167,7 @@ fn request_method(
     body: Option<&Value>,
     method: &str,
 ) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::net_proxy::ureq_builder_for(origin)
         .timeout(Duration::from_secs(40))
         .redirects(0)
         .build();
@@ -97,13 +177,22 @@ fn request_method(
     if let Some(token) = token {
         req = req.set("Authorization", &format!("Bearer {token}"));
     }
-    let response = if let Some(body) = body {
+    let response = match if let Some(body) = body {
         req.set("Content-Type", "application/json")
             .send_string(&body.to_string())
     } else {
         req.call()
-    }
-    .map_err(|_| "Public account service is unavailable or rejected the request")?;
+    } {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(status, _)) => {
+            log_request_failure(method, origin, path, "http_status", Some(status));
+            return Err("Public account service is unavailable or rejected the request".into());
+        }
+        Err(ureq::Error::Transport(err)) => {
+            log_request_failure(method, origin, path, &format!("{:?}", err.kind()), None);
+            return Err("Public account service is unavailable or rejected the request".into());
+        }
+    };
     use std::io::Read;
     let mut bytes = Vec::new();
     response
@@ -127,7 +216,7 @@ fn request_classified(
     method: &str,
 ) -> Result<Value, String> {
     use std::io::Read;
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::net_proxy::ureq_builder_for(origin)
         .timeout(Duration::from_secs(40))
         .redirects(0)
         .build();
@@ -169,9 +258,13 @@ fn request_classified(
                     }
                 }
             }
+            log_request_failure(method, origin, path, "http_status", Some(status));
             return Err("account_service_unavailable".into());
         }
-        Err(ureq::Error::Transport(_)) => return Err("account_service_unavailable".into()),
+        Err(ureq::Error::Transport(err)) => {
+            log_request_failure(method, origin, path, &format!("{:?}", err.kind()), None);
+            return Err("account_service_unavailable".into());
+        }
     };
     let mut bytes = Vec::new();
     response
@@ -183,6 +276,52 @@ fn request_classified(
         return Ok(Value::Null);
     }
     serde_json::from_slice(&bytes).map_err(|_| "account_service_unavailable".into())
+}
+
+/// Queries `/api/device-link/host/status`, treating HTTP 401 as unlinked and retrying once on
+/// transient transport failures to absorb brief connection jitter right after login.
+fn fetch_host_status(origin: &str, token: &str) -> Result<Value, String> {
+    use std::io::Read;
+    let path = "/api/device-link/host/status";
+    for attempt in 0..2 {
+        let agent = crate::net_proxy::ureq_builder_for(origin)
+            .timeout(Duration::from_secs(20))
+            .redirects(0)
+            .build();
+        let res = agent
+            .get(&format!("{origin}{path}"))
+            .set("Origin", origin)
+            .set("Authorization", &format!("Bearer {token}"))
+            .call();
+        match res {
+            Ok(response) => {
+                let mut bytes = Vec::new();
+                response
+                    .into_reader()
+                    .take(3 * 1024 * 1024)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| "account_service_unavailable")?;
+                return serde_json::from_slice(&bytes)
+                    .map_err(|_| "account_service_unavailable".into());
+            }
+            Err(ureq::Error::Status(401, _)) => {
+                return Ok(json!({ "linked": false }));
+            }
+            Err(ureq::Error::Status(status, _)) => {
+                log_request_failure("GET", origin, path, "http_status", Some(status));
+                return Err("account_service_unavailable".into());
+            }
+            Err(ureq::Error::Transport(err)) => {
+                if attempt == 0 {
+                    std::thread::sleep(Duration::from_millis(300));
+                    continue;
+                }
+                log_request_failure("GET", origin, path, &format!("{:?}", err.kind()), None);
+                return Err("account_service_unavailable".into());
+            }
+        }
+    }
+    Err("account_service_unavailable".into())
 }
 
 /// Normalizes a user-supplied one-time authorization code by removing whitespace and hyphens,
@@ -208,8 +347,9 @@ pub fn normalize_auth_code(raw: &str) -> Result<String, String> {
 /// Generates a one-time short-lived authorization code for the currently linked account.
 pub fn create_auth_code(app: &AppCtx) -> Result<Value, String> {
     let config = load(app).map_err(|_| "account_auth_required")?;
+    let origin = effective_origin(Some(&config.origin));
     request_classified(
-        &config.origin,
+        &origin,
         "/api/device-link/host/auth-code",
         Some(&config.token),
         Some(&json!({})),
@@ -223,8 +363,9 @@ pub fn revoke_auth_code(app: &AppCtx, id: &str) -> Result<(), String> {
         return Err("account_auth_code_invalid_request".into());
     }
     let config = load(app).map_err(|_| "account_auth_required")?;
+    let origin = effective_origin(Some(&config.origin));
     request_classified(
-        &config.origin,
+        &origin,
         &format!("/api/device-link/host/auth-code/{id}"),
         Some(&config.token),
         None,
@@ -233,10 +374,10 @@ pub fn revoke_auth_code(app: &AppCtx, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Redeems a one-time authorization code against the default VelaTerm account service and persists
+/// Redeems a one-time authorization code against the selected VelaTerm account service and persists
 /// the newly issued independent device credential.
 pub fn redeem_auth_code(app: &AppCtx, raw_code: &str, name: Option<&str>) -> Result<Value, String> {
-    redeem_auth_code_with_origin(app, DEFAULT_ORIGIN, raw_code, name)
+    redeem_auth_code_with_origin(app, &current_origin(), raw_code, name)
 }
 
 fn redeem_auth_code_with_origin(
@@ -248,13 +389,8 @@ fn redeem_auth_code_with_origin(
     let normalized = normalize_auth_code(raw_code)?;
     // Avoid consuming a valid one-time code when this host is already actively linked.
     if let Ok(existing) = load(app) {
-        let status = request_classified(
-            &existing.origin,
-            "/api/device-link/host/status",
-            Some(&existing.token),
-            None,
-            "GET",
-        )?;
+        let existing_origin = effective_origin(Some(&existing.origin));
+        let status = fetch_host_status(&existing_origin, &existing.token)?;
         if status["linked"] == true {
             return Err("account_already_linked".into());
         }
@@ -321,7 +457,9 @@ pub fn config_token(app: &AppCtx) -> Option<String> {
 
 /// Account service origin of the current link, when this device is linked.
 pub fn account_origin(app: &AppCtx) -> Option<String> {
-    load(app).ok().map(|config| config.origin)
+    load(app)
+        .ok()
+        .map(|config| effective_origin(Some(&config.origin)))
 }
 
 /// Resolves a tunnel-injected grant and account against the host's local share records. Returns the scope
@@ -367,8 +505,9 @@ pub fn browser_ticket_url(
     if let Some(grant) = grant_id {
         body["grantId"] = json!(grant);
     }
+    let origin = effective_origin(Some(&config.origin));
     let result = request(
-        &config.origin,
+        &origin,
         "/api/device-link/host/browser-ticket",
         Some(&config.token),
         Some(&body),
@@ -383,32 +522,35 @@ pub fn dispatch(app: &AppCtx, cmd: &str, args: &Value) -> Result<Value, String> 
     match cmd {
         "public_account_status" => {
             if let Ok(config) = load(app) {
-                let status = request(
-                    &config.origin,
-                    "/api/device-link/host/status",
-                    Some(&config.token),
-                    None,
-                );
-                let status = status?;
-                if status["linked"] == false {
-                    return Ok(json!({"linked":false,"origin":config.origin}));
+                let origin = effective_origin(Some(&config.origin));
+                match fetch_host_status(&origin, &config.token) {
+                    Ok(status) => {
+                        if status["linked"] == false {
+                            return Ok(json!({"linked":false,"origin":origin}));
+                        }
+                        start(app)?;
+                        Ok(
+                            json!({"linked":true,"deviceId":config.device_id,"origin":origin,"account":status["account"]}),
+                        )
+                    }
+                    Err(_) => Ok(
+                        json!({"linked":true,"offline":true,"deviceId":config.device_id,"origin":origin}),
+                    ),
                 }
-                start(app)?;
-                Ok(
-                    json!({"linked":true,"deviceId":config.device_id,"origin":config.origin,"account":status["account"]}),
-                )
             } else {
-                Ok(json!({"linked":false,"origin":"https://velaterm.com"}))
+                Ok(json!({"linked":false,"origin":current_origin()}))
             }
         }
         "public_account_logout" => {
-            unlink(app)?;
+            let local_only = args["localOnly"].as_bool().unwrap_or(false);
+            unlink_with_options(app, local_only)?;
             Ok(Value::Null)
         }
         "public_account_remote_devices" => {
             let config = load(app)?;
+            let origin = effective_origin(Some(&config.origin));
             request(
-                &config.origin,
+                &origin,
                 "/api/device-link/host/remote",
                 Some(&config.token),
                 None,
@@ -417,12 +559,13 @@ pub fn dispatch(app: &AppCtx, cmd: &str, args: &Value) -> Result<Value, String> 
         "public_account_remote_disable" => {
             let _lock = FILE_LOCK.lock().map_err(|_| "Remote access unavailable")?;
             let mut config = load(app)?;
+            let origin = effective_origin(Some(&config.origin));
             let id = args["id"]
                 .as_str()
                 .filter(|v| uuid::Uuid::parse_str(v).is_ok())
                 .ok_or("Invalid remote access ID")?;
             request_method(
-                &config.origin,
+                &origin,
                 &format!("/api/device-link/host/remote/{id}"),
                 Some(&config.token),
                 None,
@@ -501,7 +644,7 @@ pub fn dispatch(app: &AppCtx, cmd: &str, args: &Value) -> Result<Value, String> 
 /// Starts device linking: registers this host's name and E2EE key with the account service and returns the
 /// confirmation page URL and the public key. The pending code stays in memory until [`finish_link`] succeeds.
 pub fn begin_link(app: &AppCtx, name: Option<&str>) -> Result<(String, String), String> {
-    let origin = "https://velaterm.com".to_string();
+    let origin = current_origin();
     let keys = ServerKeys::load_or_create(&app.data_dir()?)?;
     let name = name
         .map(str::to_string)
@@ -576,20 +719,33 @@ pub fn finish_link(app: &AppCtx) -> Result<bool, String> {
 
 /// Signs this device out of the account service and deletes the local credential and share records.
 pub fn unlink(app: &AppCtx) -> Result<(), String> {
+    unlink_with_options(app, false)
+}
+
+fn unlink_with_options(app: &AppCtx, local_only: bool) -> Result<(), String> {
     let config = load(app)?;
-    let status = request(
-        &config.origin,
-        "/api/device-link/host/status",
-        Some(&config.token),
-        None,
-    )?;
-    if status["linked"] == true {
-        request(
-            &config.origin,
-            "/api/device-link/host/logout",
-            Some(&config.token),
-            Some(&json!({})),
-        )?;
+    let origin = effective_origin(Some(&config.origin));
+    if local_only {
+        if let Ok(status) = fetch_host_status(&origin, &config.token) {
+            if status["linked"] == true {
+                let _ = request(
+                    &origin,
+                    "/api/device-link/host/logout",
+                    Some(&config.token),
+                    Some(&json!({})),
+                );
+            }
+        }
+    } else {
+        let status = fetch_host_status(&origin, &config.token)?;
+        if status["linked"] == true {
+            request(
+                &origin,
+                "/api/device-link/host/logout",
+                Some(&config.token),
+                Some(&json!({})),
+            )?;
+        }
     }
     let _lock = FILE_LOCK
         .lock()
@@ -600,6 +756,8 @@ pub fn unlink(app: &AppCtx) -> Result<(), String> {
     if let Ok(mut running) = RUNNING.get_or_init(Default::default).lock() {
         running.remove(&dir);
     }
+    // Wake any active tunnel loop so it observes the removed configuration immediately.
+    super::share_tunnel::notify_region_changed();
     // The tunnel notices the missing configuration and stops; the loopback share server is closed here
     // so a logged-out device keeps no share surface listening.
     super::share_server::stop();
@@ -619,7 +777,7 @@ pub struct LocalRelaySummary {
 pub fn local_summary(app: &AppCtx) -> Option<LocalRelaySummary> {
     let config = load(app).ok()?;
     Some(LocalRelaySummary {
-        origin: config.origin,
+        origin: effective_origin(Some(&config.origin)),
         device_id: config.device_id,
         shares: config.shares.values().map(|s| s.scope.scope.clone()).collect(),
     })
@@ -649,15 +807,16 @@ pub fn stop_if_unlinked(app: &AppCtx) {
 /// never stall when offline. Falls back to the persisted local credential summary on transient network errors.
 pub fn link_status_fast(app: &AppCtx, timeout: Duration) -> Result<Option<Value>, String> {
     let Ok(config) = load(app) else { return Ok(None) };
+    let origin = effective_origin(Some(&config.origin));
     let shares: Vec<String> = config.shares.values().map(|s| s.scope.scope.clone()).collect();
-    let agent = ureq::AgentBuilder::new()
+    let url = format!("{origin}/api/device-link/host/status");
+    let agent = crate::net_proxy::ureq_builder_for(&url)
         .timeout(timeout)
         .redirects(0)
         .build();
-    let url = format!("{}/api/device-link/host/status", config.origin);
     let resp = agent
         .get(&url)
-        .set("Origin", &config.origin)
+        .set("Origin", &origin)
         .set("Authorization", &format!("Bearer {}", config.token))
         .call();
     match resp {
@@ -666,6 +825,7 @@ pub fn link_status_fast(app: &AppCtx, timeout: Duration) -> Result<Option<Value>
             let mut bytes = Vec::new();
             let _ = response.into_reader().take(3 * 1024 * 1024).read_to_end(&mut bytes);
             if let Ok(mut status) = serde_json::from_slice::<Value>(&bytes) {
+                status["origin"] = json!(origin);
                 status["deviceId"] = json!(config.device_id);
                 status["shares"] = json!(shares);
                 return Ok(Some(status));
@@ -674,7 +834,7 @@ pub fn link_status_fast(app: &AppCtx, timeout: Duration) -> Result<Option<Value>
         Err(ureq::Error::Status(401, _)) => {
             return Ok(Some(json!({
                 "linked": false,
-                "origin": config.origin,
+                "origin": origin,
                 "deviceId": config.device_id,
                 "shares": shares,
             })));
@@ -684,7 +844,7 @@ pub fn link_status_fast(app: &AppCtx, timeout: Duration) -> Result<Option<Value>
     Ok(Some(json!({
         "linked": true,
         "offline": true,
-        "origin": config.origin,
+        "origin": origin,
         "deviceId": config.device_id,
         "shares": shares,
     })))
@@ -694,12 +854,9 @@ pub fn link_status_fast(app: &AppCtx, timeout: Duration) -> Result<Option<Value>
 /// the account service's answer plus the local device ID.
 pub fn link_status(app: &AppCtx) -> Result<Option<Value>, String> {
     let Ok(config) = load(app) else { return Ok(None) };
-    let mut status = request(
-        &config.origin,
-        "/api/device-link/host/status",
-        Some(&config.token),
-        None,
-    )?;
+    let origin = effective_origin(Some(&config.origin));
+    let mut status = fetch_host_status(&origin, &config.token)?;
+    status["origin"] = json!(origin);
     status["deviceId"] = json!(config.device_id);
     status["shares"] = json!(config.shares.values().map(|s| &s.scope.scope).collect::<Vec<_>>());
     Ok(Some(status))
@@ -750,8 +907,9 @@ fn enable(app: &AppCtx, scope: ShareScope) -> Result<String, String> {
     if !valid {
         return Err("Invalid remote access target".into());
     }
+    let origin = effective_origin(Some(&config.origin));
     let owner = request(
-        &config.origin,
+        &origin,
         "/api/device-link/host/status",
         Some(&config.token),
         None,
@@ -761,7 +919,7 @@ fn enable(app: &AppCtx, scope: ShareScope) -> Result<String, String> {
         .ok_or("Account unavailable")?
         .to_string();
     let result = request(
-        &config.origin,
+        &origin,
         "/api/device-link/host/remote",
         Some(&config.token),
         Some(&json!({"scope":scope.scope,"targetId":scope.target_id})),
@@ -779,7 +937,7 @@ fn enable(app: &AppCtx, scope: ShareScope) -> Result<String, String> {
     save(app, &config)?;
     let name = scope_name(app, &config.shares[id].scope)?;
     request(
-        &config.origin,
+        &origin,
         "/api/device-link/host/share-ready",
         Some(&config.token),
         Some(&json!({"id":id,"name":name})),
@@ -815,8 +973,9 @@ fn sync_grants(app: &AppCtx, config: &Config) -> Result<(), String> {
     // Serialize the remote snapshot and its acknowledgement with local grant mutations.
     // A snapshot fetched before an enable must never remove that newly created grant.
     let _lock = FILE_LOCK.lock().map_err(|_| "Sharing unavailable")?;
+    let origin = effective_origin(Some(&config.origin));
     let grants = request(
-        &config.origin,
+        &origin,
         "/api/device-link/host/grants",
         Some(&config.token),
         None,
@@ -849,7 +1008,7 @@ fn sync_grants(app: &AppCtx, config: &Config) -> Result<(), String> {
         save(app, &current)?;
     }
     request_method(
-        &config.origin,
+        &origin,
         "/api/device-link/host/shared-scopes",
         Some(&config.token),
         Some(&json!(confirmed)),
@@ -903,7 +1062,13 @@ pub fn start(app: &AppCtx) -> Result<(), String> {
             })
             .map_err(|_| "Cannot start public share grant sync")?;
     }
-    super::share_tunnel::start(app.clone(), config.origin, token, port, secret);
+    super::share_tunnel::start(
+        app.clone(),
+        effective_origin(Some(&config.origin)),
+        token,
+        port,
+        secret,
+    );
     Ok(())
 }
 
@@ -1148,6 +1313,95 @@ mod tests {
         revoke_auth_code(&app, "33333333-3333-3333-3333-333333333333").unwrap();
 
         server_thread.join().unwrap();
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn effective_origin_follows_selected_region_for_official_origins() {
+        let dir = std::env::temp_dir().join(format!("vlx-region-origin-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open(&dir.join("test.db")).unwrap();
+        let app = AppCtx::Headless(std::sync::Arc::new(HeadlessHost::new(dir.clone(), db)));
+        let config = Config {
+            origin: "https://velaterm.com".into(),
+            device_id: "11111111-1111-1111-1111-111111111111".into(),
+            token: "synthetic-token".into(),
+            shares: HashMap::new(),
+        };
+        save(&app, &config).unwrap();
+
+        let previous = crate::server_region::current();
+        crate::server_region::set(crate::server_region::Region::China);
+        assert_eq!(account_origin(&app).as_deref(), Some("https://velaterm.cn"));
+        assert_eq!(effective_origin(Some("https://velaterm.com")), "https://velaterm.cn");
+        assert_eq!(effective_origin(Some("http://127.0.0.1:18799")), "http://127.0.0.1:18799");
+        crate::server_region::set(crate::server_region::Region::Global);
+        assert_eq!(account_origin(&app).as_deref(), Some("https://velaterm.com"));
+        crate::server_region::set(previous);
+
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn status_treats_401_as_unlinked_and_offline_allows_local_logout() {
+        use std::thread;
+        let dir = std::env::temp_dir().join(format!("vlx-status-offline-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = loop {
+            let port = 10000 + (uuid::Uuid::new_v4().as_u128() % 39152) as u16;
+            if let Ok(server) = tiny_http::Server::http(("127.0.0.1", port)) { break server; }
+        };
+        let origin = format!("http://{}", server.server_addr());
+        let db = crate::db::Db::open(&dir.join("test.db")).unwrap();
+        let app = AppCtx::Headless(std::sync::Arc::new(HeadlessHost::new(dir.clone(), db)));
+        save(
+            &app,
+            &Config {
+                origin: origin.clone(),
+                device_id: "11111111-1111-1111-1111-111111111111".into(),
+                token: "bad-token".into(),
+                shares: HashMap::new(),
+            },
+        )
+        .unwrap();
+
+        let server_thread = thread::spawn(move || {
+            let req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(req.url(), "/api/device-link/host/status");
+            req.respond(tiny_http::Response::from_string("").with_status_code(401))
+                .unwrap();
+        });
+        let status = dispatch(&app, "public_account_status", &json!({})).unwrap();
+        assert_eq!(status["linked"], false);
+        server_thread.join().unwrap();
+
+        // Point to an immediately-refused loopback port to exercise offline degradation and local-only logout.
+        let closed_port = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        save(
+            &app,
+            &Config {
+                origin: format!("http://127.0.0.1:{closed_port}"),
+                device_id: "11111111-1111-1111-1111-111111111111".into(),
+                token: "offline-token".into(),
+                shares: HashMap::new(),
+            },
+        )
+        .unwrap();
+        let offline = dispatch(&app, "public_account_status", &json!({})).unwrap();
+        assert_eq!(offline["linked"], true);
+        assert_eq!(offline["offline"], true);
+        assert_eq!(offline["deviceId"], "11111111-1111-1111-1111-111111111111");
+
+        // Regular logout fails while offline, whereas localOnly clears the saved credential cleanly.
+        assert!(dispatch(&app, "public_account_logout", &json!({})).is_err());
+        dispatch(&app, "public_account_logout", &json!({"localOnly": true})).unwrap();
+        assert!(load(&app).is_err());
+
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
     }

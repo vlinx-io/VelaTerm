@@ -688,6 +688,12 @@
   line-height: 1.55;
 }
 
+.public-sharing-offline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 @media (max-width: 520px) {
   .public-sharing .public-sharing-code-form {
     grid-template-columns: 1fr;

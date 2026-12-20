@@ -11,6 +11,7 @@ import { Backdrop } from "../../components/Backdrop";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
 import { CompletionModeField } from "./CompletionModeField";
+import { NetworkProxyField } from "./NetworkProxyField";
 import { ServerRegionField } from "./ServerRegionField";
 import { FontSelect, useFontCatalog } from "./FontSelect";
 import Select, { type SelectOption } from "../../components/Select";
@@ -1152,6 +1153,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                   </Button>
                 </Field>
                 <ServerRegionField />
+                <NetworkProxyField />
                 <Field label={t("settings.sound")}>
                   <Seg<"on" | "off">
                     value={soundEnabled ? "on" : "off"}

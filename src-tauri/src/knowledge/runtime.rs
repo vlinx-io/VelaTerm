@@ -65,7 +65,7 @@ fn install(app: &AppCtx) -> Result<()> {
     let result = (|| {
         let suffix = if cfg!(windows) {"zip"} else {"tar.gz"};
         let url = format!("https://github.com/colbymchenry/codegraph/releases/download/v{VERSION}/codegraph-{target}.{suffix}");
-        let response = ureq::AgentBuilder::new().timeout(Duration::from_secs(300)).build().get(&url).call().map_err(|_| "knowledge_download_failed")?;
+        let response = crate::net_proxy::ureq_builder_for(&url).timeout(Duration::from_secs(300)).build().get(&url).call().map_err(|_| "knowledge_download_failed")?;
         let mut bytes = Vec::new();
         response.into_reader().take(160 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|_| "knowledge_download_failed")?;
         if bytes.len() > 160 * 1024 * 1024 || format!("{:x}",Sha256::digest(&bytes)) != expected { return Err("knowledge_checksum".into()); }

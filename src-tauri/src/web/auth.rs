@@ -70,6 +70,9 @@ pub struct AuthState {
     /// Argon2id PHC verifier string; immutable for the lifetime of the instance (a restart with a new
     /// password builds a new AuthState). The salt is embedded; no plaintext password is held.
     verifier_phc: String,
+    /// When true (zero-config `vela-server` mode with no user password set), a valid 256-bit `#pair=`
+    /// token over the E2EE handshake authenticates the client directly without a second password.
+    pairing_token_only: bool,
     /// HTTP session tokens used by plaintext and legacy authentication paths. Deliberately not
     /// persisted: password-login windows re-authenticate after a restart; only pairing survives.
     tokens: Mutex<HashSet<String>>,
@@ -218,9 +221,27 @@ impl AuthState {
     pub fn load_or_create(verifier_phc: &str, data_dir: &Path) -> Result<Self, String> {
         Ok(Self {
             verifier_phc: verifier_phc.to_string(),
+            pairing_token_only: false,
             tokens: Mutex::new(HashSet::new()),
             pairing: PairingState::open(data_dir)?,
         })
+    }
+
+    /// Build a pairing-token-only auth state for zero-config `vela-server` (no user password set).
+    /// HTTP `/api/login` always fails because `verifier_phc` is empty; only holders of the 256-bit
+    /// `#pair=` token over E2EE WebSocket are admitted.
+    pub fn load_or_create_pairing_only(data_dir: &Path) -> Result<Self, String> {
+        Ok(Self {
+            verifier_phc: String::new(),
+            pairing_token_only: true,
+            tokens: Mutex::new(HashSet::new()),
+            pairing: PairingState::open(data_dir)?,
+        })
+    }
+
+    /// Whether E2EE pairing admits holders of the current pairing token without a separate password.
+    pub fn is_pairing_token_only(&self) -> bool {
+        self.pairing_token_only
     }
 
     /// Synchronous password verification, kept for tests only: every request handler must go through
@@ -413,9 +434,9 @@ fn truncate_chars(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
-/// Generate an unpredictable token by joining two simple UUID strings.
+/// Generate an unpredictable 128-bit pairing token (32 lowercase hex characters).
 fn new_token() -> String {
-    Uuid::new_v4().simple().to_string() + &Uuid::new_v4().simple().to_string()
+    Uuid::new_v4().simple().to_string()
 }
 
 /// Constant-time comparison for equal-length values to avoid hash timing side channels.
@@ -827,8 +848,27 @@ mod tests {
         let phc = hash_password("correct horse").unwrap();
         assert!(phc.starts_with("$argon2id$"), "expected Argon2id PHC, got: {phc}");
         let auth = AuthState::load_or_create(&phc, &dir).unwrap();
+        assert!(!auth.is_pairing_token_only());
         assert!(auth.verify_password("correct horse"));
         assert!(!auth.verify_password("battery staple"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Passwordless pairing mode authenticates solely via the 256-bit pairing token and rejects
+    /// HTTP password login attempts (including an empty password).
+    #[test]
+    fn pairing_only_mode_accepts_token_and_rejects_password_login() {
+        let dir = tempdir("pairing-only");
+        let auth = AuthState::load_or_create_pairing_only(&dir).unwrap();
+        assert!(auth.is_pairing_token_only());
+        assert!(!auth.verify_password(""));
+        assert!(!auth.verify_password("anything"));
+        let token = auth.pairing_token();
+        assert!(auth.validate_pairing_token(&token));
+        assert!(!auth.validate_pairing_token("wrong-token"));
+        let rotated = auth.rotate_pairing_token().unwrap();
+        assert!(!auth.validate_pairing_token(&token));
+        assert!(auth.validate_pairing_token(&rotated));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

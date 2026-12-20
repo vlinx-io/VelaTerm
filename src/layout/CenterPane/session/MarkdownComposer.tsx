@@ -10,6 +10,7 @@ import type { CustomTextField } from "./useTextFieldMenu";
 import { liveMarkdown, markdownNewline, leaveCodeBlock, composerMarkdownConfig, composerIsComposing } from "./markdownComposerFormatting";
 import { languages } from "@codemirror/language-data";
 import { vlxHighlight } from "../doc/docHighlight";
+import { hasDraggedFiles } from "../fileDrop";
 
 const IME_ENTER_REPLAY_WINDOW_MS = 16;
 
@@ -77,6 +78,10 @@ export function MarkdownComposer(props: MarkdownComposerProps) {
           Prec.highest(EditorView.domEventHandlers({
             keydown(event) { latest.current.onKeyDown(event); return event.defaultPrevented; },
             paste(event) { latest.current.onPaste(event); return event.defaultPrevented; },
+            drop(event) {
+              // Keep CodeMirror from inserting raw text/plain or reading dropped files when the composer handles them.
+              return hasDraggedFiles(event.dataTransfer) || Boolean(event.dataTransfer?.files?.length);
+            },
           })),
           EditorView.updateListener.of(update => {
             const caret = update.state.selection.main.from;

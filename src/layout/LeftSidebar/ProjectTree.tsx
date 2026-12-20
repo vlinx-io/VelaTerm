@@ -67,6 +67,7 @@ import { hiddenSearchMatches } from "./hiddenSearchMatches";
 import {
   gatherByWorktree,
   normalizeWorktreePath,
+  reorderSiblingListForWorktree,
   sessionGroupWorktrees,
   useWorktreeCollapse,
   worktreeNodeId,
@@ -81,13 +82,28 @@ export interface TreeNodeRef {
   groupId: string | null;
 }
 
+/** Reference to a display-only worktree row targeted by its hover-add button or context menu. */
+export interface WorktreeNodeRef {
+  kind: "worktree";
+  id: string;
+  path: string;
+  name: string;
+  projectId: string;
+  groupId: string | null;
+  parentSessionId: string | null;
+}
+
 interface DragPayload {
-  kind: "group" | "session" | "project";
+  kind: "group" | "session" | "project" | "worktree";
   id: string;
   projectId: string;
   /** For multi-session dragging, carries all selected IDs in the same project when at least two are selected.
    *  Drop uses the same moveMany logic as Move Selected To. */
   ids?: string[];
+  /** For worktree-node dragging (#190): container identity and normalized worktree path. */
+  groupId?: string | null;
+  parentSessionId?: string | null;
+  worktreePath?: string;
 }
 
 /** What expanding a folder-backed project reveals: session groups/sessions, directory files, or nothing. */
@@ -112,6 +128,8 @@ export interface TreeHandlers {
   /** Whether hidden files and directories (dotfiles / OS-hidden entries) are shown in `childMode === "files"`. Defaults to the store setting. */
   showHiddenFiles?: boolean;
   onContext: (node: TreeNodeRef, x: number, y: number) => void;
+  /** Context menu on a display-only worktree row. */
+  onWorktreeContext?: (node: WorktreeNodeRef, x: number, y: number) => void;
   /** Current context-menu target, highlighted temporarily without changing persistent selection. */
   contextId: string | null;
   renamingId: string | null;
@@ -123,6 +141,8 @@ export interface TreeHandlers {
   commitRename: (fromBlur?: boolean) => void;
   cancelRename: () => void;
   onAddSession: (node: TreeNodeRef, x: number, y: number) => void;
+  /** Hover-add menu on a display-only worktree row. */
+  onAddInWorktree?: (node: WorktreeNodeRef, x: number, y: number) => void;
   onAddGroup: (node: TreeNodeRef) => void;
   /** Opens the new-collection dialog; offered by the empty state next to the project entry points. */
   onNewCollection: () => void;
@@ -1890,7 +1910,8 @@ export function ProjectTree(h: TreeHandlers) {
     // A dragged project is handled by the project row itself: a collection takes it in, another project
     // orders it before or after.
     if (hasProjectDrag(e.dataTransfer.types)) return;
-    const zone = calcZone(e, hasCenter);
+    const isWorktreeDrag = draggedKind.current === "worktree";
+    const zone = calcZone(e, isWorktreeDrag ? false : hasCenter);
     if (!isDropZoneAllowed(zone, sortByActivity)) {
       // Edge zones reorder siblings, which the activity order would hide. Without preventDefault the browser
       // refuses the drop and shows it, so a reorder never appears to silently do nothing. Center drops that
@@ -1959,6 +1980,45 @@ export function ProjectTree(h: TreeHandlers) {
     }
     return Number.isFinite(first) ? first - Math.max(1000, count) : undefined;
   };
+  const applyWorktreeReorder = (
+    container: { projectId: string; groupId: string | null; parentSessionId: string | null },
+    draggedWorktreePath: string,
+    target: { kind: "worktree"; path: string } | { kind: "item"; itemKind: "group" | "session"; id: string },
+    position: "before" | "after",
+  ) => {
+    if (container.parentSessionId === null && (target.kind === "worktree" || target.itemKind === "group")) {
+      const siblingGroups = groups
+        .filter(
+          (g) =>
+            g.projectId === container.projectId &&
+            (g.parentGroupId ?? null) === container.groupId,
+        )
+        .map((g) => ({ id: g.id, sortOrder: g.sortOrder, worktreePath: g.worktreePath ?? "" }));
+      const groupTarget = target.kind === "worktree" ? target : { kind: "item" as const, id: target.id };
+      for (const mv of reorderSiblingListForWorktree(siblingGroups, draggedWorktreePath, groupTarget, position)) {
+        void moveNode("group", mv.id, container.projectId, container.groupId, null, mv.sortOrder);
+      }
+    }
+    if (target.kind === "worktree" || target.itemKind === "session") {
+      const siblingSessions = sessions
+        .filter(
+          (s) =>
+            s.projectId === container.projectId &&
+            (s.groupId ?? null) === container.groupId &&
+            (s.parentSessionId ?? null) === container.parentSessionId,
+        )
+        .map((s) => ({
+          id: s.id,
+          sortOrder: s.sortOrder,
+          worktreePath: sessionGroupWt.get(s.id) ?? "",
+        }));
+      const sessionTarget = target.kind === "worktree" ? target : { kind: "item" as const, id: target.id };
+      for (const mv of reorderSiblingListForWorktree(siblingSessions, draggedWorktreePath, sessionTarget, position)) {
+        void moveNode("session", mv.id, container.projectId, container.groupId, container.parentSessionId, mv.sortOrder);
+      }
+    }
+  };
+
   const dropOnGroup = (target: Group) => (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1966,6 +2026,24 @@ export function ProjectTree(h: TreeHandlers) {
     setDragOver(null);
     const p = readPayload(e);
     if (!p || p.kind === "project") return;
+    if (p.kind === "worktree") {
+      const wtZone = dragOver?.id === target.id ? dragOver.zone : calcZone(e, false);
+      if (wtZone === "center" || sortByActivity || !p.worktreePath) return;
+      if (
+        p.projectId !== target.projectId ||
+        (p.groupId ?? null) !== (target.parentGroupId ?? null) ||
+        (p.parentSessionId ?? null) !== null
+      ) {
+        return;
+      }
+      applyWorktreeReorder(
+        { projectId: target.projectId, groupId: target.parentGroupId ?? null, parentSessionId: null },
+        p.worktreePath,
+        { kind: "item", itemKind: "group", id: target.id },
+        wtZone === "top" ? "before" : "after",
+      );
+      return;
+    }
 
     // Batch drop moves all sessions into this group at center or its parent at an edge through one moveMany call.
     if (p.ids && p.ids.length >= 2) {
@@ -2080,6 +2158,29 @@ export function ProjectTree(h: TreeHandlers) {
       return;
     }
 
+    if (p.kind === "worktree") {
+      const wtZone = dragOver?.id === target.id ? dragOver.zone : calcZone(e, false);
+      if (wtZone === "center" || sortByActivity || !p.worktreePath) return;
+      if (
+        p.projectId !== target.projectId ||
+        (p.groupId ?? null) !== (target.groupId ?? null) ||
+        (p.parentSessionId ?? null) !== (target.parentSessionId ?? null)
+      ) {
+        return;
+      }
+      applyWorktreeReorder(
+        {
+          projectId: target.projectId,
+          groupId: target.groupId ?? null,
+          parentSessionId: target.parentSessionId ?? null,
+        },
+        p.worktreePath,
+        { kind: "item", itemKind: "session", id: target.id },
+        wtZone === "top" ? "before" : "after",
+      );
+      return;
+    }
+
     if (p.kind !== "session") return;
     if (p.id === target.id) return;
 
@@ -2109,22 +2210,89 @@ export function ProjectTree(h: TreeHandlers) {
     );
   };
 
-  // A worktree row stands for its container: dropping sessions on it moves them into that group, project root,
-  // or parent session. The worktree itself is the sessions' directory and cannot change through a move.
+  // A worktree row stands for its container: dropping sessions on its center moves them into that container,
+  // while dragging a worktree row (or dropping onto its top/bottom edge) reorders siblings (#190).
   type WorktreeRow = Extract<TreeRow, { kind: "worktree" }>;
   const allowWorktreeDrop = (e: React.DragEvent, id: string) => {
     if (hasProjectDrag(e.dataTransfer.types)) return;
+    const isWorktreeDrag = draggedKind.current === "worktree";
+    const zone: DragZone = isWorktreeDrag
+      ? calcZone(e, false)
+      : sortByActivity
+        ? "center"
+        : calcZone(e, true);
+    if (!isDropZoneAllowed(zone, sortByActivity)) {
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "none";
+      setDragOver((prev) => (prev?.id === id ? null : prev));
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = "move";
-    setDragOver((prev) => (prev?.id === id && prev.zone === "center" ? prev : { id, zone: "center" }));
+    setDragOver((prev) => (prev?.id === id && prev.zone === zone ? prev : { id, zone }));
   };
   const dropOnWorktree = (target: WorktreeRow) => (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const zone = dragOver?.id === target.id ? dragOver.zone : "center";
     setDragOver(null);
     const p = readPayload(e);
-    if (!p || p.kind !== "session") return;
+    if (!p) return;
+    if (p.kind === "worktree") {
+      const wtZone = dragOver?.id === target.id ? dragOver.zone : calcZone(e, false);
+      if (wtZone === "center" || sortByActivity || !p.worktreePath) return;
+      if (
+        p.projectId !== target.projectId ||
+        (p.groupId ?? null) !== target.groupId ||
+        (p.parentSessionId ?? null) !== target.parentSessionId
+      ) {
+        return;
+      }
+      applyWorktreeReorder(
+        { projectId: target.projectId, groupId: target.groupId, parentSessionId: target.parentSessionId },
+        p.worktreePath,
+        { kind: "worktree", path: target.path },
+        wtZone === "top" ? "before" : "after",
+      );
+      return;
+    }
+    if (zone !== "center" && !sortByActivity && (p.kind === "session" || p.kind === "group")) {
+      // Reordering a plain session or group above/below a worktree node anchors to the worktree's first/last member.
+      if (p.kind === "session") {
+        const siblings = sessions
+          .filter(
+            (s) =>
+              s.projectId === target.projectId &&
+              (s.groupId ?? null) === target.groupId &&
+              (s.parentSessionId ?? null) === target.parentSessionId,
+          )
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        const wtKey = normalizeWorktreePath(target.path);
+        const wtMembers = siblings.filter((s) => normalizeWorktreePath(sessionGroupWt.get(s.id)) === wtKey);
+        const anchor = zone === "top" ? wtMembers[0] : wtMembers[wtMembers.length - 1];
+        if (anchor && anchor.id !== p.id) {
+          const order = sortBetween(siblings, anchor.id, zone === "top" ? "before" : "after");
+          if (target.groupId !== null || target.parentSessionId !== null || canAcceptDirectSession(target.projectId, p.id)) {
+            void moveNode("session", p.id, target.projectId, target.groupId, target.parentSessionId, order);
+            return;
+          }
+        }
+      } else if (p.kind === "group" && target.parentSessionId === null) {
+        const siblings = groups
+          .filter((g) => g.projectId === target.projectId && (g.parentGroupId ?? null) === target.groupId)
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        const wtKey = normalizeWorktreePath(target.path);
+        const wtMembers = siblings.filter((g) => normalizeWorktreePath(g.worktreePath) === wtKey);
+        const anchor = zone === "top" ? wtMembers[0] : wtMembers[wtMembers.length - 1];
+        if (anchor && anchor.id !== p.id && !isInSubtree(p.id, anchor)) {
+          const order = sortBetween(siblings, anchor.id, zone === "top" ? "before" : "after");
+          void moveNode("group", p.id, target.projectId, target.groupId, null, order);
+          return;
+        }
+      }
+    }
+    if (p.kind !== "session") return;
     const parent = target.parentSessionId ? sessionsById.get(target.parentSessionId) : undefined;
     // Never nest a session under itself or its own descendant.
     const allowed = (id: string) =>
@@ -2509,20 +2677,46 @@ export function ProjectTree(h: TreeHandlers) {
         );
       }
       case "worktree": {
-        // Display-only level: no selection, menu, or rename. Clicking toggles it like a group.
+        // Display-only level: no selection or rename, but offers direct session creation and worktree actions.
+        const wtRef: WorktreeNodeRef = {
+          kind: "worktree",
+          id: row.id,
+          path: row.path,
+          name: row.name,
+          projectId: row.projectId,
+          groupId: row.groupId,
+          parentSessionId: row.parentSessionId,
+        };
         const toggle = () => {
           if (!filtering) setWtNodeCollapsed(row.id, row.expanded);
         };
         return (
           <div
-            className="row worktree"
+            className={"row worktree" + (contextId === row.id ? " context" : "")}
             style={{ paddingLeft: 6 + row.depth * 13, ...dragStyle(row.id) }}
+            draggable={!isShareSurface && !sortByActivity}
+            onDragStart={onDragStart({
+              kind: "worktree",
+              id: row.id,
+              projectId: row.projectId,
+              groupId: row.groupId,
+              parentSessionId: row.parentSessionId,
+              worktreePath: row.path,
+            })}
+            onDragEnd={() => {
+              draggedKind.current = null;
+              setDragOver(null);
+            }}
             onDragOver={(e) => allowWorktreeDrop(e, row.id)}
             onDragLeave={() => setDragOver((d) => (d?.id === row.id ? null : d))}
             onDrop={dropOnWorktree(row)}
             onMouseDown={preventModifierSelect}
             onClick={toggle}
-            onContextMenu={(e) => e.preventDefault()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!isShareSurface) h.onWorktreeContext?.(wtRef, e.clientX, e.clientY);
+            }}
           >
             <span className="tw">
               <Chevron open={row.expanded} />
@@ -2531,6 +2725,20 @@ export function ProjectTree(h: TreeHandlers) {
               <Icons.branch size={16} />
             </span>
             <WorktreeRowLabel path={row.path} name={row.name} />
+            {!isShareSurface && h.onAddInWorktree && (
+              <span className="meta">
+                <span
+                  className="add"
+                  title={t("tree.newSession")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    h.onAddInWorktree?.(wtRef, e.clientX, e.clientY);
+                  }}
+                >
+                  <Icons.plus size={14} />
+                </span>
+              </span>
+            )}
           </div>
         );
       }
@@ -2828,7 +3036,7 @@ export function ProjectTree(h: TreeHandlers) {
       setDragOver(null);
       const p = readPayload(e);
       // Only items already in this section move here; sessions of another type keep their own collection.
-      if (!p || p.kind === "project" || p.projectId !== typedRoot) return;
+      if (!p || p.kind === "project" || p.kind === "worktree" || p.projectId !== typedRoot) return;
       if (p.ids && p.ids.length >= 2) void moveMany(p.ids, typedRoot, null, null);
       else void moveNode(p.kind, p.id, typedRoot, null, null, Date.now());
     },

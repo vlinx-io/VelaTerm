@@ -16,6 +16,7 @@ pub mod copilot;
 pub mod crush;
 pub mod cursor;
 pub mod deepseek_config;
+pub mod env_vars;
 pub mod export;
 pub mod executable;
 pub mod gitbash;

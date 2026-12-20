@@ -21,6 +21,121 @@ pub struct HistoricalSession {
     pub imported: bool,
 }
 
+/// Earlier Claude conversation available to resume in Conversation View (`/resume`, #105).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumableConversation {
+    pub agent_session_id: String,
+    pub title: String,
+    pub cwd: String,
+    pub updated_at: i64,
+    pub size_bytes: u64,
+    pub current: bool,
+}
+
+/// List earlier Claude conversations belonging to `session_id`'s working directory, newest first.
+pub fn list_claude_resumable(ctx: &AppCtx, session_id: &str) -> Result<Vec<ResumableConversation>, String> {
+    let (target_dir, current_agent_id) = {
+        let conn = ctx.db().conn.lock().unwrap();
+        let session = repo::get_session(&conn, session_id)?
+            .ok_or_else(|| format!("Session not found: {session_id}"))?;
+        if session.kind != SessionKind::Claude {
+            return Err("Resuming an earlier conversation is only supported for Claude sessions".into());
+        }
+        let dir = session
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| repo::get_project_root(&conn, &session.project_id).ok().flatten())
+            .ok_or_else(|| "Session working directory is unavailable".to_string())?;
+        (dir, session.agent_session_id)
+    };
+    let claude = super::resume::claude_home().ok_or("Claude home is unavailable")?;
+    list_claude_resumable_in(&claude.join("projects"), Path::new(&target_dir), current_agent_id.as_deref())
+}
+
+fn list_claude_resumable_in(
+    projects_root: &Path,
+    target_dir: &Path,
+    current_agent_id: Option<&str>,
+) -> Result<Vec<ResumableConversation>, String> {
+    let mut paths = Vec::new();
+    match std::fs::read_dir(projects_root) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                    if let Ok(found) = files(&entry.path(), "jsonl", false) {
+                        paths.extend(found);
+                    }
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("Failed to read Claude history directory: {e}")),
+    }
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for path in paths {
+        let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if let Ok(Some(mut item)) = jsonl(&path, SessionKind::Claude, Some(target_dir)) {
+            // Prefer any `/rename` custom title recorded in the transcript tail.
+            if let Ok(raw_tail) = std::fs::read_to_string(&path) {
+                if let Some(custom) = super::transcript::parse_claude_session_meta(&raw_tail).custom_title {
+                    item.title = title(&custom);
+                }
+            }
+            if seen.insert(item.agent_session_id.clone()) {
+                let current = current_agent_id.is_some_and(|cid| cid == item.agent_session_id);
+                out.push(ResumableConversation {
+                    agent_session_id: item.agent_session_id,
+                    title: item.title,
+                    cwd: item.cwd,
+                    updated_at: item.updated_at,
+                    size_bytes,
+                    current,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.agent_session_id.cmp(&b.agent_session_id)));
+    Ok(out)
+}
+
+/// Bind `session_id` to an earlier Claude conversation (`agent_session_id`), stopping any live
+/// process so the next snapshot shows the chosen history and the next prompt continues it.
+pub fn resume_claude_conversation(
+    ctx: &AppCtx,
+    session_id: &str,
+    agent_session_id: &str,
+) -> Result<(), String> {
+    let target = agent_session_id.trim();
+    if !valid_id(target) {
+        return Err("Invalid Claude conversation ID".into());
+    }
+    if super::resume::find_claude_transcript(target).is_none() {
+        return Err("Selected Claude conversation transcript was not found".into());
+    }
+    {
+        let conn = ctx.db().conn.lock().unwrap();
+        let kind = repo::get_session_kind(&conn, session_id)?;
+        if kind != Some(SessionKind::Claude) {
+            return Err("Resuming an earlier conversation is only supported for Claude sessions".into());
+        }
+    }
+    // Stop any running chat process cleanly so the session reopens on the selected native ID.
+    let _ = crate::command_core::chat_stop(ctx, session_id);
+    {
+        let conn = ctx.db().conn.lock().unwrap();
+        repo::set_agent_session_id(&conn, session_id, target, SessionKind::Claude)?;
+    }
+    super::server::sync_claude_meta_from_disk(ctx, session_id);
+    ctx.emit(TREE_CHANGED, ());
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Selection {
@@ -1011,5 +1126,55 @@ mod tests {
         let alpha = after.iter().find(|p| p.name == "alpha-app").unwrap();
         assert!(alpha.imported);
         assert_eq!(alpha.importable_session_count, 0);
+    }
+
+    #[test]
+    fn lists_resumable_claude_conversations_in_directory() {
+        let temp = Temp::new();
+        let work_dir = temp.0.join("repo");
+        let other_dir = temp.0.join("other");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let proj = temp.0.join("projects/slug");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let first = proj.join("sess-1.jsonl");
+        let second = proj.join("sess-2.jsonl");
+        let foreign = proj.join("sess-other.jsonl");
+        std::fs::write(
+            &first,
+            format!(
+                "{}\n{}\n",
+                serde_json::json!({"sessionId":"sess-1","cwd":work_dir,"type":"user","message":{"content":"Initial prompt"}}),
+                serde_json::json!({"type":"custom-title","customTitle":"Renamed Thread","sessionId":"sess-1"}),
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &second,
+            format!(
+                "{}\n",
+                serde_json::json!({"sessionId":"sess-2","cwd":work_dir,"type":"user","message":{"content":"Second thread"}}),
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &foreign,
+            format!(
+                "{}\n",
+                serde_json::json!({"sessionId":"sess-other","cwd":other_dir,"type":"user","message":{"content":"Wrong dir"}}),
+            ),
+        )
+        .unwrap();
+
+        let list = list_claude_resumable_in(&temp.0.join("projects"), &work_dir, Some("sess-1")).unwrap();
+        assert_eq!(list.len(), 2);
+        let s1 = list.iter().find(|c| c.agent_session_id == "sess-1").unwrap();
+        assert_eq!(s1.title, "Renamed Thread");
+        assert!(s1.current);
+        assert!(s1.size_bytes > 0);
+        let s2 = list.iter().find(|c| c.agent_session_id == "sess-2").unwrap();
+        assert_eq!(s2.title, "Second thread");
+        assert!(!s2.current);
     }
 }

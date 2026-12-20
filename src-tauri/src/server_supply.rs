@@ -282,7 +282,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
 /// Fetch server-manifest.json for a version.
 pub fn fetch_manifest(version: &str) -> Result<ServerManifest, String> {
     let url = format!("{}/server/{version}/server-manifest.json", dl_base());
-    let body = ureq::get(&url)
+    let body = crate::net_proxy::ureq_get(&url)
         .timeout(Duration::from_secs(30))
         .call()
         .map_err(|e| format!("failed to fetch server manifest ({url}): {e}"))?
@@ -295,7 +295,7 @@ pub fn fetch_manifest(version: &str) -> Result<ServerManifest, String> {
 /// `latest.json` for releases published before the server pointer existed.
 pub fn fetch_latest_version() -> Result<String, String> {
     let read = |path: &str| -> Option<String> {
-        let body = ureq::get(&format!("{}/{path}", dl_base()))
+        let body = crate::net_proxy::ureq_get(&format!("{}/{path}", dl_base()))
             .timeout(Duration::from_secs(30))
             .call()
             .ok()?
@@ -312,7 +312,7 @@ pub fn fetch_latest_version() -> Result<String, String> {
 /// Download URL bytes and report received/Content-Length percentages from 0 through 100. Without
 /// Content-Length, emit no percentage so the caller retains indeterminate stage text.
 pub fn download(url: &str, on_pct: &dyn Fn(u8)) -> Result<Vec<u8>, String> {
-    let resp = ureq::get(url)
+    let resp = crate::net_proxy::ureq_get(url)
         .timeout(Duration::from_secs(180))
         .call()
         .map_err(|e| format!("download failed ({url}): {e}"))?;

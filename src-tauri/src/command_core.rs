@@ -764,6 +764,14 @@ pub fn set_app_settings(
         Some(value) => Some(crate::server_region::Region::parse(value).ok_or("Invalid server region")?),
         None => None,
     };
+    let net_proxy = match entries.get_mut(crate::net_proxy::SETTING_KEY) {
+        Some(value) => {
+            let parsed = crate::net_proxy::ProxySettings::parse(value)?;
+            *value = parsed.to_setting();
+            Some(parsed)
+        }
+        None => None,
+    };
     if let Some(mode) = entries.get(SERVER_MODE_KEY) {
         if !matches!(mode.as_str(), "relay" | "web" | "both") {
             return Err("Invalid server mode (use relay, web, or both)".into());
@@ -790,7 +798,14 @@ pub fn set_app_settings(
         crate::agent::install::forget_shell_discovery();
     }
     if let Some(region) = region {
+        let previous = crate::server_region::current();
         crate::server_region::set(region);
+        if previous != region {
+            crate::web::public_relay::on_region_changed();
+        }
+    }
+    if let Some(proxy) = net_proxy {
+        crate::net_proxy::set(proxy);
     }
     if let Some(mode) = entries.get(crate::pty::completion::MODE_KEY) {
         // Running shells pick up the new mode at their next prompt.

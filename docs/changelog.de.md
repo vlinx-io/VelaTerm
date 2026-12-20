@@ -1,3 +1,17 @@
+## v0.3.11 — 2026-12-20
+
+- 🌏 Festlandchina (`velaterm.cn`) unterstützt nun Kontoanmeldung, Einmal-Autorisierungscodes, Remote-Freigabe und mobile Push-Benachrichtigungen inklusive automatischer Tunnel-Neuverbindung beim Regionswechsel sowie Offline-Hinweis und lokaler Abmeldung zur Wiederherstellung.
+- 🌐 Konfigurierbaren HTTP/HTTPS-Proxy und Ausschlussregeln unter Einstellungen ▸ Allgemein für Updates, verwaltete Agenten-Downloads, Modellkataloge und Übersetzungen hinzugefügt, während lokale Loopback-Verbindungen stets direkt bleiben.
+- 🖥️ `vela-server` lässt sich nun mit einem einzigen `npx @velaterm/server`-Befehl starten und ohne Passwort oder Rückfragen direkt über Ende-zu-Ende-verschlüsselte Links und QR-Codes mit Browsern oder Mobilgeräten koppeln.
+- 💬 In Claude-Gesprächen wurden `/resume` zum Durchsuchen und Fortsetzen früherer Gespräche im selben Verzeichnis sowie `/rename` zum Umbenennen und `/color` zum Einfärben des Sitzungs-Tabs ergänzt.
+- 🌿 Ordnerprojekte in der Seitenleiste zeigen bestehende Git-Worktrees nun als interaktive Zeilen an, über die sich direkt neue Agenten- oder Terminalsitzungen im jeweiligen Worktree erstellen sowie Branch-, Sync-, Merge- und Löschaktionen per Kontextmenü ausführen lassen.
+- ⚙️ Benutzerdefinierte Umgebungsvariablen pro Agent und pro Sitzung (leerer Wert hebt geerbte Variablen auf, maskierte Anzeige im Remote-Zugriff) für alle Gesprächs- und Terminal-Agenten sowie einen Schalter unter Einstellungen ▸ Agenten zum Ausblenden ungenutzter Agenten im `+`-Menü der Seitenleiste hinzugefügt.
+- 📎 Dateien und Ordner – auch per Mehrfachauswahl – lassen sich jetzt direkt aus dem Dateien-Panel in das Gesprächs-Eingabefeld ziehen, um `@file`-Verweise einzufügen (mit gedrückter `Shift`-Taste als absolute Pfade).
+- 🧭 Wartestatus-Indikatoren der Orchestrierung als drei eigenständige rahmenlose Symbole (wartet auf Unteraufgaben, gemeldet, wartet auf übergeordnete Sitzung) neu gestaltet, die Option „Agentenschritte standardmäßig einklappen“ unter Einstellungen ▸ Gespräch ergänzt und laufende Hintergrundaufgaben in gesperrten Ausführungssitzungen angezeigt.
+- ⚡ ZCode-Gespräche verbessert: sichtbarer Verlauf bleibt beim sofortigen Senden nach dem Wiederöffnen erhalten, bei inkompatibler Remote-Laufzeitkonfiguration erfolgt automatisches Zurückfallen auf die integrierte Version, und ältere VelaTerm-Installationen erhalten Ein-Klick-Update-Hinweise.
+- ⌨️ IME-Kompositionsvorschau im Terminal exakt an der Cursorposition verankert, Markdown-Codeblöcke nach IME-Komposition im Gesprächseditor zuverlässig vervollständigt und sitzungsweite App-Freigaben für Codex Computer Use hinzugefügt.
+- 🛠️ Angesehene inaktive Tabs werden am Hintergrund-Tab-Limit nun freigegeben, beim Ziehen von Sitzungen in Projekte oder Gruppen wird „Neue Sitzungen oben“ beachtet, verwaltete Claude-Laufzeiten führen keine eigenständigen Updates mehr aus, und Thin LTO reduziert die Größe der Release-Binärdateien.
+
 ## v0.3.10 — 2026-12-13
 
 - ⏰ Integrierte geplante Aufgaben mit eigenem Arbeitsbereich in der Aktivitätsleiste und `vcron`-CLI hinzugefügt, um Shell-Befehle oder native KI-Agenten-Sitzungen (einschließlich Antigravity, Claude, Codex und aller chatfähigen Agenten) per Cron, Intervall oder Einmalplan inklusive Nachholung verpasster Läufe auszuführen.

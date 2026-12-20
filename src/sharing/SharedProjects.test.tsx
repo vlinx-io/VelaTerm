@@ -112,3 +112,19 @@ it("updates the account header after login and logout without remounting the pan
   expect(container.querySelector(".public-sharing")).toBe(panel);
   expect(accountChanged).toHaveBeenCalledTimes(2);
 });
+
+it("keeps the account panel mounted when a subsequent status refresh fails transiently", async () => {
+  const { container } = render(<SharedProjectsRoute />);
+  await advance(100);
+  const panel = container.querySelector(".public-sharing");
+  expect(panel).not.toBeNull();
+
+  vi.mocked(invoke).mockImplementationOnce(async () => {
+    throw new Error("Service unavailable");
+  });
+  act(() => { window.dispatchEvent(new Event("public-account-changed")); });
+  await advance(100);
+
+  expect(container.querySelector(".public-sharing")).toBe(panel);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});

@@ -42,6 +42,7 @@ import {
   allowsDirectSessions, isSystemCollection, SESSION_TYPE_COLLECTION, sessionTypeOf, SystemCollectionIcon, systemLabel, type SessionType,
   type SystemSection,
 } from "../LeftSidebar/systemCollections";
+import { worktreeName as worktreeBasename } from "../LeftSidebar/worktreeNodes";
 import "./new-session.css";
 
 interface Prepared { key: string; options: LaunchOption[]; presets: AgentPreset[]; locationNames: string[] }
@@ -281,17 +282,20 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
   // An agent with only one view always opens in it; the switch shows the other one disabled.
   const view: SessionEngine = sessionType === "chat" ? "chat"
     : !canChat ? "tui" : !canTui ? "chat" : engine ?? defaultEngineFor(kind, agentDefaults);
-  // The folder the session starts in, resolved as the backend places it: the parent's, else the worktree of the group
-  // or its nearest ancestor, else the project's. Under a collection it is the folder of the project the group is bound
-  // to, else the collection's bound directory.
-  const cwd = project
+  // The folder the session starts in, resolved as the backend places it: an explicit worktree first, then the
+  // parent's, else the worktree of the group or its nearest ancestor, else the project's. Under a collection it
+  // is the folder of the project the group is bound to, else the collection's bound directory.
+  const explicitWorktree = tab.worktreePath?.trim() || null;
+  const cwd = explicitWorktree ?? (project
     ? worktreeRepoRoot(projects, groups, { projectId: project.id, groupId: group?.id ?? null, parentCwd: parent?.cwd })
-    : null;
+    : null);
   // Task and chat sessions have no project folder, so there is nothing to branch a worktree from.
-  const worktreeAllowed = sessionType === "project" && !!cwd;
+  // Tabs targeting an existing worktree already run inside it rather than branching another.
+  const worktreeAllowed = sessionType === "project" && !!cwd && !explicitWorktree;
   const git = useGitBranchInfo(cwd, !hidden);
   const fallbackLocationNames = [project?.name, group?.name, parent?.name].filter((name): name is string => Boolean(name));
-  const location = (ready ? prepared.locationNames : fallbackLocationNames).join(" / ");
+  const baseLocationNames = ready ? prepared.locationNames : fallbackLocationNames;
+  const location = (explicitWorktree ? [...baseLocationNames, worktreeBasename(explicitWorktree)] : baseLocationNames).join(" / ");
   const execPath = choice?.preset?.execPath || null;
   const models = useLaunchModels(spec?.id, { cwd, ...(execPath ? { execPath } : {}) });
   const catalog = models.catalog;
@@ -403,6 +407,7 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
       ...(model !== null ? { model: modelValue.trim() } : {}),
       ...(model !== null || effort !== null ? { effort: effortValue.trim() } : {}),
       ...(permission ? { permissionMode: permission } : {}),
+      ...(explicitWorktree ? { worktreePath: explicitWorktree } : {}),
       ...(worktree && worktreeAllowed ? { worktree: true, ...(worktreeName.trim() ? { worktreeName: worktreeName.trim() } : {}) } : {}),
       ...(task ? { prompt: task } : {}),
       // A terminal session receives its images as file paths in the first task instead.

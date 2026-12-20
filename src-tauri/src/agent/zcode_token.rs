@@ -224,7 +224,7 @@ fn parse_business_reply(url: &str, text: &str) -> Result<Reply, TokenError> {
 
 /// One request. Business endpoints wrap their answer as `{code: 0 | 200, data}`; `data` is returned.
 fn request(method: &str, url: &str, auth: Option<&str>, body: Option<Value>) -> Result<Reply, TokenError> {
-    let mut req = ureq::request(method, url)
+    let mut req = crate::net_proxy::ureq_request(method, url)
         .set("Content-Type", "application/json")
         .set("Accept", "application/json")
         .timeout(TIMEOUT);

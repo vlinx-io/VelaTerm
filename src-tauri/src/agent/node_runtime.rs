@@ -436,7 +436,7 @@ fn download_node_archive_once(
         op.downloaded_bytes = 0;
         op.total_bytes = None;
     });
-    let client = ureq::AgentBuilder::new()
+    let client = crate::net_proxy::ureq_builder_for(url)
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(120))
         .build();
