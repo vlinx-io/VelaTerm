@@ -1009,6 +1009,11 @@ export function chatStop(sessionId: string): Promise<void> {
   return invoke("chat_stop", { sessionId });
 }
 
+/** Recover a blocked conversation without terminating a newly attached agent. */
+export function chatStopPrevious(sessionId: string): Promise<void> {
+  return invoke("chat_stop_previous", { sessionId });
+}
+
 export interface ResumableConversation {
   agentSessionId: string;
   title: string;

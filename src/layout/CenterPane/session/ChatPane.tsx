@@ -66,6 +66,7 @@ import {
   chatReview,
   CODEX_PERSONALITIES,
   CODEX_STANDARD_TIER,
+  chatStopPrevious,
   chatStopTask,
   chatBackgroundTasks,
   extrasOf,
@@ -134,7 +135,7 @@ import { ConversationViewHint } from "./ConversationViewHint";
 import { AgentMissingNotice } from "./AgentMissingNotice";
 import { AgentVersionBadge } from "./AgentVersionBadge";
 import { isShareSurface } from "../../../ipc/shareBase";
-import { formatSubmissionError, isAgentNotInstalledError, mapBackendError, stripAnsi } from "../../../ipc/backendError";
+import { formatSubmissionError, isAgentNotInstalledError, isPreviousAgentError, mapBackendError, stripAnsi } from "../../../ipc/backendError";
 import { usePermissionRestart } from "./permissionRestart";
 import { planExecuteInfo } from "../../../ipc/launch";
 import { DelegatedPermissionCard, PermissionCard, type PermissionAnswer } from "./permissionCards";
@@ -2286,12 +2287,7 @@ export function ChatPane({
     try {
       await chatStart(session.id, model, effort || undefined, extras.fastMode === true);
     } catch (err) {
-      const msg = String(err);
-      if (
-        msg.includes("The previous agent is still running") ||
-        msg.includes("The previous agent still owns") ||
-        msg.includes("The previous agent process did not exit")
-      ) {
+      if (isPreviousAgentError(err)) {
         useTermStore.getState().setRuntime(session.id, { alive: true });
       }
       throw err;
@@ -3218,6 +3214,11 @@ export function ChatPane({
       .then(receipt => finishSubmission(item, receipt));
   };
 
+  const stopPreviousAndStart = async () => {
+    await chatStopPrevious(session.id);
+    await startSubmissionAgent();
+  };
+
   const submissionFeedback = (id: string) => {
     const item = pendingSubmissions.find(value => value.id === id);
     if (!item) return null;
@@ -3232,6 +3233,13 @@ export function ChatPane({
       {!readOnly && (item.status === "failed" || item.status === "unknown") && <button className="vlx-btn" disabled={submissionReceipts !== true} onClick={() => void retrySubmission(session.id, item, item.status === "failed" && !engineRunning ? startSubmissionAgent : undefined, () => translation.refresh(true)).then(receipt => finishSubmission(item, receipt))}>
         {t(item.status === "unknown" ? "chat.submission.check" : "common.retry")}
       </button>}
+      {!readOnly && !isShareSurface && !engineRunning && item.status === "failed" && isPreviousAgentError(item.error) && (
+        <button className="vlx-btn" disabled={submissionReceipts !== true}
+          onClick={() => void retrySubmission(session.id, item, stopPreviousAndStart, () => translation.refresh(true))
+            .then(receipt => finishSubmission(item, receipt))}>
+          {t("chat.submission.stopPreviousAndRetry")}
+        </button>
+      )}
       {item.error && item.status !== "canceled" && !isAgentNotInstalledError(item.error) && <ErrorRow message={item.translation ? translationError(item.error, t) : formatSubmissionError(item.error)} />}
     </div>;
   };

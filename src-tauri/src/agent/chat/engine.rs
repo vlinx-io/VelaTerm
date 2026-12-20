@@ -4415,6 +4415,20 @@ impl ChatManager {
         } else if let Some(run) = self.shell_runs.lock().unwrap().remove(session_id) {
             run.abandon();
         }
+        self.finish_process_stop(app, session_id, had_attached)
+    }
+
+    /// A failed submission may outlive the conflict. Never stop an attached replacement.
+    pub fn stop_previous_process(&self, app: &AppCtx, session_id: &str) -> Result<(), String> {
+        self.check_permission_restart(session_id)?;
+        if self.is_alive(session_id) {
+            return Err("An agent is already running. Retry the message without stopping it.".into());
+        }
+        // The ownership lock also protects a concurrent start after the check above.
+        self.finish_process_stop(app, session_id, false)
+    }
+
+    fn finish_process_stop(&self, app: &AppCtx, session_id: &str, had_attached: bool) -> Result<(), String> {
         let stopped_orphan = match super::ownership::stop_previous(app, session_id, CHILD_REAP_TIMEOUT) {
             Ok(stopped) => stopped,
             Err(error) => {
@@ -12695,6 +12709,8 @@ mod tests {
                 child.wait().unwrap();
             }
             assert!(!owner.retire(&app, &sid), "unretired process group must keep ownership active");
+            assert!(app.chat().stop_previous_process(&app, &sid).is_err());
+            assert!(owner.has_live_child());
             drop(owner);
 
             // Reconnect/startup state discovery reports `alive = true` so `Kill Process` is offered.
@@ -12717,7 +12733,11 @@ mod tests {
             } else {
                 None
             };
-            crate::command_core::chat_stop(&app, &sid).unwrap();
+            if kind == SessionKind::Claude {
+                app.chat().stop_previous_process(&app, &sid).unwrap();
+            } else {
+                crate::command_core::chat_stop(&app, &sid).unwrap();
+            }
             drop(_keep_stdin);
             if let Some(handle) = stop_thread { handle.join().unwrap(); }
 

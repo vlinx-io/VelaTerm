@@ -510,6 +510,7 @@ const vi: typeof en = {
   "chat.submission.queued": "Đã xếp hàng",
   "chat.submission.failed": "Gửi thất bại",
   "chat.submission.unknown": "Chưa xác nhận việc gửi",
+  "chat.submission.stopPreviousAndRetry": "Dừng tác nhân trước và thử lại",
   "chat.submission.check": "Kiểm tra trạng thái",
   "common.retry": "Thử lại",
   "common.experimental": "Thử nghiệm",

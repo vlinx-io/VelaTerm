@@ -510,6 +510,7 @@ const es: typeof en = {
   "chat.submission.queued": "En cola",
   "chat.submission.failed": "Error al enviar",
   "chat.submission.unknown": "Entrega sin confirmar",
+  "chat.submission.stopPreviousAndRetry": "Detener el agente anterior y reintentar",
   "chat.submission.check": "Comprobar estado",
   "common.retry": "Reintentar", // Retry
   "common.experimental": "Experimental",

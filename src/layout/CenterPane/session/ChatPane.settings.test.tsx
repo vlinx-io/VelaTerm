@@ -1207,6 +1207,51 @@ it.each(["chat_start", "chat_send"])("keeps the failed message without overwriti
   expect(screen.getByText("Original draft")).toBeTruthy();
   expect(input.readOnly).toBe(false);
   expect(screen.getByText("Error: Submission failed")).toBeTruthy();
+  expect(screen.queryByText("Stop previous agent and retry")).toBeNull();
+});
+
+it("stops only the previous agent before retrying the original submission", async () => {
+  snapshotOverrides = { running: false };
+  const { container } = await mountPane();
+  const input = container.querySelector<HTMLTextAreaElement>(".sv-box textarea")!;
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  let blocked = true;
+  let stopped!: () => void;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command === "chat_start" && blocked) return Promise.reject(new Error("The previous agent is still running."));
+    if (command === "chat_stop_previous") return new Promise<void>(resolve => {
+      stopped = () => { blocked = false; resolve(); };
+    }) as Promise<never>;
+    return previous(command, args);
+  });
+  fireEvent.change(input, { target: { value: "Continue" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const button = await screen.findByText("Stop previous agent and retry");
+  const messageId = useOutbox.getState().sessions.s[0].id;
+  fireEvent.change(input, { target: { value: "Next draft" } });
+  fireEvent.click(button);
+  const calls = () => vi.mocked(invoke).mock.calls.filter(([cmd]) =>
+    ["chat_start", "chat_stop", "chat_stop_previous", "chat_send"].includes(cmd));
+  expect(calls().map(([cmd]) => cmd)).toEqual(["chat_start", "chat_stop_previous"]);
+  expect(calls()[1][1]).toEqual({ sessionId: "s" });
+  await act(async () => stopped());
+  expect(calls().map(([cmd]) => cmd)).toEqual(["chat_start", "chat_stop_previous", "chat_start", "chat_send"]);
+  expect(calls()[3][1]).toMatchObject({ sessionId: "s", messageId, text: "Continue" });
+  expect(input.value).toBe("Next draft");
+});
+
+it("keeps the failed message when the previous agent cannot be stopped", async () => {
+  snapshotOverrides = { running: false };
+  await mountPane();
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => command === "chat_stop_previous"
+    ? Promise.reject(new Error("The previous agent process did not exit after termination.")) : previous(command, args));
+  act(() => useOutbox.setState({ sessions: { s: [{ id: "blocked", text: "Keep me", images: [], behavior: "queue",
+    status: "failed", error: "The previous agent still owns this native conversation." }] } }));
+  fireEvent.click(await screen.findByText("Stop previous agent and retry"));
+  await screen.findByText(/did not exit after termination/);
+  expect(useOutbox.getState().sessions.s[0]).toMatchObject({ id: "blocked", status: "failed", text: "Keep me" });
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "chat_start" || cmd === "chat_send")).toBe(false);
 });
 
 it("restores steering attachments on failure and clears them on retry", async () => {

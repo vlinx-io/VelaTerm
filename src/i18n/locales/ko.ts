@@ -510,6 +510,7 @@ const ko: typeof en = {
   "chat.submission.queued": "대기 중",
   "chat.submission.failed": "전송 실패",
   "chat.submission.unknown": "전송 결과 확인 필요",
+  "chat.submission.stopPreviousAndRetry": "이전 에이전트 중지 후 다시 시도",
   "chat.submission.check": "상태 확인",
   "common.retry": "다시 시도", // Retry
   "common.experimental": "실험 기능",

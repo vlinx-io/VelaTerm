@@ -1462,6 +1462,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "chat_attach" => to_value(core::chat_attach(app, &req_str(args, "sessionId")?)?),
         "chat_detach" => to_value(core::chat_detach(app, &req_str(args, "sessionId")?)?),
         "chat_stop" => to_value(core::chat_stop(app, &req_str(args, "sessionId")?)?),
+        "chat_stop_previous" => to_value(app.chat().stop_previous_process(app, &req_str(args, "sessionId")?)?),
         "chat_list_resumable" => to_value(crate::agent::history::list_claude_resumable(
             app,
             &req_str(args, "sessionId")?,
