@@ -1087,6 +1087,7 @@ const ko: typeof en = {
   "settings.fontPreviewText": "다람쥐 헌 쳇바퀴에 타고파. The quick brown fox 0123456789",
   "settings.fontPreviewChat": "설정 화면을 업데이트했습니다. 각 글꼴 설정은 즉시 적용되며 언제든지 기본값으로 되돌릴 수 있습니다.",
   "settings.fontResetGroup": "글꼴 기본값 복원",
+  "settings.collapseAgentSteps": "기본적으로 에이전트 단계 접기",
   "settings.chatImages": "이미지",
   "settings.chatImageMaxMb": "이미지 크기 상한",
   "settings.chatImageMaxMbHint": "전송하기 전에 긴 변이 1568픽셀을 넘거나 이 한도를 초과하는 이미지는 자동으로 크기를 조절하고 압축합니다. 디코딩할 수 없거나 압축 후에도 한도를 넘는 경우에만 첨부하지 않습니다.",

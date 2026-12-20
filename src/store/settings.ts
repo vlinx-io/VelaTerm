@@ -228,6 +228,7 @@ export interface PersistedSettings {
   /** Whether a Claude conversation that never chose otherwise has Claude in Chrome attached. The backend
    * reads this key from `vlx-settings` whenever it starts a Claude process for such a conversation. */
   chatChromeDefault: boolean;
+  collapseAgentSteps: boolean;
   /** Last agent, model and reasoning effort chosen for each planning/execution role, so a repeated
    * workflow opens on the setup that was used last time rather than on the parent session's. */
   planExecutePrefs: { plan: PlanExecuteRolePrefs; exec: PlanExecuteRolePrefs; review?: PlanExecuteRolePrefs };
@@ -367,6 +368,7 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   chatEffortByModel: {},
   chatFastModeByKind: {},
   chatChromeDefault: false,
+  collapseAgentSteps: false,
   planExecutePrefs: { plan: {}, exec: {}, review: {} },
   memoryPrefs: {},
   sessionTitlePrefs: {},
@@ -481,6 +483,7 @@ export function loadSettings(): PersistedSettings {
       merged.chatFontSize == null ? null : normalizeTextSize(merged.chatFontSize, DEFAULT_CONVERSATION_FONT_SIZE);
     merged.chatLineHeight = normalizeTextLineHeight(merged.chatLineHeight);
     merged.markdownComposer = parsed.markdownComposer === true;
+    merged.collapseAgentSteps = parsed.collapseAgentSteps === true;
     merged.chatImageMaxMb = normalizeChatImageMaxMb(parsed.chatImageMaxMb);
     merged.termLineHeight = normalizeTextLineHeight(merged.termLineHeight);
     merged.leftOptionAsMeta = merged.leftOptionAsMeta === true;

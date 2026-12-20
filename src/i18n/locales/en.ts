@@ -1090,6 +1090,7 @@ const en = {
   "settings.fontPreviewText": "The quick brown fox jumps over the lazy dog. 0123456789",
   "settings.fontPreviewChat": "I updated the settings page. Each font setting takes effect immediately, and you can restore the defaults at any time.",
   "settings.fontResetGroup": "Restore default fonts",
+  "settings.collapseAgentSteps": "Collapse agent steps by default",
   "settings.chatImages": "Images",
   "settings.chatImageMaxMb": "Max image size",
   "settings.chatImageMaxMbHint": "Images wider than 1568 pixels or larger than this limit are resized and compressed before sending. Only images that cannot be decoded or still exceed the limit are skipped.",

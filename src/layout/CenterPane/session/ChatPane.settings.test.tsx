@@ -2787,6 +2787,56 @@ it("reconciles a Sent submission via snapshot when its live row event was missed
   }
 });
 
+it("folds completed history by default and respects the pane controls", async () => {
+  snapshotOverrides = {
+    running: false,
+    rows: [
+      { kind: "assistant", id: "history-step", text: "Reading history", streaming: false },
+      { kind: "assistant", id: "history-answer", text: "History summary", streaming: false },
+    ],
+  };
+  useTermStore.setState({ collapseAgentSteps: true });
+  try {
+    await mountPane("codex");
+    await screen.findByText("History summary");
+    expect(screen.queryByText("Reading history")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all steps" }));
+    await screen.findByText("Reading history");
+    expect(useTermStore.getState().collapseAgentSteps).toBe(true);
+  } finally {
+    useTermStore.setState({ collapseAgentSteps: false });
+  }
+});
+
+it("hides live steps until expanded and reveals the final answer on completion", async () => {
+  snapshotOverrides = {
+    running: true,
+    turnStartedAt: Date.now(),
+    rows: [
+      { kind: "assistant", id: "interim", text: "Checking files", streaming: false },
+      { kind: "assistant", id: "answer", text: "Files checked", streaming: false },
+    ],
+  };
+  useTermStore.setState({ collapseAgentSteps: true });
+  try {
+    await mountPane("codex");
+    await screen.findByText(/Show 2 steps/);
+    expect(screen.queryByText("Checking files")).toBeNull();
+    expect(screen.queryByText("Files checked")).toBeNull();
+    fireEvent.click(screen.getByText(/Show 2 steps/));
+    await screen.findByText("Checking files");
+    fireEvent.click(screen.getByText("Hide steps"));
+    act(() => eventCallback({ type: "turnCompleted" }));
+    await screen.findByText(/Show 1 step/);
+    expect(screen.queryByText("Checking files")).toBeNull();
+    expect(screen.getByText("Files checked")).toBeTruthy();
+    fireEvent.click(screen.getByText(/Show 1 step/));
+    await screen.findByText("Checking files");
+  } finally {
+    useTermStore.setState({ collapseAgentSteps: false });
+  }
+});
+
 it("steps past a 300-step collapsed Antigravity turn in one Load earlier click without slicing the turn or showing Load newer", async () => {
   const allRows: ChatRow[] = [
     { kind: "user", id: "u-0", text: "Earlier user prompt", at: 1_700_000_000_000 },
