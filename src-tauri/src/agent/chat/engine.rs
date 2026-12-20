@@ -1355,6 +1355,7 @@ impl Drop for SessionEngineGuard<'_> {
 /// All chat-engine sessions, keyed by VelaTerm session id.
 #[derive(Default)]
 pub struct ChatManager {
+    codex_metadata: Mutex<codex_read_state::MetadataQueue>,
     sessions: Mutex<HashMap<String, Arc<ChatProcess>>>,
     permission_restarts: Mutex<HashSet<String>>,
     auth_change: Mutex<()>,
@@ -1391,31 +1392,29 @@ impl ChatManager {
     /// Acknowledge only the native revision the client actually displayed.
     pub fn mark_codex_read(&self, app: &AppCtx, session_id: &str, receipt: &crate::session_state::CodexReadReceipt) {
         let proc = self.sessions.lock().unwrap().get(session_id).cloned();
-        if let Some(proc) = proc {
-            codex_read_state::mark_read(app, session_id, &proc, receipt);
+        let bin = if let Some(proc) = proc {
+            if proc.kind != SessionKind::Codex { return; }
+            if proc.alive.load(Ordering::Relaxed) {
+                return codex_read_state::mark_read(app, session_id, &proc, receipt);
+            }
+            proc.bin.clone()
         } else {
             let session = {
                 let conn = app.db().conn.lock().unwrap();
                 crate::db::repo::get_session(&conn, session_id).ok().flatten()
             };
-            if let Some(session) = session.filter(|session| session.kind == SessionKind::Codex
-                && session.agent_session_id.as_deref() == Some(&receipt.thread_id)) {
-                let bin = crate::agent::executable::for_session(app, &session);
-                codex_read_state::mark_stored(app, session_id, &bin, receipt);
-            }
-        }
+            let Some(session) = session.filter(|session| session.kind == SessionKind::Codex
+                && session.agent_session_id.as_deref() == Some(&receipt.thread_id)) else { return };
+            crate::agent::executable::for_session(app, &session)
+        };
+        codex_read_state::schedule(app, session_id, &receipt.thread_id, &bin, Some(receipt));
     }
 
     pub fn refresh_codex_read(&self, app: &AppCtx, session: &str, thread: &str, bin: &str) {
-        let proc = self.sessions.lock().unwrap().get(session).cloned();
-        if let Some(proc) = proc {
-            if proc.kind == SessionKind::Codex && !proc.alive.load(Ordering::Relaxed)
-                && proc.agent_session_id.lock().unwrap().as_deref() == Some(thread) {
-                codex_read_state::load(app, session, &proc, thread);
-            }
-        } else {
-            codex_read_state::load_stored(app, session, bin, thread);
+        if self.sessions.lock().unwrap().get(session).is_some_and(|proc| proc.alive.load(Ordering::Relaxed)) {
+            return;
         }
+        codex_read_state::schedule(app, session, thread, bin, None);
     }
     /// Application exit stops every agent this backend owns and releases its conversation lease.
     pub fn shutdown(&self, app: &AppCtx) {
@@ -6148,7 +6147,9 @@ fn handle_codex_response(
                 .map(str::to_string);
             if !verify_native_identity(app,session_id,proc,&thread_id) { return; }
             remember_codex_thread(app, session_id, proc, &thread_id, model, effort);
-            codex_read_state::load(app, session_id, proc, &thread_id);
+            if kind != Some("thread_start") {
+                codex_read_state::load(proc, &thread_id);
+            }
             proc.ready.store(true, Ordering::Relaxed);
             start_waiting_message(app, session_id, proc);
         }
