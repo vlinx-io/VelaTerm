@@ -438,11 +438,22 @@ pub fn permission_response(
             } else {
                 "decline"
             };
+            // The request is the backend's original card. Never trust the client to widen its scope.
+            let persist = updated_permissions
+                .and_then(Value::as_array)
+                .and_then(|rules| rules.first())
+                .filter(|rule| allow && rule["type"] == "codexAppApproval")
+                .and_then(|rule| rule["persist"].as_str())
+                .filter(|scope| match *scope {
+                    "session" => request["app_approval"].is_object(),
+                    "always" => request["app_approval"]["always"] == true,
+                    _ => false,
+                });
             json!({
                 "action":action,
                 // The card's filled-in form travels as the tool's input; an empty form is still consent.
                 "content":if allow { updated_input.cloned().unwrap_or_else(|| json!({})) } else { Value::Null },
-                "_meta":Value::Null
+                "_meta":persist.map(|scope| json!({"persist":scope}))
             })
         }
         "item/permissions/requestApproval" => json!({
