@@ -1387,6 +1387,7 @@ const zhCN: typeof en = {
   "tree.killProcessSelected": (n: number) => `结束 ${n} 个进程`,
   "tree.killProcessConfirm": (name: string) => `结束“${name}”的进程？当前任务将中断，已保存的会话记录和文件会保留。`,
   "tree.killProcessConfirmMany": (n: number) => `结束 ${n} 个运行中会话的进程？当前任务将中断，已保存的会话记录和文件会保留。`,
+  "tree.chronological": "按最近活动排列会话（待处理优先）",
   "tree.archiveSession": "归档会话",
   "tree.archiveGroup": "归档分组",
   "tree.archiveCollection": "归档集合",

@@ -97,10 +97,10 @@ const view = {
   collapsedOverrides: null,
 };
 
-function renderTree() {
+function renderTree(chronological = false) {
   return render(
     <ProjectTree
-      view={view}
+      view={{ ...view, chronological }}
       isPrimary
       onContext={vi.fn()}
       contextId={null}
@@ -136,8 +136,21 @@ describe("ProjectTree activity order", () => {
       session("s4", "p2", 1),
       session("s5", "p1", 5, "g2"),
     ];
+    storeState.notifications = {};
     storeState.sortByActivity = false;
     storeState.sessionActivity = {};
+  });
+
+  it("keeps an independent timeline across collapsed containers, ranking children by their own activity", () => {
+    storeState.projects[0].collapsed = true;
+    storeState.sessions[2].parentSessionId = "s1";
+    storeState.sessionActivity = { s1: 1, s3: 500, s4: 300, s5: 250, s2: 100 };
+    storeState.notifications = { s2: 1, s5: 1 };
+    const tree = renderTree();
+    const timeline = renderTree(true);
+    expect(renderedNames(tree.container)).toEqual(["p1", "p2", "s4"]);
+    expect(renderedNames(timeline.container)).toEqual(["s5", "s2", "s3", "s4", "s1"]);
+    expect(timeline.container.querySelector("small")?.textContent).toBe("p1");
   });
 
   // Groups render before root sessions inside a project, as the flattening always did.

@@ -132,6 +132,18 @@ beforeEach(() => {
 });
 const filtered = (treeFilter: string) => handlers({ view: { ...handlers().view, treeFilter } });
 
+it("filters the timeline without adding an unmatched parent or losing a match in a collapsed group", () => {
+  mocks.state.groups = [{ ...group("g1", "Feature"), collapsed: true }];
+  mocks.state.sessions = [session("parent", 1), session("child", 2, { parentSessionId: "parent" })];
+  const view = { ...handlers().view, chronological: true };
+  const ui = render(<ProjectTree {...handlers({ view: { ...view, treeFilter: "child" } })} />);
+  expect(names(ui.container)).toEqual(["child"]);
+  ui.rerender(<ProjectTree {...handlers({ view: { ...view, treeFilter: "Feature" } })} />);
+  expect(names(ui.container)).toEqual(["parent", "child"]);
+  ui.rerender(<ProjectTree {...handlers({ view: { ...view, statusFilter: ["asking"], statusFilterIds: { child: true } } })} />);
+  expect(names(ui.container)).toEqual(["child"]);
+});
+
 describe("search text filtering", () => {
   it("keeps a matching session visible after it is renamed to something the text no longer matches", () => {
     mocks.state.sessions = [session("api-old", 1), session("other", 2)];

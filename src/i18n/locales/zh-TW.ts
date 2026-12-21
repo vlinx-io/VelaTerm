@@ -1388,6 +1388,7 @@ const zhTW: typeof en = {
   "tree.killProcessSelected": (n: number) => `結束 ${n} 個處理程序`, // Kill {n} Processes
   "tree.killProcessConfirm": (name: string) => `結束「${name}」的處理程序？目前的工作將中斷，已儲存的對話紀錄和檔案會保留。`,
   "tree.killProcessConfirmMany": (n: number) => `結束 ${n} 個執行中會話的處理程序？目前的工作將中斷，已儲存的對話紀錄和檔案會保留。`,
+  "tree.chronological": "依最近活動排列工作階段（待處理優先）",
   "tree.archiveSession": "封存會話", // Archive Session
   "tree.archiveGroup": "封存分組", // Archive Group
   "tree.archiveCollection": "封存集合", // Archive Collection

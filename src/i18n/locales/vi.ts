@@ -1394,6 +1394,7 @@ const vi: typeof en = {
   "tree.killProcessSelected": (n: number) => `Dừng ${n} tiến trình`,
   "tree.killProcessConfirm": (name: string) => `Dừng tiến trình của “${name}”? Tác vụ hiện tại sẽ bị gián đoạn. Lịch sử hội thoại và các tệp đã lưu sẽ được giữ lại.`,
   "tree.killProcessConfirmMany": (n: number) => `Dừng tiến trình của ${n} phiên đang chạy? Các tác vụ hiện tại sẽ bị gián đoạn. Lịch sử hội thoại và các tệp đã lưu sẽ được giữ lại.`,
+  "tree.chronological": "Phiên theo hoạt động gần nhất (ưu tiên phiên đang chờ)",
   "tree.archiveSession": "Lưu trữ phiên",
   "tree.archiveGroup": "Lưu trữ nhóm",
   "tree.archiveCollection": "Lưu trữ bộ sưu tập",

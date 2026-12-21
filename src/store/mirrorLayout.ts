@@ -357,6 +357,7 @@ function sidebarView(v: unknown): SidebarTreeView | null {
     id,
     // The pane header needs some label; the ID is at least stable and identical on both sides.
     name: name || id,
+    ...(v.chronological === true ? { chronological: true } : {}),
     treeFilter: typeof v.treeFilter === "string" ? v.treeFilter.slice(0, 500) : "",
     statusFilter,
     statusFilterIds: statusFilter ? statusFilterIds : null,

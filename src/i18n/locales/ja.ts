@@ -1404,6 +1404,7 @@ const ja: typeof en = {
   "tree.killProcessSelected": (n: number) => `${n} 件のプロセスを終了`, // Kill {n} Processes
   "tree.killProcessConfirm": (name: string) => `「${name}」のプロセスを終了しますか？実行中のタスクは中断されます。保存済みの会話履歴とファイルは保持されます。`,
   "tree.killProcessConfirmMany": (n: number) => `実行中の ${n} 件のセッションのプロセスを終了しますか？実行中のタスクは中断されます。保存済みの会話履歴とファイルは保持されます。`,
+  "tree.chronological": "最終アクティビティ順（保留中を先頭に表示）",
   "tree.archiveSession": "セッションをアーカイブ", // Archive Session
   "tree.archiveGroup": "グループをアーカイブ", // Archive Group
   "tree.archiveCollection": "コレクションをアーカイブ", // Archive Collection

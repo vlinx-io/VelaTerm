@@ -1400,6 +1400,7 @@ const ko: typeof en = {
   "tree.killProcessSelected": (n: number) => `프로세스 ${n}개 종료`, // Kill {n} Processes
   "tree.killProcessConfirm": (name: string) => `“${name}”의 프로세스를 종료하시겠습니까? 현재 작업이 중단됩니다. 저장된 대화 기록과 파일은 유지됩니다.`,
   "tree.killProcessConfirmMany": (n: number) => `실행 중인 세션 ${n}개의 프로세스를 종료하시겠습니까? 현재 작업이 중단됩니다. 저장된 대화 기록과 파일은 유지됩니다.`,
+  "tree.chronological": "최근 활동순 세션 (대기 중 우선)",
   "tree.archiveSession": "세션 보관", // Archive Session
   "tree.archiveGroup": "그룹 보관", // Archive Group
   "tree.archiveCollection": "컬렉션 보관", // Archive Collection

@@ -1356,3 +1356,8 @@ body.splitting iframe { pointer-events: none; }
 
 .sidebar-tree-error { display: flex; align-items: flex-start; gap: var(--space-2, 8px); margin: var(--space-2, 8px); padding: var(--space-2, 8px); border: 1px solid var(--status-error); border-radius: var(--r-sm); color: var(--status-error); font-size: var(--ui-fs-sm); }
 .sidebar-tree-error span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+.tree .row.session:has(.session-caption) { height: calc(var(--row-h) + 18px); }
+[data-nav="compact"] .tree .row.session:has(.session-caption) { height: calc(var(--row-h) + 15px); }
+.session-caption { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.session-caption small { color: var(--text-dim); font-size: var(--ui-fs-xs); overflow: hidden; text-overflow: ellipsis; }

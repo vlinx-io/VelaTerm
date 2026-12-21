@@ -1406,6 +1406,7 @@ const en = {
   "tree.killProcessSelected": (n: number) => `Kill ${n} Processes`,
   "tree.killProcessConfirm": (name: string) => `End the process for “${name}”? The current task will be interrupted. Saved conversation history and files will be kept.`,
   "tree.killProcessConfirmMany": (n: number) => `End the processes for ${n} running sessions? Their current tasks will be interrupted. Saved conversation history and files will be kept.`,
+  "tree.chronological": "Sessions by last activity (Pending first)",
   "tree.archiveSession": "Archive Session",
   "tree.archiveGroup": "Archive Group",
   "tree.archiveCollection": "Archive Collection",

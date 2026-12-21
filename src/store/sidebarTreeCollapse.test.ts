@@ -113,12 +113,15 @@ describe("per-view collapse state", () => {
     try {
       const id = useTermStore.getState().splitSidebarTreeView("vertical", "main");
       useTermStore.getState().setSidebarTreeViewCollapsed(id, "p1", true);
+      useTermStore.getState().toggleSidebarChronological(id);
+      expect(useTermStore.getState().sidebarTreeViews.find((v) => v.id === "main")?.chronological).toBeFalsy();
       vi.advanceTimersByTime(250);
 
       vi.resetModules();
       const { useTermStore: restartedStore } = await import("./termStore");
       const restored = restartedStore.getState().sidebarTreeViews.find((v) => v.id === id);
 
+      expect(restored?.chronological).toBe(true);
       expect(restored?.collapsedOverrides).toEqual({ p1: true, g1: true, f1: true });
     } finally {
       vi.useRealTimers();

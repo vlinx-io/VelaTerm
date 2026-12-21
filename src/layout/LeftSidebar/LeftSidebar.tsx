@@ -340,6 +340,7 @@ function SidebarTreePane({
   treeHandlers: Omit<TreeHandlers, "view" | "isPrimary" | "active" | "onNewCollection">;
 }) {
   const t = useT();
+  const toggleChronological = useTermStore((s) => s.toggleSidebarChronological);
   const setTreeFilter = useTermStore((s) => s.setSidebarTreeViewFilter);
   const refreshStatusMatches = useTermStore((s) => s.refreshSidebarTreeViewStatusMatches);
   const showHiddenProjectFiles = useTermStore((s) => s.showHiddenProjectFiles);
@@ -485,6 +486,18 @@ function SidebarTreePane({
       <div className="sidebar-tree-footer">
         <div className="sidebar-tree-footer-left">
           <TreeSortMenu />
+          {!isShareSurface && childMode === "sessions" && section !== "terminals" && (
+            <button
+              type="button"
+              className={"icon-btn sm" + (view.chronological ? " on" : "")}
+              title={t("tree.chronological")}
+              aria-label={t("tree.chronological")}
+              aria-pressed={!!view.chronological}
+              onClick={() => toggleChronological(view.id)}
+            >
+              <Icons.history size={16} />
+            </button>
+          )}
           {!projectsOnlyPlugin && hasBadges && (
             <button
               type="button"
