@@ -741,8 +741,8 @@ svg { display: block; }
 .sidebar-section-empty-title { color: var(--text); font-size: var(--ui-fs-md); font-weight: 600; }
 .sidebar-section-empty-desc { margin-bottom: 12px; text-wrap: pretty; }
 .row.session .nm { font-weight: 400; }
-.row .meta { flex: none; min-width: 22px; justify-content: flex-end; color: var(--text-faint); font-size: var(--ui-fs-xs); opacity: 0; transition: opacity .1s; display: flex; gap: 2px; }
-.row:hover .meta { opacity: 1; }
+.row .meta { flex: none; min-width: 22px; justify-content: flex-end; color: var(--text-faint); font-size: var(--ui-fs-xs); position: absolute; right: 7px; opacity: 0; pointer-events: none; display: flex; gap: 2px; }
+.row:hover .meta, .row .meta:focus-within { position: static; opacity: 1; pointer-events: auto; transition: opacity .1s; }
 .row .add { width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center; }
 .row .add:hover { background: var(--bg-active); color: var(--accent); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
