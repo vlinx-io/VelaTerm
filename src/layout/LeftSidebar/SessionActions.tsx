@@ -64,7 +64,12 @@ export function SessionActions({ id }: { id: string }) {
             aria-label={label + question} title={label + question}
             aria-disabled={busy || (asking && !ready)}
             data-confirm={asking || undefined}
-            onMouseDown={(e) => e.currentTarget.focus({ preventScroll: true })}
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              // WebKit's default mouse down blurs the button before click, cancelling confirmation.
+              e.preventDefault();
+              e.currentTarget.focus({ preventScroll: true });
+            }}
             onBlur={() => { if (asking) setArmed(null); }}
             onClick={() => { if (!busy) void press(action); }}
           >

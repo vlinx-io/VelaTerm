@@ -21,17 +21,24 @@ afterEach(() => {
 });
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 
+function mouseClick(button: HTMLElement) {
+  // Model macOS WebKit clearing button focus unless mouse down is cancelled.
+  if (fireEvent.mouseDown(button)) button.blur();
+  fireEvent.mouseUp(button);
+  fireEvent.click(button);
+}
+
 it.each(["archive", "delete"])("requires a delayed second click to %s", async (action) => {
   const parent = vi.fn();
   const ui = render(<div onClick={parent}><SessionActions id="s" /></div>);
   const button = ui.getByLabelText("tree." + action + "Session");
-  fireEvent.click(button);
+  mouseClick(button);
   advance(1499);
-  fireEvent.click(button);
+  mouseClick(button);
   expect(state.archiveSession).not.toHaveBeenCalled();
   expect(state.deleteNode).not.toHaveBeenCalled();
   advance(1);
-  await act(async () => { fireEvent.click(button); });
+  await act(async () => { mouseClick(button); });
   if (action === "archive") expect(state.archiveSession).toHaveBeenCalledWith("s");
   else expect(state.deleteNode).toHaveBeenCalledWith("session", "s");
   expect(parent).not.toHaveBeenCalled();
