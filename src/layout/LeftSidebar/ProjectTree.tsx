@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Icons, { lookupIcon } from "../../components/Icons";
+import { SessionActions } from "./SessionActions";
 import { StatusIndicator } from "../../components/StatusIndicator";
 import { useT } from "../../i18n";
 import { isShareSurface } from "../../ipc/shareBase";
@@ -474,6 +475,7 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
       )}
       {/* Browser page nodes have no PTY or agent, so a status dot would be meaningless and is omitted. */}
       {!isBrowser && <StatusIndicator status={status} unread={unread} />}
+      {p.projectLabel !== undefined && !p.renaming && !isShareSurface && <SessionActions id={s.id} />}
       {!isShareSurface && !p.hideAdd && <span className="meta">
         <span
           className="add"

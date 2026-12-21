@@ -953,7 +953,7 @@ function reconcileTabs(state: {
 }
 
 /** Every persisted row hidden when a session root is archived, including nested child sessions. */
-function sessionSubtreeIds(sessions: Session[], rootId: SessionId): Set<SessionId> {
+export function sessionSubtreeIds(sessions: Session[], rootId: SessionId): Set<SessionId> {
   const children = new Map<SessionId, SessionId[]>();
   for (const session of sessions) {
     if (!session.parentSessionId) continue;
