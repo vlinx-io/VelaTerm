@@ -2014,10 +2014,7 @@ pub fn chat_models(ctx: &AppCtx, session_id: &str) -> Result<serde_json::Value, 
         SessionKind::Claude => {
             let bin = crate::agent::executable::for_session(ctx, &session);
             let models = match ctx.chat().live_claude_models(session_id) {
-                Some(live) => {
-                    crate::agent::claude_models::remember_reported(&bin, &live);
-                    live
-                }
+                Some(live) => live,
                 None => crate::agent::claude_models::list_for_bin(&bin),
             };
             serde_json::to_value(models)

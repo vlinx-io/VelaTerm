@@ -3815,7 +3815,7 @@ impl ChatManager {
             return None;
         }
         let list = proc.claude_models.lock().unwrap().clone();
-        (!list.is_empty()).then(|| crate::agent::claude_models::from_live(&list))
+        (!list.is_empty()).then(|| crate::agent::claude_models::with_report(&proc.bin, &list))
     }
 
     /// Use the session's own provider configuration and account when a Codex process is alive.
@@ -8260,19 +8260,19 @@ fn handle_control_response(
         );
         return;
     }
-    match kind {
-        Some("list_models") => {
-            let models = response
-                .get("models")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if !models.is_empty() {
-                *proc.claude_models.lock().unwrap() = models;
+    if proc.kind == SessionKind::Claude && matches!(kind, Some("initialize" | "list_models")) {
+        if let Some(models) = response.get("models").and_then(Value::as_array).filter(|m| !m.is_empty()) {
+            let mut current = proc.claude_models.lock().unwrap();
+            if *current != *models {
+                current.clone_from(models);
+                crate::agent::claude_models::remember_reported(&proc.bin, models);
+                drop(current);
                 emit(app, session_id, json!({"type":"models"}));
             }
-            return;
         }
+    }
+    match kind {
+        Some("list_models") => return,
         Some("mcp_set_servers") => {
             // A refused server comes back inside a successful answer, one reason per server name.
             if let Some(message) = mcp_set_servers_error(&response) {
@@ -13172,6 +13172,20 @@ mod tests {
         assert!(snapshot.contains("Keep this conversation"));
         proc.child.lock().unwrap().kill().unwrap();
         proc.child.lock().unwrap().wait().unwrap();
+    }
+
+    #[test]
+    fn claude_initial_models_reach_resting_menus_without_a_view_request() {
+        let (app, proc, _reader) = claude_auth_fixture("claude-models-init");
+        let id = proc.request_id("initialize");
+        let response = json!({"commands":[], "models":[
+            {"value":"opus","resolvedModel":"claude-test-future","displayName":"Future"}
+        ]});
+        handle_control_response(&app, "s", &proc, &id, response, None);
+        let models = crate::agent::claude_models::list_for_bin(&proc.bin);
+        proc.child.lock().unwrap().kill().unwrap();
+        proc.child.lock().unwrap().wait().unwrap();
+        assert!(models.iter().any(|m| m.id == "claude-test-future" && m.label == "Future"));
     }
 
     #[test]

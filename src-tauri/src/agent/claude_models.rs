@@ -1,7 +1,9 @@
 //! The model catalogue offered to a Claude chat session.
 //!
-//! Claude Code has no command that prints its models, so the versioned entries below are a curated
-//! table rather than something the CLI reports. Two details make that table more than a list of
+//! Fresh Claude Code picker entries fill gaps in the bundled and website catalogues even
+//! before a conversation starts. A live report takes precedence over that local snapshot.
+//!
+//! Two details make the curated table more than a list of
 //! aliases. First, a `[1m]` suffix is a model identifier in its own right when a family offers both
 //! standard and expanded contexts: passing `claude-opus-4-6[1m]` asks for the 1M-token window, so it
 //! stays separate from `claude-opus-4-6`. A model that is natively 1M, such as Opus 5, has only one
@@ -20,6 +22,8 @@
 //!
 //! Everything here reads files and spawns `claude --version`, so callers must stay off the main
 //! thread; dispatch already runs this inside a blocking worker.
+
+mod picker;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -112,14 +116,27 @@ pub struct ClaudeModel {
     pub supports_fast_mode: bool,
 }
 
+/// Compare versioned Claude IDs only. Gateway names, snapshots and explicit context
+/// variants keep their catalogue positions.
+fn newer_sibling(candidate: &str, existing: &str) -> bool {
+    fn release(id: &str) -> Option<(&str, u16, u16)> {
+        let mut parts = id.strip_prefix("claude-")?.split('-');
+        let family = parts.next()?;
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next().unwrap_or("0").parse().ok()?;
+        parts.next().is_none().then_some((family, major, minor))
+    }
+    matches!((release(candidate), release(existing)),
+        (Some((a, x, y)), Some((b, u, v))) if a == b && (x, y) > (u, v))
+}
+
 /// Merge live model capabilities into the complete curated catalogue.
 ///
 /// The live picker is a shortlist, not an exhaustive availability list. Omitted models remain selectable.
 /// Its `default` row is omitted because the menu already offers the agent default.
 /// The context window is not part of the answer, so it is borrowed from the curated table where the id
 /// matches, and left unknown otherwise.
-pub fn from_live(models: &[serde_json::Value]) -> Vec<ClaudeModel> {
-    let curated = list();
+fn merge_live(curated: Vec<ClaudeModel>, models: &[Value]) -> Vec<ClaudeModel> {
     let live: Vec<ClaudeModel> = models
         .iter()
         .filter_map(|m| {
@@ -163,7 +180,7 @@ pub fn from_live(models: &[serde_json::Value]) -> Vec<ClaudeModel> {
             Some(ClaudeModel {
                 large_context: id.contains("[1m]") || known.is_some_and(|c| c.large_context),
                 context_window: known.and_then(|c| c.context_window),
-                curated: known.is_some(),
+                curated: known.is_some_and(|entry| entry.curated),
                 supports_fast_mode: m
                     .get("supportsFastMode")
                     .and_then(serde_json::Value::as_bool)
@@ -193,6 +210,21 @@ pub fn from_live(models: &[serde_json::Value]) -> Vec<ClaudeModel> {
                     .is_some_and(|id| normalize_id(id) == entry.id)
         })
     });
+    // Put new CLI releases before older siblings without reordering curated rows.
+    for i in 1..merged.len() {
+        if !merged[i].curated {
+            if let Some(first) = merged[..i].iter().position(|m| newer_sibling(&merged[i].id, &m.id)) {
+                merged[first..=i].rotate_right(1);
+            }
+        }
+    }
+    for i in 1..merged.len() {
+        if merged[i].description.ends_with(" · Latest release")
+            && merged[..i].iter().any(|m| newer_sibling(&m.id, &merged[i].id))
+        {
+            merged[i].description.clear();
+        }
+    }
     merged
 }
 
@@ -326,10 +358,10 @@ const MANIFEST: &[Entry] = &[
 /// A conversation that already answered leaves its list here, so a resting session and the new-session
 /// dialog offer the same models instead of falling back to the table alone. Nothing is spawned to fill
 /// this: it holds what a session reported on its own.
-static REPORTED: Mutex<Option<HashMap<String, Vec<ClaudeModel>>>> = Mutex::new(None);
+static REPORTED: Mutex<Option<HashMap<String, Vec<Value>>>> = Mutex::new(None);
 
 /// Record what the CLI behind `bin` reported, for the menus that have no process of their own.
-pub fn remember_reported(bin: &str, models: &[ClaudeModel]) {
+pub fn remember_reported(bin: &str, models: &[Value]) {
     if models.is_empty() {
         return;
     }
@@ -339,7 +371,7 @@ pub fn remember_reported(bin: &str, models: &[ClaudeModel]) {
         .insert(bin.to_string(), models.to_vec());
 }
 
-fn reported(bin: &str) -> Option<Vec<ClaudeModel>> {
+fn reported(bin: &str) -> Option<Vec<Value>> {
     REPORTED.lock().unwrap().as_ref()?.get(bin).cloned()
 }
 
@@ -393,36 +425,31 @@ fn same_model(a: &str, b: &str) -> bool {
     a == b || dated(a, b) || dated(b, a)
 }
 
-/// The path the installed Claude Code is launched from, or the bare name when no install is found.
-fn installed_bin() -> String {
-    crate::agent::install::locate_installed_bin("claude").unwrap_or_else(|| "claude".to_string())
-}
-
-/// The models a Claude chat session can be switched to.
-///
-/// A failure to read the version or the settings file is not an error: the catalogue degrades to the
-/// full curated table, which is still usable, rather than leaving the chip empty.
-///
-/// The version is read on every call rather than once per run. Claude Code updates itself in the
-/// background, so a version remembered from startup keeps hiding the models a newer binary accepts
-/// until the whole application restarts.
-pub fn list() -> Vec<ClaudeModel> {
-    list_for_bin(&installed_bin())
-}
-
 /// Catalogue for the executable selected in application settings.
 ///
-/// What this binary reported earlier is appended rather than substituted: the curated order stays as
-/// written, and a model only the CLI knows still reaches the menu instead of being hidden until the
-/// table catches up.
+/// Keep only raw CLI reports in memory so cached entries can expire independently.
 pub fn list_for_bin(bin: &str) -> Vec<ClaudeModel> {
+    with_report(bin, &reported(bin).unwrap_or_default())
+}
+
+pub fn with_report(bin: &str, models: &[Value]) -> Vec<ClaudeModel> {
     let mut out = list_with_version(read_version_for_bin(bin));
-    for model in reported(bin).unwrap_or_default() {
-        if !out.iter().any(|m| m.id == model.id) {
+    if let Some(cached) = picker::cached() {
+        let published = super::remote_model_catalog::models(None).unwrap_or_default();
+        append_missing(&mut out, cached, &published);
+    }
+    merge_live(out, models)
+}
+
+fn append_missing(out: &mut Vec<ClaudeModel>, cached: Vec<ClaudeModel>, published: &[ClaudeModel]) {
+    // A row absent because of a minimum CLI version must stay absent.
+    for model in cached {
+        if !MANIFEST.iter().any(|e| same_model(e.id, &model.id))
+            && !published.iter().chain(out.iter()).any(|m| same_model(&m.id, &model.id))
+        {
             out.push(model);
         }
     }
-    out
 }
 
 fn list_with_version(version: Option<(u32, u32, u32)>) -> Vec<ClaudeModel> {
@@ -610,6 +637,14 @@ mod tests {
 
     use super::*;
 
+    fn installed_bin() -> String {
+        crate::agent::install::locate_installed_bin("claude").unwrap_or_else(|| "claude".into())
+    }
+
+    fn from_live(models: &[Value]) -> Vec<ClaudeModel> {
+        with_report(&installed_bin(), models)
+    }
+
     #[test]
     fn context_window_prefers_the_cli_and_matches_dated_snapshots() {
         assert_eq!(context_window("claude-opus-5-5"), Some(1_000_000));
@@ -684,7 +719,7 @@ mod tests {
 
     #[test]
     fn keeps_large_context_variants_beside_their_standard_model() {
-        let models = list();
+        let models = list_for_bin(&installed_bin());
         let expanded = models
             .iter()
             .position(|m| m.id == "claude-opus-4-8[1m]")
@@ -733,12 +768,49 @@ mod tests {
     }
 
     #[test]
+    fn new_picker_and_live_releases_precede_older_versions() {
+        let mut base = list_with_version(None);
+        let mut cached = base[0].clone();
+        cached.id = "claude-opus-5-9".into();
+        cached.label = "Opus 5.9".into();
+        cached.description.clear();
+        cached.curated = false;
+        base.push(cached);
+        let live = serde_json::json!({"value":"opus","resolvedModel":"claude-opus-5-10"});
+        let out = merge_live(base, &[live]);
+        assert_eq!(out[0].id, "claude-opus-5-10");
+        assert_eq!(out[1].id, "claude-opus-5-9");
+        assert_eq!(out[2].id, "claude-opus-5-5");
+        assert!(!out[2].description.contains("Latest release"));
+        assert!(!newer_sibling("claude-opus-5-6-20261221", "claude-opus-5"));
+        assert!(!newer_sibling("claude-sonnet-5-6", "claude-opus-5"));
+    }
+
+    #[test]
+    fn picker_fills_gaps_without_overriding_version_gates_or_live_refusals() {
+        let row = |id: &str| ClaudeModel {
+            id: id.into(), label: "Cached".into(), description: String::new(),
+            effort_levels: vec![], context_window: Some(1_000_000), curated: false,
+            large_context: false, supports_fast_mode: false,
+        };
+        let mut out = vec![];
+        append_missing(&mut out, vec![row("claude-opus-5-5"), row("claude-published"),
+            row("claude-future"), row("claude-future")], &[row("claude-published")]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, "claude-future");
+        let models = merge_live(out, &[serde_json::json!({
+            "value":"opus", "resolvedModel":"claude-future", "disabled":true
+        })]);
+        assert!(models.is_empty());
+    }
+
+    #[test]
     fn appends_reported_models_the_curated_table_does_not_list() {
         let bin = "/test/appends-reported/claude";
-        let reported = from_live(&[serde_json::json!({
+        let reported = [serde_json::json!({
             "value": "test-unreleased", "displayName": "Unreleased",
             "supportedEffortLevels": ["low", "high"]
-        })]);
+        })];
         remember_reported(bin, &reported);
         let models = list_for_bin(bin);
         let curated = list_with_version(None);
