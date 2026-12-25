@@ -464,8 +464,6 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
           }}>{s.name}</a> : <span className="nm">{s.name}</span>}
         </>
       )}
-      {/* Browser page nodes have no PTY or agent, so a status dot would be meaningless and is omitted. */}
-      {!isBrowser && <StatusIndicator status={status} unread={unread} />}
       {!isShareSurface && !p.hideAdd && <span className="meta">
         <span
           className="add"
@@ -478,6 +476,8 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
           <Icons.plus size={14} />
         </span>
       </span>}
+      {/* Browser page nodes have no PTY or agent, so a status dot would be meaningless and is omitted. */}
+      {!isBrowser && <StatusIndicator status={status} unread={unread} />}
     </div>
   );
 });
@@ -2625,7 +2625,6 @@ export function ProjectTree(h: TreeHandlers) {
               <SystemCollectionIcon section={row.section} />
             </span>
             <span className="nm">{projectDisplayName(t, { id: row.id, name: "" })}</span>
-            {row.count > 0 && <span className="live-count">{row.count}</span>}
             {row.section === "terminals" && !isShareSurface && (
               <span className="meta">
                 <span
@@ -2640,6 +2639,7 @@ export function ProjectTree(h: TreeHandlers) {
                 </span>
               </span>
             )}
+            {row.count > 0 && <span className="live-count">{row.count}</span>}
           </div>
         );
       }
@@ -2835,11 +2835,6 @@ export function ProjectTree(h: TreeHandlers) {
               <IconComp size={16} />
             </span>
             <span className="nm">{row.name}</span>
-            {row.gitBadge && (
-              <span className={`file-git-badge st-${row.gitBadge.toLowerCase()}`}>
-                {row.gitBadge}
-              </span>
-            )}
             {canFilterHistory && (
               <span className="meta">
                 <span
@@ -2869,6 +2864,11 @@ export function ProjectTree(h: TreeHandlers) {
                 >
                   <Icons.clock size={14} />
                 </span>
+              </span>
+            )}
+            {row.gitBadge && (
+              <span className={`file-git-badge st-${row.gitBadge.toLowerCase()}`}>
+                {row.gitBadge}
               </span>
             )}
           </div>
