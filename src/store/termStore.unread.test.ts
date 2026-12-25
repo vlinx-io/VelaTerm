@@ -237,6 +237,29 @@ describe("agent state from the backend record", () => {
 });
 
 describe("reporting a session as read", () => {
+  it("reports a native unread revision even when VelaTerm has no local marker", () => {
+    const receipt = { threadId: "native-thread", revision: "r1" };
+    useTermStore.getState().applySessionStates({ [SID]: { unread: false, codexReadReceipt: receipt } });
+    useTermStore.getState().clearNotification(SID);
+    expect(markSessionRead).toHaveBeenCalledWith(SID, receipt);
+  });
+
+  it("keeps the native receipt stable across unrelated broadcasts and clears it on confirmation", () => {
+    const receipt = { threadId: "native-thread", revision: "r1" };
+    useTermStore.getState().applySessionStates({ [SID]: { codexReadReceipt: receipt } });
+    useTermStore.getState().applySessionStates({ [SID]: { codexReadReceipt: { ...receipt }, alive: true } });
+    expect(useTermStore.getState().runtimes[SID].codexReadReceipt).toBe(receipt);
+    useTermStore.getState().applySessionStates({ [SID]: { codexReadReceipt: null } });
+    expect(useTermStore.getState().runtimes[SID].codexReadReceipt).toBeNull();
+  });
+
+  it("includes the displayed native revision when manually marking sessions viewed", () => {
+    const receipt = { threadId: "native-thread", revision: "r2" };
+    useTermStore.getState().applySessionStates({ [SID]: { codexReadReceipt: receipt } });
+    useTermStore.getState().markSessionsReview([SID], "viewed");
+    expect(markSessionRead).toHaveBeenCalledWith(SID, receipt);
+  });
+
   it("tells the backend and clears locally without waiting for the echo", () => {
     useTermStore.setState({ notifications: { [SID]: 1 } });
 

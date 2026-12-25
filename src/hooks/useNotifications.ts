@@ -22,6 +22,7 @@ export function useNotifications(): void {
   const setWindowFocused = useTermStore((s) => s.setWindowFocused);
   const focusReturned = useTermStore((s) => s.focusReturned);
   const clearNotification = useTermStore((s) => s.clearNotification);
+  const codexReadReceipt = useTermStore((s) => viewedSessionId ? s.runtimes[viewedSessionId]?.codexReadReceipt : null);
 
   // Request system permission once at startup only when notifications are enabled and the decision
   // is still default. Desktop may show a system prompt; browsers may ignore gestureless requests,
@@ -123,14 +124,14 @@ export function useNotifications(): void {
   // Clear the active session's marker after it remains focused and visible for the delay.
   useEffect(() => {
     if (!windowFocused || !viewedSessionId) return;
-    if (!(viewedSessionId in notifications)) return;
+    if (!(viewedSessionId in notifications) && !codexReadReceipt) return;
     if (unreadHold === viewedSessionId) return;
     const t = setTimeout(() => {
       clearNotification(viewedSessionId);
       void mobileNotifications()?.dismiss?.(viewedSessionId).catch(() => {});
     }, CLEAR_DELAY_MS);
     return () => clearTimeout(t);
-  }, [windowFocused, viewedSessionId, notifications, clearNotification, unreadHold]);
+  }, [windowFocused, viewedSessionId, notifications, clearNotification, unreadHold, codexReadReceipt]);
 
   // Per-window pending count equals unread sessions plus pending spawn confirmations. Desktop
   // hosts show it on each window's title and sum across open windows for the Dock badge; plain
