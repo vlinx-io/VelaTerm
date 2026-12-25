@@ -134,6 +134,7 @@ fn is_priority_invoke(cmd: &str) -> bool {
             | "chat_permission"
             | "chat_start"
             | "chat_stop"
+            | "chat_stop_previous"
             | "chat_attach"
             | "chat_row"
             | "chat_detail_read"

@@ -521,6 +521,7 @@ const ru: typeof en = {
   "chat.submission.queued": "В очереди",
   "chat.submission.failed": "Ошибка отправки",
   "chat.submission.unknown": "Доставка не подтверждена",
+  "chat.submission.stopPreviousAndRetry": "Остановить предыдущего агента и повторить",
   "chat.submission.check": "Проверить статус",
   "common.retry": "Повторить", // Retry
   "common.experimental": "Экспериментальная функция",

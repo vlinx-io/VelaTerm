@@ -511,6 +511,7 @@ const zhCN: typeof en = {
   "chat.submission.queued": "已排队",
   "chat.submission.failed": "发送失败",
   "chat.submission.unknown": "发送结果待确认",
+  "chat.submission.stopPreviousAndRetry": "停止上一个智能体并重试",
   "chat.submission.check": "确认状态",
   "common.retry": "重试",
   "common.experimental": "实验性功能",

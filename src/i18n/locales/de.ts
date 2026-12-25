@@ -511,6 +511,7 @@ const de: typeof en = {
   "chat.submission.queued": "In der Warteschlange",
   "chat.submission.failed": "Senden fehlgeschlagen",
   "chat.submission.unknown": "Zustellung nicht bestätigt",
+  "chat.submission.stopPreviousAndRetry": "Vorherigen Agenten stoppen und erneut versuchen",
   "chat.submission.check": "Status prüfen",
   "common.retry": "Erneut versuchen", // Retry
   "common.experimental": "Experimentell",

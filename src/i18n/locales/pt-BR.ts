@@ -511,6 +511,7 @@ const ptBR: typeof en = {
   "chat.submission.queued": "Na fila",
   "chat.submission.failed": "Falha no envio",
   "chat.submission.unknown": "Entrega não confirmada",
+  "chat.submission.stopPreviousAndRetry": "Parar o agente anterior e tentar novamente",
   "chat.submission.check": "Verificar status",
   "common.retry": "Tentar novamente", // Retry
   "common.experimental": "Experimental",

@@ -103,6 +103,7 @@ const COMMANDS: &[&str] = &[
     "chat_snapshot",
     "chat_start",
     "chat_stop",
+    "chat_stop_previous",
     "chat_stop_task",
     "chat_subagent_rows",
     "chat_task_output",

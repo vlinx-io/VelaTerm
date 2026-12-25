@@ -511,6 +511,7 @@ const zhTW: typeof en = {
   "chat.submission.queued": "已排入佇列",
   "chat.submission.failed": "傳送失敗",
   "chat.submission.unknown": "傳送結果待確認",
+  "chat.submission.stopPreviousAndRetry": "停止上一個智慧體並重試",
   "chat.submission.check": "確認狀態",
   "common.retry": "重試", // Retry
   "common.experimental": "實驗性功能",

@@ -116,6 +116,7 @@ const commands = new Set([
   "chat_capabilities",
   "chat_start",
   "chat_stop",
+  "chat_stop_previous",
   "chat_stop_task",
   "chat_subagent_rows",
   "chat_task_output",

@@ -511,6 +511,7 @@ const en = {
   "chat.submission.queued": "Queued",
   "chat.submission.failed": "Send failed",
   "chat.submission.unknown": "Delivery unconfirmed",
+  "chat.submission.stopPreviousAndRetry": "Stop previous agent and retry",
   "chat.submission.check": "Check status",
   "common.retry": "Retry",
   "common.experimental": "Experimental",

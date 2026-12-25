@@ -511,6 +511,7 @@ const ja: typeof en = {
   "chat.submission.queued": "送信待ち",
   "chat.submission.failed": "送信に失敗しました",
   "chat.submission.unknown": "送信結果を確認できません",
+  "chat.submission.stopPreviousAndRetry": "前のエージェントを停止して再試行",
   "chat.submission.check": "状態を確認",
   "common.retry": "再試行", // Retry
   "common.experimental": "実験的機能",
