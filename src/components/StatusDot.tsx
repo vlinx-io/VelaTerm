@@ -1,5 +1,6 @@
 //! Session status indicator primitives supporting process lifecycle, agent activity, and workflow wait states.
 
+import type * as React from "react";
 import type { DisplayStatus } from "../types";
 
 export type WorkflowDisplayStatus = "awaiting_parent" | "awaiting_children" | "reported";
@@ -27,17 +28,26 @@ const COLOR: Record<DisplayStatus, string> = {
  * Borderless workflow status glyphs shared by the sidebar tree, tabs, and textual badges:
  * - awaiting_children: cyan waving three dots (planner waiting on active children)
  * - reported: steady green check mark (executor finished and reported back)
- * - awaiting_parent: slate blue-gray hourglass (executor/reviewer standing by for parent)
+ * - awaiting_parent: slate blue-gray pause bars (executor/reviewer standing by for parent)
  */
 export function WorkflowStatusGlyph({
   status,
   title,
+  ariaLabel,
   size = 14,
+  onMouseEnter,
+  onMouseLeave,
+  onPointerDown,
 }: {
   status: WorkflowDisplayStatus;
   title?: string;
+  ariaLabel?: string;
   size?: number;
+  onMouseEnter?: React.MouseEventHandler<HTMLSpanElement>;
+  onMouseLeave?: React.MouseEventHandler<HTMLSpanElement>;
+  onPointerDown?: React.PointerEventHandler<HTMLSpanElement>;
 }) {
+  const label = ariaLabel ?? title;
   if (status === "awaiting_children") {
     const compact = size < 13;
     const dotSize = compact ? 2.5 : 3;
@@ -47,7 +57,10 @@ export function WorkflowStatusGlyph({
         className="status-glyph st-workflow-children"
         style={compact ? { width: size, height: size, gap } : undefined}
         title={title}
-        aria-label={title}
+        aria-label={label}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+        onPointerDown={onPointerDown}
       >
         <i style={compact ? { width: dotSize, height: dotSize } : undefined} aria-hidden="true" />
         <i style={compact ? { width: dotSize, height: dotSize } : undefined} aria-hidden="true" />
@@ -62,7 +75,10 @@ export function WorkflowStatusGlyph({
         className="status-glyph st-workflow-reported"
         style={size !== 14 ? { width: size, height: size } : undefined}
         title={title}
-        aria-label={title}
+        aria-label={label}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+        onPointerDown={onPointerDown}
       >
         <svg width={iconSize} height={iconSize} viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path
@@ -82,16 +98,14 @@ export function WorkflowStatusGlyph({
       className="status-glyph st-workflow-standby"
       style={size !== 14 ? { width: size, height: size } : undefined}
       title={title}
-      aria-label={title}
+      aria-label={label}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onPointerDown={onPointerDown}
     >
       <svg width={iconSize} height={iconSize} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path
-          d="M4.5 2.5h7M4.5 13.5h7M5.5 2.5c0 2.6 2.5 3.8 2.5 5.5s-2.5 2.9-2.5 5.5M10.5 2.5c0 2.6-2.5 3.8-2.5 5.5s2.5 2.9 2.5 5.5"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        <rect x="4" y="3" width="2.75" height="10" rx="1.2" fill="currentColor" />
+        <rect x="9.25" y="3" width="2.75" height="10" rx="1.2" fill="currentColor" />
       </svg>
     </span>
   );

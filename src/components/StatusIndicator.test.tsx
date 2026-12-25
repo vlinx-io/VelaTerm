@@ -1,6 +1,6 @@
 //! Verify borderless workflow glyphs and color tokens across StatusIndicator, StatusDot, and SessionStatusBadge.
 
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionRuntime } from "../types";
 
@@ -45,12 +45,53 @@ describe("StatusIndicator workflow glyphs", () => {
     expect(el?.querySelector("svg path")).not.toBeNull();
   });
 
-  it("renders a slate hourglass for awaiting_parent", () => {
+  it("renders slate pause bars for awaiting_parent", () => {
     const { container } = render(<StatusIndicator status="awaiting_parent" />);
     const el = container.querySelector(".status-glyph.st-workflow-standby");
     expect(el).not.toBeNull();
     expect(el?.getAttribute("title")).toBe("status.awaitingParent");
-    expect(el?.querySelector("svg path")).not.toBeNull();
+    expect(el?.querySelectorAll("svg rect")).toHaveLength(2);
+  });
+
+  it("shows a fast portal tooltip on hover and suppresses native title while visible", () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<StatusIndicator status="awaiting_parent" />);
+      const el = container.querySelector(".status-glyph.st-workflow-standby") as HTMLElement;
+      expect(el.getAttribute("title")).toBe("status.awaitingParent");
+
+      fireEvent.mouseEnter(el);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(90);
+      });
+      const tip = screen.getByRole("tooltip");
+      expect(tip.textContent).toBe("status.awaitingParent");
+      expect(el.getAttribute("title")).toBeNull();
+
+      fireEvent.mouseLeave(el);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      expect(el.getAttribute("title")).toBe("status.awaitingParent");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses localized status labels for standard status dots", () => {
+    const cases = [
+      ["working", "status.working"],
+      ["asking", "status.asking"],
+      ["waiting", "status.waiting"],
+      ["running", "status.running"],
+    ] as const;
+    for (const [status, key] of cases) {
+      const { container, unmount } = render(<StatusIndicator status={status} />);
+      const dot = container.querySelector(".status-dot");
+      expect(dot?.getAttribute("title")).toBe(key);
+      expect(dot?.getAttribute("aria-label")).toBe(key);
+      unmount();
+    }
   });
 
   it("keeps unread dot precedence over workflow wait states", () => {
