@@ -480,6 +480,7 @@ const fr: typeof en = {
   "chat.imageCopy": "Copier l’image",
   "chat.imageSave": "Enregistrer l’image",
   "chat.imageActionFailed": "Impossible d’effectuer cette opération sur l’image. Veuillez réessayer.",
+  "chat.openInVelaTerm": "Ouvrir dans VelaTerm",
   "chat.openWithDefaultApp": "Ouvrir avec l’application par défaut",
   "chat.openWithDefaultAppFailed": "Impossible d’ouvrir ce fichier avec l’application par défaut.",
   "clipboard.unresponsive":

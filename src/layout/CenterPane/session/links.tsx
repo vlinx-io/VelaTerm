@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState, type MouseEvent, type R
 import { createPortal } from "react-dom";
 import { ContextMenu } from "../../../components/ContextMenu";
 import { useT } from "../../../i18n";
+import { isClaudeArtifactUrl } from "../../../ipc/browserUrl";
 import { safeError } from "../../../ipc/diagnosticSafety";
 
 import { platform } from "../../../platform";
@@ -83,7 +84,19 @@ export function SessionLink({ href, children }: { href: string; children: ReactN
   }, [menu]);
   if (!target) return <span>{children}</span>;
   const address = target.kind === "file" ? target.path : target.url;
-  const canOpenWithDefaultApp = target.kind === "file" && Boolean(platform.env?.isTauri || platform.env?.isElectron);
+  const isDesktop = Boolean(platform.env?.isTauri || platform.env?.isElectron);
+  const canOpenInVelaTerm =
+    target.kind === "file" ||
+    (target.kind === "external" && isDesktop && /^https?:/i.test(target.url) && !isClaudeArtifactUrl(target.url));
+  const canOpenWithDefaultApp = target.kind === "file" && isDesktop;
+  const openInVelaTerm = () => {
+    setError(null);
+    if (target.kind === "file") {
+      useTermStore.getState().openDocTab(target.path);
+    } else if (target.kind === "external") {
+      useTermStore.getState().openBrowserTab(target.url);
+    }
+  };
   const activate = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 && event.button !== 1) return;
     if (target.kind === "anchor") return;
@@ -108,6 +121,12 @@ export function SessionLink({ href, children }: { href: string; children: ReactN
         setMenu({ x: event.clientX, y: event.clientY, host: event.currentTarget.closest("dialog") || document.body });
       }}>{children}</a>
     {menu && createPortal(<ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
+      ...(canOpenInVelaTerm
+        ? [{
+            label: t("chat.openInVelaTerm"),
+            onClick: openInVelaTerm,
+          }]
+        : []),
       ...(canOpenWithDefaultApp
         ? [{
             label: t("chat.openWithDefaultApp"),

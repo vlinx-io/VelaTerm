@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const { mockEnv, openDocTab } = vi.hoisted(() => ({
+const { mockEnv, openDocTab, openBrowserTab } = vi.hoisted(() => ({
   mockEnv: { isTauri: true, isElectron: false, isBrowser: false, isRemoteWindow: false, hasNativeHost: true },
   openDocTab: vi.fn(),
+  openBrowserTab: vi.fn(),
 }));
 vi.mock("../../../platform", () => ({
   platform: {
@@ -12,7 +13,7 @@ vi.mock("../../../platform", () => ({
     clipboard: { writeText: vi.fn() },
   },
 }));
-vi.mock("../../../store/termStore", () => ({ useTermStore: { getState: () => ({ openDocTab }) } }));
+vi.mock("../../../store/termStore", () => ({ useTermStore: { getState: () => ({ openDocTab, openBrowserTab }) } }));
 
 import { platform } from "../../../platform";
 import { Markdown } from "./markdown";
@@ -124,6 +125,59 @@ it("omits opening with the default app for external web links", () => {
   render(<Markdown text="[官网](https://example.com)" />);
   fireEvent.contextMenu(screen.getByRole("link", { name: "官网" }));
   expect(screen.queryByRole("menuitem", { name: "Open with default app" })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "Copy link" })).toBeTruthy();
+});
+
+it("offers opening a file link in VelaTerm from the context menu on desktop and browser/remote", () => {
+  render(<SessionLinkDirectory.Provider value="/Users/vlinx/Desktop">
+    <Markdown text="[b2-demo.mp4](b2-demo.mp4)" />
+  </SessionLinkDirectory.Provider>);
+  fireEvent.contextMenu(screen.getByRole("link", { name: "b2-demo.mp4" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open in VelaTerm" }));
+  expect(openDocTab).toHaveBeenCalledWith("/Users/vlinx/Desktop/b2-demo.mp4");
+  expect(platform.opener.openPath).not.toHaveBeenCalled();
+
+  openDocTab.mockClear();
+  mockEnv.isTauri = false;
+  mockEnv.isBrowser = true;
+  mockEnv.isRemoteWindow = true;
+  cleanup();
+  render(<Markdown text="[report.md](/tmp/report.md)" />);
+  fireEvent.contextMenu(screen.getByRole("link", { name: "report.md" }));
+  expect(screen.queryByRole("menuitem", { name: "Open with default app" })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open in VelaTerm" }));
+  expect(openDocTab).toHaveBeenCalledWith("/tmp/report.md");
+});
+
+it("offers opening web links in VelaTerm's built-in browser on desktop, and omits it for unsupported targets", () => {
+  render(<Markdown text="[官网](https://example.com)" />);
+  fireEvent.contextMenu(screen.getByRole("link", { name: "官网" }));
+  expect(screen.queryByRole("menuitem", { name: "Open with default app" })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open in VelaTerm" }));
+  expect(openBrowserTab).toHaveBeenCalledWith("https://example.com/");
+  expect(platform.opener.openExternal).not.toHaveBeenCalled();
+
+  cleanup();
+  render(<Markdown text="[artifact](https://claude.ai/artifact/abc123)" />);
+  fireEvent.contextMenu(screen.getByRole("link", { name: "artifact" }));
+  expect(screen.queryByRole("menuitem", { name: "Open in VelaTerm" })).toBeNull();
+
+  cleanup();
+  render(<Markdown text="[email](mailto:test@example.com)" />);
+  fireEvent.contextMenu(screen.getByRole("link", { name: "email" }));
+  expect(screen.queryByRole("menuitem", { name: "Open in VelaTerm" })).toBeNull();
+
+  cleanup();
+  render(<Markdown text="[section](#intro)" />);
+  fireEvent.contextMenu(screen.getByRole("link", { name: "section" }));
+  expect(screen.queryByRole("menuitem", { name: "Open in VelaTerm" })).toBeNull();
+
+  cleanup();
+  mockEnv.isTauri = false;
+  mockEnv.isBrowser = true;
+  render(<Markdown text="[官网](https://example.com)" />);
+  fireEvent.contextMenu(screen.getByRole("link", { name: "官网" }));
+  expect(screen.queryByRole("menuitem", { name: "Open in VelaTerm" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Copy link" })).toBeTruthy();
 });
 

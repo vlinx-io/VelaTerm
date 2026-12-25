@@ -480,6 +480,7 @@ const de: typeof en = {
   "chat.imageCopy": "Bild kopieren",
   "chat.imageSave": "Bild speichern",
   "chat.imageActionFailed": "Die Bildaktion konnte nicht ausgeführt werden. Bitte versuchen Sie es erneut.",
+  "chat.openInVelaTerm": "In VelaTerm öffnen",
   "chat.openWithDefaultApp": "Mit Standard-App öffnen",
   "chat.openWithDefaultAppFailed": "Diese Datei konnte nicht mit der Standard-App geöffnet werden.",
   "clipboard.unresponsive":

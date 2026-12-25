@@ -480,6 +480,7 @@ const zhTW: typeof en = {
   "chat.imageCopy": "複製圖片",
   "chat.imageSave": "儲存圖片",
   "chat.imageActionFailed": "圖片操作失敗，請重試。",
+  "chat.openInVelaTerm": "在 VelaTerm 中開啟",
   "chat.openWithDefaultApp": "以系統預設應用程式開啟",
   "chat.openWithDefaultAppFailed": "無法以系統預設應用程式開啟此檔案。",
   "clipboard.unresponsive":

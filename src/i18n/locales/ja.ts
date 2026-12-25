@@ -480,6 +480,7 @@ const ja: typeof en = {
   "chat.imageCopy": "画像をコピー",
   "chat.imageSave": "画像を保存",
   "chat.imageActionFailed": "画像の操作に失敗しました。もう一度お試しください。",
+  "chat.openInVelaTerm": "VelaTerm で開く",
   "chat.openWithDefaultApp": "既定のアプリで開く",
   "chat.openWithDefaultAppFailed": "既定のアプリでこのファイルを開けませんでした。",
   "clipboard.unresponsive":

@@ -480,6 +480,7 @@ const zhCN: typeof en = {
   "chat.imageCopy": "复制图片",
   "chat.imageSave": "保存图片",
   "chat.imageActionFailed": "图片操作失败，请重试。",
+  "chat.openInVelaTerm": "在 VelaTerm 中打开",
   "chat.openWithDefaultApp": "使用系统默认程序打开",
   "chat.openWithDefaultAppFailed": "无法使用系统默认程序打开此文件。",
   "clipboard.unresponsive":

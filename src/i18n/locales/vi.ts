@@ -480,6 +480,7 @@ const vi: typeof en = {
   "chat.imageCopy": "Sao chép ảnh",
   "chat.imageSave": "Lưu ảnh",
   "chat.imageActionFailed": "Không thể hoàn tất thao tác với ảnh. Vui lòng thử lại.",
+  "chat.openInVelaTerm": "Mở trong VelaTerm",
   "chat.openWithDefaultApp": "Mở bằng ứng dụng mặc định",
   "chat.openWithDefaultAppFailed": "Không thể mở tệp này bằng ứng dụng mặc định.",
   "clipboard.unresponsive":

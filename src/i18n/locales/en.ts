@@ -480,6 +480,7 @@ const en = {
   "chat.imageCopy": "Copy image",
   "chat.imageSave": "Save image",
   "chat.imageActionFailed": "Could not complete the image operation. Please try again.",
+  "chat.openInVelaTerm": "Open in VelaTerm",
   "chat.openWithDefaultApp": "Open with default app",
   "chat.openWithDefaultAppFailed": "Could not open this file with the default app.",
   "clipboard.unresponsive":

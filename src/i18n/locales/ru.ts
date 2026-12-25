@@ -490,6 +490,7 @@ const ru: typeof en = {
   "chat.imageCopy": "Копировать изображение",
   "chat.imageSave": "Сохранить изображение",
   "chat.imageActionFailed": "Не удалось выполнить операцию с изображением. Повторите попытку.",
+  "chat.openInVelaTerm": "Открыть в VelaTerm",
   "chat.openWithDefaultApp": "Открыть в приложении по умолчанию",
   "chat.openWithDefaultAppFailed": "Не удалось открыть этот файл в приложении по умолчанию.",
   "clipboard.unresponsive":

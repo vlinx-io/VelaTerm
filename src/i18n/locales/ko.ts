@@ -480,6 +480,7 @@ const ko: typeof en = {
   "chat.imageCopy": "이미지 복사",
   "chat.imageSave": "이미지 저장",
   "chat.imageActionFailed": "이미지 작업을 완료하지 못했습니다. 다시 시도해 주세요.",
+  "chat.openInVelaTerm": "VelaTerm에서 열기",
   "chat.openWithDefaultApp": "기본 앱으로 열기",
   "chat.openWithDefaultAppFailed": "기본 앱으로 이 파일을 열 수 없습니다.",
   "clipboard.unresponsive":

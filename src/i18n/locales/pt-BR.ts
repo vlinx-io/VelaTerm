@@ -480,6 +480,7 @@ const ptBR: typeof en = {
   "chat.imageCopy": "Copiar imagem",
   "chat.imageSave": "Salvar imagem",
   "chat.imageActionFailed": "Não foi possível concluir a operação com a imagem. Tente novamente.",
+  "chat.openInVelaTerm": "Abrir no VelaTerm",
   "chat.openWithDefaultApp": "Abrir com o aplicativo padrão",
   "chat.openWithDefaultAppFailed": "Não foi possível abrir este arquivo com o aplicativo padrão.",
   "clipboard.unresponsive":
