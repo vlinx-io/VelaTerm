@@ -308,6 +308,7 @@ export function ChatPane({
   const paneStyle = useTermStore((s) => s.paneStyle);
   const shortcutOverrides = useTermStore((s) => s.shortcutOverrides);
   const composerInlineChips = useTermStore((s) => s.composerInlineChips);
+  const promptSuggestionsEnabled = useTermStore((s) => s.chatPromptSuggestions);
   const inputLatencyLog = useTermStore((s) => s.inputLatencyLog);
   const composerHeight = useComposerHeight();
   const [paneRef, shortPane] = useShortPane();
@@ -614,6 +615,18 @@ export function ChatPane({
     }
   }, setError);
   const [draft, setDraft] = useState("");
+  const [promptSuggestion, setPromptSuggestion] = useState<string | null>(null);
+  const promptInvalidated = useRef(false);
+  const invalidatePromptSuggestion = () => {
+    promptInvalidated.current = true;
+    setPromptSuggestion(null);
+  };
+  useEffect(() => {
+    if (!promptSuggestionsEnabled) {
+      promptInvalidated.current = true;
+      setPromptSuggestion(null);
+    }
+  }, [promptSuggestionsEnabled]);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   // Only the browsing position and unsent draft are local. Recall reads the backend's conversation and queue.
@@ -630,6 +643,8 @@ export function ChatPane({
     setDraft(text);
   };
   useEffect(() => {
+    setPromptSuggestion(null);
+    promptInvalidated.current = false;
     inputHistory.current?.bodyRead?.abort();
     inputHistory.current = null;
     return () => { inputHistory.current?.bodyRead?.abort();inputHistory.current = null; };
@@ -894,6 +909,8 @@ export function ChatPane({
 
           break;
         case "replaceRows":
+          setPromptSuggestion(null);
+          promptInvalidated.current = true;
           historyGeneration.current += 1;
           setHistoryError(null);
           prependScroll.current = null;
@@ -931,6 +948,8 @@ export function ChatPane({
         // A restarted conversation builds its timeline again from the recording. Keeping the rows of the
         // process that just ended would show the replayed history a second time, under the old rows.
         case "reset":
+          setPromptSuggestion(null);
+          promptInvalidated.current = false;
           historyGeneration.current += 1;
           setHistoryError(null);
           prependScroll.current = null;
@@ -1056,6 +1075,8 @@ export function ChatPane({
           });
           break;
         case "turnStarted":
+          setPromptSuggestion(null);
+          promptInvalidated.current = false;
           setActionFeedback("");
           setTurnStartedAt(event.startedAt);
           break;
@@ -1063,6 +1084,8 @@ export function ChatPane({
           setActionFeedback(t("chat.steerAccepted"));
           break;
         case "turnInterrupted":
+          setPromptSuggestion(null);
+          promptInvalidated.current = true;
           stopping.current = false;
           setActionFeedback(t("chat.stopped"));
           break;
@@ -1070,7 +1093,12 @@ export function ChatPane({
           stopping.current = false;
           setTurnStartedAt(undefined);
           break;
+        case "promptSuggestion":
+          if (!promptInvalidated.current && useTermStore.getState().chatPromptSuggestions) setPromptSuggestion(event.text);
+          break;
         case "exited": {
+          setPromptSuggestion(null);
+          promptInvalidated.current = true;
           stopping.current = false;
           setActionFeedback("");
           setEngineRunning(false);
@@ -1292,6 +1320,7 @@ export function ChatPane({
             : { auth: snapshot.auth, fastMode: useTermStore.getState().chatFastModeByKind[session.kind] ?? false },
         );
         const activeTurnStart = snapshot.running ? snapshot.turnStartedAt : undefined;
+        if (!promptInvalidated.current && useTermStore.getState().chatPromptSuggestions) setPromptSuggestion(snapshot.promptSuggestion ?? null);
         setTurnStartedAt(activeTurnStart);
         if (activeTurnStart === undefined && stopping.current) {
           stopping.current = false;
@@ -2176,6 +2205,11 @@ export function ChatPane({
   const heldForBackground =
     turnStartedAt === undefined && (extras.backgroundTasks ?? []).some((task) => !isTaskFinished(task));
   const busy = status === "working" && !heldForBackground;
+  const suggestedPrompt = promptSuggestionsEnabled && session.kind === "claude" &&
+    !busy && !heldForBackground && !turnStartedAt && !draft && !attachments.length &&
+    !queue.length && !permissions.length && !sending && !attachingCount && !clientCommandRunning &&
+    !rewinding && !pendingRewind && !agentUnavailable && syncState === "ready" &&
+    promptSuggestion && !/^[!/]/.test(promptSuggestion.trim()) ? promptSuggestion.trim() : "";
   // The feedback line must not resize the composer: it takes its height from the text box. Where the box has
   // none to give, the running-turn hint is dropped (the buttons' tooltips say the same) and a short action
   // message floats above the box instead.
@@ -2186,13 +2220,14 @@ export function ChatPane({
   const composerStyle: React.CSSProperties | undefined = !mobile && composerHeight !== null
     ? { height: composerHeight - composerInset, minHeight: COMPOSER_MIN_HEIGHT, maxHeight: "70vh" }
     : undefined;
-  const composerPlaceholder = busy
+  const suggestionTitle = suggestedPrompt ? t("chat.promptSuggestionHint") : undefined;
+  const composerPlaceholder = suggestedPrompt || (busy
     ? t("chat.placeholderBusy")
     : session.kind === "opencode"
       ? t("chat.placeholderOpencode")
       : session.kind === "antigravity"
         ? t("chat.antigravity.placeholder")
-        : t("chat.placeholder");
+        : t("chat.placeholder"));
   const canRewind =
     !readOnly &&
     engineRunning &&
@@ -2400,6 +2435,7 @@ export function ChatPane({
       if (submission.pending) return;
       submission.pending = true;
       shellSubmission.current = submission;
+      invalidatePromptSuggestion();
       setSending(true);
       const submittedDraft = draft;
       void (async () => {
@@ -2489,6 +2525,7 @@ export function ChatPane({
         : session.kind === "codex";
     if (chatCommand && commandSupported) {
       const [, name, args] = chatCommand;
+      invalidatePromptSuggestion();
       setError(null);
       updateDraft("");
       setCaret(0);
@@ -2539,6 +2576,7 @@ export function ChatPane({
     if (localCommand === "clear" || localCommand === "new") {
       if (clientCommandRunning) return;
       const previousDraft = draft;
+      invalidatePromptSuggestion();
       setClientCommandRunning(true);
       setError(null);
       updateDraft("");
@@ -2564,6 +2602,7 @@ export function ChatPane({
     const translate = shouldTranslate(text);
     const existing = submissionsFor(session.id).find(item => item.text === text && item.behavior === behavior && JSON.stringify(item.images) === JSON.stringify(images) && !["sent", "queued"].includes(item.status));
     const item = existing ?? createSubmission(session.id, text, images, behavior, translate);
+    invalidatePromptSuggestion();
     setSending(true);
     setError(null);
     updateDraft("");
@@ -3093,6 +3132,14 @@ export function ChatPane({
   const composerKeyDown = (e: KeyboardEvent | React.KeyboardEvent) => {
     // Candidate navigation and confirmation belong to the input method, including WebKit’s trailing keydown.
     if (isImeComposing(e)) return;
+    if (e.key === "Tab" && suggestedPrompt && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      updateDraft(suggestedPrompt);
+      setCaret(suggestedPrompt.length);
+      placeCaret.current = suggestedPrompt.length;
+      return;
+    }
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
         !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       // An open list takes the arrows; input history waits until it is closed.
@@ -4110,6 +4157,7 @@ export function ChatPane({
                 disabled={clientCommandRunning}
                 style={composerStyle}
                 placeholderText={composerPlaceholder}
+                title={suggestionTitle}
                 onChange={(text, at) => { updateDraft(text); setCaret(at); }}
                 onCaret={setCaret}
                 onKeyDown={composerKeyDown}
@@ -4124,6 +4172,7 @@ export function ChatPane({
                 rows={1}
                 style={composerStyle}
                 placeholder={composerPlaceholder}
+                title={suggestionTitle}
                 onChange={(e) => {
                   updateDraft(e.target.value);
                   setCaret(e.target.selectionStart ?? e.target.value.length);

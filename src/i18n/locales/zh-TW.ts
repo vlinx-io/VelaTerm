@@ -3639,6 +3639,9 @@ const zhTW: typeof en = {
   "tree.gitNoRemote": "目前尚未設定遠端倉庫或上游分支。",
   "tree.gitSyncDirtyError": "工作區有未提交的變更，請先在 Git 面板中提交或捨棄變更。",
   "tree.gitSyncFailed": "無法完成同步，請檢查網路連線或開啟 Git 面板查看狀態。",
+  "settings.chatPromptSuggestions": "提示詞建議",
+  "settings.chatPromptSuggestionsHint": "在 Claude Code 中顯示下一則訊息的建議。建議產生設定的變更將在下次啟動 Claude Code 時生效。",
+  "chat.promptSuggestionHint": "Tab 插入",
 };
 
 export default zhTW;
