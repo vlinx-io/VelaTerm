@@ -10,6 +10,7 @@ import { SYSTEM_PROJECTS } from "./systemCollections";
 
 const mocks = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
+  scrollToIndex: vi.fn(),
   focusTerminal: vi.fn(),
   focusComposer: vi.fn(),
 }));
@@ -21,7 +22,7 @@ vi.mock("@tanstack/react-virtual", () => ({
       Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 28 })),
     measureElement: () => {},
     measure: () => {},
-    scrollToIndex: () => {},
+    scrollToIndex: mocks.scrollToIndex,
   }),
 }));
 vi.mock("../../store/termStore", () => ({
@@ -146,6 +147,27 @@ beforeEach(() => {
 });
 
 describe("clicking moves the keyboard cursor", () => {
+  it("keeps the first mouse target in place until the click opens it", () => {
+    mocks.state.activeSessionId = "s-chat";
+    render(<ProjectTree {...handlers()} />);
+    mocks.scrollToIndex.mockClear();
+    const target = rowOf("shell");
+    fireEvent.mouseDown(target);
+    fireEvent.focus(tree());
+    expect(mocks.scrollToIndex).not.toHaveBeenCalled();
+    fireEvent.mouseUp(target);
+    fireEvent.click(target);
+    expect(mocks.state.openSession).toHaveBeenCalledWith("s-term", undefined);
+  });
+
+  it("still reveals the active session on keyboard focus", () => {
+    mocks.state.activeSessionId = "s-chat";
+    render(<ProjectTree {...handlers()} />);
+    mocks.scrollToIndex.mockClear();
+    fireEvent.focus(tree());
+    expect(mocks.scrollToIndex).toHaveBeenCalledWith(3, { align: "auto" });
+  });
+
   // Rows: alpha, shell, beta, agent. Focusing with no active session starts the cursor on alpha.
   it("makes Enter act on the clicked row, not the one the arrows reached", () => {
     render(<ProjectTree {...handlers()} />);
