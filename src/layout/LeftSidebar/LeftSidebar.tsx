@@ -19,7 +19,7 @@ import { explorerPluginUrl, isExplorerPluginActive } from "../../plugins/explore
 import { PluginLink, pluginNavigate, pluginUrl } from "../../plugins/navigation";
 import { isProjectsPluginSection, isProjectsSidebarMode, translatePluginKey, usePlugins } from "../../plugins/host";
 import { PluginSidebarHeaderActions, PluginSidebarHost } from "../../plugins/PluginViews";
-import { isPluginRailSection, pluginIdFromSection } from "./systemCollections";
+import { isPluginRailSection, pluginIdFromSection, supportsTimeline } from "./systemCollections";
 import { knowledgeSelection } from "../Notebook/KnowledgeTreeRow";
 import { showVaultAction } from "../Notebook/VaultActions";
 import {
@@ -157,7 +157,7 @@ const EMPTY_RUNTIMES: Record<string, SessionRuntime> = {};
  * rerender only this control instead of LeftSidebar and its large ProjectTree, removing a major source of lag
  * during tab closure, switching, and typing. The dropdown holds a multi-select session-status section and an
  * independent single-select node-marker section. */
-function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSection }) {
+function TreeFilter({ view, section, chronological }: { view: SidebarTreeView; section: RailSection; chronological: boolean }) {
   const t = useT();
   const sessions = useTermStore((s) => s.sessions);
   const ephemeralSessions = useTermStore((s) => s.ephemeralSessions);
@@ -307,8 +307,10 @@ function TreeFilter({ view, section }: { view: SidebarTreeView; section: RailSec
               </button>
             );
           })}
-          <Separator className="my-1" />
-          <TreeSortSection />
+          {!chronological && <>
+            <Separator className="my-1" />
+            <TreeSortSection />
+          </>}
         </PopoverContent>
       </Popover>
     </div>
@@ -393,6 +395,8 @@ function SidebarTreePane({
       : activeSidebarMode === "projects"
         ? "none"
         : "sessions";
+  const canToggle = supportsTimeline(section, isShareSurface, childMode);
+  const chronological = canToggle && !!view.chronological;
   if (fixedLayout && (section === "knowledge" || section === "archive" || section === "schedules" || (activePluginId && !projectsOnlyPlugin))) {
     return (
       <section
@@ -466,7 +470,7 @@ function SidebarTreePane({
             {showHiddenProjectFiles ? <Icons.eye size={16} /> : <Icons.eyeOff size={16} />}
           </button>
         )}
-        <TreeFilter view={view} section={section} />
+        <TreeFilter view={view} section={section} chronological={chronological} />
         {closeButton}
       </div>
       <div ref={treeWrapRef} className="sidebar-tree-body">
@@ -485,8 +489,8 @@ function SidebarTreePane({
       </div>
       <div className="sidebar-tree-footer">
         <div className="sidebar-tree-footer-left">
-          <TreeSortMenu />
-          {!isShareSurface && childMode === "sessions" && section !== "terminals" && (
+          {!chronological && <TreeSortMenu />}
+          {canToggle && (
             <button
               type="button"
               className={"icon-btn sm" + (view.chronological ? " on" : "")}

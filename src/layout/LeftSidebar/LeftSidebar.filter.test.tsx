@@ -367,6 +367,9 @@ describe("LeftSidebar filter menu counts", () => {
       v.id === "main" ? { ...v, chronological: true } : v);
     rerender(<LeftSidebar />);
     expect(screen.getByLabelText("tree.chronological").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByLabelText("tree.sortSection")).toBeNull();
+    fireEvent.click(screen.getByTitle("tree.filterStatus"));
+    expect(screen.queryByText("tree.sortByActivity")).toBeNull();
   });
 
   it("places the sort menu trigger on the left of the sidebar footer with the same order options", () => {

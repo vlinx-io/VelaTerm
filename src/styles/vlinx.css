@@ -1363,7 +1363,11 @@ body.splitting iframe { pointer-events: none; }
 .session-caption small { color: var(--text-dim); font-size: var(--ui-fs-xs); overflow: hidden; text-overflow: ellipsis; }
 .timeline-actions { display: flex; position: absolute; right: 7px; opacity: 0; pointer-events: none; }
 .row:hover .timeline-actions, .timeline-actions:focus-within, .timeline-actions.visible { position: static; opacity: 1; pointer-events: auto; }
-.timeline-actions .icon-btn[data-confirm] { display: flex; align-items: center; gap: 2px; width: auto; padding: 0 4px; color: var(--accent); background: var(--bg-hover); }
+.timeline-actions .icon-btn[data-confirm] {
+  width: auto; min-width: calc(2 * var(--icon-btn-sm-sz));
+  padding: 0 7px; color: var(--text); background: var(--bg-active); font-size: var(--ui-fs-sm);
+}
 .timeline-actions .delete:is(:hover, [data-confirm]), .timeline-actions [role="alert"] { color: var(--status-error); }
-.timeline-actions [aria-disabled="true"] { opacity: .55; cursor: default; }
+.timeline-actions .delete[data-confirm] { background: color-mix(in srgb, currentColor 14%, transparent); }
+.timeline-actions [aria-disabled="true"] { cursor: default; opacity: .5; }
 @media (hover: none) { .timeline-actions { position: static; opacity: 1; pointer-events: auto; } }

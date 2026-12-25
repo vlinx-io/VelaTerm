@@ -52,6 +52,7 @@ import {
   liveTerminalIds,
   type LiveSection,
   pluginIdFromSection,
+  supportsTimeline,
   projectDisplayName,
   sectionCollection,
   sectionStartsExpanded,
@@ -466,16 +467,16 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
             e.stopPropagation();if(e.button!==0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)return;
             e.preventDefault();navigateSharedSession(s.id);
           }}>{s.name}</a> : p.projectLabel !== undefined ? (
-            <span className="session-caption" title={p.projectLabel + " · " + s.name}>
+            <span className="session-caption" title={p.projectLabel ? p.projectLabel + " · " + s.name : s.name}>
               <span className="nm">{s.name}</span>
-              <small>{p.projectLabel}</small>
+              {p.projectLabel && <small>{p.projectLabel}</small>}
             </span>
           ) : <span className="nm">{s.name}</span>}
         </>
       )}
+      {p.projectLabel !== undefined && !p.renaming && !isShareSurface && <SessionActions id={s.id} />}
       {/* Browser page nodes have no PTY or agent, so a status dot would be meaningless and is omitted. */}
       {!isBrowser && <StatusIndicator status={status} unread={unread} />}
-      {p.projectLabel !== undefined && !p.renaming && !isShareSurface && <SessionActions id={s.id} />}
       {!isShareSurface && !p.hideAdd && <span className="meta">
         <span
           className="add"
@@ -513,7 +514,7 @@ export function ProjectTree(h: TreeHandlers) {
     section = "projects",
   } = h;
 
-  const chronological = !!view.chronological && !isShareSurface && section !== "terminals" && !pluginIdFromSection(section);
+  const chronological = !!view.chronological && supportsTimeline(section, isShareSurface, h.childMode);
   const rawProjects = useTermStore((s) => s.projects);
   const rawGroups = useTermStore((s) => s.groups);
   const rawSessions = useTermStore((s) => s.sessions);
@@ -1412,7 +1413,10 @@ export function ProjectTree(h: TreeHandlers) {
     density === "compact" ? 24 : density === "comfy" ? 32 : 28,
     Math.ceil(effectiveUiFs + 13),
   );
-  const rowH = baseRowH - (navLayout === "compact" ? 3 : 0) + (chronological ? 18 : 0);
+  const compact = navLayout === "compact";
+  const rowH = chronological
+    ? baseRowH + (compact ? 15 : 18)
+    : baseRowH - (compact ? 3 : 0);
 
   // Render only visible rows. Stable ID keys preserve the correct DOM through drag reordering or draft conversion;
   // measureElement covers any difference between estimated and actual heights.
@@ -2938,12 +2942,16 @@ export function ProjectTree(h: TreeHandlers) {
         // high-frequency subscriptions and stable callbacks.
         const s = row.session;
         const renaming = renamingId === s.id;
+        const project = projects.find((pr) => pr.id === s.projectId);
+        const subtitle = section === "tasks" || section === "chat"
+          ? (s.groupId && groupsById.get(s.groupId)?.name) || ""
+          : project ? projectDisplayName(t, project) : "";
         return (
           <SessionRow
             session={s}
-            rootPath={projects.find((pr) => pr.id === s.projectId)?.rootPath ?? null}
+            rootPath={project?.rootPath ?? null}
             depth={row.depth}
-            projectLabel={chronological ? projects.find((pr) => pr.id === s.projectId)?.name ?? "" : undefined}
+            projectLabel={chronological ? subtitle : undefined}
             hideAdd={chronological}
             hasKids={row.hasKids}
             expanded={row.expanded}

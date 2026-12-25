@@ -1416,6 +1416,10 @@ const ru: typeof en = {
   "tree.killProcessSelected": (n: number) => `Завершить ${n} ${plural(n, "процесс", "процесса", "процессов")}`, // Kill {n} Processes
   "tree.killProcessConfirm": (name: string) => `Завершить процесс сеанса «${name}»? Текущая задача будет прервана. Сохранённая история переписки и файлы останутся.`,
   "tree.killProcessConfirmMany": (n: number) => `Завершить процессы для ${n} ${plural(n, "запущенной сессии", "запущенных сессий", "запущенных сессий")}? Текущие задачи будут прерваны. Сохранённая история переписки и файлы останутся.`,
+  "tree.confirmArchive": (count: number) => `В архив${count ? " " + count : ""}?`,
+  "tree.confirmDelete": (count: number) => `Удалить${count ? " " + count : ""}?`,
+  "tree.archiveFailed": "Не удалось архивировать сеанс.",
+  "tree.deleteFailed": "Не удалось удалить сеанс.",
   "tree.chronological": "Сеансы по последней активности (ожидающие в начале)",
   "tree.archiveSession": "Архивировать сессию", // Archive Session
   "tree.archiveGroup": "Архивировать группу", // Archive Group

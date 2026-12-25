@@ -1405,6 +1405,10 @@ const ptBR: typeof en = {
   "tree.killProcessSelected": (n: number) => `Encerrar ${n} processos`, // Kill {n} Processes
   "tree.killProcessConfirm": (name: string) => `Encerrar o processo de “${name}”? A tarefa atual será interrompida. O histórico da conversa e os arquivos salvos serão mantidos.`,
   "tree.killProcessConfirmMany": (n: number) => `Encerrar os processos de ${n} sessões em execução? As tarefas atuais serão interrompidas. O histórico das conversas e os arquivos salvos serão mantidos.`,
+  "tree.confirmArchive": (count: number) => `Arquivar${count ? " " + count : ""}?`,
+  "tree.confirmDelete": (count: number) => `Excluir${count ? " " + count : ""}?`,
+  "tree.archiveFailed": "Não foi possível arquivar a sessão.",
+  "tree.deleteFailed": "Não foi possível excluir a sessão.",
   "tree.chronological": "Sessões por última atividade (pendentes primeiro)",
   "tree.archiveSession": "Arquivar sessão", // Archive Session
   "tree.archiveGroup": "Arquivar grupo", // Archive Group

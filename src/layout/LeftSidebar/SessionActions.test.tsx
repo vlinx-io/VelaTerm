@@ -9,7 +9,7 @@ vi.mock("../../store/termStore", () => ({
   useTermStore: { getState: () => state },
   sessionSubtreeIds: () => new Set(state.targets),
 }));
-vi.mock("../../i18n", () => ({ useT: () => (key: string) => key }));
+vi.mock("../../i18n", () => ({ useT: () => (key: string, count?: number) => count ? key + " " + count : key }));
 beforeEach(() => {
   vi.useFakeTimers();
   state.targets = ["s"];
@@ -33,11 +33,15 @@ it.each(["archive", "delete"])("requires a delayed second click to %s", async (a
   const ui = render(<div onClick={parent}><SessionActions id="s" /></div>);
   const button = ui.getByLabelText("tree." + action + "Session");
   mouseClick(button);
-  advance(1499);
+  expect(ui.getAllByRole("button")).toEqual([button]);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(button);
+  advance(399);
   mouseClick(button);
   expect(state.archiveSession).not.toHaveBeenCalled();
   expect(state.deleteNode).not.toHaveBeenCalled();
   advance(1);
+  expect(button.getAttribute("aria-disabled")).toBe("false");
   await act(async () => { mouseClick(button); });
   if (action === "archive") expect(state.archiveSession).toHaveBeenCalledWith("s");
   else expect(state.deleteNode).toHaveBeenCalledWith("session", "s");
@@ -50,9 +54,36 @@ it("expires and asks again when the subtree changes", () => {
   fireEvent.click(button);
   advance(8000);
   fireEvent.click(button);
-  advance(1600);
+  advance(400);
   state.targets.push("child");
   fireEvent.click(button);
-  expect(button.textContent).toContain("×2");
+  expect(button.textContent).toBe("tree.confirmDelete 2");
   expect(state.deleteNode).not.toHaveBeenCalled();
+});
+
+it("cancels on row exit, Escape and an outside pointer down", () => {
+  const ui = render(<div className="row"><SessionActions id="s" /></div>);
+  const button = ui.getByLabelText("tree.archiveSession");
+  for (const cancel of [
+    () => fireEvent.mouseLeave(ui.container.firstElementChild!),
+    () => fireEvent.keyDown(button, { key: "Escape" }),
+    () => fireEvent.pointerDown(document.body),
+  ]) {
+    mouseClick(button);
+    advance(400);
+    cancel();
+    expect(ui.getAllByRole("button")).toHaveLength(2);
+  }
+  expect(state.archiveSession).not.toHaveBeenCalled();
+});
+
+it("reports a translated error without exposing backend details", async () => {
+  state.archiveSession.mockRejectedValueOnce(new Error("private backend details"));
+  const ui = render(<SessionActions id="s" />);
+  const button = ui.getByLabelText("tree.archiveSession");
+  mouseClick(button);
+  advance(400);
+  await act(async () => { mouseClick(button); });
+  expect(ui.getByRole("alert").title).toBe("tree.archiveFailed");
+  expect(ui.container.innerHTML).not.toContain("private backend details");
 });

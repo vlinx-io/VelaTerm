@@ -45,6 +45,11 @@ export const RAIL_SECTIONS: BuiltinRailSection[] = [
 
 export const isPluginRailSection = (section: unknown): section is PluginRailSection =>
   typeof section === "string" && section.startsWith("plugin:") && section.length > "plugin:".length;
+export function supportsTimeline(section: RailSection, shared: boolean, childMode = "sessions") {
+  return !shared && childMode === "sessions" &&
+    (section === "projects" || section === "tasks" || section === "chat");
+}
+
 export const pluginIdFromSection = (section: unknown): string | null =>
   isPluginRailSection(section) ? section.slice("plugin:".length) : null;
 export const pluginRailSection = (pluginId: string): PluginRailSection => `plugin:${pluginId}`;

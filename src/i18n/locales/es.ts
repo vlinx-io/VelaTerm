@@ -1407,6 +1407,10 @@ const es: typeof en = {
   "tree.killProcessSelected": (n: number) => `Terminar ${n} procesos`, // Kill {n} Processes
   "tree.killProcessConfirm": (name: string) => `¿Terminar el proceso de «${name}»? Se interrumpirá la tarea actual. Se conservarán el historial de conversación y los archivos guardados.`,
   "tree.killProcessConfirmMany": (n: number) => `¿Terminar los procesos de ${n} sesiones en ejecución? Se interrumpirán las tareas actuales. Se conservarán el historial de conversación y los archivos guardados.`,
+  "tree.confirmArchive": (count: number) => `¿Archivar${count ? " " + count : ""}?`,
+  "tree.confirmDelete": (count: number) => `¿Eliminar${count ? " " + count : ""}?`,
+  "tree.archiveFailed": "No se pudo archivar la sesión.",
+  "tree.deleteFailed": "No se pudo eliminar la sesión.",
   "tree.chronological": "Sesiones por última actividad (pendientes primero)",
   "tree.archiveSession": "Archivar sesión", // Archive Session
   "tree.archiveGroup": "Archivar grupo", // Archive Group
