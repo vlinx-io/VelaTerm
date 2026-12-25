@@ -147,8 +147,11 @@ fn merge_live(curated: Vec<ClaudeModel>, models: &[Value]) -> Vec<ClaudeModel> {
                 return None;
             }
             let resolved = m.get("resolvedModel").and_then(Value::as_str).unwrap_or(value);
-            let id = normalize_id(resolved).to_string();
-            let known = curated.iter().find(|c| c.id == id);
+            let raw_id = normalize_id(resolved);
+            let known = curated.iter().find(|c| same_model(&c.id, raw_id));
+            let id = known
+                .map(|c| c.id.clone())
+                .unwrap_or_else(|| raw_id.to_string());
             let label = known
                 .map(|c| c.label.clone())
                 .or_else(|| {
@@ -194,7 +197,7 @@ fn merge_live(curated: Vec<ClaudeModel>, models: &[Value]) -> Vec<ClaudeModel> {
         .collect();
     let mut merged = curated;
     for model in live {
-        if let Some(existing) = merged.iter_mut().find(|entry| entry.id == model.id) {
+        if let Some(existing) = merged.iter_mut().find(|entry| same_model(&entry.id, &model.id)) {
             *existing = model;
         } else {
             merged.push(model);
@@ -207,7 +210,7 @@ fn merge_live(curated: Vec<ClaudeModel>, models: &[Value]) -> Vec<ClaudeModel> {
                 && model
                     .get("resolvedModel").or_else(|| model.get("value"))
                     .and_then(Value::as_str)
-                    .is_some_and(|id| normalize_id(id) == entry.id)
+                    .is_some_and(|id| same_model(normalize_id(id), &entry.id))
         })
     });
     // Put new CLI releases before older siblings without reordering curated rows.
@@ -433,8 +436,9 @@ pub fn list_for_bin(bin: &str) -> Vec<ClaudeModel> {
 }
 
 pub fn with_report(bin: &str, models: &[Value]) -> Vec<ClaudeModel> {
-    let mut out = list_with_version(read_version_for_bin(bin));
-    if let Some(cached) = picker::cached() {
+    let version = read_version_for_bin(bin);
+    let mut out = list_with_version(version);
+    if let Some(cached) = picker::cached(version) {
         let published = super::remote_model_catalog::models(None).unwrap_or_default();
         append_missing(&mut out, cached, &published);
     }
@@ -844,5 +848,31 @@ mod tests {
             "value": "opus", "resolvedModel": "claude-opus-4-6", "disabled": true
         })]);
         assert!(!disabled.iter().any(|m| m.id == "claude-opus-4-6"));
+    }
+
+    #[test]
+    fn dated_live_snapshot_merges_into_curated_entry_without_duplicating() {
+        // Claude Code reports Haiku 4.5 under its dated snapshot id `claude-haiku-4-5-20251001`.
+        let base = list_with_version(None);
+        let models = merge_live(base.clone(), &[serde_json::json!({
+            "value": "claude-haiku-4-5-20251001",
+            "resolvedModel": "claude-haiku-4-5-20251001",
+            "displayName": "Haiku 4.5",
+            "description": "Fastest for quick answers",
+            "supportsFastMode": true
+        })]);
+        assert_eq!(models.iter().filter(|m| same_model(&m.id, "claude-haiku-4-5")).count(), 1);
+        assert!(!models.iter().any(|m| m.id == "claude-haiku-4-5-20251001"));
+        let haiku = models.iter().find(|m| m.id == "claude-haiku-4-5").unwrap();
+        assert_eq!(haiku.context_window, Some(200_000));
+        assert!(haiku.curated);
+        assert!(haiku.supports_fast_mode);
+
+        let disabled = merge_live(base, &[serde_json::json!({
+            "value": "claude-haiku-4-5-20251001",
+            "resolvedModel": "claude-haiku-4-5-20251001",
+            "disabled": true
+        })]);
+        assert!(!disabled.iter().any(|m| same_model(&m.id, "claude-haiku-4-5")));
     }
 }

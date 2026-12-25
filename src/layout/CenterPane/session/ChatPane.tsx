@@ -157,7 +157,7 @@ import {
   type TurnFold,
 } from "./toolRuns";
 import "./session-view.css";
-import { getTransportState, onTransportReconnect, onTransportDisconnect } from "../../../ipc/transport";
+import { getTransportState, listen, onTransportReconnect, onTransportDisconnect } from "../../../ipc/transport";
 import { ConversationSyncStatus, HistoryIndexingProgress, type HistoryIndexingStats } from "./SyncProgress";
 import { TranslationTime } from "../../../translation/Time";
 import { useOutbox, emptySubmissions, acknowledgeSubmissions, createSubmission, deliverSubmission, discardSubmission, reconcileConfirmedSubmissions, retrySubmission, SENT_RECONCILE_MS, submissionsFor, ChatVersions, unconfirmedSubmissionRows } from "./outbox";
@@ -544,6 +544,25 @@ export function ChatPane({
     }).then((unlisten) => {
       if (active) stop = unlisten;
       else unlisten();
+    }).catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [historyOnly, session.kind]);
+  useEffect(() => {
+    if (historyOnly || session.kind !== "claude") return;
+    let active = true;
+    let stop: (() => void) | null = null;
+    void Promise.resolve(
+      listen<{ refreshing?: boolean }>("model-catalog://changed", (status) => {
+        if (active && !status?.refreshing) setCatalogueVersion((v) => v + 1);
+      }),
+    ).then((unlisten) => {
+      if (typeof unlisten === "function") {
+        if (active) stop = unlisten;
+        else unlisten();
+      }
     }).catch(() => {});
     return () => {
       active = false;

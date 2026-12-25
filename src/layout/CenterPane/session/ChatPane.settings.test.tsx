@@ -2654,6 +2654,57 @@ it("refreshes Antigravity model catalogue on models-changed events and when reve
   await waitFor(() => expect(screen.getByRole("option", { name: "Gemini 5 Alpha" })).toBeTruthy());
 });
 
+it("refreshes open Claude model catalogue when a background website sync completes", async () => {
+  const listeners = new Map<string, Set<(payload?: unknown) => void>>();
+  vi.mocked(listen).mockImplementation((name, callback) => {
+    let set = listeners.get(name);
+    if (!set) {
+      set = new Set();
+      listeners.set(name, set);
+    }
+    const fn = callback as (payload?: unknown) => void;
+    set.add(fn);
+    return Promise.resolve(() => { set?.delete(fn); });
+  });
+  let synced = false;
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command === "chat_models") {
+      return Promise.resolve(
+        synced
+          ? [
+              { id: "claude-opus-5-6", label: "Opus 5.6", description: "Opus 5.6 · Latest release", effortLevels: ["low", "medium", "high", "xhigh", "max"] },
+              { id: "claude-opus-5-5", label: "Opus 5.5", description: "Opus 5.5 · Previous release", effortLevels: ["low", "medium", "high", "xhigh", "max"] },
+            ]
+          : [
+              { id: "claude-opus-5-5", label: "Opus 5.5", description: "Opus 5.5 · Latest release", effortLevels: ["low", "medium", "high", "xhigh", "max"] },
+            ],
+      ) as Promise<never>;
+    }
+    return previous(command, args);
+  });
+  snapshotOverrides = { running: false, rows: [], model: "claude-opus-5-5" };
+
+  render(
+    <ChatPane session={{ id: "s", projectId: "p", name: "Claude", kind: "claude", engine: "chat", collapsed: false, sortOrder: 0, createdAt: 0 }}
+      area={{}} hidden={false} focused={true} multi={false} onActivate={() => {}} onSplit={() => {}} onClose={() => {}} />,
+  );
+  await waitFor(() => expect(screen.getByRole("option", { name: "Opus 5.5" })).toBeTruthy());
+  expect(screen.queryByRole("option", { name: "Opus 5.6" })).toBeNull();
+  const callsBeforeSync = vi.mocked(invoke).mock.calls.filter(([c]) => c === "chat_models").length;
+
+  await act(async () => {
+    listeners.get("model-catalog://changed")?.forEach((cb) => cb({ refreshing: true, revision: 3 }));
+  });
+  expect(vi.mocked(invoke).mock.calls.filter(([c]) => c === "chat_models").length).toBe(callsBeforeSync);
+
+  synced = true;
+  await act(async () => {
+    listeners.get("model-catalog://changed")?.forEach((cb) => cb({ refreshing: false, revision: 5 }));
+  });
+  await waitFor(() => expect(screen.getByRole("option", { name: "Opus 5.6" })).toBeTruthy());
+});
+
 it("shows a clean localized error without ANSI codes or duplication when Codex fails to resume an active-writer thread", async () => {
   snapshotOverrides = { running: false, rows: [] };
   const { container } = await mountPane("codex");
