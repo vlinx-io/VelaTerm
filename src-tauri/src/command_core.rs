@@ -2014,10 +2014,7 @@ pub fn chat_models(ctx: &AppCtx, session_id: &str) -> Result<serde_json::Value, 
         SessionKind::Claude => {
             let bin = crate::agent::executable::for_session(ctx, &session);
             let models = match ctx.chat().live_claude_models(session_id) {
-                Some(live) => {
-                    crate::agent::claude_models::remember_reported(&bin, &live);
-                    live
-                }
+                Some(live) => live,
                 None => crate::agent::claude_models::list_for_bin(&bin),
             };
             serde_json::to_value(models)
@@ -2427,7 +2424,8 @@ pub fn chat_auto_continue_cancel(ctx: &AppCtx, session_id: &str) -> Result<(), S
     Ok(())
 }
 
-/// A view started showing this conversation. Cancels a release a closed view asked for; starts nothing.
+/// A view started showing this conversation. Cancels a pending release and refreshes native metadata;
+/// never resumes the conversation or starts a model turn.
 pub fn chat_attach(ctx: &AppCtx, session_id: &str) -> Result<(), String> {
     ctx.chat().attach(session_id);
     // Release the DB lock before resolving the executable, because `executable::for_session`
@@ -2438,6 +2436,12 @@ pub fn chat_attach(ctx: &AppCtx, session_id: &str) -> Result<(), String> {
         repo::get_session(&conn, session_id).ok().flatten()
     };
     if let Some(session) = session {
+        if session.kind == SessionKind::Codex {
+            if let Some(thread) = session.agent_session_id.as_deref() {
+                let bin = crate::agent::executable::for_session(ctx, &session);
+                ctx.chat().refresh_codex_read(ctx, session_id, thread, &bin);
+            }
+        }
         if session.kind == SessionKind::Antigravity {
             let bin = crate::agent::executable::for_session(ctx, &session);
             crate::agent::antigravity_models::schedule_refresh(ctx, &bin);

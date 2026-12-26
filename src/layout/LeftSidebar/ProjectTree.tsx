@@ -475,8 +475,6 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
         </>
       )}
       {p.projectLabel !== undefined && !p.renaming && !isShareSurface && <SessionActions id={s.id} />}
-      {/* Browser page nodes have no PTY or agent, so a status dot would be meaningless and is omitted. */}
-      {!isBrowser && <StatusIndicator status={status} unread={unread} />}
       {!isShareSurface && !p.hideAdd && <span className="meta">
         <span
           className="add"
@@ -489,6 +487,8 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
           <Icons.plus size={14} />
         </span>
       </span>}
+      {/* Browser page nodes have no PTY or agent, so a status dot would be meaningless and is omitted. */}
+      {!isBrowser && <StatusIndicator status={status} unread={unread} />}
     </div>
   );
 });
@@ -1842,10 +1842,18 @@ export function ProjectTree(h: TreeHandlers) {
     if (row.kind === "session") focusSessionInput(row.id);
   };
 
-  // Entering the tree with nothing current starts at the active session when it is on screen, so
+  // Mouse focus precedes click. Scrolling here can move the intended row out from under the pointer.
+  // Expire the flag even if the press never focuses the tree (e.g. a drag or modifier click).
+  const mouseFocus = useRef(false);
+  const onTreeMouseDown = () => {
+    mouseFocus.current = true;
+    window.setTimeout(() => { mouseFocus.current = false; }, 0);
+  };
+
+  // Entering the tree from the keyboard starts at the active session, so
   // Tab-then-Down continues from where the user already is rather than from the top of the list.
   const onTreeFocus = () => {
-    if (cursorIndex >= 0) return;
+    if (mouseFocus.current || cursorIndex >= 0) return;
     const activeIdx = activeSessionId
       ? rows.findIndex((r) =>
           r.kind === "liveSession" ? r.session.id === activeSessionId : r.id === activeSessionId,
@@ -2688,7 +2696,6 @@ export function ProjectTree(h: TreeHandlers) {
               <SystemCollectionIcon section={row.section} />
             </span>
             <span className="nm">{projectDisplayName(t, { id: row.id, name: "" })}</span>
-            {row.count > 0 && <span className="live-count">{row.count}</span>}
             {row.section === "terminals" && !isShareSurface && (
               <span className="meta">
                 <span
@@ -2703,6 +2710,7 @@ export function ProjectTree(h: TreeHandlers) {
                 </span>
               </span>
             )}
+            {row.count > 0 && <span className="live-count">{row.count}</span>}
           </div>
         );
       }
@@ -2898,11 +2906,6 @@ export function ProjectTree(h: TreeHandlers) {
               <IconComp size={16} />
             </span>
             <span className="nm">{row.name}</span>
-            {row.gitBadge && (
-              <span className={`file-git-badge st-${row.gitBadge.toLowerCase()}`}>
-                {row.gitBadge}
-              </span>
-            )}
             {canFilterHistory && (
               <span className="meta">
                 <span
@@ -2932,6 +2935,11 @@ export function ProjectTree(h: TreeHandlers) {
                 >
                   <Icons.clock size={14} />
                 </span>
+              </span>
+            )}
+            {row.gitBadge && (
+              <span className={`file-git-badge st-${row.gitBadge.toLowerCase()}`}>
+                {row.gitBadge}
               </span>
             )}
           </div>
@@ -3128,6 +3136,7 @@ export function ProjectTree(h: TreeHandlers) {
       tabIndex={0}
       aria-activedescendant={cursorIndex >= 0 ? rowDomId(rows[cursorIndex].id) : undefined}
       onKeyDown={onTreeKeyDown}
+      onMouseDownCapture={onTreeMouseDown}
       onFocus={onTreeFocus}
       {...blankProps}
     >

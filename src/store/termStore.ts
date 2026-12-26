@@ -1344,6 +1344,7 @@ interface TermStore {
   markdownComposer: boolean;
   /** Maximum size in MB that conversation images are compressed down to before sending. */
   chatImageMaxMb: ChatImageMaxMb;
+  chatPromptSuggestions: boolean;
   /** Custom global shortcut overrides by action ID. */
   shortcutOverrides: Record<string, string>;
   /** Default arguments and permission mode by agent type, applied when new sessions omit them. */
@@ -1932,6 +1933,7 @@ interface TermStore {
   setMarkdownComposer: (enabled: boolean) => void;
   /** Maximum size in MB that conversation images are compressed down to before sending. */
   setChatImageMaxMb: (v: ChatImageMaxMb) => void;
+  setChatPromptSuggestions: (enabled: boolean) => void;
   /** Restores every conversation font setting together. */
   resetChatTypography: () => void;
   /** Persists a global shortcut override for one action. */
@@ -2111,6 +2113,7 @@ function persistAndApplyVisual(getState: () => TermStore) {
     chatLetterSpacing: s.chatLetterSpacing,
     markdownComposer: s.markdownComposer,
     chatImageMaxMb: s.chatImageMaxMb,
+    chatPromptSuggestions: s.chatPromptSuggestions,
     shortcutOverrides: s.shortcutOverrides,
     agentDefaults: s.agentDefaults,
     spawnConfirm: s.spawnConfirm,
@@ -2390,6 +2393,11 @@ function patchDoc(state: DocMaps, id: string, patch: Partial<DocTab>): Partial<D
   if (state.docTabs[id]) return { docTabs: { ...state.docTabs, [id]: { ...state.docTabs[id], ...patch } } };
   if (state.dockDocs[id]) return { dockDocs: { ...state.dockDocs, [id]: { ...state.dockDocs[id], ...patch } } };
   return {};
+}
+
+function reportSessionRead(id: string): void {
+  const receipt = useTermStore.getState().runtimes[id]?.codexReadReceipt;
+  void (receipt ? markSessionRead(id, receipt) : markSessionRead(id)).catch(() => {});
 }
 
 export const useTermStore = create<TermStore>((set, get) => ({
@@ -4651,7 +4659,9 @@ export const useTermStore = create<TermStore>((set, get) => ({
     // Tell the backend first, then clear locally without waiting: the round trip is short but visible,
     // and the backend's broadcast will confirm the same result a moment later. Reporting is what makes
     // this global — reading a reply in the browser has to clear the dot on the desktop too.
-    if (id in get().notifications) void markSessionRead(id).catch(() => {});
+    const receipt = get().runtimes[id]?.codexReadReceipt;
+    if (receipt) void markSessionRead(id, receipt).catch(() => {});
+    else if (id in get().notifications) void markSessionRead(id).catch(() => {});
     set((state) => {
       if (!(id in state.notifications)) return {};
       const rest = { ...state.notifications };
@@ -4663,9 +4673,9 @@ export const useTermStore = create<TermStore>((set, get) => ({
   markSessionsReview: (ids, status) => {
     const { notifications, activeSessionId, runtimes } = get();
     if (status === "viewed") {
-      const marked = ids.filter((id) => id in notifications);
+      const marked = ids.filter((id) => id in notifications || get().runtimes[id]?.codexReadReceipt);
       if (marked.length === 0) return;
-      for (const id of marked) void markSessionRead(id).catch(() => {});
+      for (const id of marked) reportSessionRead(id);
       set((state) => {
         const rest = { ...state.notifications };
         for (const id of marked) delete rest[id];
@@ -4692,7 +4702,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
   clearAllNotifications: () => {
     const marked = Object.keys(get().notifications);
     if (marked.length === 0) return;
-    for (const id of marked) void markSessionRead(id).catch(() => {});
+    for (const id of marked) reportSessionRead(id);
     set({ notifications: {} });
   },
 
@@ -4703,7 +4713,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
     // anywhere, so there is no card left to click. This is the manual way out of that state.
     const { notifications, pendingSpawns } = get();
     for (const id of Object.keys(notifications))
-      void markSessionRead(id).catch(() => {});
+      reportSessionRead(id);
     // Settle each dropped request as declined, the same answer cancelSpawn gives, so another client
     // holding the same card resolves it here instead of spawning the task after this one dismissed it.
     for (const req of pendingSpawns)
@@ -4802,6 +4812,9 @@ export const useTermStore = create<TermStore>((set, get) => ({
           authoritative: record.authoritative,
           everWorked: record.everWorked,
           workflowWait: record.workflowWait ?? null,
+          codexReadReceipt: record.codexReadReceipt?.threadId === prev.codexReadReceipt?.threadId
+            && record.codexReadReceipt?.revision === prev.codexReadReceipt?.revision
+            ? prev.codexReadReceipt : record.codexReadReceipt ?? null,
         };
         if (
           Object.keys(next).some(
@@ -5706,6 +5719,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
   setChatImageMaxMb: (v) => {
     set({ chatImageMaxMb: normalizeChatImageMaxMb(v) });
+    persistAndApplyVisual(get);
+  },
+  setChatPromptSuggestions: (enabled) => {
+    set({ chatPromptSuggestions: enabled });
     persistAndApplyVisual(get);
   },
   resetChatTypography: () => {

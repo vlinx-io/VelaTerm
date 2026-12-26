@@ -480,6 +480,7 @@ const fr: typeof en = {
   "chat.imageCopy": "Copier l’image",
   "chat.imageSave": "Enregistrer l’image",
   "chat.imageActionFailed": "Impossible d’effectuer cette opération sur l’image. Veuillez réessayer.",
+  "chat.openInVelaTerm": "Ouvrir dans VelaTerm",
   "chat.openWithDefaultApp": "Ouvrir avec l’application par défaut",
   "chat.openWithDefaultAppFailed": "Impossible d’ouvrir ce fichier avec l’application par défaut.",
   "clipboard.unresponsive":
@@ -510,6 +511,7 @@ const fr: typeof en = {
   "chat.submission.queued": "En attente",
   "chat.submission.failed": "Échec de l’envoi",
   "chat.submission.unknown": "Envoi non confirmé",
+  "chat.submission.stopPreviousAndRetry": "Arrêter l’agent précédent et réessayer",
   "chat.submission.check": "Vérifier l’état",
   "common.retry": "Réessayer", // Retry
   "common.experimental": "Expérimental",
@@ -3730,6 +3732,9 @@ const fr: typeof en = {
   "tree.gitNoRemote": "Aucun dépôt distant ni branche amont n’est configuré.",
   "tree.gitSyncDirtyError": "Des modifications non validées bloquent cette opération. Validez-les ou annulez-les d’abord dans le panneau Git.",
   "tree.gitSyncFailed": "Impossible de terminer la synchronisation. Vérifiez votre connexion réseau ou ouvrez le panneau Git.",
+  "settings.chatPromptSuggestions": "Suggestions de messages",
+  "settings.chatPromptSuggestionsHint": "Afficher des suggestions pour votre prochain message dans Claude Code. Les modifications de la génération des suggestions prennent effet au prochain démarrage de Claude Code.",
+  "chat.promptSuggestionHint": "Tab pour insérer",
 };
 
 export default fr;

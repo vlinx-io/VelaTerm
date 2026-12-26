@@ -1462,6 +1462,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "chat_attach" => to_value(core::chat_attach(app, &req_str(args, "sessionId")?)?),
         "chat_detach" => to_value(core::chat_detach(app, &req_str(args, "sessionId")?)?),
         "chat_stop" => to_value(core::chat_stop(app, &req_str(args, "sessionId")?)?),
+        "chat_stop_previous" => to_value(app.chat().stop_previous_process(app, &req_str(args, "sessionId")?)?),
         "chat_list_resumable" => to_value(crate::agent::history::list_claude_resumable(
             app,
             &req_str(args, "sessionId")?,
@@ -1903,7 +1904,14 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         // window, for long enough to count as read. The backend clears the marker for **every** client,
         // which is the whole point — reading a reply in the browser must clear the dot on the desktop.
         "session_mark_read" => {
-            crate::session_state::set_unread(app, &req_str(args, "sessionId")?, false);
+            let session_id = req_str(args, "sessionId")?;
+            let receipt = args.get("codexReadReceipt").filter(|value| !value.is_null())
+                .map(|value| serde_json::from_value::<crate::session_state::CodexReadReceipt>(value.clone()))
+                .transpose().map_err(|error| error.to_string())?;
+            crate::session_state::set_unread(app, &session_id, false);
+            if let Some(receipt) = receipt {
+                app.chat().mark_codex_read(app, &session_id, &receipt);
+            }
             Ok(Value::Null)
         }
         // The reporting counterpart: a client saw something worth a look that the backend cannot see for

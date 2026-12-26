@@ -480,6 +480,7 @@ const zhTW: typeof en = {
   "chat.imageCopy": "複製圖片",
   "chat.imageSave": "儲存圖片",
   "chat.imageActionFailed": "圖片操作失敗，請重試。",
+  "chat.openInVelaTerm": "在 VelaTerm 中開啟",
   "chat.openWithDefaultApp": "以系統預設應用程式開啟",
   "chat.openWithDefaultAppFailed": "無法以系統預設應用程式開啟此檔案。",
   "clipboard.unresponsive":
@@ -510,6 +511,7 @@ const zhTW: typeof en = {
   "chat.submission.queued": "已排入佇列",
   "chat.submission.failed": "傳送失敗",
   "chat.submission.unknown": "傳送結果待確認",
+  "chat.submission.stopPreviousAndRetry": "停止上一個智慧體並重試",
   "chat.submission.check": "確認狀態",
   "common.retry": "重試", // Retry
   "common.experimental": "實驗性功能",
@@ -3642,6 +3644,9 @@ const zhTW: typeof en = {
   "tree.gitNoRemote": "目前尚未設定遠端倉庫或上游分支。",
   "tree.gitSyncDirtyError": "工作區有未提交的變更，請先在 Git 面板中提交或捨棄變更。",
   "tree.gitSyncFailed": "無法完成同步，請檢查網路連線或開啟 Git 面板查看狀態。",
+  "settings.chatPromptSuggestions": "提示詞建議",
+  "settings.chatPromptSuggestionsHint": "在 Claude Code 中顯示下一則訊息的建議。建議產生設定的變更將在下次啟動 Claude Code 時生效。",
+  "chat.promptSuggestionHint": "Tab 插入",
 };
 
 export default zhTW;

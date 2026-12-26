@@ -177,6 +177,13 @@ export function formatSubmissionError(raw: string): string {
   return mapped !== unwrapped ? mapped : clean;
 }
 
+export function isPreviousAgentError(value: unknown): boolean {
+  const message = String(value);
+  return message.includes("The previous agent is still running") ||
+    message.includes("The previous agent still owns") ||
+    message.includes("The previous agent process did not exit");
+}
+
 /**
  * Stable code the chat backend returns instead of the raw OS error when the agent executable does
  * not exist (`agent_not_installed:<kind>`). The conversation view turns it into installation

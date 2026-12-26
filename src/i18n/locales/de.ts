@@ -480,6 +480,7 @@ const de: typeof en = {
   "chat.imageCopy": "Bild kopieren",
   "chat.imageSave": "Bild speichern",
   "chat.imageActionFailed": "Die Bildaktion konnte nicht ausgeführt werden. Bitte versuchen Sie es erneut.",
+  "chat.openInVelaTerm": "In VelaTerm öffnen",
   "chat.openWithDefaultApp": "Mit Standard-App öffnen",
   "chat.openWithDefaultAppFailed": "Diese Datei konnte nicht mit der Standard-App geöffnet werden.",
   "clipboard.unresponsive":
@@ -510,6 +511,7 @@ const de: typeof en = {
   "chat.submission.queued": "In der Warteschlange",
   "chat.submission.failed": "Senden fehlgeschlagen",
   "chat.submission.unknown": "Zustellung nicht bestätigt",
+  "chat.submission.stopPreviousAndRetry": "Vorherigen Agenten stoppen und erneut versuchen",
   "chat.submission.check": "Status prüfen",
   "common.retry": "Erneut versuchen", // Retry
   "common.experimental": "Experimentell",
@@ -3719,6 +3721,9 @@ const de: typeof en = {
   "tree.gitNoRemote": "Es ist kein Remote-Repository oder Upstream-Branch konfiguriert.",
   "tree.gitSyncDirtyError": "Nicht committete Änderungen blockieren diesen Vorgang. Bitte committen oder verwerfen Sie diese zuerst im Git-Bereich.",
   "tree.gitSyncFailed": "Synchronisierung konnte nicht abgeschlossen werden. Prüfen Sie Ihre Netzwerkverbindung oder öffnen Sie den Git-Bereich.",
+  "settings.chatPromptSuggestions": "Prompt-Vorschläge",
+  "settings.chatPromptSuggestionsHint": "Vorschläge für deine nächste Nachricht in Claude Code anzeigen. Änderungen an der Generierung werden beim nächsten Start von Claude Code wirksam.",
+  "chat.promptSuggestionHint": "Tab zum Einfügen",
 };
 
 export default de;

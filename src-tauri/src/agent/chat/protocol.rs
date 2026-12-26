@@ -133,6 +133,8 @@ pub fn launch_args(
 
 /// One line the agent wrote to stdout, reduced to the cases we act on.
 pub enum Incoming {
+    /// A predicted next user prompt, not an assistant message.
+    PromptSuggestion(String),
     /// Session start: carries the agent's own session id, which is also the name of its recording file.
     Init { session_id: String, model: Option<String> },
     /// A per-token fragment of the message being written right now.
@@ -220,6 +222,8 @@ pub fn parse_line(line: &str) -> Incoming {
         return Incoming::Other;
     };
     match v.get("type").and_then(Value::as_str) {
+        Some("prompt_suggestion") => v.get("suggestion").and_then(Value::as_str)
+            .map(|text| Incoming::PromptSuggestion(text.to_owned())).unwrap_or(Incoming::Other),
         Some("system") => {
             match v.get("subtype").and_then(Value::as_str) {
                 Some("init") => {}

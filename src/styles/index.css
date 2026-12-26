@@ -28,7 +28,7 @@
   /* Unified status colors, matching the left sidebar indicators, menus, and bottom bar:
      running = blue / working = green / asking = yellow / waiting (replied) = magenta /
      background (replied, background work still running) = cyan /
-     workflow waits = cyan waving dots (children), steady green check (reported), slate hourglass (parent).
+     workflow waits = cyan waving dots (children), steady green check (reported), slate pause (parent).
      working is pinned to --green rather than --accent, so the semantic status colours do not drift
      when the accent skin changes. */
   --status-running: var(--blue);

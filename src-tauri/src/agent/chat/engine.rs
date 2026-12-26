@@ -40,10 +40,12 @@ mod auth;
 mod claude_identity;
 mod codex;
 mod codex_identity;
+mod codex_read_state;
 mod generation;
 mod opencode;
 mod outgoing_wire;
 mod permission_restart;
+mod prompt_suggestions;
 mod pi;
 mod zcode;
 
@@ -685,6 +687,7 @@ pub struct ChatWindow {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSnapshot {
+    pub prompt_suggestion: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_messages: Option<Vec<super::user_messages::UserMessage>>,
     pub positions: HashMap<String, usize>,
@@ -1083,6 +1086,7 @@ struct ChatProcess {
     /// Why the running Codex turn is about to fail: the `error` notification arrives before the
     /// `turn/completed` that ends the turn, and the reason is shown once, when it does.
     codex_turn_error: Mutex<Option<String>>,
+    codex_read_state: Mutex<codex_read_state::ReadState>,
     /// See `ClaudeExtras`.
     extras: Mutex<ClaudeExtras>,
     /// The catalogue Claude answered `list_models` with, as sent. Empty until it answers.
@@ -1165,6 +1169,7 @@ struct ChatProcess {
 /// with nothing left to wake it.
 #[derive(Default)]
 struct TurnQueue {
+    suggestion: prompt_suggestions::Suggestion,
     revision: u64,
     /// Tasks announced through Claude's lifecycle stream, including foreground tasks moved to the background.
     active_tasks: HashSet<String>,
@@ -1353,6 +1358,7 @@ impl Drop for SessionEngineGuard<'_> {
 /// All chat-engine sessions, keyed by VelaTerm session id.
 #[derive(Default)]
 pub struct ChatManager {
+    codex_metadata: Mutex<codex_read_state::MetadataQueue>,
     sessions: Mutex<HashMap<String, Arc<ChatProcess>>>,
     permission_restarts: Mutex<HashSet<String>>,
     auth_change: Mutex<()>,
@@ -1386,6 +1392,33 @@ impl SubmissionFailure {
 }
 
 impl ChatManager {
+    /// Acknowledge only the native revision the client actually displayed.
+    pub fn mark_codex_read(&self, app: &AppCtx, session_id: &str, receipt: &crate::session_state::CodexReadReceipt) {
+        let proc = self.sessions.lock().unwrap().get(session_id).cloned();
+        let bin = if let Some(proc) = proc {
+            if proc.kind != SessionKind::Codex { return; }
+            if proc.alive.load(Ordering::Relaxed) {
+                return codex_read_state::mark_read(app, session_id, &proc, receipt);
+            }
+            proc.bin.clone()
+        } else {
+            let session = {
+                let conn = app.db().conn.lock().unwrap();
+                crate::db::repo::get_session(&conn, session_id).ok().flatten()
+            };
+            let Some(session) = session.filter(|session| session.kind == SessionKind::Codex
+                && session.agent_session_id.as_deref() == Some(&receipt.thread_id)) else { return };
+            crate::agent::executable::for_session(app, &session)
+        };
+        codex_read_state::schedule(app, session_id, &receipt.thread_id, &bin, Some(receipt));
+    }
+
+    pub fn refresh_codex_read(&self, app: &AppCtx, session: &str, thread: &str, bin: &str) {
+        if self.sessions.lock().unwrap().get(session).is_some_and(|proc| proc.alive.load(Ordering::Relaxed)) {
+            return;
+        }
+        codex_read_state::schedule(app, session, thread, bin, None);
+    }
     /// Application exit stops every agent this backend owns and releases its conversation lease.
     pub fn shutdown(&self, app: &AppCtx) {
         self.closing.store(true,Ordering::Relaxed);
@@ -1979,6 +2012,9 @@ impl ChatManager {
         match kind {
             SessionKind::Claude => {
                 cmd.args(protocol::launch_args(resume, fork, model, effort, &mode));
+                if prompt_suggestions::claude_supports(bin) {
+                    cmd.args(["--prompt-suggestions", if prompt_suggestions::enabled(app) { "true" } else { "false" }]);
+                }
                 if let Some(ov) = &plugin_override {
                     if let Some(preamble) = ov.system_preamble.as_deref().filter(|s| !s.trim().is_empty()) {
                         cmd.arg("--append-system-prompt").arg(preamble);
@@ -2213,6 +2249,7 @@ impl ChatManager {
             service_tier: Mutex::new(service_tier),
             personality: Mutex::new(personality),
             codex_turn_error: Mutex::new(None),
+            codex_read_state: Mutex::new(codex_read_state::ReadState::default()),
             extras: Mutex::new(ClaudeExtras { fast_mode, ..ClaudeExtras::default() }),
             claude_models: Mutex::new(Vec::new()),
             // A resumed transcript is already addressable before the provider emits its first user turn.
@@ -3815,7 +3852,7 @@ impl ChatManager {
             return None;
         }
         let list = proc.claude_models.lock().unwrap().clone();
-        (!list.is_empty()).then(|| crate::agent::claude_models::from_live(&list))
+        (!list.is_empty()).then(|| crate::agent::claude_models::with_report(&proc.bin, &list))
     }
 
     /// Use the session's own provider configuration and account when a Codex process is alive.
@@ -4013,6 +4050,7 @@ impl ChatManager {
     pub fn snapshot_window(&self, session_id: &str, window: Option<&ChatWindow>) -> ChatSnapshot {
         let Some(proc) = self.sessions.lock().unwrap().get(session_id).cloned() else {
             return ChatSnapshot {
+                prompt_suggestion: None,
                 user_messages: Some(Vec::new()),
                 positions: HashMap::new(), page_kind: if window.is_some_and(|w|w.control_only) {"control"} else {"full"}, has_more: false, total_rows: 0,
                 submission_receipts: true,
@@ -4092,10 +4130,10 @@ impl ChatManager {
             (selected, positions, timeline.revision, kind, start > 0, total, user_messages)
             }
         };
-        let (queue, turn_started_at, queue_revision) = {
+        let (queue, turn_started_at, queue_revision, prompt_suggestion) = {
             let mut turn = proc.turn.lock().unwrap();
             turn.revision += 1;
-            (turn.waiting.clone(), turn.started_at, turn.revision)
+            (turn.waiting.clone(), turn.started_at, turn.revision, turn.suggestion.text.clone())
         };
         let permissions: Vec<Value> = proc.permissions.lock().unwrap().values().cloned().collect();
         let commands = proc.commands.lock().unwrap().clone();
@@ -4116,6 +4154,7 @@ impl ChatManager {
         let personality = proc.personality.lock().unwrap().clone();
         let extras = proc.extras.lock().unwrap().published();
         ChatSnapshot {
+            prompt_suggestion,
             user_messages,
             positions, page_kind, has_more, total_rows,
             submission_receipts: true,
@@ -4246,6 +4285,7 @@ impl ChatManager {
                 _=>return Err("Conversation rewind is unavailable for this provider".into()),
             }
             // The provider owns the branch mutation. Clients locate a fresh bounded page afterwards.
+            proc.turn.lock().unwrap().suggestion = Default::default();
             proc.timeline.lock().unwrap().replace_all(Vec::new());proc.user_targets.lock().unwrap().clear();
             emit_state(app,session,AgentState::Waiting);
         }
@@ -4350,6 +4390,7 @@ impl ChatManager {
             if !proc.timeline.lock().unwrap().trim_from_user(row_id) {
                 return Err("That user message is no longer in the conversation".to_string());
             }
+            proc.turn.lock().unwrap().suggestion = Default::default();
             emit_state(app, session_id, AgentState::Waiting);
         }
 
@@ -4415,6 +4456,20 @@ impl ChatManager {
         } else if let Some(run) = self.shell_runs.lock().unwrap().remove(session_id) {
             run.abandon();
         }
+        self.finish_process_stop(app, session_id, had_attached)
+    }
+
+    /// A failed submission may outlive the conflict. Never stop an attached replacement.
+    pub fn stop_previous_process(&self, app: &AppCtx, session_id: &str) -> Result<(), String> {
+        self.check_permission_restart(session_id)?;
+        if self.is_alive(session_id) {
+            return Err("An agent is already running. Retry the message without stopping it.".into());
+        }
+        // The ownership lock also protects a concurrent start after the check above.
+        self.finish_process_stop(app, session_id, false)
+    }
+
+    fn finish_process_stop(&self, app: &AppCtx, session_id: &str, had_attached: bool) -> Result<(), String> {
         let stopped_orphan = match super::ownership::stop_previous(app, session_id, CHILD_REAP_TIMEOUT) {
             Ok(stopped) => stopped,
             Err(error) => {
@@ -5731,6 +5786,11 @@ fn handle_line(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, line: &s
         Incoming::ControlResponse { request_id, response, error } => {
             handle_control_response(app, session_id, proc, &request_id, response, error)
         }
+        Incoming::PromptSuggestion(text) => {
+            if proc.kind == SessionKind::Claude {
+                prompt_suggestions::receive(app, session_id, proc, &text);
+            }
+        }
         Incoming::Other => {}
     }
 }
@@ -5930,6 +5990,14 @@ fn handle_codex_response(
     error: Option<String>,
 ) {
     let kind = proc.pending.lock().unwrap().remove(request_id);
+    if kind == Some("read_state_read") {
+        codex_read_state::loaded(app, session_id, proc, request_id, &result, error.as_deref());
+        return;
+    }
+    if kind == Some("read_state_update") {
+        codex_read_state::response(app, session_id, proc, request_id, &result, error.as_deref());
+        return;
+    }
     if auth::response(app, session_id, proc, kind, request_id, &result, error.as_deref()) { return; }
     let sent_mode = proc.codex_permission_state.lock().unwrap().requests.remove(request_id);
     if let Some(waiter) = proc.waiters.lock().unwrap().remove(request_id) {
@@ -6129,6 +6197,9 @@ fn handle_codex_response(
                 .map(str::to_string);
             if !verify_native_identity(app,session_id,proc,&thread_id) { return; }
             remember_codex_thread(app, session_id, proc, &thread_id, model, effort);
+            if kind != Some("thread_start") {
+                codex_read_state::load(proc, &thread_id);
+            }
             proc.ready.store(true, Ordering::Relaxed);
             start_waiting_message(app, session_id, proc);
         }
@@ -6164,6 +6235,10 @@ fn remember_codex_thread(
     model: Option<String>,
     effort: Option<String>,
 ) {
+    if proc.agent_session_id.lock().unwrap().as_deref() != Some(thread_id) {
+        *proc.codex_read_state.lock().unwrap() = codex_read_state::ReadState::default();
+        crate::session_state::set_codex_read_receipt(app, session_id, None);
+    }
     *proc.agent_session_id.lock().unwrap() = Some(thread_id.to_string());
     // A start/resume response describes the thread's stored defaults. Explicit controls supplied by this
     // pane are turn overrides and remain authoritative; otherwise a restarted process would visibly jump
@@ -6249,6 +6324,7 @@ fn adopt_agent_turn(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
         }
         let now = now_ms();
         turn.running = true;
+        turn.suggestion = Default::default();
         turn.started_at = Some(now);
         turn.waking = None;
         now
@@ -6493,6 +6569,11 @@ fn handle_codex_notification(
         return;
     }
     match method {
+        "thread/readState/changed" => {
+            if let Some(thread_id) = params["threadId"].as_str() {
+                codex_read_state::observe(app, session_id, proc, thread_id, &params["readState"]);
+            }
+        }
         "thread/started" => {
             let thread = params.get("thread").unwrap_or(&params);
             if let Some(id) = thread.get("id").and_then(Value::as_str) {
@@ -7173,7 +7254,11 @@ fn handle_turn_end(
             turn.stale_results -= 1;
             return;
         }
-        take_turn_end(app, proc, &mut turn)
+        let end = take_turn_end(app, proc, &mut turn);
+        turn.suggestion = prompt_suggestions::Suggestion::after_turn(
+            proc.kind == SessionKind::Claude && subtype == "success" && !end.interrupted && end.next.is_none() && !end.background,
+        );
+        end
     };
     finish_turn_end(app, session_id, proc, subtype, reported_duration_ms, end);
 }
@@ -7719,6 +7804,7 @@ fn dispatch(
     claim_native_writer(app,proc)?;
     let (turn_started_at, newly_started) = {
         let mut turn = proc.turn.lock().unwrap();
+        turn.suggestion = Default::default();
         match turn.started_at {
             Some(started_at) => (started_at, false),
             None => {
@@ -8260,19 +8346,19 @@ fn handle_control_response(
         );
         return;
     }
-    match kind {
-        Some("list_models") => {
-            let models = response
-                .get("models")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if !models.is_empty() {
-                *proc.claude_models.lock().unwrap() = models;
+    if proc.kind == SessionKind::Claude && matches!(kind, Some("initialize" | "list_models")) {
+        if let Some(models) = response.get("models").and_then(Value::as_array).filter(|m| !m.is_empty()) {
+            let mut current = proc.claude_models.lock().unwrap();
+            if *current != *models {
+                current.clone_from(models);
+                crate::agent::claude_models::remember_reported(&proc.bin, models);
+                drop(current);
                 emit(app, session_id, json!({"type":"models"}));
             }
-            return;
         }
+    }
+    match kind {
+        Some("list_models") => return,
         Some("mcp_set_servers") => {
             // A refused server comes back inside a successful answer, one reason per server name.
             if let Some(message) = mcp_set_servers_error(&response) {
@@ -8576,6 +8662,7 @@ mod tests {
             service_tier: Mutex::new(None),
             personality: Mutex::new(None),
             codex_turn_error: Mutex::new(None),
+            codex_read_state: Mutex::new(codex_read_state::ReadState::default()),
             extras: Mutex::new(ClaudeExtras::default()),
             claude_models: Mutex::new(Vec::new()),
             agent_session_id: Mutex::new(None),
@@ -10805,6 +10892,7 @@ mod tests {
             service_tier: Mutex::new(None),
             personality: Mutex::new(None),
             codex_turn_error: Mutex::new(None),
+            codex_read_state: Mutex::new(codex_read_state::ReadState::default()),
             extras: Mutex::new(ClaudeExtras::default()),
             claude_models: Mutex::new(Vec::new()),
             agent_session_id: Mutex::new(None),
@@ -12695,6 +12783,8 @@ mod tests {
                 child.wait().unwrap();
             }
             assert!(!owner.retire(&app, &sid), "unretired process group must keep ownership active");
+            assert!(app.chat().stop_previous_process(&app, &sid).is_err());
+            assert!(owner.has_live_child());
             drop(owner);
 
             // Reconnect/startup state discovery reports `alive = true` so `Kill Process` is offered.
@@ -12717,7 +12807,11 @@ mod tests {
             } else {
                 None
             };
-            crate::command_core::chat_stop(&app, &sid).unwrap();
+            if kind == SessionKind::Claude {
+                app.chat().stop_previous_process(&app, &sid).unwrap();
+            } else {
+                crate::command_core::chat_stop(&app, &sid).unwrap();
+            }
             drop(_keep_stdin);
             if let Some(handle) = stop_thread { handle.join().unwrap(); }
 
@@ -13024,6 +13118,21 @@ mod tests {
     }
 
     #[test]
+    fn prompt_suggestions_claude_frames_are_not_timeline_rows() {
+        let (app, proc, _reader) = claude_auth_fixture("native-prediction");
+        let line = r#"{"type":"prompt_suggestion","suggestion":"Write the tests","session_id":"claude-original"}"#;
+        assert!(matches!(protocol::parse_line(line), Incoming::PromptSuggestion(text) if text == "Write the tests"));
+        handle_line(&app, "s", &proc, line);
+        assert!(app.chat().snapshot("s").prompt_suggestion.is_none());
+        proc.turn.lock().unwrap().running = true;
+        handle_turn_end(&app, "s", &proc, "success", None);
+        handle_line(&app, "s", &proc, line);
+        let snapshot = app.chat().snapshot("s");
+        assert_eq!(snapshot.prompt_suggestion.as_deref(), Some("Write the tests"));
+        assert_eq!(snapshot.rows.len(), 1);
+    }
+
+    #[test]
     fn claude_question_translation_preserves_wire_identity_and_rejects_late_answers() {
         use crate::agent::translation;
         use std::time::Instant;
@@ -13172,6 +13281,20 @@ mod tests {
         assert!(snapshot.contains("Keep this conversation"));
         proc.child.lock().unwrap().kill().unwrap();
         proc.child.lock().unwrap().wait().unwrap();
+    }
+
+    #[test]
+    fn claude_initial_models_reach_resting_menus_without_a_view_request() {
+        let (app, proc, _reader) = claude_auth_fixture("claude-models-init");
+        let id = proc.request_id("initialize");
+        let response = json!({"commands":[], "models":[
+            {"value":"opus","resolvedModel":"claude-test-future","displayName":"Future"}
+        ]});
+        handle_control_response(&app, "s", &proc, &id, response, None);
+        let models = crate::agent::claude_models::list_for_bin(&proc.bin);
+        proc.child.lock().unwrap().kill().unwrap();
+        proc.child.lock().unwrap().wait().unwrap();
+        assert!(models.iter().any(|m| m.id == "claude-test-future" && m.label == "Future"));
     }
 
     #[test]

@@ -47,6 +47,11 @@ pub(crate) fn run_version(bin: &str, limit: Duration) -> Outcome {
             Err(_) => Outcome::NotStarted,
         };
     }
+    run_probe(bin, "--version", limit)
+}
+
+/// Probe a non-interactive CLI option without letting an unsupported option stall startup.
+pub(crate) fn run_probe(bin: &str, option: &str, limit: Duration) -> Outcome {
     // The ZCode desktop app's binary opens its window when run bare; its bundled agent answers instead.
     let mut command = if super::zcode::desktop_resources(Path::new(bin)).is_some() {
         super::zcode::command(bin)
@@ -54,7 +59,7 @@ pub(crate) fn run_version(bin: &str, limit: Duration) -> Outcome {
         crate::host::command(bin)
     };
     super::executable::prepare_command(&mut command, bin);
-    command.arg("--version").env("NO_COLOR", "1")
+    command.arg(option).env("NO_COLOR", "1")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -65,7 +70,7 @@ pub(crate) fn run_version(bin: &str, limit: Duration) -> Outcome {
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(stdout) = stdout {
-            let _ = stdout.take(16_384).read_to_end(&mut bytes);
+            let _ = stdout.take(65_536).read_to_end(&mut bytes);
         }
         let _ = tx.send(bytes);
     });

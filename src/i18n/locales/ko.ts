@@ -480,6 +480,7 @@ const ko: typeof en = {
   "chat.imageCopy": "이미지 복사",
   "chat.imageSave": "이미지 저장",
   "chat.imageActionFailed": "이미지 작업을 완료하지 못했습니다. 다시 시도해 주세요.",
+  "chat.openInVelaTerm": "VelaTerm에서 열기",
   "chat.openWithDefaultApp": "기본 앱으로 열기",
   "chat.openWithDefaultAppFailed": "기본 앱으로 이 파일을 열 수 없습니다.",
   "clipboard.unresponsive":
@@ -510,6 +511,7 @@ const ko: typeof en = {
   "chat.submission.queued": "대기 중",
   "chat.submission.failed": "전송 실패",
   "chat.submission.unknown": "전송 결과 확인 필요",
+  "chat.submission.stopPreviousAndRetry": "이전 에이전트 중지 후 다시 시도",
   "chat.submission.check": "상태 확인",
   "common.retry": "다시 시도", // Retry
   "common.experimental": "실험 기능",
@@ -3685,6 +3687,9 @@ const ko: typeof en = {
   "tree.gitNoRemote": "원격 저장소 또는 업스트림 브랜치가 설정되어 있지 않습니다.",
   "tree.gitSyncDirtyError": "커밋하지 않은 변경 사항 때문에 이 작업을 진행할 수 없습니다. 먼저 Git 패널에서 커밋하거나 버리세요.",
   "tree.gitSyncFailed": "동기화를 완료하지 못했습니다. 네트워크 연결을 확인하거나 Git 패널을 열어 상태를 확인하세요.",
+  "settings.chatPromptSuggestions": "프롬프트 제안",
+  "settings.chatPromptSuggestionsHint": "Claude Code에서 다음 메시지 제안을 표시합니다. 제안 생성 설정은 다음에 Claude Code를 시작할 때 적용됩니다.",
+  "chat.promptSuggestionHint": "Tab으로 삽입",
 };
 
 export default ko;

@@ -490,6 +490,7 @@ const ru: typeof en = {
   "chat.imageCopy": "Копировать изображение",
   "chat.imageSave": "Сохранить изображение",
   "chat.imageActionFailed": "Не удалось выполнить операцию с изображением. Повторите попытку.",
+  "chat.openInVelaTerm": "Открыть в VelaTerm",
   "chat.openWithDefaultApp": "Открыть в приложении по умолчанию",
   "chat.openWithDefaultAppFailed": "Не удалось открыть этот файл в приложении по умолчанию.",
   "clipboard.unresponsive":
@@ -520,6 +521,7 @@ const ru: typeof en = {
   "chat.submission.queued": "В очереди",
   "chat.submission.failed": "Ошибка отправки",
   "chat.submission.unknown": "Доставка не подтверждена",
+  "chat.submission.stopPreviousAndRetry": "Остановить предыдущего агента и повторить",
   "chat.submission.check": "Проверить статус",
   "common.retry": "Повторить", // Retry
   "common.experimental": "Экспериментальная функция",
@@ -3735,6 +3737,9 @@ const ru: typeof en = {
   "tree.gitNoRemote": "Удалённый репозиторий или отслеживаемая ветка не настроены.",
   "tree.gitSyncDirtyError": "Незафиксированные изменения препятствуют выполнению операции. Сначала зафиксируйте или отмените их на панели Git.",
   "tree.gitSyncFailed": "Не удалось завершить синхронизацию. Проверьте подключение к сети или откройте панель Git.",
+  "settings.chatPromptSuggestions": "Предложения сообщений",
+  "settings.chatPromptSuggestionsHint": "Показывать подсказки для следующего сообщения в Claude Code. Изменения настроек генерации подсказок вступят в силу при следующем запуске Claude Code.",
+  "chat.promptSuggestionHint": "Tab — вставить",
 };
 
 export default ru;

@@ -480,6 +480,7 @@ const zhCN: typeof en = {
   "chat.imageCopy": "复制图片",
   "chat.imageSave": "保存图片",
   "chat.imageActionFailed": "图片操作失败，请重试。",
+  "chat.openInVelaTerm": "在 VelaTerm 中打开",
   "chat.openWithDefaultApp": "使用系统默认程序打开",
   "chat.openWithDefaultAppFailed": "无法使用系统默认程序打开此文件。",
   "clipboard.unresponsive":
@@ -510,6 +511,7 @@ const zhCN: typeof en = {
   "chat.submission.queued": "已排队",
   "chat.submission.failed": "发送失败",
   "chat.submission.unknown": "发送结果待确认",
+  "chat.submission.stopPreviousAndRetry": "停止上一个智能体并重试",
   "chat.submission.check": "确认状态",
   "common.retry": "重试",
   "common.experimental": "实验性功能",
@@ -3639,6 +3641,9 @@ const zhCN: typeof en = {
   "tree.gitNoRemote": "当前未配置远端仓库或上游分支。",
   "tree.gitSyncDirtyError": "工作区存在未提交改动，请先在 Git 面板中提交或丢弃改动。",
   "tree.gitSyncFailed": "同步未能完成，请检查网络连接或打开 Git 面板查看状态。",
+  "settings.chatPromptSuggestions": "提示词建议",
+  "settings.chatPromptSuggestionsHint": "在 Claude Code 中显示下一条消息的建议。建议生成设置的更改将在下次启动 Claude Code 时生效。",
+  "chat.promptSuggestionHint": "Tab 插入",
 };
 
 export default zhCN;

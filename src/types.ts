@@ -428,7 +428,14 @@ export interface Tree {
 }
 
 /** In-memory session runtime state. */
+export interface CodexReadReceipt {
+  threadId: string;
+  revision: string;
+}
+
 export interface SessionRuntime {
+  /** Native unread revision received with the displayed session state. */
+  codexReadReceipt?: CodexReadReceipt | null;
   status: SessionStatus;
   pid?: number;
   /** Process start time in milliseconds, recorded after successful spawn and used by Info for started/uptime. */

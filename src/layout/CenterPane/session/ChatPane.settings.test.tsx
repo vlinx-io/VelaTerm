@@ -80,7 +80,7 @@ beforeEach(() => {
   });
   // Every chip inline: jsdom reports no widths, so nothing folds into a More row and the assertions below
   // can reach every chip directly.
-  useTermStore.setState({ markdownComposer: false, chatModel: "old-model", chatModelByKind: { claude: "old-model" }, chatEffortByModel: {}, runtimes: {}, agentDefaults: {}, composerInlineChips: [...COMPOSER_CHIP_IDS], chatImageMaxMb: 2 });
+  useTermStore.setState({ markdownComposer: false, chatModel: "old-model", chatModelByKind: { claude: "old-model" }, chatEffortByModel: {}, runtimes: {}, agentDefaults: {}, composerInlineChips: [...COMPOSER_CHIP_IDS], chatImageMaxMb: 2, chatPromptSuggestions: true });
   vi.mocked(invoke).mockImplementation((command, args) => {
     if (command === "agent_permission_catalog") {
       const agent = (args as { agent: string }).agent;
@@ -106,6 +106,88 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+it("ignores prompt suggestions outside Claude Code", async () => {
+  const { container } = await mountPane("codex");
+  const input = container.querySelector("textarea")!;
+  act(() => eventCallback({ type: "promptSuggestion", text: "Write the tests" }));
+  expect(input.placeholder).not.toBe("Write the tests");
+  expect(input.title).toBe("");
+});
+
+it("requires Tab to insert a Claude Code suggestion before sending", async () => {
+  const { container } = await mountPane();
+  const input = container.querySelector("textarea")!;
+  act(() => eventCallback({ type: "promptSuggestion", text: "Write the tests" }));
+  expect(input.placeholder).toBe("Write the tests");
+  expect(input.title).toBe("Tab to insert");
+  expect(input.value).toBe("");
+  expect(container.querySelector<HTMLButtonElement>(".sv-send")!.disabled).toBe(true);
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+  expect(input.value).toBe("");
+  expect(input.placeholder).toBe("Write the tests");
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.value).toBe("Write the tests");
+  expect(input.title).toBe("");
+  expect(container.querySelector<HTMLButtonElement>(".sv-send")!.disabled).toBe(false);
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_send", expect.objectContaining({ text: "Write the tests" })));
+  expect(input.placeholder).not.toBe("Write the tests");
+});
+
+it("lets typing override a prediction and never sends it with typed text", async () => {
+  const { container } = await mountPane();
+  const input = container.querySelector("textarea")!;
+  act(() => eventCallback({ type: "promptSuggestion", text: "Write the tests" }));
+  fireEvent.change(input, { target: { value: "My own message" } });
+  expect(input.placeholder).not.toBe("Write the tests");
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_send", expect.objectContaining({ text: "My own message" })));
+});
+
+it("retains a prediction when typing and deleting, when deleting an accepted prediction, and after Escape", async () => {
+  const { container } = await mountPane();
+  const input = container.querySelector("textarea")!;
+  act(() => eventCallback({ type: "promptSuggestion", text: "Edit this" }));
+  fireEvent.change(input, { target: { value: "Accidental typing" } });
+  expect(input.placeholder).not.toBe("Edit this");
+  fireEvent.change(input, { target: { value: "" } });
+  expect(input.placeholder).toBe("Edit this");
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input.placeholder).toBe("Edit this");
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.value).toBe("Edit this");
+  fireEvent.change(input, { target: { value: "" } });
+  expect(input.placeholder).toBe("Edit this");
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.value).toBe("Edit this");
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+});
+
+it("retains a prediction received during typing, replaces it on the next turn and respects the setting", async () => {
+  const { container } = await mountPane();
+  const input = container.querySelector("textarea")!;
+  fireEvent.change(input, { target: { value: "Accidental typing" } });
+  act(() => eventCallback({ type: "promptSuggestion", text: "First suggestion" }));
+  fireEvent.change(input, { target: { value: "" } });
+  expect(input.placeholder).toBe("First suggestion");
+  act(() => {
+    eventCallback({ type: "turnStarted", startedAt: 100 });
+    eventCallback({ type: "turnCompleted" });
+    eventCallback({ type: "promptSuggestion", text: "New suggestion" });
+  });
+  expect(input.placeholder).toBe("New suggestion");
+  act(() => {
+    useTermStore.setState({ chatPromptSuggestions: false });
+    eventCallback({ type: "turnStarted", startedAt: 200 });
+    eventCallback({ type: "turnCompleted" });
+    eventCallback({ type: "promptSuggestion", text: "Hidden prediction" });
+  });
+  expect(input.placeholder).not.toBe("Hidden prediction");
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+});
 
 it("reads an archive range without acquiring a process or replacing its runtime state", async () => {
   const runtime={status:"running" as const,pid:719,startedAt:100,agent:"codex" as const,agentState:"working" as const};
@@ -1207,6 +1289,51 @@ it.each(["chat_start", "chat_send"])("keeps the failed message without overwriti
   expect(screen.getByText("Original draft")).toBeTruthy();
   expect(input.readOnly).toBe(false);
   expect(screen.getByText("Error: Submission failed")).toBeTruthy();
+  expect(screen.queryByText("Stop previous agent and retry")).toBeNull();
+});
+
+it("stops only the previous agent before retrying the original submission", async () => {
+  snapshotOverrides = { running: false };
+  const { container } = await mountPane();
+  const input = container.querySelector<HTMLTextAreaElement>(".sv-box textarea")!;
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  let blocked = true;
+  let stopped!: () => void;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command === "chat_start" && blocked) return Promise.reject(new Error("The previous agent is still running."));
+    if (command === "chat_stop_previous") return new Promise<void>(resolve => {
+      stopped = () => { blocked = false; resolve(); };
+    }) as Promise<never>;
+    return previous(command, args);
+  });
+  fireEvent.change(input, { target: { value: "Continue" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const button = await screen.findByText("Stop previous agent and retry");
+  const messageId = useOutbox.getState().sessions.s[0].id;
+  fireEvent.change(input, { target: { value: "Next draft" } });
+  fireEvent.click(button);
+  const calls = () => vi.mocked(invoke).mock.calls.filter(([cmd]) =>
+    ["chat_start", "chat_stop", "chat_stop_previous", "chat_send"].includes(cmd));
+  expect(calls().map(([cmd]) => cmd)).toEqual(["chat_start", "chat_stop_previous"]);
+  expect(calls()[1][1]).toEqual({ sessionId: "s" });
+  await act(async () => stopped());
+  expect(calls().map(([cmd]) => cmd)).toEqual(["chat_start", "chat_stop_previous", "chat_start", "chat_send"]);
+  expect(calls()[3][1]).toMatchObject({ sessionId: "s", messageId, text: "Continue" });
+  expect(input.value).toBe("Next draft");
+});
+
+it("keeps the failed message when the previous agent cannot be stopped", async () => {
+  snapshotOverrides = { running: false };
+  await mountPane();
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => command === "chat_stop_previous"
+    ? Promise.reject(new Error("The previous agent process did not exit after termination.")) : previous(command, args));
+  act(() => useOutbox.setState({ sessions: { s: [{ id: "blocked", text: "Keep me", images: [], behavior: "queue",
+    status: "failed", error: "The previous agent still owns this native conversation." }] } }));
+  fireEvent.click(await screen.findByText("Stop previous agent and retry"));
+  await screen.findByText(/did not exit after termination/);
+  expect(useOutbox.getState().sessions.s[0]).toMatchObject({ id: "blocked", status: "failed", text: "Keep me" });
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "chat_start" || cmd === "chat_send")).toBe(false);
 });
 
 it("restores steering attachments on failure and clears them on retry", async () => {
@@ -2654,6 +2781,57 @@ it("refreshes Antigravity model catalogue on models-changed events and when reve
   await waitFor(() => expect(screen.getByRole("option", { name: "Gemini 5 Alpha" })).toBeTruthy());
 });
 
+it("refreshes open Claude model catalogue when a background website sync completes", async () => {
+  const listeners = new Map<string, Set<(payload?: unknown) => void>>();
+  vi.mocked(listen).mockImplementation((name, callback) => {
+    let set = listeners.get(name);
+    if (!set) {
+      set = new Set();
+      listeners.set(name, set);
+    }
+    const fn = callback as (payload?: unknown) => void;
+    set.add(fn);
+    return Promise.resolve(() => { set?.delete(fn); });
+  });
+  let synced = false;
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command === "chat_models") {
+      return Promise.resolve(
+        synced
+          ? [
+              { id: "claude-opus-5-6", label: "Opus 5.6", description: "Opus 5.6 · Latest release", effortLevels: ["low", "medium", "high", "xhigh", "max"] },
+              { id: "claude-opus-5-5", label: "Opus 5.5", description: "Opus 5.5 · Previous release", effortLevels: ["low", "medium", "high", "xhigh", "max"] },
+            ]
+          : [
+              { id: "claude-opus-5-5", label: "Opus 5.5", description: "Opus 5.5 · Latest release", effortLevels: ["low", "medium", "high", "xhigh", "max"] },
+            ],
+      ) as Promise<never>;
+    }
+    return previous(command, args);
+  });
+  snapshotOverrides = { running: false, rows: [], model: "claude-opus-5-5" };
+
+  render(
+    <ChatPane session={{ id: "s", projectId: "p", name: "Claude", kind: "claude", engine: "chat", collapsed: false, sortOrder: 0, createdAt: 0 }}
+      area={{}} hidden={false} focused={true} multi={false} onActivate={() => {}} onSplit={() => {}} onClose={() => {}} />,
+  );
+  await waitFor(() => expect(screen.getByRole("option", { name: "Opus 5.5" })).toBeTruthy());
+  expect(screen.queryByRole("option", { name: "Opus 5.6" })).toBeNull();
+  const callsBeforeSync = vi.mocked(invoke).mock.calls.filter(([c]) => c === "chat_models").length;
+
+  await act(async () => {
+    listeners.get("model-catalog://changed")?.forEach((cb) => cb({ refreshing: true, revision: 3 }));
+  });
+  expect(vi.mocked(invoke).mock.calls.filter(([c]) => c === "chat_models").length).toBe(callsBeforeSync);
+
+  synced = true;
+  await act(async () => {
+    listeners.get("model-catalog://changed")?.forEach((cb) => cb({ refreshing: false, revision: 5 }));
+  });
+  await waitFor(() => expect(screen.getByRole("option", { name: "Opus 5.6" })).toBeTruthy());
+});
+
 it("shows a clean localized error without ANSI codes or duplication when Codex fails to resume an active-writer thread", async () => {
   snapshotOverrides = { running: false, rows: [] };
   const { container } = await mountPane("codex");
@@ -3283,6 +3461,36 @@ it("does not render the Markdown chip unless enabled in the toolbar preferences"
   const { container } = await mountPane();
   expect(container.querySelector(".sv-markdown-button")).toBeNull();
   expect(container.querySelector(".sv-markdown-composer")).toBeTruthy();
+});
+
+it("uses native predictions in the Markdown composer without inserting them until accepted", async () => {
+  useTermStore.setState({ markdownComposer: true });
+  const { container } = await mountPane();
+  const host = container.querySelector<HTMLElement>(".sv-markdown-composer")!;
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+  act(() => eventCallback({ type: "promptSuggestion", text: "Write the tests" }));
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  expect(host.title).toBe("Tab to insert");
+  expect(editor.state.doc.toString()).toBe("");
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", keyCode: 13 });
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "chat_send")).toBe(false);
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  act(() => editor.dispatch(editor.state.replaceSelection("x")));
+  expect(host.dataset.placeholder).toBeUndefined();
+  act(() => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length } }));
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  fireEvent.keyDown(editor.contentDOM, { key: "Escape" });
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  fireEvent.keyDown(editor.contentDOM, { key: "Tab" });
+  expect(editor.state.doc.toString()).toBe("Write the tests");
+  expect(host.title).toBe("");
+  expect(editor.state.selection.main.head).toBe("Write the tests".length);
+  act(() => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length } }));
+  expect(host.dataset.placeholder).toBe("Write the tests");
+  fireEvent.keyDown(editor.contentDOM, { key: "Tab" });
+  expect(editor.state.doc.toString()).toBe("Write the tests");
+  fireEvent.keyDown(editor.contentDOM, { key: "Enter", keyCode: 13 });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_send", expect.objectContaining({ text: "Write the tests" })));
 });
 
 it("does not send on the WebKitGTK Enter replay after IME confirmation", async () => {

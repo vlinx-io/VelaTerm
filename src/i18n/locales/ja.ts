@@ -480,6 +480,7 @@ const ja: typeof en = {
   "chat.imageCopy": "画像をコピー",
   "chat.imageSave": "画像を保存",
   "chat.imageActionFailed": "画像の操作に失敗しました。もう一度お試しください。",
+  "chat.openInVelaTerm": "VelaTerm で開く",
   "chat.openWithDefaultApp": "既定のアプリで開く",
   "chat.openWithDefaultAppFailed": "既定のアプリでこのファイルを開けませんでした。",
   "clipboard.unresponsive":
@@ -510,6 +511,7 @@ const ja: typeof en = {
   "chat.submission.queued": "送信待ち",
   "chat.submission.failed": "送信に失敗しました",
   "chat.submission.unknown": "送信結果を確認できません",
+  "chat.submission.stopPreviousAndRetry": "前のエージェントを停止して再試行",
   "chat.submission.check": "状態を確認",
   "common.retry": "再試行", // Retry
   "common.experimental": "実験的機能",
@@ -3702,6 +3704,9 @@ const ja: typeof en = {
   "tree.gitNoRemote": "リモートリポジトリまたは上流ブランチが設定されていません。",
   "tree.gitSyncDirtyError": "未コミットの変更があるため実行できません。先に Git パネルでコミットまたは破棄してください。",
   "tree.gitSyncFailed": "同期を完了できませんでした。ネットワーク接続を確認するか、Git パネルを開いて状態を確認してください。",
+  "settings.chatPromptSuggestions": "プロンプトの提案",
+  "settings.chatPromptSuggestionsHint": "Claude Code で次のメッセージの候補を表示します。候補の生成設定は次回の Claude Code 起動時に反映されます。",
+  "chat.promptSuggestionHint": "Tab で挿入",
 };
 
 export default ja;

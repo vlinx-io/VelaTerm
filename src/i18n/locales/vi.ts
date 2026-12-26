@@ -480,6 +480,7 @@ const vi: typeof en = {
   "chat.imageCopy": "Sao chép ảnh",
   "chat.imageSave": "Lưu ảnh",
   "chat.imageActionFailed": "Không thể hoàn tất thao tác với ảnh. Vui lòng thử lại.",
+  "chat.openInVelaTerm": "Mở trong VelaTerm",
   "chat.openWithDefaultApp": "Mở bằng ứng dụng mặc định",
   "chat.openWithDefaultAppFailed": "Không thể mở tệp này bằng ứng dụng mặc định.",
   "clipboard.unresponsive":
@@ -510,6 +511,7 @@ const vi: typeof en = {
   "chat.submission.queued": "Đã xếp hàng",
   "chat.submission.failed": "Gửi thất bại",
   "chat.submission.unknown": "Chưa xác nhận việc gửi",
+  "chat.submission.stopPreviousAndRetry": "Dừng tác nhân trước và thử lại",
   "chat.submission.check": "Kiểm tra trạng thái",
   "common.retry": "Thử lại",
   "common.experimental": "Thử nghiệm",
@@ -3667,6 +3669,9 @@ const vi: typeof en = {
   "tree.gitNoRemote": "Chưa cấu hình kho từ xa hoặc nhánh thượng nguồn.",
   "tree.gitSyncDirtyError": "Các thay đổi chưa commit đang chặn thao tác này. Vui lòng commit hoặc hủy bỏ chúng trong bảng Git trước.",
   "tree.gitSyncFailed": "Không thể hoàn tất đồng bộ. Vui lòng kiểm tra kết nối mạng hoặc mở bảng Git.",
+  "settings.chatPromptSuggestions": "Gợi ý lời nhắn",
+  "settings.chatPromptSuggestionsHint": "Hiển thị gợi ý cho tin nhắn tiếp theo trong Claude Code. Thay đổi về cách tạo gợi ý sẽ có hiệu lực vào lần khởi động Claude Code tiếp theo.",
+  "chat.promptSuggestionHint": "Tab để chèn",
 };
 
 export default vi;

@@ -707,7 +707,7 @@ svg { display: block; }
   text-align: center;
 }
 .sidebar-rail-sep { width: 18px; height: 1px; flex: none; margin: 4px 0; background: var(--border-strong); }
-.row .live-count { flex: none; margin-left: auto; padding: 0 6px; font-size: var(--ui-fs-xs); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.row .live-count { flex: none; padding: 0 6px; font-size: var(--ui-fs-xs); color: var(--text-faint); font-variant-numeric: tabular-nums; }
 /* Activity bar left of the sidebar: one button per fixed section. The current one carries a straight accent line
    on the bar's left edge, drawn apart from the rounded button so it never bends. */
 .sidebar-rail { flex: none; width: var(--rail-w); display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 0; background: var(--bg-1); border-right: 1px solid var(--border); --icon-scale: 1; }
@@ -741,8 +741,12 @@ svg { display: block; }
 .sidebar-section-empty-title { color: var(--text); font-size: var(--ui-fs-md); font-weight: 600; }
 .sidebar-section-empty-desc { margin-bottom: 12px; text-wrap: pretty; }
 .row.session .nm { font-weight: 400; }
-.row .meta { flex: none; min-width: 22px; justify-content: flex-end; color: var(--text-faint); font-size: var(--ui-fs-xs); opacity: 0; transition: opacity .1s; display: flex; gap: 2px; }
-.row:hover .meta { opacity: 1; }
+.row .meta { flex: none; min-width: 22px; justify-content: flex-end; color: var(--text-faint); font-size: var(--ui-fs-xs); display: flex; gap: 2px; transition: opacity .1s; }
+@media (hover: hover) {
+  .row:not(:hover) .meta:not(:focus-within):not(:has(.add.on)) {
+    position: absolute; right: 7px; opacity: 0; pointer-events: none; transition: none;
+  }
+}
 .row .add { width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center; }
 .row .add:hover { background: var(--bg-active); color: var(--accent); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
@@ -754,7 +758,7 @@ svg { display: block; }
 .st-attention { background: var(--yellow); }
 .st-waiting { background: var(--mag); }
 /* Borderless workflow indicators: cyan waving dots (awaiting children), steady green check (reported),
-   and slate-blue hourglass (standby / awaiting parent). */
+   and slate-blue pause bars (standby / awaiting parent). */
 .status-glyph { width: 14px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
 .st-workflow-children { gap: 2px; color: var(--status-workflow-children); }
 .st-workflow-children i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; display: block; animation: workflow-dot-wave 1.5s ease-in-out infinite; }
@@ -762,6 +766,7 @@ svg { display: block; }
 .st-workflow-children i:nth-child(3) { animation-delay: 0.44s; }
 .st-workflow-reported { color: var(--status-workflow-reported); }
 .st-workflow-standby { color: var(--status-workflow-standby); }
+.status-tooltip { position: fixed; z-index: 1200; max-width: 240px; padding: 4px 8px; border-radius: 5px; background: var(--bg-2); color: var(--text); border: 1px solid var(--border); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28); font-size: var(--ui-fs-xs); line-height: 1.4; white-space: nowrap; pointer-events: none; }
 @keyframes workflow-dot-wave {
   0%, 100% { opacity: 0.35; transform: translateY(0); }
   45%      { opacity: 1;    transform: translateY(-1.5px); }
