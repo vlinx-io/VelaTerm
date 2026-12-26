@@ -23,7 +23,7 @@
 //! calls work the same way: the call creates the row, and the result — which arrives later, in a separate
 //! message — finds it again by tool id.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -251,6 +251,209 @@ impl ChatRow {
     }
 }
 
+/// Baseline of an actively streaming row as of the previous flush, used to emit `O(delta)` append patches
+/// instead of resending the entire accumulated message text every 60 ms.
+#[derive(Clone)]
+enum FlushedRow {
+    Assistant {
+        text: String,
+        utf16_len: usize,
+        model: Option<String>,
+        at: Option<i64>,
+    },
+    Reasoning {
+        text: String,
+        utf16_len: usize,
+    },
+    Shell {
+        command: String,
+        stdout: String,
+        stdout_utf16_len: usize,
+        stderr: String,
+        stderr_utf16_len: usize,
+        at: Option<i64>,
+    },
+}
+
+const MAX_FLUSHED_BASELINES: usize = 8;
+
+impl FlushedRow {
+    fn from_row(row: &ChatRow) -> Option<Self> {
+        match row {
+            ChatRow::Assistant { text, model, at, .. } => Some(Self::Assistant {
+                utf16_len: text.encode_utf16().count(),
+                text: text.clone(),
+                model: model.clone(),
+                at: *at,
+            }),
+            ChatRow::Reasoning { text, .. } => Some(Self::Reasoning {
+                utf16_len: text.encode_utf16().count(),
+                text: text.clone(),
+            }),
+            ChatRow::Shell {
+                command,
+                stdout,
+                stderr,
+                stdout_truncated,
+                stderr_truncated,
+                at,
+                ..
+            } if !stdout_truncated && !stderr_truncated => Some(Self::Shell {
+                command: command.clone(),
+                stdout_utf16_len: stdout.encode_utf16().count(),
+                stdout: stdout.clone(),
+                stderr_utf16_len: stderr.encode_utf16().count(),
+                stderr: stderr.clone(),
+                at: *at,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Build an incremental delta when `row` purely extends this baseline; returns None when a full row
+    /// snapshot is required instead (e.g. non-prefix replacement or head truncation).
+    fn try_delta(&self, row: &ChatRow) -> Option<(Value, Self)> {
+        match (self, row) {
+            (
+                Self::Assistant {
+                    text: prev_text,
+                    utf16_len: prev_u16,
+                    model: prev_model,
+                    at: prev_at,
+                },
+                ChatRow::Assistant {
+                    id,
+                    text,
+                    streaming,
+                    model,
+                    at,
+                    duration_ms,
+                },
+            ) if *at == *prev_at
+                && (model == prev_model || prev_model.is_none())
+                && text.len() >= prev_text.len()
+                && text.starts_with(prev_text.as_str()) =>
+            {
+                let append = &text[prev_text.len()..];
+                let next_u16 = *prev_u16 + append.encode_utf16().count();
+                let mut delta = json!({
+                    "kind": "assistant",
+                    "id": id,
+                    "offset": *prev_u16,
+                    "append": append,
+                    "streaming": *streaming,
+                });
+                if model != prev_model {
+                    if let Some(m) = model {
+                        delta["model"] = json!(m);
+                    }
+                }
+                if let Some(d) = duration_ms {
+                    delta["durationMs"] = json!(d);
+                }
+                Some((
+                    delta,
+                    Self::Assistant {
+                        text: text.clone(),
+                        utf16_len: next_u16,
+                        model: model.clone(),
+                        at: *at,
+                    },
+                ))
+            }
+            (
+                Self::Reasoning {
+                    text: prev_text,
+                    utf16_len: prev_u16,
+                },
+                ChatRow::Reasoning {
+                    id,
+                    text,
+                    streaming,
+                },
+            ) if text.len() >= prev_text.len() && text.starts_with(prev_text.as_str()) => {
+                let append = &text[prev_text.len()..];
+                let next_u16 = *prev_u16 + append.encode_utf16().count();
+                let delta = json!({
+                    "kind": "reasoning",
+                    "id": id,
+                    "offset": *prev_u16,
+                    "append": append,
+                    "streaming": *streaming,
+                });
+                Some((
+                    delta,
+                    Self::Reasoning {
+                        text: text.clone(),
+                        utf16_len: next_u16,
+                    },
+                ))
+            }
+            (
+                Self::Shell {
+                    command: prev_cmd,
+                    stdout: prev_out,
+                    stdout_utf16_len: prev_out_u16,
+                    stderr: prev_err,
+                    stderr_utf16_len: prev_err_u16,
+                    at: prev_at,
+                },
+                ChatRow::Shell {
+                    id,
+                    command,
+                    stdout,
+                    stderr,
+                    stdout_truncated,
+                    stderr_truncated,
+                    output_incomplete,
+                    status,
+                    exit_code,
+                    at,
+                    ..
+                },
+            ) if !stdout_truncated
+                && !stderr_truncated
+                && command == prev_cmd
+                && *at == *prev_at
+                && stdout.len() >= prev_out.len()
+                && stdout.starts_with(prev_out.as_str())
+                && stderr.len() >= prev_err.len()
+                && stderr.starts_with(prev_err.as_str()) =>
+            {
+                let append_out = &stdout[prev_out.len()..];
+                let append_err = &stderr[prev_err.len()..];
+                let next_out_u16 = *prev_out_u16 + append_out.encode_utf16().count();
+                let next_err_u16 = *prev_err_u16 + append_err.encode_utf16().count();
+                let mut delta = json!({
+                    "kind": "shell",
+                    "id": id,
+                    "stdoutOffset": *prev_out_u16,
+                    "appendStdout": append_out,
+                    "stderrOffset": *prev_err_u16,
+                    "appendStderr": append_err,
+                    "outputIncomplete": *output_incomplete,
+                    "status": *status,
+                });
+                if let Some(code) = exit_code {
+                    delta["exitCode"] = json!(*code);
+                }
+                Some((
+                    delta,
+                    Self::Shell {
+                        command: command.clone(),
+                        stdout: stdout.clone(),
+                        stdout_utf16_len: next_out_u16,
+                        stderr: stderr.clone(),
+                        stderr_utf16_len: next_err_u16,
+                        at: *at,
+                    },
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The rows of one conversation, in order, addressable by id.
 #[derive(Default)]
 struct Timeline {
@@ -263,6 +466,9 @@ struct Timeline {
     dirty: Vec<String>,
     /// A destructive timeline change must replace every client copy instead of being merged as row updates.
     replace_pending: bool,
+    /// Bounded LRU of recently flushed streaming rows so consecutive 60 ms ticks emit suffix deltas.
+    flushed: HashMap<String, FlushedRow>,
+    flushed_order: VecDeque<String>,
 }
 
 enum TimelineFlush {
@@ -273,6 +479,45 @@ enum TimelineFlush {
 
 impl Timeline {
     fn wire_window(&self,rows:&[ChatRow]) -> Vec<Value> {rows.iter().map(snapshot_row).collect()}
+
+    fn reset_flushed(&mut self) {
+        self.flushed.clear();
+        self.flushed_order.clear();
+    }
+
+    fn record_flushed(&mut self, id: &str, state: FlushedRow) {
+        if !self.flushed.contains_key(id) {
+            if self.flushed_order.len() >= MAX_FLUSHED_BASELINES {
+                if let Some(evicted) = self.flushed_order.pop_front() {
+                    self.flushed.remove(&evicted);
+                }
+            }
+            self.flushed_order.push_back(id.to_string());
+        }
+        self.flushed.insert(id.to_string(), state);
+    }
+
+    /// Partition dirty rows into full row snapshots (first appearance or non-prefix edit) and compact
+    /// UTF-16-indexed suffix deltas for rows already flushed earlier in the turn.
+    fn partition_wire_rows(&mut self, rows: &[ChatRow]) -> (Vec<Value>, Vec<Value>) {
+        let mut full = Vec::new();
+        let mut deltas = Vec::new();
+        for row in rows {
+            let id = row.id();
+            if let Some((delta, next_state)) = self.flushed.get(id).and_then(|prev| prev.try_delta(row)) {
+                self.record_flushed(id, next_state);
+                deltas.push(delta);
+            } else {
+                if let Some(state) = FlushedRow::from_row(row) {
+                    self.record_flushed(id, state);
+                } else if self.flushed.remove(id).is_some() {
+                    self.flushed_order.retain(|k| k != id);
+                }
+                full.push(snapshot_row(row));
+            }
+        }
+        (full, deltas)
+    }
     fn restore_prefix(&mut self,mut history:Vec<ChatRow>) -> bool {
         if self.reset_revision!=0 {return false;}
         // Native rows already received in this process take precedence over the earlier snapshot.
@@ -430,6 +675,7 @@ impl Timeline {
             self.at.insert(row.id().to_string(), index);
         }
         self.dirty.clear();
+        self.reset_flushed();
         self.revision += 1;
         self.reset_revision = self.revision;
         self.row_versions.clear();
@@ -446,6 +692,7 @@ impl Timeline {
             self.at.insert(row.id().to_string(), idx);
         }
         self.dirty.clear();
+        self.reset_flushed();
         self.revision += 1;
         self.reset_revision = self.revision;
         self.row_versions.clear();
@@ -462,6 +709,7 @@ impl Timeline {
             self.at.insert(row.id().to_string(), index);
         }
         self.dirty.clear();
+        self.reset_flushed();
         self.revision += 1;
         self.reset_revision = self.revision;
         self.row_versions.clear();
@@ -1656,6 +1904,43 @@ impl ChatManager {
         entry.read_only_mode = mode;
     }
 
+    /// Clear any in-memory plugin runtime overrides for a finished or stopped session.
+    pub fn clear_plugin_runtime(&self, session_id: &str) {
+        self.plugin_overrides.lock().unwrap().remove(session_id);
+    }
+
+    /// Whether `session_id` is running under the strict read-only security audit policy.
+    pub fn is_audit_read_only(&self, session_id: &str) -> bool {
+        self.plugin_overrides
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .and_then(|o| o.read_only_mode.as_deref())
+            == Some("audit_read_only")
+    }
+
+    /// Auto-decision gate for hidden `audit_read_only` sessions:
+    /// allows read-only code inspection, read-only `git` commands, and injected plugin MCP tools;
+    /// denies file mutations, arbitrary shell commands, web access, and interactive questions.
+    pub fn audit_read_only_allows_tool(
+        &self,
+        session_id: &str,
+        tool_name: Option<&str>,
+        input: &Value,
+    ) -> bool {
+        let allowed_servers: Vec<String> = self
+            .plugin_extra_mcp_servers(session_id)
+            .into_iter()
+            .filter_map(|s| {
+                s.get("name")
+                    .and_then(Value::as_str)
+                    .map(|n| n.trim().to_ascii_lowercase())
+                    .filter(|n| !n.is_empty())
+            })
+            .collect();
+        audit_read_only_tool_allowed(tool_name, input, &allowed_servers)
+    }
+
     /// Return the private MCP servers configured by a plugin for this session (e.g. for ACP `session/new`).
     pub fn plugin_extra_mcp_servers(&self, session_id: &str) -> Vec<Value> {
         self.plugin_overrides
@@ -2045,6 +2330,14 @@ impl ChatManager {
                             }
                         }
                     }
+                    for server_cfg in &ov.extra_mcp_servers {
+                        if let Some(flag) = format_codex_mcp_config_override(server_cfg) {
+                            cmd.arg("-c").arg(flag);
+                        }
+                    }
+                    if ov.read_only_mode.as_deref() == Some("audit_read_only") {
+                        cmd.arg("-c").arg("mcp_servers.codex-security.enabled=false");
+                    }
                 }
                 cmd.args(crate::agent::codex_models::app_server_args(extra_args));
             }
@@ -2060,18 +2353,41 @@ impl ChatManager {
                     .arg("127.0.0.1");
                 cmd.env("OPENCODE_SERVER_PASSWORD", &password);
                 cmd.env("OPENCODE_SERVER_USERNAME", "opencode");
-                if kind == SessionKind::Deepseek {
-                    // Pin everything OpenCode does on its own (titles, summaries, subagents) to the
-                    // DeepSeek provider; the user's other providers are never part of this conversation.
-                    // The endpoint and key entered in Settings ride along as provider options.
+                let has_plugin_mcp = plugin_override
+                    .as_ref()
+                    .is_some_and(|ov| !ov.extra_mcp_servers.is_empty());
+                let is_audit_ro = plugin_override
+                    .as_ref()
+                    .is_some_and(|ov| ov.read_only_mode.as_deref() == Some("audit_read_only"));
+                let base_deepseek_cfg = if kind == SessionKind::Deepseek {
                     let (base_url, api_key) = crate::agent::deepseek_config::load(
                         app.db(),
                         &crate::command_core::app_identifier(app),
                     );
-                    cmd.env(
-                        crate::agent::inject::OPENCODE_CONFIG_ENV,
-                        deepseek_models::config(model, base_url.as_deref(), api_key.as_deref()),
-                    );
+                    Some(deepseek_models::config(model, base_url.as_deref(), api_key.as_deref()))
+                } else {
+                    None
+                };
+                if has_plugin_mcp || is_audit_ro {
+                    let servers = plugin_override
+                        .as_ref()
+                        .map(|ov| ov.extra_mcp_servers.as_slice())
+                        .unwrap_or(&[]);
+                    if let Ok((cfg_path, cfg_json)) = write_session_opencode_config(
+                        app,
+                        session_id,
+                        base_deepseek_cfg.as_deref(),
+                        servers,
+                        is_audit_ro,
+                    ) {
+                        cmd.env("OPENCODE_CONFIG", cfg_path);
+                        cmd.env(crate::agent::inject::OPENCODE_CONFIG_ENV, cfg_json);
+                    }
+                } else if let Some(ds_cfg) = base_deepseek_cfg {
+                    // Pin everything OpenCode does on its own (titles, summaries, subagents) to the
+                    // DeepSeek provider; the user's other providers are never part of this conversation.
+                    // The endpoint and key entered in Settings ride along as provider options.
+                    cmd.env(crate::agent::inject::OPENCODE_CONFIG_ENV, ds_cfg);
                 } else {
                     // A terminal session injects its own status plugin through this variable; it would report
                     // that session's identity on top of what this engine reports itself.
@@ -5482,7 +5798,8 @@ fn drain_stderr(mut reader:impl std::io::Read,limit:usize,mut publish:impl FnMut
 
 /// Replace the previous process's rows atomically, using the same bounded window as live replacements.
 fn reset_event(proc: &ChatProcess) -> Value {
-    let timeline = proc.timeline.lock().unwrap();
+    let mut timeline = proc.timeline.lock().unwrap();
+    timeline.reset_flushed();
     let start = bounded_window_start(&timeline.rows, timeline.rows.len());
     let rows = &timeline.rows[start..];
     let mut positions: HashMap<_, _> = rows.iter().enumerate()
@@ -5500,7 +5817,7 @@ fn reset_event(proc: &ChatProcess) -> Value {
 
 /// Emit any pending timeline replacement or dirty rows immediately instead of waiting for the 60 ms tick.
 fn flush_timeline_now(app: &AppCtx, session_id: &str, proc: &ChatProcess) {
-    let (flush, revision, positions, mut wire_rows, has_more) = {
+    let (flush, revision, positions, mut wire_rows, wire_deltas, has_more) = {
         let mut timeline = proc.timeline.lock().unwrap();
         let flush = timeline.take_flush();
         if matches!(flush, TimelineFlush::None) {
@@ -5513,11 +5830,21 @@ fn flush_timeline_now(app: &AppCtx, session_id: &str, proc: &ChatProcess) {
             TimelineFlush::None => &[],
         };
         let mut positions: HashMap<_, _> = rows.iter().filter_map(|row| timeline.at.get(row.id()).map(|index| (row.id().to_owned(), *index))).collect();
-        let wire_rows = timeline.wire_window(rows);
-        let has_more = rows.len() < timeline.rows.len() || wire_rows.len() < rows.len()
+        let (wire_rows, wire_deltas) = match &flush {
+            TimelineFlush::Rows(_) => timeline.partition_wire_rows(rows),
+            TimelineFlush::Replace(_) => {
+                timeline.reset_flushed();
+                (timeline.wire_window(rows), Vec::new())
+            }
+            TimelineFlush::None => (Vec::new(), Vec::new()),
+        };
+        let has_more = rows.len() < timeline.rows.len() || (wire_rows.len() + wire_deltas.len()) < rows.len()
             || proc.paged_history_exists();
-        positions.retain(|id, _| wire_rows.iter().any(|row| row["id"].as_str() == Some(id)));
-        (flush, timeline.revision, positions, wire_rows, has_more)
+        positions.retain(|id, _| {
+            wire_rows.iter().any(|row| row["id"].as_str() == Some(id))
+                || wire_deltas.iter().any(|delta| delta["id"].as_str() == Some(id))
+        });
+        (flush, timeline.revision, positions, wire_rows, wire_deltas, has_more)
     };
     let protocol=proc.protocol_version();
     if protocol==2 {
@@ -5525,8 +5852,11 @@ fn flush_timeline_now(app: &AppCtx, session_id: &str, proc: &ChatProcess) {
     }
     match flush {
         TimelineFlush::None => {}
-        TimelineFlush::Rows(_) => {
+        TimelineFlush::Rows(_) if wire_deltas.is_empty() => {
             emit(app, session_id, json!({"type":"rows","positions":positions,"rows":wire_rows,"protocolVersion":protocol,"revision":revision,"epoch":proc.started_at}));
+        }
+        TimelineFlush::Rows(_) => {
+            emit(app, session_id, json!({"type":"rowDelta","positions":positions,"rows":wire_rows,"deltas":wire_deltas,"protocolVersion":protocol,"revision":revision,"epoch":proc.started_at}));
         }
         TimelineFlush::Replace(rows) => {
             emit(app, session_id, json!({"type":"replaceRows","userMessages":super::user_messages::outline(&rows),"positions":positions,"rows":wire_rows,"hasMore":has_more,"protocolVersion":protocol,"revision":revision,"epoch":proc.started_at}));
@@ -8211,7 +8541,283 @@ fn handle_control_request(
         ));
         return;
     }
+    if app.chat().is_audit_read_only(session_id) {
+        let subtype = request.get("subtype").and_then(Value::as_str).unwrap_or("");
+        let input = payload.get("input").cloned().unwrap_or(Value::Null);
+        let allow = subtype == "can_use_tool"
+            && app.chat().audit_read_only_allows_tool(
+                session_id,
+                payload.get("tool_name").and_then(Value::as_str),
+                &input,
+            );
+        let reason = (!allow).then_some(AUDIT_READ_ONLY_DENIED_REASON);
+        let _ = proc.write(&protocol::permission_response(
+            request_id,
+            allow,
+            input,
+            reason,
+            None,
+        ));
+        return;
+    }
     record_permission(app, session_id, proc, request_id.to_string(), payload);
+}
+
+pub(super) const AUDIT_READ_ONLY_DENIED_REASON: &str =
+    "Read-only security audit mode: modifying files, running arbitrary shell commands, or prompting interactively is not permitted.";
+
+fn is_readonly_git_command(cmd_raw: &str) -> bool {
+    let trimmed = cmd_raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Reject any shell chaining, redirection, piping, subshell, or multiline command.
+    if trimmed.contains('\n')
+        || trimmed.contains('\r')
+        || trimmed.contains(';')
+        || trimmed.contains('&')
+        || trimmed.contains('|')
+        || trimmed.contains('>')
+        || trimmed.contains('<')
+        || trimmed.contains('`')
+        || trimmed.contains("$(")
+    {
+        return false;
+    }
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    if parts.first().copied() != Some("git") {
+        return false;
+    }
+    let mut idx = 1;
+    while idx < parts.len() && parts[idx] == "-C" {
+        idx += 2;
+    }
+    matches!(
+        parts.get(idx).copied(),
+        Some("status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "blame")
+    )
+}
+
+pub(crate) fn audit_read_only_tool_allowed(
+    tool_name: Option<&str>,
+    input: &Value,
+    allowed_mcp_servers: &[String],
+) -> bool {
+    let raw_name = tool_name.unwrap_or("").trim();
+    if raw_name.is_empty() {
+        return false;
+    }
+    let lower = raw_name.to_ascii_lowercase();
+
+    // 1. Explicitly allow injected plugin MCP server tools.
+    if lower == "call_mcp_tool" {
+        let server = input
+            .get("ServerName")
+            .or_else(|| input.get("server_name"))
+            .or_else(|| input.get("server"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        if allowed_mcp_servers
+            .iter()
+            .any(|s| server == *s || server == format!("{s}_{s}"))
+        {
+            return true;
+        }
+    }
+    for server in allowed_mcp_servers {
+        if lower.starts_with(&format!("mcp__{server}__"))
+            || lower.starts_with(&format!("{server}_"))
+            || lower.starts_with(&format!("{server}."))
+            || lower.starts_with(&format!("{server}:"))
+            || lower.starts_with(&format!("{server}/"))
+        {
+            return true;
+        }
+    }
+
+    // 2. Allow standard read-only inspection/search tools across CLI agents.
+    if matches!(
+        lower.as_str(),
+        "read"
+            | "read_file"
+            | "readfile"
+            | "view_file"
+            | "view_file_outline"
+            | "view_code_item"
+            | "read_many_files"
+            | "grep"
+            | "grep_search"
+            | "ripgrep"
+            | "search"
+            | "search_files"
+            | "codebase_search"
+            | "file_search"
+            | "glob"
+            | "find"
+            | "find_by_name"
+            | "find_files"
+            | "ls"
+            | "list_dir"
+            | "list_directory"
+            | "list_files"
+            | "read_resource"
+    ) {
+        return true;
+    }
+
+    // 3. Allow shell tools ONLY for single read-only git inspection commands.
+    if matches!(
+        lower.as_str(),
+        "bash" | "shell" | "run_command" | "execute_command" | "terminal" | "command" | "exec"
+    ) {
+        let cmd = input
+            .get("command")
+            .or_else(|| input.get("cmd"))
+            .or_else(|| input.get("CommandLine"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        return is_readonly_git_command(cmd);
+    }
+
+    false
+}
+
+fn format_codex_mcp_config_override(server_cfg: &Value) -> Option<String> {
+    let name = server_cfg.get("name").and_then(Value::as_str)?.trim();
+    let command = server_cfg.get("command").and_then(Value::as_str)?.trim();
+    if name.is_empty() || command.is_empty() {
+        return None;
+    }
+    let args: Vec<String> = server_cfg
+        .get("args")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .filter_map(|s| serde_json::to_string(s).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let env_entries: Vec<String> = server_cfg
+        .get("env")
+        .and_then(Value::as_object)
+        .map(|obj| {
+            obj.iter()
+                .filter_map(|(k, v)| {
+                    let vs = v.as_str()?;
+                    let qv = serde_json::to_string(vs).ok()?;
+                    Some(format!("{k}={qv}"))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let qcmd = serde_json::to_string(command).ok()?;
+    let env_part = if env_entries.is_empty() {
+        String::new()
+    } else {
+        format!(",env={{{}}}", env_entries.join(","))
+    };
+    Some(format!(
+        "mcp_servers.{name}={{command={qcmd},args=[{}]{env_part},startup_timeout_sec=120,tool_timeout_sec=600}}",
+        args.join(",")
+    ))
+}
+
+fn write_session_opencode_config(
+    app: &AppCtx,
+    session_id: &str,
+    base_json: Option<&str>,
+    extra_mcp_servers: &[Value],
+    audit_read_only: bool,
+) -> Result<(std::path::PathBuf, String), String> {
+    let mut root: serde_json::Map<String, Value> = base_json
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    root.entry("$schema".to_string())
+        .or_insert_with(|| json!("https://opencode.ai/config.json"));
+
+    if !extra_mcp_servers.is_empty() {
+        let mut mcp_map = root
+            .get("mcp")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for s in extra_mcp_servers {
+            let Some(name) = s.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            let Some(command) = s.get("command").and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()) else {
+                continue;
+            };
+            let mut cmd_vec = vec![Value::String(command.to_string())];
+            if let Some(args) = s.get("args").and_then(Value::as_array) {
+                for a in args {
+                    if let Some(astr) = a.as_str() {
+                        cmd_vec.push(Value::String(astr.to_string()));
+                    }
+                }
+            }
+            let mut entry = serde_json::Map::new();
+            entry.insert("type".to_string(), json!("local"));
+            entry.insert("command".to_string(), Value::Array(cmd_vec));
+            if let Some(env_obj) = s.get("env").and_then(Value::as_object) {
+                entry.insert("environment".to_string(), Value::Object(env_obj.clone()));
+            }
+            entry.insert("timeout".to_string(), json!(600_000));
+            entry.insert("enabled".to_string(), json!(true));
+            mcp_map.insert(name.to_string(), Value::Object(entry));
+        }
+        root.insert("mcp".to_string(), Value::Object(mcp_map));
+    }
+
+    if audit_read_only {
+        root.insert(
+            "permission".to_string(),
+            json!({
+                "*": "allow",
+                "edit": "deny",
+                "write": "deny",
+                "patch": "deny",
+                "multiedit": "deny",
+                "webfetch": "deny",
+                "websearch": "deny",
+                "external_directory": "allow",
+                "bash": {
+                    "*": "deny",
+                    "git status*": "allow",
+                    "git diff*": "allow",
+                    "git log*": "allow",
+                    "git show*": "allow",
+                    "git rev-parse*": "allow",
+                    "git ls-files*": "allow",
+                    "git blame*": "allow",
+                    "git -C * status*": "allow",
+                    "git -C * diff*": "allow",
+                    "git -C * log*": "allow",
+                    "git -C * show*": "allow",
+                    "git -C * rev-parse*": "allow",
+                    "git -C * ls-files*": "allow",
+                    "git -C * blame*": "allow"
+                }
+            }),
+        );
+    }
+
+    let rendered = serde_json::to_string(&Value::Object(root)).map_err(|e| e.to_string())?;
+    let base_dir = app
+        .data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("plugin-session-configs");
+    std::fs::create_dir_all(&base_dir).map_err(|e| e.to_string())?;
+    let safe_id: String = session_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let path = base_dir.join(format!("opencode-{safe_id}.json"));
+    std::fs::write(&path, &rendered).map_err(|e| e.to_string())?;
+    Ok((path, rendered))
 }
 
 fn delegated_permission_item(
@@ -14816,5 +15422,60 @@ mod tests {
 
         stuck.simulate_unreapable.store(false, Ordering::Relaxed);
         stuck_stop.simulate_unreapable.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn streaming_flushes_emit_linear_utf16_row_deltas_instead_of_quadratic_full_rows() {
+        let app = ctx("streaming-row-deltas");
+        let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = events.clone();
+        let _un = app.listen("chat://event/s", move |payload| {
+            if let Ok(value) = serde_json::from_str::<Value>(payload) {
+                seen.lock().unwrap().push(value);
+            }
+        });
+        let proc = inert_process(SessionKind::Antigravity);
+        let mut built = String::new();
+        let paragraph = "Streaming incremental response body over a constrained VPN SSH tunnel without repeating prior paragraphs. ";
+        for step in 0..40 {
+            built.push_str(&format!("chunk-{step} 🚀 汉字 {paragraph}\n"));
+            proc.timeline.lock().unwrap().upsert(ChatRow::Assistant {
+                id: "a1".into(),
+                text: built.clone(),
+                streaming: step < 39,
+                model: Some("gemini".into()),
+                at: Some(1_700_000_000_000),
+                duration_ms: None,
+            });
+            flush_timeline_now(&app, "s", &proc);
+        }
+        proc.timeline.lock().unwrap().finish_latest_turn(4321);
+        flush_timeline_now(&app, "s", &proc);
+
+        let emitted = events.lock().unwrap().clone();
+        assert_eq!(emitted.len(), 41);
+        assert_eq!(emitted[0]["type"], "rows");
+        let mut reconstructed = emitted[0]["rows"][0]["text"].as_str().unwrap().to_string();
+        let mut total_wire_bytes = serde_json::to_vec(&emitted[0]).unwrap().len();
+        for frame in &emitted[1..] {
+            assert_eq!(frame["type"], "rowDelta");
+            assert!(frame["rows"].as_array().unwrap().is_empty());
+            let delta = &frame["deltas"][0];
+            assert_eq!(delta["id"], "a1");
+            assert!(delta.get("model").is_none(), "unchanged model metadata should not repeat on every 60ms delta");
+            assert_eq!(delta["offset"].as_u64().unwrap() as usize, reconstructed.encode_utf16().count());
+            reconstructed.push_str(delta["append"].as_str().unwrap());
+            total_wire_bytes += serde_json::to_vec(frame).unwrap().len();
+        }
+        assert_eq!(reconstructed, built);
+        assert_eq!(emitted[40]["deltas"][0]["streaming"], false);
+        assert_eq!(emitted[40]["deltas"][0]["durationMs"], 4321);
+        let quadratic_wire_bytes = (1..=40).map(|k| built.len() * k / 40 + 180).sum::<usize>() + built.len() + 180;
+        assert!(
+            total_wire_bytes <= built.len() + emitted.len() * 220 && total_wire_bytes * 5 < quadratic_wire_bytes,
+            "40 incremental flushes should stay linear (<= text + envelope overhead and < 20% of quadratic resend {quadratic_wire_bytes}), got {total_wire_bytes} bytes for {} bytes",
+            built.len()
+        );
+        let _ = proc.child.lock().unwrap().wait();
     }
 }

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { registerRowPositions, type ChatRow, type ChatSnapshot } from "../../../ipc/chat";
-import { cacheChat, cachedChat, clearChatCache, mergeRows, reconcileChat, limitHistoryWindow } from "./chatCache";
+import { applyChatRowDeltas, cacheChat, cachedChat, clearChatCache, mergeRows, reconcileChat, limitHistoryWindow } from "./chatCache";
 
 const row = (id: string, position: number): ChatRow => {
   const value: ChatRow = { kind: "user", id, text: id };
@@ -148,4 +148,56 @@ it("keeps a full collapsed turn beyond 240 raw rows when visibleIds excludes hid
   expect(window.rows).toHaveLength(322);
   expect(window.droppedBefore).toBe(false);
   expect(window.droppedAfter).toBe(false);
+});
+
+it("applies UTF-16 streaming row deltas, deduplicates mid-flush snapshot overlaps, and flags missed-frame gaps", () => {
+  const initial: ChatRow = { kind: "assistant", id: "a-1", text: "Hi 🚀", streaming: true };
+  registerRowPositions([initial], { "a-1": 1 });
+
+  // `"Hi 🚀".length` is 5 in UTF-16 code units (surrogate pair counts as 2).
+  const step1 = applyChatRowDeltas([initial], [
+    { kind: "assistant", id: "a-1", offset: 5, append: " 世界", streaming: true },
+  ]);
+  expect(step1.complete).toBe(true);
+  expect(step1.rows[0]).toMatchObject({ kind: "assistant", id: "a-1", text: "Hi 🚀 世界", streaming: true });
+
+  // Mid-flush snapshot already captured `"Hi 🚀 世"` (length 7) while flusher emits offset 5 + `" 世界!"` (end 9).
+  const midSnapshot: ChatRow = { kind: "assistant", id: "a-1", text: "Hi 🚀 世", streaming: true };
+  const deduped = applyChatRowDeltas([midSnapshot], [
+    { kind: "assistant", id: "a-1", offset: 5, append: " 世界!", streaming: false, durationMs: 1200 },
+  ]);
+  expect(deduped.complete).toBe(true);
+  expect(deduped.rows[0]).toMatchObject({
+    kind: "assistant",
+    id: "a-1",
+    text: "Hi 🚀 世界!",
+    streaming: false,
+    durationMs: 1200,
+  });
+
+  // Gap (`curLen = 5 < offset = 10`) reports `complete: false` without corrupting existing text.
+  const gapped = applyChatRowDeltas([initial], [
+    { kind: "assistant", id: "a-1", offset: 10, append: "tail", streaming: true },
+  ]);
+  expect(gapped.complete).toBe(false);
+  expect(gapped.rows[0]).toBe(initial);
+
+  // `reconcileChat` replays buffered `rowDelta` frames over an in-flight snapshot baseline.
+  const baseline = {
+    startedAt: 100,
+    rowsRevision: 5,
+    rows: [initial],
+    queue: [],
+  } as unknown as ChatSnapshot;
+  const reconciled = reconcileChat(baseline, [], [
+    {
+      type: "rowDelta",
+      epoch: 100,
+      revision: 8,
+      rows: [],
+      deltas: [{ kind: "assistant", id: "a-1", offset: 5, append: " done", streaming: false }],
+    },
+  ]);
+  expect(reconciled.rowsRevision).toBe(8);
+  expect(reconciled.rows[0]).toMatchObject({ text: "Hi 🚀 done", streaming: false });
 });

@@ -1423,6 +1423,27 @@ fn sync_interactions(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, li
             let _ = resolve(proc, &id, answer);
             continue;
         }
+        if app.chat().is_audit_read_only(session_id) {
+            let allow = card["_zcodeKind"] == "permission"
+                && app.chat().audit_read_only_allows_tool(
+                    session_id,
+                    card.get("tool_name").and_then(Value::as_str),
+                    card.get("input").unwrap_or(&Value::Null),
+                );
+            let answer = if allow {
+                json!({"optionId": "allowOnce"})
+            } else {
+                wire::interaction_answer(
+                    &card,
+                    false,
+                    None,
+                    Some(super::AUDIT_READ_ONLY_DENIED_REASON),
+                    None,
+                )
+            };
+            let _ = resolve(proc, &id, answer);
+            continue;
+        }
         if bypass(proc) && card["_zcodeKind"] == "permission" {
             let _ = resolve(proc, &id, json!({"optionId": "allowOnce"}));
             continue;

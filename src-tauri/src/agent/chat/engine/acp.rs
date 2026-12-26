@@ -1810,6 +1810,19 @@ fn handle_request(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: V
     }
     match method {
         "session/request_permission" => {
+            if app.chat().is_audit_read_only(session_id) {
+                let card = format!("acp-{}", wire::id_key(&id));
+                let payload = wire::permission_payload(proc.kind, &card, &params, Some(&proc.acp.lock().unwrap().mapper));
+                let allow = !wire::is_antigravity_interaction_question(proc.kind, &params)
+                    && app.chat().audit_read_only_allows_tool(
+                        session_id,
+                        payload.get("tool_name").and_then(Value::as_str),
+                        payload.get("input").unwrap_or(&Value::Null),
+                    );
+                let option = wire::choose_option(params.get("options"), allow, None);
+                let _ = proc.write(&wire::permission_outcome(&id, option.as_deref()));
+                return;
+            }
             if proc.mode.lock().unwrap().as_str() == "bypassPermissions"
                 && !wire::is_antigravity_interaction_question(proc.kind, &params)
             {
@@ -1836,6 +1849,17 @@ fn handle_request(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: V
             // so the user still answers questions instead of auto-submitting empty forms.
             let card = format!("acp-elicit-{}", wire::id_key(&id));
             let payload = wire::elicitation_payload(proc.kind, &card, &params);
+            if app.chat().is_audit_read_only(session_id) {
+                let _ = proc.write(&wire::elicitation_outcome(
+                    &id,
+                    &payload,
+                    &params,
+                    false,
+                    None,
+                    Some(super::AUDIT_READ_ONLY_DENIED_REASON),
+                ));
+                return;
+            }
             if crate::agent::plan_execute::intercepts_user_question(
                 app,
                 session_id,
@@ -1866,6 +1890,10 @@ fn handle_request(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: V
                 let _ = proc.write(&wire::error_response(&id, -32602, "Invalid cursor/ask_question request"));
                 return;
             };
+            if app.chat().is_audit_read_only(session_id) {
+                let _ = proc.write(&wire::cursor_ask_question_outcome(&id, &payload, false, None));
+                return;
+            }
             if crate::agent::plan_execute::intercepts_user_question(
                 app,
                 session_id,

@@ -1,6 +1,6 @@
-import type { ChatEvent, ChatRow, ChatSnapshot } from "../../../ipc/chat";
+import type { ChatEvent, ChatRow, ChatRowDelta, ChatSnapshot } from "../../../ipc/chat";
 
-import { chatRowPosition } from "../../../ipc/chat";
+import { chatRowPosition, inheritChatRowContext, registerRowPositions } from "../../../ipc/chat";
 import { t } from "../../../i18n";
 
 const cache = new Map<string, ChatSnapshot>();
@@ -140,6 +140,81 @@ export function mergeRows(base: ChatRow[], incoming: ChatRow[], retainWindow = f
   });
 }
 
+/**
+ * Apply UTF-16-offset suffix deltas onto `base`. Handles mid-flush snapshot overlaps (`offset < curLen <= end`)
+ * without duplicating characters, and returns `complete: false` if an earlier frame was missed so the caller
+ * can recover with an incremental `chat_snapshot({ since })`.
+ */
+export function applyChatRowDeltas(
+  base: ChatRow[],
+  deltas: ChatRowDelta[],
+  positions?: Record<string, number>,
+  parked = false,
+): { rows: ChatRow[]; complete: boolean } {
+  if (deltas.length === 0) return { rows: base, complete: true };
+  const next = [...base];
+  const indexById = new Map(next.map((row, idx) => [row.id, idx]));
+  for (const delta of deltas) {
+    const idx = indexById.get(delta.id);
+    if (idx === undefined) {
+      if (parked) continue;
+      return { rows: base, complete: false };
+    }
+    const cur = next[idx];
+    if (delta.kind === "assistant") {
+      if (cur.kind !== "assistant") return { rows: base, complete: false };
+      const curLen = cur.text.length;
+      const endLen = delta.offset + delta.append.length;
+      if (curLen < delta.offset || curLen > endLen) return { rows: base, complete: false };
+      const suffix = curLen === delta.offset ? delta.append : delta.append.slice(curLen - delta.offset);
+      const patched = inheritChatRowContext(cur, {
+        ...cur,
+        text: cur.text + suffix,
+        streaming: delta.streaming,
+        ...(delta.model !== undefined ? { model: delta.model } : {}),
+        ...(delta.durationMs !== undefined ? { durationMs: delta.durationMs } : {}),
+      });
+      registerRowPositions([patched], positions);
+      next[idx] = patched;
+    } else if (delta.kind === "reasoning") {
+      if (cur.kind !== "reasoning") return { rows: base, complete: false };
+      const curLen = cur.text.length;
+      const endLen = delta.offset + delta.append.length;
+      if (curLen < delta.offset || curLen > endLen) return { rows: base, complete: false };
+      const suffix = curLen === delta.offset ? delta.append : delta.append.slice(curLen - delta.offset);
+      const patched = inheritChatRowContext(cur, {
+        ...cur,
+        text: cur.text + suffix,
+        streaming: delta.streaming,
+      });
+      registerRowPositions([patched], positions);
+      next[idx] = patched;
+    } else if (delta.kind === "shell") {
+      if (cur.kind !== "shell") return { rows: base, complete: false };
+      const outLen = cur.stdout.length;
+      const outEnd = delta.stdoutOffset + delta.appendStdout.length;
+      const errLen = cur.stderr.length;
+      const errEnd = delta.stderrOffset + delta.appendStderr.length;
+      if (outLen < delta.stdoutOffset || outLen > outEnd || errLen < delta.stderrOffset || errLen > errEnd) {
+        return { rows: base, complete: false };
+      }
+      const outSuffix = outLen === delta.stdoutOffset ? delta.appendStdout : delta.appendStdout.slice(outLen - delta.stdoutOffset);
+      const errSuffix = errLen === delta.stderrOffset ? delta.appendStderr : delta.appendStderr.slice(errLen - delta.stderrOffset);
+      const patched = inheritChatRowContext(cur, {
+        ...cur,
+        stdout: cur.stdout + outSuffix,
+        stderr: cur.stderr + errSuffix,
+        outputIncomplete: delta.outputIncomplete,
+        status: delta.status,
+        ...(delta.exitCode !== undefined ? { exitCode: delta.exitCode } : {}),
+      });
+      registerRowPositions([patched], positions);
+      next[idx] = patched;
+    }
+  }
+  return { rows: next, complete: true };
+}
+
 /** Events are already visible. Replay their newer state over the late baseline in one commit. */
 export function reconcileChat(snapshot: ChatSnapshot, current: ChatRow[], events: ChatEvent[], preserveIds?: ReadonlySet<string>): ChatSnapshot {
   let result = { ...snapshot, rows: snapshot.pageKind === "delta" ? mergeRows(current, snapshot.rows, false, preserveIds) : snapshot.rows };
@@ -151,7 +226,7 @@ export function reconcileChat(snapshot: ChatSnapshot, current: ChatRow[], events
     if (event.type === "turnCompleted") { result = { ...result, turnStartedAt: undefined }; continue; }
     if (event.type === "process") { result = { ...result, running: true, pid: event.pid }; continue; }
     if (event.type === "exited") { result = { ...result, running: false, turnStartedAt: undefined }; continue; }
-    if (event.type !== "rows" && event.type !== "replaceRows" && event.type !== "queued" && event.type !== "reset") continue;
+    if (event.type !== "rows" && event.type !== "rowDelta" && event.type !== "replaceRows" && event.type !== "queued" && event.type !== "reset") continue;
     const epoch = event.epoch ?? result.startedAt;
     if (epoch !== undefined && result.startedAt !== undefined && epoch < result.startedAt) continue;
     if (epoch !== undefined && epoch !== result.startedAt) {
@@ -172,6 +247,16 @@ export function reconcileChat(snapshot: ChatSnapshot, current: ChatRow[], events
     if (event.type === "queued") {
       if (event.revision === undefined || event.revision > (result.queueRevision ?? -1)) {
         result = { ...result, queue: event.items, queueRevision: event.revision };
+      }
+    } else if (event.type === "rowDelta") {
+      if (event.revision === undefined || event.revision > (result.rowsRevision ?? -1)) {
+        const merged = event.rows.length > 0
+          ? mergeRows(result.rows, event.rows, result.hasMore ?? false, preserveIds)
+          : result.rows;
+        const applied = applyChatRowDeltas(merged, event.deltas, event.positions, Boolean(result.hasNewer));
+        if (applied.complete) {
+          result = { ...result, rows: applied.rows, rowsRevision: event.revision };
+        }
       }
     } else if (event.revision === undefined || event.revision > (result.rowsRevision ?? -1)) {
       if (event.type === "replaceRows") result = { ...result, userMessages: event.userMessages ?? [] };

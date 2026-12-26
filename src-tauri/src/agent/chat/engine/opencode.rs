@@ -986,6 +986,19 @@ fn permission_asked(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, pro
     let owner = props.get("sessionID").and_then(Value::as_str).map(str::to_string)
         .or_else(|| root_session(proc).ok()).unwrap_or_default();
     payload["_opencodeSessionId"] = json!(owner);
+    if app.chat().is_audit_read_only(session_id) {
+        let allow = app.chat().audit_read_only_allows_tool(
+            session_id,
+            payload.get("tool_name").and_then(Value::as_str),
+            payload.get("input").unwrap_or(&Value::Null),
+        );
+        if let Ok(server) = server(proc) {
+            let reply = if allow { "once" } else { "reject" };
+            if server.permission_reply(&owner, id, reply).is_ok() {
+                return;
+            }
+        }
+    }
     // Bypass answers for the person, the way OpenCode's own `--auto` does: everything not denied by
     // configuration runs. Questions are not permissions and are still asked.
     if proc.mode.lock().unwrap().as_str() == "bypassPermissions" {
@@ -1001,11 +1014,13 @@ fn permission_asked(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, pro
 fn question_asked(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, props: &Value) {
     let Some(payload) = wire::question_payload(props, display_name(proc.kind)) else { return };
     let id = payload["id"].as_str().unwrap_or("").to_string();
-    if crate::agent::plan_execute::intercepts_user_question(
-        app,
-        session_id,
-        payload.get("tool_name").and_then(Value::as_str),
-    ) {
+    if app.chat().is_audit_read_only(session_id)
+        || crate::agent::plan_execute::intercepts_user_question(
+            app,
+            session_id,
+            payload.get("tool_name").and_then(Value::as_str),
+        )
+    {
         if let Ok(server) = server(proc) {
             let _ = server.post(&format!("/question/{id}/reject"), None);
         }

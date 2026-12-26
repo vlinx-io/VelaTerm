@@ -627,11 +627,42 @@ export function extrasOf(snapshot: ChatSnapshot): ChatExtras {
   };
 }
 
+/** Incremental suffix update for a streaming conversation row, indexed by UTF-16 code-unit offset. */
+export type ChatRowDelta =
+  | {
+      kind: "assistant";
+      id: string;
+      offset: number;
+      append: string;
+      streaming: boolean;
+      model?: string;
+      durationMs?: number;
+    }
+  | {
+      kind: "reasoning";
+      id: string;
+      offset: number;
+      append: string;
+      streaming: boolean;
+    }
+  | {
+      kind: "shell";
+      id: string;
+      stdoutOffset: number;
+      appendStdout: string;
+      stderrOffset: number;
+      appendStderr: string;
+      outputIncomplete: boolean;
+      status: Extract<ChatRow, { kind: "shell" }>["status"];
+      exitCode?: number;
+    };
+
 /** What arrives on a session's chat channel. */
 export type ChatEvent =
   | { type: "promptSuggestion"; text: string }
   | { type: "historyReadError"; message: string }
   | { type: "rows"; protocolVersion?: 1 | 2; positions?: Record<string, number>; rows: ChatRow[]; revision?: number; epoch?: number }
+  | { type: "rowDelta"; protocolVersion?: 1 | 2; positions?: Record<string, number>; rows: ChatRow[]; deltas: ChatRowDelta[]; revision?: number; epoch?: number }
   /** A rewind removed rows. Replace rather than merge so every connected view drops the same tail. */
   | { type: "replaceRows"; protocolVersion?: 1 | 2; userMessages?: ChatUserMessage[]; positions?: Record<string, number>; rows: ChatRow[]; revision?: number; epoch?: number; hasMore?: boolean }
   /** A new process took over; its restored history replaces the previous timeline atomically. */
@@ -1060,7 +1091,7 @@ export function onChatEvent(
 ): Promise<UnlistenFn> {
   return listen<ChatEvent>(`chat://event/${sessionId}`, event => {
     if (event.type === "historyReadError") event = { ...event, message: mapBackendError(event.message) };
-    if ((event.type === "rows" || event.type === "replaceRows" || event.type === "reset") && event.rows) {
+    if ((event.type === "rows" || event.type === "rowDelta" || event.type === "replaceRows" || event.type === "reset") && event.rows && event.rows.length > 0) {
       registerRowPositions(event.rows, event.positions);
       registerSnapshotImages(`${sessionId}\u0000${event.epoch ?? "live"}`, sessionId, event.rows);
       registerToolDetails(sessionId, event.epoch, event.rows, event.protocolVersion);

@@ -140,6 +140,15 @@ fn dispatch_method(
             require_perm(manifest, "projects")?;
             handle_projects_list_skills(app, args)
         }
+        // ── Agents domain ──
+        "agents.catalog" => {
+            require_perm(manifest, "sessions")?;
+            handle_agents_catalog(app)
+        }
+        "agents.models" => {
+            require_perm(manifest, "sessions")?;
+            handle_agents_models(app, args)
+        }
         // ── Sessions domain ──
         "sessions.create_hidden_or_project" => {
             require_perm(manifest, "sessions")?;
@@ -159,11 +168,26 @@ fn dispatch_method(
             app.chat().interrupt(app, sid).map_err(|e| (400, e))?;
             Ok(json!({ "ok": true }))
         }
+        "sessions.stop" => {
+            require_perm(manifest, "sessions")?;
+            let sid = req_str(args, "sessionId")?;
+            let _ = app.chat().stop(app, sid);
+            app.chat().clear_plugin_runtime(sid);
+            Ok(json!({ "ok": true }))
+        }
         "sessions.snapshot" => {
             require_perm(manifest, "sessions")?;
             let sid = req_str(args, "sessionId")?;
             let snap = app.chat().snapshot(sid);
-            serde_json::to_value(snap).map_err(|e| (500, e.to_string()))
+            let alive = app.chat().is_alive(sid);
+            let turn_in_progress = app.chat().turn_in_progress(sid);
+            let mut val = serde_json::to_value(&snap).map_err(|e| (500, e.to_string()))?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("alive".to_string(), json!(alive));
+                obj.insert("turnInProgress".to_string(), json!(turn_in_progress));
+                obj.insert("queuedCount".to_string(), json!(snap.queue.len()));
+            }
+            Ok(val)
         }
         "sessions.read_last_reply" => {
             require_perm(manifest, "sessions")?;
@@ -243,6 +267,60 @@ fn ensure_plugin_collection(app: &AppCtx, plugin_id: &str) -> Result<String, (u1
     )
     .map_err(|e| (500, format!("Failed ensuring plugin collection: {e}")))?;
     Ok(collection_id)
+}
+
+fn agent_supports_audit_mcp(kind: SessionKind) -> bool {
+    kind.supports_chat() && !matches!(kind, SessionKind::Pi | SessionKind::Omp)
+}
+
+fn handle_agents_catalog(app: &AppCtx) -> Result<Value, (u16, String)> {
+    let raw = crate::agent::managed::catalog(app).map_err(|e| (500, e))?;
+    let launch_opts = crate::agent::launch_options::catalog();
+    let mut enriched = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let kind = SessionKind::from_db(&entry.agent);
+        let effort_levels: Vec<&str> = launch_opts
+            .iter()
+            .find(|o| o.id == kind)
+            .map(|o| o.effort_levels.clone())
+            .unwrap_or_default();
+        let mut val = serde_json::to_value(&entry).map_err(|e| (500, e.to_string()))?;
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("supportsChat".to_string(), json!(kind.supports_chat()));
+            obj.insert(
+                "supportsAuditMcp".to_string(),
+                json!(agent_supports_audit_mcp(kind)),
+            );
+            obj.insert("effortLevels".to_string(), json!(effort_levels));
+        }
+        enriched.push(val);
+    }
+    Ok(json!({ "agents": enriched }))
+}
+
+fn handle_agents_models(app: &AppCtx, args: &Value) -> Result<Value, (u16, String)> {
+    let raw_agent = req_str(args, "agent")?;
+    let kind = SessionKind::from_db(raw_agent);
+    if matches!(kind, SessionKind::Terminal | SessionKind::Browser) || kind.as_str() != raw_agent.trim().to_ascii_lowercase() {
+        return Err((400, format!("Unsupported agent id: {raw_agent}")));
+    }
+    let cwd = args
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let context = crate::agent::launch_models::Context {
+        cwd,
+        ..Default::default()
+    };
+    let catalog = crate::agent::launch_models::list(app, kind, &context)
+        .map_err(|e| (502, e))?;
+    Ok(json!({
+        "agent": kind.as_str(),
+        "models": catalog.models,
+        "effortLevels": catalog.effort_levels,
+    }))
 }
 
 fn handle_projects_list(app: &AppCtx) -> Result<Value, (u16, String)> {
@@ -912,6 +990,53 @@ mod tests {
         let listed = dispatch_method(&ctx, "bots", &full_manifest, "projects.list", &json!({})).unwrap();
         let projects = listed["projects"].as_array().unwrap();
         assert!(!projects.iter().any(|p| p["id"] == json!("vlx-system-plugin-bots")));
+
+        // agents.catalog is gated by `sessions` and returns VelaTerm's resolved agent runtimes.
+        let denied_agents =
+            dispatch_method(&ctx, "bots", &denied_manifest, "agents.catalog", &json!({})).unwrap_err();
+        assert_eq!(denied_agents.0, 403);
+        let catalog =
+            dispatch_method(&ctx, "bots", &full_manifest, "agents.catalog", &json!({})).unwrap();
+        let agents = catalog["agents"].as_array().unwrap();
+        for expected in ["codex", "claude", "opencode", "antigravity", "deepseek", "copilot", "cursor", "zcode"] {
+            let entry = agents
+                .iter()
+                .find(|a| a["agent"] == json!(expected))
+                .unwrap_or_else(|| panic!("agents.catalog should include {expected}"));
+            assert_eq!(entry["supportsChat"], json!(true));
+            assert_eq!(entry["supportsAuditMcp"], json!(true));
+        }
+        if let Some(pi) = agents.iter().find(|a| a["agent"] == json!("pi")) {
+            assert_eq!(pi["supportsAuditMcp"], json!(false));
+        }
+
+        // audit_read_only tool policy: allows read/search, readonly git, and injected MCP; denies mutations/shell.
+        let allowed_mcp = vec!["cs".to_string()];
+        assert!(crate::agent::chat::engine::audit_read_only_tool_allowed(
+            Some("mcp__cs__create_finding"),
+            &json!({}),
+            &allowed_mcp,
+        ));
+        assert!(crate::agent::chat::engine::audit_read_only_tool_allowed(
+            Some("read_file"),
+            &json!({"path": "src/main.rs"}),
+            &allowed_mcp,
+        ));
+        assert!(crate::agent::chat::engine::audit_read_only_tool_allowed(
+            Some("bash"),
+            &json!({"command": "git -C /tmp/repo diff HEAD~1"}),
+            &allowed_mcp,
+        ));
+        assert!(!crate::agent::chat::engine::audit_read_only_tool_allowed(
+            Some("bash"),
+            &json!({"command": "git status && rm -rf /"}),
+            &allowed_mcp,
+        ));
+        assert!(!crate::agent::chat::engine::audit_read_only_tool_allowed(
+            Some("write_file"),
+            &json!({"path": "foo.rs"}),
+            &allowed_mcp,
+        ));
 
         let _ = std::fs::remove_dir_all(dir);
     }
