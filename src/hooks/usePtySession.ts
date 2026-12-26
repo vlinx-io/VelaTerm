@@ -980,21 +980,23 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
     });
     resizeObserver.observe(container);
 
-    // Browser reconnection reuses attach gating: before respawn, close the gate and reset because replay
-    // redraws mode prelude plus current screen as a unit. FIFO buffers replay before the response. On
-    // completion, apply the latest owner/grid, flush under response suppression, and repair viewport.
+    // Browser reconnection reuses attach gating: before respawn, close the gate so replay frames accumulate
+    // in `preBuf`. Only full-snapshot fallbacks (`!res.incremental`) reset `term`; incremental catch-ups
+    // append missed bytes directly onto the existing buffer without clearing or forcing a full repaint.
     const unlistenReattachStart = onPtyReattachStart(session.id, () => {
       if (disposed) return;
       gateOpen = false;
       preBuf.length = 0;
-      try {
-        term.reset();
-      } catch {
-        /* Defensive: reset failure must not block reattachment. */
-      }
     });
     const unlistenReattach = onPtyReattach(session.id, (res) => {
       if (disposed || !termRef.current) return;
+      if (!res.incremental) {
+        try {
+          term.reset();
+        } catch {
+          /* Defensive: reset failure must not block reattachment. */
+        }
+      }
       ownerRef.current = res.owner;
       const me = getClientSource();
       if (res.owner !== null && res.owner !== me) {
@@ -1005,7 +1007,9 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
         enterFit();
       }
       openGate(true, () => {
-        term.refresh(0, term.rows - 1);
+        if (!res.incremental) {
+          term.refresh(0, term.rows - 1);
+        }
       });
     });
 

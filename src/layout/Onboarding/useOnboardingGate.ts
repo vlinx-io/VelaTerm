@@ -12,6 +12,7 @@ import {
   subscribeOnboardingCompleted,
 } from "../../ipc/onboarding";
 import { isShareSurface } from "../../ipc/shareBase";
+import * as transport from "../../ipc/transport";
 import { isMobileView } from "../../mobile/detect";
 import * as settingsWatch from "../../store/settingsWatch";
 import { useTermStore } from "../../store/termStore";
@@ -73,6 +74,7 @@ export function useOnboardingGate(): OnboardingGateState {
 
   const autoOpen =
     !disabled &&
+    !transport.isRemoteWindow &&
     treeLoaded &&
     !settingsPending &&
     !completed &&

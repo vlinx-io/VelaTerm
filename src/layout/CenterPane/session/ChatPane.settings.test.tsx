@@ -3513,3 +3513,80 @@ it("does not send on the WebKitGTK Enter replay after IME confirmation", async (
   press("Enter", 13, 150);
   await waitFor(() => expect(sends()).toHaveLength(1));
 });
+
+it("streams incremental rowDelta events, pauses live chat listeners while hidden, and catches up on reveal", async () => {
+  let activeChatListeners = 0;
+  const chatListeners = new Set<(event: ChatEvent) => void>();
+  vi.mocked(listen).mockImplementation((name, callback) => {
+    const listener = callback as (event: ChatEvent) => void;
+    if (name === "chat://event/s") {
+      activeChatListeners++;
+      chatListeners.add(listener);
+    }
+    let stopped = false;
+    return Promise.resolve(() => {
+      if (!stopped && name === "chat://event/s") {
+        stopped = true;
+        activeChatListeners--;
+        chatListeners.delete(listener);
+      }
+    });
+  });
+
+  snapshotOverrides = {
+    startedAt: 100,
+    rowsRevision: 1,
+    rows: [{ kind: "assistant", id: "a1", text: "Hello", streaming: true }],
+  };
+  const session = {
+    id: "s",
+    projectId: "p",
+    name: "Claude",
+    kind: "claude" as const,
+    engine: "chat" as const,
+    collapsed: false,
+    sortOrder: 0,
+    createdAt: 0,
+  };
+  const props = {
+    session,
+    area: {},
+    focused: true,
+    multi: false,
+    onActivate: vi.fn(),
+    onSplit: vi.fn(),
+    onClose: vi.fn(),
+  };
+
+  const view = render(<ChatPane {...props} hidden={false} />);
+  await screen.findByText("Hello");
+  expect(activeChatListeners).toBeGreaterThanOrEqual(1);
+
+  act(() => {
+    chatListeners.forEach((cb) =>
+      cb({
+        type: "rowDelta",
+        epoch: 100,
+        revision: 2,
+        rows: [],
+        deltas: [{ kind: "assistant", id: "a1", offset: 5, append: " VPN world", streaming: false, durationMs: 900 }],
+      }),
+    );
+  });
+  await screen.findByText("Hello VPN world");
+
+  // Switching to another tab hides this pane and unsubscribes all `chat://event/s` listeners.
+  view.rerender(<ChatPane {...props} hidden={true} focused={false} />);
+  await waitFor(() => expect(activeChatListeners).toBe(0));
+
+  // Revealing the pane re-subscribes and pulls the missed delta via `chat_snapshot`.
+  snapshotOverrides = {
+    startedAt: 100,
+    rowsRevision: 5,
+    pageKind: "delta",
+    rows: [{ kind: "assistant", id: "a2", text: "Background reply arrived", streaming: false }],
+  };
+  view.rerender(<ChatPane {...props} hidden={false} focused={true} />);
+  await screen.findByText("Background reply arrived");
+  expect(activeChatListeners).toBeGreaterThanOrEqual(1);
+});

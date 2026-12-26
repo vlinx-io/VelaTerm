@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { genId } from "../../genId";
 import { useT } from "../../i18n";
 import { env } from "../../platform/env";
@@ -9,8 +9,21 @@ import { PasswordField } from "../../components/PasswordField";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { invoke, listen } from "../../ipc/transport";
+import { decodePairingCode } from "../../ipc/wsClient";
 import { WslConnectForm, type WslOptions } from "./WslConnectForm";
 import "./wsl-connect.css";
+
+/** Inspect a pasted pairing URL's `#pair=...` fragment to detect passwordless E2EE links. */
+export function parsePairingUrlInfo(rawUrl: string): { valid: boolean; noPassword: boolean } {
+  const trimmed = rawUrl.trim();
+  const hashIdx = trimmed.indexOf("#");
+  if (hashIdx < 0) return { valid: false, noPassword: false };
+  const code = new URLSearchParams(trimmed.slice(hashIdx + 1)).get("pair");
+  if (!code) return { valid: false, noPassword: false };
+  const parsed = decodePairingCode(code);
+  if (!parsed) return { valid: false, noPassword: false };
+  return { valid: true, noPassword: parsed.noPassword === true };
+}
 
 //! Client panel for connecting to a remote service through SSH, URL, or account Remote:
 //! - SSH: enter user@host, verify new or changed host fingerprints, trust through known_hosts, then probe
@@ -217,6 +230,8 @@ export function ConnectRemotePanel({
   };
 
   // ── URL mode: probe certificate, confirm new/changed fingerprints, then open the window ──
+  const pairingInfo = useMemo(() => parsePairingUrlInfo(pairingUrl), [pairingUrl]);
+
   const urlStart = async () => {
     const u = pairingUrl.trim();
     if (u === "") return;
@@ -225,7 +240,9 @@ export function ConnectRemotePanel({
     try {
       const p = await invoke<UrlKeyProbe>("probe_remote_fingerprint", { pairingUrl: u });
       if (p.status === "known") {
-        await openUrl(u, urlPassword, urlRemember, null); // Known fingerprint: open without confirmation.
+        const pw = pairingInfo.noPassword ? "" : urlPassword;
+        const remember = pairingInfo.noPassword ? false : urlRemember;
+        await openUrl(u, pw, remember, null); // Known fingerprint: open without confirmation.
       } else {
         setUrlProbe(p); // New or changed fingerprint: request confirmation.
         setBusy(false);
@@ -265,7 +282,12 @@ export function ConnectRemotePanel({
     }
   };
   const urlConfirm = () =>
-    openUrl(pairingUrl.trim(), urlPassword, urlRemember, urlProbe?.fingerprint ?? null);
+    openUrl(
+      pairingUrl.trim(),
+      pairingInfo.noPassword ? "" : urlPassword,
+      pairingInfo.noPassword ? false : urlRemember,
+      urlProbe?.fingerprint ?? null,
+    );
   // Selecting URL history fills the form without connecting. Restore a remembered password and checkbox
   // when available. Reconnecting while unchecked tells the backend to delete the stored secret.
   const pickUrl = async (u: UrlHostInfo) => {
@@ -531,7 +553,7 @@ export function ConnectRemotePanel({
 
           {/* Connection modes share one restorable URL. */}
           <div style={{ display: "flex", gap: 6, margin: "2px 0 10px" }}>
-            {((env.isElectron ? ["remote"] : ["ssh", "url", ...(wslOptions?.supported || mode === "wsl" ? ["wsl"] : []), "remote"]) as Mode[]).map((m) => (
+            {(["ssh", "url", ...(wslOptions?.supported || mode === "wsl" ? ["wsl"] : []), "remote"] as Mode[]).map((m) => (
               <a
                 key={m}
                 href={(() => {const url=new URL(window.location.href);url.searchParams.set("connect",m);return url.href;})()}
@@ -592,25 +614,42 @@ export function ConnectRemotePanel({
             />
           )}
 
-          {/* URL mode: the login password, injected into the remote window on connect so the page does not ask again, plus Remember password, unchecked by default. */}
-          {mode === "url" && (
-            <>
-              <PasswordField
-                value={urlPassword}
-                placeholder={t("connect.urlPasswordPlaceholder")}
-                onChange={setUrlPassword}
-                onKeyDown={onEnter}
-                wrapStyle={{ marginTop: 8 }}
-              />
-              <label style={rememberRowStyle}>
-                <Checkbox
-                  checked={urlRemember}
-                  onCheckedChange={(next) => setUrlRemember(next === true)}
+          {/* URL mode: hide the password prompt when the pasted `#pair=` link carries the passwordless flag. */}
+          {mode === "url" &&
+            (pairingInfo.noPassword ? (
+              <div
+                role="status"
+                style={{
+                  marginTop: 8,
+                  padding: "6px 10px",
+                  borderRadius: "var(--r-sm, 6px)",
+                  border: "1px solid var(--accent-line)",
+                  background: "var(--accent-soft)",
+                  color: "var(--text)",
+                  fontSize: "var(--ui-fs-sm)",
+                  lineHeight: 1.4,
+                }}
+              >
+                {t("connect.passwordlessDetected")}
+              </div>
+            ) : (
+              <>
+                <PasswordField
+                  value={urlPassword}
+                  placeholder={t("connect.urlPasswordPlaceholder")}
+                  onChange={setUrlPassword}
+                  onKeyDown={onEnter}
+                  wrapStyle={{ marginTop: 8 }}
                 />
-                {t("connect.rememberPassword")}
-              </label>
-            </>
-          )}
+                <label style={rememberRowStyle}>
+                  <Checkbox
+                    checked={urlRemember}
+                    onCheckedChange={(next) => setUrlRemember(next === true)}
+                  />
+                  {t("connect.rememberPassword")}
+                </label>
+              </>
+            ))}
 
           {/* SSH mode: mirror mode, always offered. Checked, the connection follows the remote desktop app
               the way a URL connection does: it attaches to the running app, or opens the app's database when

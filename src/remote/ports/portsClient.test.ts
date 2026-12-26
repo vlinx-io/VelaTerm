@@ -103,3 +103,35 @@ it("never rejects when the native bus fails", async () => {
   vi.mocked(emitNative).mockRejectedValueOnce(new Error("no bus"));
   await expect(client.requestPorts("list")).resolves.toBeUndefined();
 });
+
+it("auto-forwards localhost URLs and rewrites 0.0.0.0 and remapped local ports", async () => {
+  expect(client.parseLocalhostUrl("https://example.com:8443/app")).toBeNull();
+  expect(client.parseLocalhostUrl("http://127.0.0.1:18733/dash?a=1")?.port).toBe(18733);
+  expect(client.parseLocalhostUrl("http://0.0.0.0:18733/dash")?.port).toBe(18733);
+
+  const pending = client.resolveRemoteUrlWithAutoForward("http://0.0.0.0:18733/dash?x=1#top", 1000);
+  await vi.waitFor(() =>
+    expect(emitNative).toHaveBeenCalledWith("vlx://ports-request", {
+      session: "s1",
+      action: "forward",
+      rport: 18733,
+    }),
+  );
+  act(() =>
+    handlers.native?.(
+      snapshot({
+        detected: [],
+        forwards: [{ rport: 18733, lport: 28733, source: "detected" }],
+        portProcesses: { "18733": "node" },
+      }),
+    ),
+  );
+  await expect(pending).resolves.toBe("http://localhost:28733/dash?x=1#top");
+
+  // Reuses an already-forwarded port without emitting a duplicate request.
+  vi.mocked(emitNative).mockClear();
+  await expect(client.resolveRemoteUrlWithAutoForward("http://127.0.0.1:18733/next")).resolves.toBe(
+    "http://127.0.0.1:28733/next",
+  );
+  expect(emitNative).not.toHaveBeenCalled();
+});

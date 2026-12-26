@@ -18,6 +18,7 @@ import { apiUrl, isShareSurface } from "../ipc/shareBase";
 import { remoteText } from "../sharing/remoteApi";
 import { isTauri } from "../ipc/transport";
 import { wsClient } from "../ipc/wsClient";
+import { isMobileView } from "../mobile/detect";
 import { Alert } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -319,8 +320,8 @@ export function LoginGate({ children }: { children: ReactNode }) {
     else if (nativeMenu) window.location.assign("velaterm-ui://connections");
     else window.history.back();
   };
-  // Preserve the established desktop password screen. Only phone layouts use the new card.
-  if (!narrow && !native && !nativeMenu) {
+  // Preserve the established desktop password screen. Mobile layouts and native mobile hosts use the mobile card.
+  if (!narrow && !native && !nativeMenu && !isMobileView()) {
     return (
       <div className="fixed inset-0 grid place-items-center bg-background">
         {phase === "checking" ? (
@@ -386,6 +387,15 @@ export function LoginGate({ children }: { children: ReactNode }) {
       </div>
     );
   }
+  const hostLabel = (() => {
+    const injectedTitle = (
+      window as Window & { __VELATERM_CONNECTION_TITLE__?: string }
+    ).__VELATERM_CONNECTION_TITLE__?.trim();
+    const hostname = window.location.hostname;
+    const isLoopback = hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]" || hostname === "localhost";
+    if (isLoopback) return injectedTitle || "";
+    return injectedTitle || window.location.host;
+  })();
   return (
     <div className="login-screen">
       {canBack && <nav className="login-navigation">
@@ -393,9 +403,23 @@ export function LoginGate({ children }: { children: ReactNode }) {
       </nav>}
       <main className="login-content">
         <section className="login-card" aria-label={t("login.remoteAccess")}>
-          <div className="login-brand"><span aria-hidden="true" className="login-mark">V</span><strong>VelaTerm</strong></div>
+          <div className="login-brand">
+            <img
+              className="login-logo"
+              src={apiUrl("/velaterm-light.svg")}
+              alt=""
+              width={28}
+              height={28}
+              draggable={false}
+              style={{
+                ["--brand-logo-light" as string]: `url("${apiUrl("/velaterm-light.svg")}")`,
+                ["--brand-logo-dark" as string]: `url("${apiUrl("/velaterm-dark.svg")}")`,
+              }}
+            />
+            <strong>VelaTerm</strong>
+          </div>
           <h1>{t("login.remoteAccess")}</h1>
-          <p className="login-host">{window.location.host}</p>
+          {hostLabel && <p className="login-host">{hostLabel}</p>}
           {phase === "checking" ? <p role="status">{t("login.connecting")}</p> :
           phase === "need-pairing" ? <p role="status">{t("login.pairingRequired")}</p> :
           phase === "auth-failed" ? <>

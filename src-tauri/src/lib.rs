@@ -85,14 +85,14 @@ mod server_cli;
 // Minimal ~/.ssh/config parser shared by the SSH transports. Consulted by the russh path so a user's
 // existing publickey configuration is honoured instead of falling through to a password prompt.
 mod ssh_config;
-// GUI-only client-side SSH orchestration, provisioning, serve, forwarding, and auto-login.
-#[cfg(feature = "gui")]
+// Desktop and Electron-sidecar client-side SSH orchestration, provisioning, serve, forwarding, and auto-login.
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 mod ssh_remote;
-// GUI-only pure-Rust russh transport, currently used on Windows.
-#[cfg(feature = "gui")]
+// Pure-Rust russh transport for GUI and Electron sidecar builds.
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 mod ssh_russh;
-// GUI-only user port forwarding for SSH remote windows: detection, registry and request handling.
-#[cfg(feature = "gui")]
+// User port forwarding for SSH remote windows: detection, registry and request handling.
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 mod ssh_ports;
 mod web;
 mod wsl_remote;
@@ -1314,6 +1314,50 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
                 }
             });
 
+            // Restart a stopped remote headless vela-server in place for an open SSH window and deliver
+            // the fresh auto-login password so the window silently re-authenticates without reopening.
+            let restart_app = app.handle().clone();
+            let restart_id = app.config().identifier.clone();
+            app.listen_any("vlx://ssh-restart-server", move |event| {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(event.payload()) else {
+                    return;
+                };
+                let Some(session) = v.get("session").and_then(|s| s.as_str()).map(str::to_owned) else {
+                    return;
+                };
+                let app = restart_app.clone();
+                let identifier = restart_id.clone();
+                std::thread::spawn(move || {
+                    use tauri::Emitter;
+                    let _ = app.emit(
+                        "ssh://tunnel-state",
+                        serde_json::json!({ "session": session, "state": "reconnecting" }),
+                    );
+                    match ssh_remote::restart_remote_server(&session, &identifier) {
+                        Ok((password, ports_snap)) => {
+                            if let Some(ref snap) = ports_snap {
+                                let _ = app.emit("ssh://ports-state", snap);
+                            }
+                            let _ = app.emit(
+                                "ssh://tunnel-state",
+                                serde_json::json!({
+                                    "session": session,
+                                    "state": "up",
+                                    "password": password,
+                                }),
+                            );
+                        }
+                        Err(e) => {
+                            crate::diagnostic_warn!("[ssh] remote server restart failed: {e}");
+                            let _ = app.emit(
+                                "ssh://tunnel-state",
+                                serde_json::json!({ "session": session, "state": "server-stopped" }),
+                            );
+                        }
+                    }
+                });
+            });
+
             // Remote windows cannot invoke local commands, so port forwarding requests arrive as events and
             // every request is answered with a full snapshot. Handling runs on a plain thread because it
             // performs blocking SSH I/O and may drop the last transport, which must not happen in async code.
@@ -1349,6 +1393,20 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
                     span.finish(&result);
                     let _ = app.emit("wsl://connection-state", serde_json::json!({"session":session,"state":if result.is_ok() {"up"} else {"down"}}));
                 });
+            });
+
+            // Handshake for localized SSH/WSL remote-window close confirmation (with 5 s native fallback).
+            app.listen_any("vlx://remote-close-ack", move |event| {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(event.payload()) else { return; };
+                if let Some(label) = v.get("windowLabel").and_then(|s| s.as_str()) {
+                    commands::remote_close_ack(label);
+                }
+            });
+            app.listen_any("vlx://remote-close-reply", move |event| {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(event.payload()) else { return; };
+                let Some(label) = v.get("windowLabel").and_then(|s| s.as_str()) else { return; };
+                let action = v.get("action").and_then(|s| s.as_str()).unwrap_or("cancel");
+                commands::remote_close_reply(label, action);
             });
 
             // DevTools are opened on demand rather than automatically in development.

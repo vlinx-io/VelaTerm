@@ -358,6 +358,11 @@ fn ssh_common_args(sock: &Path, port: Option<&str>, strict: bool) -> Vec<String>
     a.push("ServerAliveCountMax=3".into());
     a.push("-o".into());
     a.push("TCPKeepAlive=yes".into());
+    // Compress forwarded loopback HTTP/WebSocket traffic across the SSH stream. Static assets are already
+    // brotli-compressed and pass through zlib cheaply, while dynamic JSON and terminal bytes shrink sharply
+    // over constrained VPN links without requiring any WebSocket extension or remote server upgrade.
+    a.push("-o".into());
+    a.push("Compression=yes".into());
     if let Some(p) = port {
         a.push("-p".into());
         a.push(p.to_string());
@@ -713,11 +718,164 @@ fn keyscan_host_keys(hostname: &str, port: Option<&str>, what: &str) -> Result<S
     run_capture(cmd, what, None)
 }
 
+/// Query OpenSSH (`ssh -G <target>`) on Unix for the effective hostname, port, ProxyJump, and
+/// ProxyCommand so `Include`, `Match`, `%h/%p/%r`, and bastion directives match native `ssh`.
+#[cfg(unix)]
+fn probe_ssh_g(host: &str) -> Option<(String, Option<String>, Option<String>, Option<String>)> {
+    let (target, port_arg) = split_ssh_target(host);
+    let mut cmd = ssh_command("ssh");
+    cmd.arg("-G");
+    if let Some(p) = port_arg {
+        cmd.args(["-p", p]);
+    }
+    cmd.arg(target);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut hostname = None;
+    let mut port = None;
+    let mut proxy_jump = None;
+    let mut proxy_command = None;
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once(' ') else { continue };
+        let val = v.trim();
+        match k {
+            "hostname" if hostname.is_none() && !val.is_empty() => hostname = Some(val.to_string()),
+            "port" if port.is_none() => {
+                if let Ok(p) = val.parse::<u16>() {
+                    port = (p != 22).then(|| p.to_string());
+                }
+            }
+            "proxyjump" if proxy_jump.is_none() && !val.is_empty() && !val.eq_ignore_ascii_case("none") => {
+                proxy_jump = Some(val.to_string());
+            }
+            "proxycommand" if proxy_command.is_none() && !val.is_empty() && !val.eq_ignore_ascii_case("none") => {
+                proxy_command = Some(val.to_string());
+            }
+            _ => {}
+        }
+    }
+    Some((hostname?, port, proxy_jump, proxy_command))
+}
+
+/// Probe host keys through a single-hop `ProxyJump` bastion when direct `ssh-keyscan` cannot reach
+/// an internal network IP.
+fn keyscan_via_proxy_jump(
+    jump: &str,
+    hostname: &str,
+    port: Option<&str>,
+) -> Result<String, String> {
+    if jump.is_empty()
+        || jump.starts_with('-')
+        || jump.chars().any(|c| c.is_whitespace() || ";|&$`<>\"'\\".contains(c))
+    {
+        return Err("Unsupported ProxyJump syntax for host key probe".into());
+    }
+    let mut remote_scan = String::from("ssh-keyscan -T 8");
+    if let Some(p) = port {
+        remote_scan.push_str(&format!(" -p {p}"));
+    }
+    remote_scan.push_str(&format!(" -t ed25519,ecdsa,rsa {hostname}"));
+
+    let mut cmd = ssh_command("ssh");
+    cmd.args([
+        "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=8",
+        "-o", "StrictHostKeyChecking=accept-new",
+        jump,
+        &remote_scan,
+    ]);
+    run_capture(cmd, "ssh-keyscan via ProxyJump", None)
+}
+
+/// Check whether `known_hosts` already holds a fingerprint for `(hostname, port)` and return the
+/// first stored fingerprint string when present.
+fn first_known_host_fingerprint(hostname: &str, port: Option<&str>) -> Option<(String, String)> {
+    let needle = known_hosts_needle(hostname, port);
+    let mut cmd = ssh_command("ssh-keygen");
+    cmd.args(["-F", &needle, "-l"]);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+        if let Some(fp) = cols.iter().find(|c| c.starts_with("SHA256:")) {
+            let kt = cols.last().copied().unwrap_or("ssh").trim_matches(|c| c == '(' || c == ')');
+            return Some((kt.to_string(), (*fp).to_string()));
+        }
+    }
+    None
+}
+
 /// Probe with ssh-keyscan, calculate SHA-256, and compare known_hosts without modifying it. trust_host
-/// writes only after frontend confirmation.
+/// writes only after frontend confirmation. Supports `Include`, `ProxyJump`, and `ProxyCommand`.
 pub fn probe_host_key(host: &str) -> Result<HostKeyProbe, String> {
-    let (hostname, port) = resolve_probe_endpoint_in(host, host::home_dir().as_deref())?;
+    let home = host::home_dir();
+    let cfg_resolved = crate::ssh_config::resolve_target(host, home.as_deref());
+    let (hostname, port, proxy_jump, proxy_command) = {
+        #[cfg(unix)]
+        let from_ssh_g = if valid_ssh_target(host) {
+            probe_ssh_g(host)
+        } else {
+            None
+        };
+        #[cfg(not(unix))]
+        let from_ssh_g: Option<(String, Option<String>, Option<String>, Option<String>)> = None;
+
+        if let Some((hn, p, pj, pc)) = from_ssh_g {
+            if hn.is_empty() || hn.starts_with('-') || hn.chars().any(char::is_whitespace) {
+                return Err(format!("Invalid SSH hostname: {hn}"));
+            }
+            (hn, p, pj, pc)
+        } else {
+            let (hn, p) = resolve_probe_endpoint_in(host, home.as_deref())?;
+            (hn, p, cfg_resolved.config.proxy_jump.clone(), cfg_resolved.config.proxy_command.clone())
+        }
+    };
     let port_ref = port.as_deref();
+
+    if proxy_jump.is_some() || proxy_command.is_some() {
+        // When a jump host or proxy command is active, direct ssh-keyscan cannot reach the target.
+        // Prefer an existing known_hosts match immediately, otherwise probe through ProxyJump.
+        if let Some((key_type, fingerprint)) = first_known_host_fingerprint(&hostname, port_ref) {
+            return Ok(HostKeyProbe {
+                status: HostKeyStatus::Known,
+                target: host.to_string(),
+                key_type,
+                fingerprint,
+            });
+        }
+        if let Some(ref jump) = proxy_jump {
+            if let Ok(scanned) = keyscan_via_proxy_jump(jump, &hostname, port_ref) {
+                if let Some((key_type, key_b64)) = first_host_key(&scanned) {
+                    let fingerprint = sha256_fingerprint(&key_b64)?;
+                    let status = known_hosts_status(&hostname, port_ref, &fingerprint);
+                    return Ok(HostKeyProbe {
+                        status,
+                        target: host.to_string(),
+                        key_type,
+                        fingerprint,
+                    });
+                }
+            }
+        }
+        // If the target cannot be pre-scanned across a custom ProxyCommand, allow the real ssh
+        // connection to verify against known_hosts directly.
+        return Ok(HostKeyProbe {
+            status: HostKeyStatus::Known,
+            target: host.to_string(),
+            key_type: "ssh".to_string(),
+            fingerprint: String::new(),
+        });
+    }
 
     let scanned = keyscan_host_keys(&hostname, port_ref, "ssh-keyscan host key probe")?;
     let (key_type, key_b64) = first_host_key(&scanned)
@@ -1727,6 +1885,14 @@ pub trait SshTransport: Send + Sync {
     fn upload(&self, local: &Path, remote_rel: &str, progress: Progress) -> Result<(), String>;
     /// Start persistent local forwarding and return lport after health succeeds.
     fn open_forward(&self, rport: u16) -> Result<u16, String>;
+    /// Start persistent local forwarding bound to an explicit local port (used by tunnel rebuild).
+    fn open_forward_on(&self, rport: u16, _lport: u16) -> Result<u16, String> {
+        self.open_forward(rport)
+    }
+    /// Whether the underlying SSH connection is still alive (overridden by in-process `russh`).
+    fn is_alive(&self) -> bool {
+        true
+    }
     /// Forward a user-chosen remote port to 127.0.0.1, on `preferred_lport` when free, and return the local
     /// port. No HTTP health check: the remote port may speak any protocol.
     fn open_user_forward(&self, rport: u16, preferred_lport: Option<u16>) -> Result<u16, String>;
@@ -1909,6 +2075,14 @@ impl SshTransport for OpensshTransport {
     }
 }
 
+fn should_use_russh() -> bool {
+    match std::env::var("VLX_SSH_BACKEND").ok().as_deref() {
+        Some("russh") => true,
+        Some("openssh") => false,
+        _ => cfg!(windows),
+    }
+}
+
 /// Select and establish a transport by platform and VLX_SSH_BACKEND override.
 fn connect_transport(
     host: &str,
@@ -1918,12 +2092,7 @@ fn connect_transport(
 ) -> Result<Box<dyn SshTransport>, String> {
     // Default Windows to russh because OpenSSH multiplexing/password flows fail there; other platforms
     // keep OpenSSH config/agent/ProxyJump integration. Environment override supports debugging/fallback.
-    let use_russh = match std::env::var("VLX_SSH_BACKEND").ok().as_deref() {
-        Some("russh") => true,
-        Some("openssh") => false,
-        _ => cfg!(windows),
-    };
-    if use_russh {
+    if should_use_russh() {
         Ok(Box::new(crate::ssh_russh::RusshTransport::connect(
             host, session, auth, progress,
         )?))
@@ -1974,6 +2143,7 @@ pub fn disconnect(host: &str, session: &str, kill_remote: bool) {
         t.close();
         clear_session_sys(session);
         clear_session_target(session);
+        clear_session_launch_meta(session);
         return;
     }
     // Fallback for missing active state, applicable only to OpenSSH.
@@ -1985,6 +2155,44 @@ pub fn disconnect(host: &str, session: &str, kill_remote: bool) {
     close_master(host, session);
     clear_session_sys(session);
     clear_session_target(session);
+    clear_session_launch_meta(session);
+}
+
+#[derive(Clone)]
+struct SessionLaunchMeta {
+    host: String,
+    shared_db: bool,
+    mirror: bool,
+    local_port: u16,
+    use_russh: bool,
+}
+
+static SESSION_LAUNCH_META: OnceLock<Mutex<HashMap<String, SessionLaunchMeta>>> = OnceLock::new();
+
+fn session_launch_meta_map() -> &'static Mutex<HashMap<String, SessionLaunchMeta>> {
+    SESSION_LAUNCH_META.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn set_session_launch_meta(session: &str, meta: SessionLaunchMeta) {
+    session_launch_meta_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(session.to_string(), meta);
+}
+
+fn get_session_launch_meta(session: &str) -> Option<SessionLaunchMeta> {
+    session_launch_meta_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(session)
+        .cloned()
+}
+
+fn clear_session_launch_meta(session: &str) {
+    session_launch_meta_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(session);
 }
 
 // ─────────────────────────── Tunnel monitoring and automatic rebuild ───────────────────────────
@@ -2023,10 +2231,157 @@ fn unwatch_tunnel(session: &str) {
     }
 }
 
-/// Rebuild failure classification: retryable after backoff or unrecoverable/manual intervention.
+/// Rebuild failure classification: retryable after backoff, remote server exited (can be restarted
+/// in place on user confirmation), or unrecoverable/manual intervention.
 enum RebuildErr {
     Retryable(String),
+    ServerStopped(String),
     Fatal(String),
+}
+
+/// Rebuild a `russh` transport, re-verify the remote service, rebind the exact original local port,
+/// and restore user port forwards.
+fn rebuild_russh_tunnel(
+    host: &str,
+    session: &str,
+    identifier: &str,
+    want_port: u16,
+) -> Result<Option<crate::ssh_ports::PortsSnapshot>, RebuildErr> {
+    let desired_forwards = crate::ssh_ports::snapshot_forwards(session);
+    // Drop old transport first so its local accept tasks release `want_port` and user ports.
+    if let Some(old) = transports().lock().unwrap_or_else(|e| e.into_inner()).remove(session) {
+        old.close();
+    }
+    let noop: Progress = &|_, _| {};
+    let new_t = match crate::ssh_russh::RusshTransport::connect(host, session, SshAuth::Auto, noop) {
+        Ok(t) => t,
+        Err(e) if e.contains(AUTH_REQUIRED_TAG) => {
+            let Some(pw) = load_password(identifier, "ssh", host) else {
+                return Err(RebuildErr::Fatal(format!("auth required and no saved password: {e}")));
+            };
+            crate::ssh_russh::RusshTransport::connect(host, session, SshAuth::Password(pw), noop)
+                .map_err(RebuildErr::Fatal)?
+        }
+        Err(e) => return Err(RebuildErr::Retryable(e)),
+    };
+    let sys = session_sys(session);
+    let (rport, service_pid) = match session_target(session) {
+        ServiceTarget::Headless => detect_running(&new_t, &sys)
+            .map(|rs| (rs.port, Some(rs.pid)))
+            .ok_or_else(|| {
+                new_t.close();
+                RebuildErr::ServerStopped("remote server is no longer running".to_string())
+            })?,
+        ServiceTarget::DesktopLink => read_local_link(&new_t, &sys)
+            .map(|l| (l.port, None))
+            .ok_or_else(|| {
+                new_t.close();
+                RebuildErr::Fatal("remote desktop app is no longer running".to_string())
+            })?,
+    };
+    crate::ssh_ports::set_service_port(session, rport, service_pid);
+    if let Err(e) = new_t.open_forward_on(rport, want_port) {
+        new_t.close();
+        return Err(RebuildErr::Retryable(e));
+    }
+    let restored = if !desired_forwards.is_empty() {
+        Some(crate::ssh_ports::restore_forwards(
+            session,
+            &desired_forwards,
+            |rp, pref| new_t.open_user_forward(rp, pref),
+        ))
+    } else {
+        None
+    };
+    transports()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(session.to_string(), Arc::new(new_t));
+    Ok(restored)
+}
+
+/// Restart a stopped remote headless `vela-server` in place for an already-open SSH window,
+/// rebinding the exact original local port and restoring user port forwards, then returning the
+/// fresh auto-login password so the existing window can silently re-authenticate without reopening.
+pub fn restart_remote_server(
+    session: &str,
+    identifier: &str,
+) -> Result<(String, Option<crate::ssh_ports::PortsSnapshot>), String> {
+    let meta = get_session_launch_meta(session)
+        .ok_or_else(|| "SSH session metadata is no longer available".to_string())?;
+    let desired_forwards = crate::ssh_ports::snapshot_forwards(session);
+    let sys = session_sys(session);
+    let version = crate::VERSION;
+    let password = random_password();
+    let rport = remote_serve_port(session);
+
+    if meta.use_russh {
+        if let Some(old) = transports().lock().unwrap_or_else(|e| e.into_inner()).remove(session) {
+            old.close();
+        }
+        let noop: Progress = &|_, _| {};
+        let new_t = match crate::ssh_russh::RusshTransport::connect(&meta.host, session, SshAuth::Auto, noop) {
+            Ok(t) => t,
+            Err(e) if e.contains(AUTH_REQUIRED_TAG) => {
+                let Some(pw) = load_password(identifier, "ssh", &meta.host) else {
+                    return Err(format!("auth required and no saved password: {e}"));
+                };
+                crate::ssh_russh::RusshTransport::connect(&meta.host, session, SshAuth::Password(pw), noop)?
+            }
+            Err(e) => return Err(e),
+        };
+        let pid = start_detached_serve(&new_t, &sys, version, &password, rport, meta.shared_db, meta.mirror)?;
+        crate::ssh_ports::set_service_port(session, rport, Some(pid));
+        new_t.open_forward_on(rport, meta.local_port)?;
+        let snap = if !desired_forwards.is_empty() {
+            Some(crate::ssh_ports::restore_forwards(session, &desired_forwards, |rp, pref| {
+                new_t.open_user_forward(rp, pref)
+            }))
+        } else {
+            None
+        };
+        transports()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session.to_string(), Arc::new(new_t));
+        return Ok((password, snap));
+    }
+
+    // OpenSSH path: rebuild master, launch a fresh detached server, rebind the same local port, and restore forwards.
+    close_master(&meta.host, session);
+    if let Err(e) = open_master(&meta.host, session, true) {
+        if !e.contains("Permission denied") {
+            return Err(e);
+        }
+        let Some(pw) = load_password(identifier, "ssh", &meta.host) else {
+            return Err(format!("auth required and no saved password: {e}"));
+        };
+        open_master_pty(&meta.host, session, true, &pw)?;
+    }
+    let t = OpensshTransport {
+        host: meta.host.clone(),
+        session: session.to_string(),
+    };
+    let pid = start_detached_serve(&t, &sys, version, &password, rport, meta.shared_db, meta.mirror)?;
+    stop_serve(session);
+    stop_user_forwards(session);
+    crate::ssh_ports::set_service_port(session, rport, Some(pid));
+    let lport = openssh_open_forward(&meta.host, session, rport)?;
+    if lport != meta.local_port {
+        stop_serve(session);
+        return Err(format!(
+            "stable local port {} is taken (forward landed on {lport})",
+            meta.local_port
+        ));
+    }
+    let snap = if !desired_forwards.is_empty() {
+        Some(crate::ssh_ports::restore_forwards(session, &desired_forwards, |rp, pref| {
+            openssh_open_user_forward(&meta.host, session, rp, pref)
+        }))
+    } else {
+        None
+    };
+    Ok((password, snap))
 }
 
 /// Rebuild master, verify the service, and reopen forwarding on the original port.
@@ -2038,7 +2393,7 @@ fn rebuild_tunnel(
     session: &str,
     identifier: &str,
     want_port: u16,
-) -> Result<(), RebuildErr> {
+) -> Result<Option<crate::ssh_ports::PortsSnapshot>, RebuildErr> {
     // 1. Clear stale master sockets before rebuilding. Otherwise OpenSSH disables multiplexing and falls
     // back to a bare connection that cannot support later password-authenticated forwarding.
     close_master(host, session);
@@ -2064,7 +2419,7 @@ fn rebuild_tunnel(
     let sys = session_sys(session);
     let (rport, service_pid) = match session_target(session) {
         ServiceTarget::Headless => detect_running(&t, &sys).map(|rs| (rs.port, Some(rs.pid))).ok_or_else(|| {
-            RebuildErr::Fatal("remote server is no longer running".to_string())
+            RebuildErr::ServerStopped("remote server is no longer running".to_string())
         })?,
         // The desktop may have restarted on a new port with a new password, which the window's stored
         // credentials cannot follow; only the same record is transparently recoverable.
@@ -2072,11 +2427,11 @@ fn rebuild_tunnel(
             RebuildErr::Fatal("remote desktop app is no longer running".to_string())
         })?,
     };
-    // 3. Reap the dead tunnel child and rebuild on the original port.
+    // 3. Reap the dead tunnel child and rebuild on the original port, preserving user forwards so
+    // retries keep the desired list and recovery restores each forward on its original local port.
+    let desired_forwards = crate::ssh_ports::snapshot_forwards(session);
     stop_serve(session);
-    // close_master tore down master-owned user listeners; drop their entries so the panel shows them gone.
     stop_user_forwards(session);
-    crate::ssh_ports::forget_session(session);
     crate::ssh_ports::set_service_port(session, rport, service_pid);
     let lport = openssh_open_forward(host, session, rport).map_err(RebuildErr::Retryable)?;
     if lport != want_port {
@@ -2086,7 +2441,13 @@ fn rebuild_tunnel(
             "stable local port {want_port} is taken (forward landed on {lport})"
         )));
     }
-    Ok(())
+    if !desired_forwards.is_empty() {
+        let snap = crate::ssh_ports::restore_forwards(session, &desired_forwards, |rp, pref| {
+            openssh_open_user_forward(host, session, rp, pref)
+        });
+        return Ok(Some(snap));
+    }
+    Ok(None)
 }
 
 /// Probe whether the local forwarding port still has a listener. ControlMaster owns the listener, so an
@@ -2148,13 +2509,15 @@ fn sleep_until_kick(ctl: &TunnelCtl, total: Duration) -> bool {
 }
 
 /// Start a monitor for the original local port. Notify reconnecting after each failed attempt (never
-/// before the first one), up on recovery, and down after automatic retries give up.
+/// before the first one), up on recovery, and down after automatic retries give up. When user port
+/// forwards are restored after a rebuild, `notify_ports` broadcasts the refreshed snapshot.
 pub fn watch_tunnel(
     host: String,
     session: String,
     identifier: String,
     local_port: u16,
     notify: impl Fn(&str) + Send + 'static,
+    notify_ports: impl Fn(&crate::ssh_ports::PortsSnapshot) + Send + 'static,
 ) {
     let ctl = Arc::new(TunnelCtl {
         wanted: AtomicBool::new(true),
@@ -2169,42 +2532,66 @@ pub fn watch_tunnel(
         // Rebuild immediately, then after 2/4/8/16 seconds: five attempts over roughly half a minute.
         const BACKOFF_SECS: [u64; 5] = [0, 2, 4, 8, 16];
         loop {
-            // ── Healthy phase: check child and port every three seconds ──
+            // ── Healthy phase: check OpenSSH child or russh transport every three seconds ──
             if !sleep_wanted(&ctl, Duration::from_secs(3)) {
                 return;
             }
-            let child_exited = {
-                let Some(map) = SERVE_PROCS.get() else { return };
-                let mut map = map.lock().unwrap();
-                match map.get_mut(&session) {
-                    // No child means russh forwarding or disconnected cleanup; stop monitoring.
+            let is_russh = get_session_launch_meta(&session).is_some_and(|m| m.use_russh);
+            let needs_rebuild = if is_russh {
+                match transport(&session) {
                     None => return,
-                    Some(child) => !matches!(child.try_wait(), Ok(None)),
+                    // Avoid dialing `local_port` every 3s: a TCP probe into `spawn_forward` opens and closes a
+                    // `direct-tcpip` SSH channel over the network on every tick. `is_alive()` checks both the
+                    // keepalive-monitored SSH handle and the in-process local listener tasks directly.
+                    Some(t) => !t.is_alive() || ctl.kick.swap(false, Ordering::SeqCst),
+                }
+            } else {
+                let child_exited = {
+                    let Some(map) = SERVE_PROCS.get() else { return };
+                    let mut map = map.lock().unwrap();
+                    match map.get_mut(&session) {
+                        None => return,
+                        Some(child) => !matches!(child.try_wait(), Ok(None)),
+                    }
+                };
+                if !child_exited {
+                    ctl.kick.store(false, Ordering::SeqCst);
+                    false
+                } else {
+                    !(tunnel_port_alive(local_port) && !ctl.kick.swap(false, Ordering::SeqCst))
                 }
             };
-            if !child_exited {
-                // A live child implies a live master/tunnel. Discard accumulated manual kicks.
-                ctl.kick.store(false, Ordering::SeqCst);
-                continue;
-            }
-            // After child exit, keep a listening port untouched unless the user explicitly kicks; another
-            // process could create a false-positive listener, and explicit user intent is stronger evidence.
-            if tunnel_port_alive(local_port) && !ctl.kick.swap(false, Ordering::SeqCst) {
+            if !needs_rebuild {
                 continue;
             }
 
-            // ── Dead child and port: bounded automatic rebuild with backoff ──
+            // ── Dead transport/port: bounded automatic rebuild with backoff ──
             crate::diagnostic_warn!("[ssh] tunnel for {host} ({session}) died; rebuilding…");
             let mut recovered = false;
+            let mut server_stopped = false;
+            let mut restored_ports: Option<crate::ssh_ports::PortsSnapshot> = None;
+            let run_rebuild = || {
+                if is_russh {
+                    rebuild_russh_tunnel(&host, &session, &identifier, local_port)
+                } else {
+                    rebuild_tunnel(&host, &session, &identifier, local_port)
+                }
+            };
             for (i, secs) in BACKOFF_SECS.iter().enumerate() {
                 // A manual kick skips the rest of the backoff instead of waiting for the down state.
                 if !sleep_until_kick(&ctl, Duration::from_secs(*secs)) {
                     return;
                 }
-                match rebuild_tunnel(&host, &session, &identifier, local_port) {
-                    Ok(()) => {
+                match run_rebuild() {
+                    Ok(ports_snap) => {
                         crate::diagnostic_warn!("[ssh] tunnel for {host} rebuilt on port {local_port}");
+                        restored_ports = ports_snap;
                         recovered = true;
+                        break;
+                    }
+                    Err(RebuildErr::ServerStopped(e)) => {
+                        crate::diagnostic_warn!("[ssh] remote server stopped: {e}");
+                        server_stopped = true;
                         break;
                     }
                     Err(RebuildErr::Fatal(e)) => {
@@ -2213,23 +2600,21 @@ pub fn watch_tunnel(
                     }
                     Err(RebuildErr::Retryable(e)) => {
                         crate::diagnostic_warn!("[ssh] tunnel rebuild attempt {} failed: {e}", i + 1);
-                        // Show the red banner only after the immediate attempt fails, avoiding brief flicker.
-                        // Repeat on every failure so a pending manual attempt in the banner settles.
                         notify("reconnecting");
                     }
                 }
             }
             if recovered {
-                // A kick that arrived during the successful attempt is stale; drop it so the healthy
-                // phase does not rebuild a working tunnel.
                 ctl.kick.store(false, Ordering::SeqCst);
-                // Always emit up so the frontend replaces a potentially half-open old WebSocket.
+                if let Some(ref snap) = restored_ports {
+                    notify_ports(snap);
+                }
                 notify("up");
                 continue;
             }
 
-            // ── Automatic recovery exhausted: enter down state and await a manual kick ──
-            notify("down");
+            // ── Automatic recovery exhausted: enter down or server-stopped state and await user action ──
+            notify(if server_stopped { "server-stopped" } else { "down" });
             loop {
                 if !sleep_wanted(&ctl, Duration::from_millis(500)) {
                     return;
@@ -2238,11 +2623,18 @@ pub fn watch_tunnel(
                     continue;
                 }
                 notify("reconnecting");
-                match rebuild_tunnel(&host, &session, &identifier, local_port) {
-                    Ok(()) => {
+                match run_rebuild() {
+                    Ok(ports_snap) => {
                         crate::diagnostic_warn!("[ssh] tunnel for {host} rebuilt on port {local_port} (manual)");
+                        if let Some(ref snap) = ports_snap {
+                            notify_ports(snap);
+                        }
                         notify("up");
                         break;
+                    }
+                    Err(RebuildErr::ServerStopped(e)) => {
+                        crate::diagnostic_warn!("[ssh] manual rebuild found remote server stopped: {e}");
+                        notify("server-stopped");
                     }
                     Err(RebuildErr::Fatal(e)) | Err(RebuildErr::Retryable(e)) => {
                         crate::diagnostic_warn!("[ssh] manual tunnel rebuild failed: {e}");
@@ -2331,6 +2723,16 @@ pub fn connect(
     match connect_inner(app_data_dir, transport.as_ref(), shared_db, mirror, progress) {
         Ok(r) => {
             if let Ok(mut span)=diagnostic.lock() {span.success();}
+            set_session_launch_meta(
+                &session,
+                SessionLaunchMeta {
+                    host: host.to_string(),
+                    shared_db: r.shared_db,
+                    mirror,
+                    local_port: r.local_port,
+                    use_russh: should_use_russh(),
+                },
+            );
             transports()
                 .lock()
                 .unwrap()
@@ -3181,6 +3583,15 @@ mod tests {
     #[test]
     fn user_forward_spec_binds_loopback_on_both_ends() {
         assert_eq!(user_forward_spec(3000, 8080), "127.0.0.1:3000:127.0.0.1:8080");
+    }
+
+    #[test]
+    fn ssh_common_args_enables_stream_compression() {
+        let args = ssh_common_args(Path::new("/tmp/cm.sock"), Some("2222"), true);
+        assert!(
+            args.windows(2).any(|pair| pair == ["-o", "Compression=yes"]),
+            "SSH tunnels must enable zlib stream compression for dynamic WebSocket/PTY traffic"
+        );
     }
 }
 

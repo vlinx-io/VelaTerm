@@ -37,10 +37,10 @@ gui = [
     "dep:gtk",
     "dep:zbus",
 ]
-# Backend for the Electron shell on Linux: the headless server plus native font enumeration, with no
-# Tauri/WebKit/GTK, so the packaged app runs on hosts without WebKitGTK. It keeps the desktop release
-# identity (see `serve_identifier`) so it opens the same data directory the desktop app always used.
-sidecar = ["dep:font-kit"]
+# Backend for the Electron shell on Linux/macOS: the headless server plus native font enumeration
+# and pure-Rust SSH client support, with no Tauri/WebKit/GTK, so the packaged app runs on hosts
+# without WebKitGTK while keeping full SSH, URL, and Remote connection parity.
+sidecar = ["dep:font-kit", "dep:russh", "dep:russh-sftp"]
 
 [workspace]
 # Domain crates live under crates/. Profiles stay in this root manifest: Cargo ignores them in members.

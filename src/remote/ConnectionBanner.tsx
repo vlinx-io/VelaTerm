@@ -27,8 +27,8 @@ import { Button } from "../components/ui/button";
 const SHOW_AFTER_ATTEMPTS = 2;
 
 /** Host tunnel status for SSH remote windows: reconnecting during automatic recovery, down after
- * recovery is abandoned, or null when healthy/not SSH. */
-type TunnelState = "reconnecting" | "down" | null;
+ * recovery is abandoned, server-stopped when the remote headless service exited, or null when healthy. */
+type TunnelState = "reconnecting" | "down" | "server-stopped" | null;
 
 export function ConnectionBanner() {
   const t = useT();
@@ -58,7 +58,7 @@ export function ConnectionBanner() {
       try {
         // Native rather than the regular transport listen: this window's WebSocket goes to the remote
         // server, which knows nothing about the local tunnel carrying it.
-        const un = await listenNative<{ session: string; state: string }>(
+        const un = await listenNative<{ session: string; state: string; password?: string }>(
           remoteConnectionKind === "wsl" ? "wsl://connection-state" : "ssh://tunnel-state",
           (payload) => {
             if (payload.session !== remoteSshSession) return;
@@ -66,9 +66,16 @@ export function ConnectionBanner() {
             if (s === "up") {
               tunnelRef.current = null;
               setTunnel(null);
-              // Replace the old potentially half-open socket immediately after tunnel recovery.
-              wsClient.forceReconnect();
-            } else if (s === "reconnecting" || s === "down") {
+              if (payload.password) {
+                (window as unknown as { __VLX_AUTOLOGIN__?: { password?: string } }).__VLX_AUTOLOGIN__ = {
+                  password: payload.password,
+                };
+                void wsClient.reauthenticateWithPassword(payload.password);
+              } else {
+                // Replace the old potentially half-open socket immediately after tunnel recovery.
+                wsClient.forceReconnect();
+              }
+            } else if (s === "reconnecting" || s === "down" || s === "server-stopped") {
               tunnelRef.current = s;
               setTunnel(s);
             }
@@ -92,26 +99,41 @@ export function ConnectionBanner() {
 
   const onReconnect = () => {
     setRetrying(true);
-    // Ask the host to rebuild an SSH tunnel; healthy tunnels safely ignore the request.
+    // Ask the host to rebuild an SSH tunnel or restart a stopped remote server in place.
     if (isRemoteWindow && remoteSshSession) {
+      const eventName =
+        remoteConnectionKind === "wsl"
+          ? "vlx://wsl-reconnect"
+          : tunnelRef.current === "server-stopped"
+            ? "vlx://ssh-restart-server"
+            : "vlx://ssh-reconnect";
       void (async () => {
         try {
-          await emitNative(remoteConnectionKind === "wsl" ? "vlx://wsl-reconnect" : "vlx://ssh-reconnect", { session: remoteSshSession });
+          await emitNative(eventName, { session: remoteSshSession });
         } catch {
           // Continue with WebSocket reconnection if emitting fails; no tunnel event will settle it then.
           if (tunnelRef.current !== null) setRetrying(false);
         }
       })();
+      if (tunnelRef.current === "server-stopped") return;
     }
     wsClient.reconnectNow();
   };
 
   const message =
-    tunnel === "down"
-      ? t(remoteConnectionKind === "wsl" ? "conn.wslDown" : "conn.sshDown")
-      : tunnel === "reconnecting"
-        ? t(remoteConnectionKind === "wsl" ? "conn.wslReconnecting" : "conn.sshReconnecting")
-        : t("conn.reconnecting");
+    tunnel === "server-stopped"
+      ? t("conn.sshServerStopped")
+      : tunnel === "down"
+        ? t(remoteConnectionKind === "wsl" ? "conn.wslDown" : "conn.sshDown")
+        : tunnel === "reconnecting"
+          ? t(remoteConnectionKind === "wsl" ? "conn.wslReconnecting" : "conn.sshReconnecting")
+          : t("conn.reconnecting");
+
+  const actionLabel = retrying
+    ? t("conn.retrying")
+    : tunnel === "server-stopped"
+      ? t("conn.restartServer")
+      : t("conn.reconnectNow");
 
   return (
     <Alert
@@ -127,7 +149,7 @@ export function ConnectionBanner() {
         disabled={retrying}
         className="border-destructive-foreground/70 bg-transparent text-destructive-foreground hover:bg-white/15 hover:text-destructive-foreground"
       >
-        {retrying ? t("conn.retrying") : t("conn.reconnectNow")}
+        {actionLabel}
       </Button>
     </Alert>
   );

@@ -1,7 +1,7 @@
 //! Settings > Plugins panel: install from archive, link local dev directory, enable/disable,
 //! hot-reload, and uninstall external plugins.
 
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Icons from "../../components/Icons";
 import { Alert } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
@@ -19,11 +19,16 @@ import {
   pluginUninstall,
   type PluginSummary,
 } from "../../ipc/plugins";
+import { uploadTempFile } from "../../ipc/transfer";
 import { env, platform } from "../../platform";
 import { PluginIcon } from "../../plugins/PluginViews";
 import { refreshPlugins, usePlugins } from "../../plugins/host";
 import { SectionTitle } from "./settingsParts";
 import "./plugins-panel.css";
+
+const FolderPickerModal = lazy(() =>
+  import("../../remote/FolderPickerModal").then((m) => ({ default: m.FolderPickerModal })),
+);
 
 type ActionMode = null | "archive" | "dev";
 
@@ -34,9 +39,12 @@ export function PluginsPanel() {
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<ActionMode>(null);
   const [pathInput, setPathInput] = useState("");
+  const [showDevPicker, setShowDevPicker] = useState(false);
+  const archiveFileRef = useRef<HTMLInputElement | null>(null);
   const [confirmUninstall, setConfirmUninstall] = useState<PluginSummary | null>(null);
   const [removeData, setRemoveData] = useState(false);
   const [canManage, setCanManage] = useState(!env.isBrowser || env.isElectron);
+  const isLocalDesktop = env.isTauri || env.isElectron;
 
   useEffect(() => {
     void pluginCapabilities()
@@ -59,7 +67,7 @@ export function PluginsPanel() {
 
   const pickArchive = async () => {
     setError(null);
-    if (env.hasNativeHost) {
+    if (isLocalDesktop) {
       try {
         const picked = await platform.dialog.pickFile({
           title: t("plugins.installArchive"),
@@ -77,9 +85,18 @@ export function PluginsPanel() {
     setPathInput("");
   };
 
+  const uploadArchiveFile = async (file: File) => {
+    await runAction("__install__", async () => {
+      const remotePath = await uploadTempFile(file);
+      await pluginInstallArchive(remotePath);
+    });
+    setMode(null);
+    setPathInput("");
+  };
+
   const pickDevDir = async () => {
     setError(null);
-    if (env.hasNativeHost) {
+    if (isLocalDesktop) {
       try {
         const picked = await platform.dialog.pickDirectory();
         if (picked) {
@@ -87,11 +104,10 @@ export function PluginsPanel() {
         }
         return;
       } catch {
-        // Fall through to manual path input.
+        // Fall through to server/manual picker.
       }
     }
-    setMode("dev");
-    setPathInput("");
+    setShowDevPicker(true);
   };
 
   const submitManualPath = async () => {
@@ -194,6 +210,30 @@ export function PluginsPanel() {
                 if (e.key === "Escape") setMode(null);
               }}
             />
+            {mode === "archive" && !isLocalDesktop && (
+              <>
+                <input
+                  ref={archiveFileRef}
+                  type="file"
+                  accept=".vlxplugin,.zip"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void uploadArchiveFile(file);
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busyId !== null}
+                  onClick={() => archiveFileRef.current?.click()}
+                >
+                  {t("plugins.uploadArchive")}
+                </Button>
+              </>
+            )}
             <Button
               type="button"
               variant="default"
@@ -208,6 +248,21 @@ export function PluginsPanel() {
             </Button>
           </div>
         </Card>
+      )}
+
+      {showDevPicker && (
+        <Suspense fallback={null}>
+          <FolderPickerModal
+            title={t("plugins.linkDev")}
+            confirmLabel={t("common.confirm")}
+            zIndex={400}
+            onChoose={async (dir) => {
+              setShowDevPicker(false);
+              await runAction("__link__", () => pluginLinkDev(dir));
+            }}
+            onCancel={() => setShowDevPicker(false)}
+          />
+        </Suspense>
       )}
 
       {error && (

@@ -1,5 +1,6 @@
 .ports-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: var(--ui-fs-sm); white-space: nowrap; }
 .ports-row .port { flex: none; min-width: 48px; font-variant-numeric: tabular-nums; }
+.ports-row .port-proc { color: var(--text-dim); font-weight: 400; }
 .ports-row .local { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); }
 .ports-row .local.accent { color: var(--accent); }
 .ports-row .icon-btn { flex: none; }

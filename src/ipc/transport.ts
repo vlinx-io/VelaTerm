@@ -32,6 +32,36 @@ export const isTauri =
 export const isElectronShell =
   typeof window !== "undefined" && !!(window as any).__VLX_ELECTRON__;
 
+// When an Electron remote window is closed, release its sidecar-managed SSH forwarding tunnel or
+// account Full Access loopback proxy cleanly.
+if (isElectronShell) {
+  const onRemoteClosed = (
+    window as unknown as {
+      vlxNative?: {
+        onRemoteClosed?: (
+          cb: (payload: { sshHost?: string; sshSession?: string; proxyId?: string }) => void,
+        ) => () => void;
+      };
+    }
+  ).vlxNative?.onRemoteClosed;
+  onRemoteClosed?.((payload) => {
+    if (payload?.sshHost && payload?.sshSession) {
+      void wsClient
+        .invoke("ssh_disconnect", {
+          host: payload.sshHost,
+          session: payload.sshSession,
+          stopRemote: false,
+        })
+        .catch(() => {});
+    }
+    if (payload?.proxyId) {
+      void wsClient
+        .invoke("public_account_remote_proxy_stop", { proxyId: payload.proxyId })
+        .catch(() => {});
+    }
+  });
+}
+
 /** Whether the current platform is macOS, used only for UI labels. Shortcut logic uses metaKey || ctrlKey. */
 export const isMac =
   typeof navigator !== "undefined" &&
@@ -97,6 +127,12 @@ export interface PtySpawnResult {
    * enters mirror mode.
    */
   owner: string | null;
+  /** Monotonic server byte offset at the end of the attach/reattach replay. */
+  streamOffset?: number;
+  /** Byte count of the replay payload emitted before live streaming resumed. */
+  replayBytes?: number;
+  /** True when reattach replayed only incremental missed bytes rather than a full screen snapshot. */
+  incremental?: boolean;
 }
 
 /**
@@ -203,19 +239,110 @@ function requireDesktopHistoryProtocol(): Promise<void> {
 }
 
 function invokeInner<T>(cmd: string, args?: Record<string, unknown>, diagnostic?: { requestId: string; operationId?: string }): Promise<T> {
-  if (cmd === "open_account_remote_window" && (window as unknown as {__VLX_ELECTRON__?:boolean}).__VLX_ELECTRON__) {
-    // Electron cannot use the Tauri command: ask the sidecar for the relay URL over the existing
-    // authenticated WebSocket, then open it in a dedicated window through the preload bridge.
-    return (async () => {
-      const result = await wsClient.invoke<{ url: string }>("public_account_remote_url", {
-        deviceId: String(args?.deviceId ?? ""),
-        grantId: args?.grantId ?? null,
-      });
-      await (
-        window as unknown as { vlxNative: { openAccountRemoteWindow: (url: string) => Promise<void> } }
-      ).vlxNative.openAccountRemoteWindow(result.url);
-      return undefined as T;
-    })();
+  if (isElectronShell) {
+    type ElectronRemoteBridge = {
+      openAccountRemoteWindow: (url: string, deviceName?: string) => Promise<void>;
+      openRemoteWindow?: (opts: {
+        url: string;
+        title?: string;
+        remote?: Record<string, unknown> | null;
+        autologin?: Record<string, unknown> | null;
+        defaults?: Record<string, string> | null;
+        sshHost?: string;
+        sshSession?: string;
+        proxyId?: string;
+      }) => Promise<void>;
+    };
+    const native = (window as unknown as { vlxNative?: ElectronRemoteBridge }).vlxNative;
+    if (cmd === "open_account_remote_window" && native) {
+      // Electron delegates Full Access proxy upgrade and standard relay ticket minting to its local
+      // loopback sidecar, mirroring Tauri's `open_account_remote_window` path.
+      return (async () => {
+        const deviceName = typeof args?.deviceName === "string" ? args.deviceName.trim() : "";
+        const result = await wsClient.invoke<{
+          access?: string;
+          url?: string;
+          proxyId?: string;
+          defaults?: Record<string, string>;
+          approval?: string;
+          fingerprint?: string;
+          hostVersion?: string;
+        }>("public_account_remote_prepare", {
+          deviceId: String(args?.deviceId ?? ""),
+          grantId: args?.grantId ?? null,
+          fullGrantId: args?.fullGrantId ?? null,
+        });
+        if (result.access === "full" && result.url && native.openRemoteWindow) {
+          try {
+            await native.openRemoteWindow({
+              url: result.url,
+              title: deviceName ? `VelaTerm · Remote: ${deviceName}` : "VelaTerm · Remote",
+              remote: { address: deviceName || "Remote", transport: "remote" },
+              defaults: result.defaults ?? null,
+              proxyId: result.proxyId,
+            });
+          } catch (err) {
+            if (result.proxyId) {
+              void wsClient
+                .invoke("public_account_remote_proxy_stop", { proxyId: result.proxyId })
+                .catch(() => {});
+            }
+            throw err;
+          }
+          return { access: "full" } as T;
+        }
+        if (result.url) {
+          await native.openAccountRemoteWindow(result.url, deviceName || undefined);
+        }
+        return {
+          access: result.access ?? "chat",
+          approval: result.approval,
+          fingerprint: result.fingerprint,
+          hostVersion: result.hostVersion,
+        } as T;
+      })();
+    }
+    if (cmd === "ssh_connect" && native?.openRemoteWindow) {
+      // Electron delegates SSH orchestration to its local loopback sidecar, then opens a sandboxed
+      // BrowserWindow pointing at the local forwarded port with one-shot auto-login credentials.
+      return (async () => {
+        const host = String(args?.host ?? "");
+        const res = await wsClient.invoke<{
+          session: string;
+          localPort: number;
+          password: string;
+        }>("ssh_connect_prepare", args, diagnostic);
+        await native.openRemoteWindow!({
+          url: `http://127.0.0.1:${res.localPort}/`,
+          title: `VelaTerm · SSH: ${host}`,
+          remote: { address: host, session: res.session, transport: "ssh" },
+          autologin: { password: res.password },
+          sshHost: host,
+          sshSession: res.session,
+        });
+        return res.session as T;
+      })();
+    }
+    if (cmd === "open_remote_window" && native?.openRemoteWindow) {
+      // Electron delegates TLS tunnel setup to its local sidecar, then opens a sandboxed BrowserWindow
+      // pointing at the loopback tunnel URL.
+      return (async () => {
+        const pairingUrl = String(args?.pairingUrl ?? "");
+        const password = typeof args?.password === "string" && args.password ? args.password : null;
+        const res = await wsClient.invoke<{
+          localPort: number;
+          displayAddr: string;
+          url: string;
+        }>("url_tunnel_ensure", { pairingUrl }, diagnostic);
+        await native.openRemoteWindow!({
+          url: res.url,
+          title: `VelaTerm · Remote: ${res.displayAddr}`,
+          remote: { address: res.displayAddr, transport: "url" },
+          autologin: password ? { password } : null,
+        });
+        return undefined as T;
+      })();
+    }
   }
   // Browser/remote continues through WebSocket and web/dispatch.rs.
   if (!isTauri) return wsClient.invoke<T>(cmd, args, diagnostic);
@@ -332,8 +459,9 @@ export function spawnPty(
 
 /**
  * Streams a terminal recording in chunks through `onBytes` and resolves at EOF. Desktop uses the same binary
- * Channel as PTY output. Other clients fetch the file through a short-lived download ticket, which the backend
- * issues only to the machine's own windows (the Electron shell); remote browsers are refused.
+ * Channel as PTY output. Authenticated WebSocket clients (Electron, SSH, WSL, paired URL, and full-access
+ * Remote) fetch the file through a short-lived read-only download ticket; restricted share guests are refused
+ * by the backend.
  */
 export async function readRecordingStream(
   sessionId: string,
@@ -343,10 +471,6 @@ export async function readRecordingStream(
     const channel = new Channel<ArrayBuffer>();
     channel.onmessage = (msg) => onBytes(new Uint8Array(msg));
     return tauriInvoke("read_recording", { sessionId, onChunk: channel });
-  }
-  // Only the Electron shell's own window may replay; remote browsers keep the old refusal without a request.
-  if (!isElectronShell) {
-    throw new Error(t("transport.noReplayInBrowser"));
   }
   let ticket: string | null;
   try {

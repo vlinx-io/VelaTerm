@@ -554,7 +554,6 @@ const ko: typeof en = {
   "titlebar.themeDark": "다크", // Dark
   "titlebar.themeClassicDark": "클래식 다크", // Classic Dark
   "titlebar.themeLight": "라이트", // Light
-  "titlebar.gameCenter": "게임 센터",
   "titlebar.browser": "내장 브라우저", // Built-in Browser
   "titlebar.remoteAccess": "원격 접속 (브라우저)", // Remote Access (Browser)
   "titlebar.connectRemote": "원격 서버에 연결", // Connect to Remote Server
@@ -3305,6 +3304,43 @@ const ko: typeof en = {
   "mobile.quickSwitch": "세션 전환", // Switch session
   "mobile.otherSessions": "기타 세션", // Other sessions
   "mobile.currentSession": "현재", // Current
+  "changes.unifiedDiff": "통합 Diff", // Unified diff
+  "mobile.attachMedia": "사진 또는 파일 추가", // Add photo or file
+  "mobile.regionTitle": "서비스 지역", // Service region
+  "mobile.regionGlobal": "글로벌 (velaterm.com)", // Global (velaterm.com)
+  "mobile.regionChina": "중국 본토 (velaterm.cn)", // China Mainland (velaterm.cn)
+  "mobile.regionGlobalShort": "Global", // Global
+  "mobile.regionChinaShort": "CN", // CN
+  "mobile.passwordlessPairingDetected": "비밀번호 없는 종단간 암호화 페어링이 감지되었습니다", // Passwordless end-to-end encrypted pairing detected
+  "mobile.generateKey": "Ed25519 키 생성", // Generate Ed25519 key
+  "mobile.importKeyFile": "키 파일 가져오기", // Import key file
+  "mobile.keyGenerated": "새 Ed25519 키 쌍이 생성되었습니다. 연결하기 전에 서버에 공개 키를 등록하세요.", // Generated a new Ed25519 key pair...
+  "mobile.keyImported": "개인 키를 가져왔습니다.", // Private key imported.
+  "mobile.generatedPublicKeyHint": "원격 서버의 ~/.ssh/authorized_keys에 다음 공개 키를 추가하세요:", // Add this public key...
+  "mobile.copyPublicKey": "공개 키 복사", // Copy public key
+  "mobile.copyAuthorizedKeysCmd": "설정 명령 복사", // Copy setup command
+  "mobile.publicKeyCopied": "클립보드에 복사되었습니다.", // Copied to clipboard.
+  "mobile.otaReady": (version: string) => `업데이트 v${version} 준비 완료`, // Update vX is ready
+  "mobile.otaApplyNow": "재시작하여 적용", // Restart to apply
+  "mobile.showSessions": "세션 목록 표시", // Show session list
+  "mobile.hideSessions": "세션 목록 숨기기", // Hide session list
+  "mobile.selectSessionHint": "시작할 세션을 목록에서 선택하세요.", // Select a session from the list to begin.
+  "mobile.needsAttention": "확인 필요", // Needs attention
+  "mobile.searchContent": "대화 전체 검색", // Search conversations
+  "mobile.searchContentShort": "전체", // Content
+  "mobile.searchContentPlaceholder": "모든 세션의 메시지 검색…", // Search across all session messages…
+  "mobile.searchContentHint": "키워드를 입력하여 모든 세션의 대화 기록을 검색합니다.", // Enter keywords...
+  "mobile.searchScopeLive": "활성 세션", // Active sessions
+  "mobile.searchScopeAll": "전체 세션", // All sessions
+  "mobile.searchFailed": "검색을 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도하세요.", // Search is temporarily unavailable.
+  "mobile.noMatches": "일치하는 메시지가 없습니다.", // No matching messages found.
+  "mobile.themeSwitchLight": "라이트 테마로 전환", // Switch to light theme
+  "mobile.themeSwitchDark": "다크 테마로 전환", // Switch to dark theme
+  "mobile.themeSwitchSystem": "시스템 테마 따르기", // Follow system theme
+  "mobile.findInTerminal": "터미널에서 찾기", // Find in terminal
+  "mobile.resetZoom": "초기화", // Reset
+  "mobile.symbolsKey": "기호", // Symbols
+  "mobile.pasteKey": "붙여넣기", // Paste
 
   "explorer.view": "보기",
   "explorer.new": "새로 만들기",
@@ -3690,6 +3726,22 @@ const ko: typeof en = {
   "settings.chatPromptSuggestions": "프롬프트 제안",
   "settings.chatPromptSuggestionsHint": "Claude Code에서 다음 메시지 제안을 표시합니다. 제안 생성 설정은 다음에 Claude Code를 시작할 때 적용됩니다.",
   "chat.promptSuggestionHint": "Tab으로 삽입",
+  "plugins.uploadArchive": "아카이브 업로드…",
+  "connect.passwordlessDetected": "비밀번호가 필요 없는 종단간 암호화 페어링 링크가 감지되었습니다.",
+  "remoteClose.title": (host: string) => `${host} 연결 해제`,
+  "remoteClose.activeSummary": (agents: number, terminals: number) => {
+    const parts: string[] = [];
+    if (agents > 0) parts.push(`실행 중인 에이전트 세션 ${agents}개`);
+    if (terminals > 0) parts.push(`실행 중인 터미널 ${terminals}개`);
+    return parts.length > 0 ? `이 호스트에 ${parts.join(" 및 ")}가 있습니다.` : "이 호스트에 실행 중인 세션이 있습니다.";
+  },
+  "remoteClose.body": "\"서버 중지\"를 선택하면 원격 서비스를 종료하고 이 작업 공간의 모든 활성 세션을 끝냅니다. \"백그라운드 유지\"를 선택하면 이 창만 닫히며 다음 연결 시 기존 세션이 그대로 유지됩니다.",
+  "remoteClose.rememberKeep": "이 호스트는 항상 백그라운드에서 유지",
+  "remoteClose.rememberKeepHint": "다음에 창을 닫을 때 확인하지 않고 원격 서버를 유지한 채 연결을 해제합니다.",
+  "remoteClose.stopServer": "서버 중지",
+  "remoteClose.keepRunning": "백그라운드 유지",
+  "conn.sshServerStopped": "원격 서버가 중지되었습니다(호스트가 재시작되었을 수 있습니다).",
+  "conn.restartServer": "서버 재시작 및 재연결",
 };
 
 export default ko;

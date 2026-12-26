@@ -162,7 +162,7 @@ describe("openBrowserTab: creating and activating", () => {
 
   it("keeps browser chrome by default and hides it only when requested for a standalone page", () => {
     seed();
-    useTermStore.getState().openBrowserTab("https://velaterm.com/game-center", { chromeHidden: true });
+    useTermStore.getState().openBrowserTab("https://velaterm.com/standalone", { chromeHidden: true });
     useTermStore.getState().openBrowserTab("https://github.com");
     const s = useTermStore.getState();
     const ids = s.openTabs.filter((t) => s.browserTabs[t]);
@@ -172,17 +172,17 @@ describe("openBrowserTab: creating and activating", () => {
 
   it("records the opening tab and URL for popup-created tabs", () => {
     seed();
-    useTermStore.getState().openBrowserTab("https://velaterm.com/zh-CN/game-center");
+    useTermStore.getState().openBrowserTab("https://velaterm.com/zh-CN/standalone");
     const parentId = soleBrowserId();
-    useTermStore.getState().openBrowserTab("https://velaterm.com/games/shooter/index.html", {
+    useTermStore.getState().openBrowserTab("https://velaterm.com/apps/demo/index.html", {
       chromeHidden: true,
       openerTabId: parentId,
-      openerUrl: "https://velaterm.com/zh-CN/game-center",
+      openerUrl: "https://velaterm.com/zh-CN/standalone",
     });
     const s = useTermStore.getState();
     const ids = s.openTabs.filter((t) => s.browserTabs[t]);
     expect(s.browserTabs[ids[1]].openerTabId).toBe(parentId);
-    expect(s.browserTabs[ids[1]].openerUrl).toBe("https://velaterm.com/zh-CN/game-center");
+    expect(s.browserTabs[ids[1]].openerUrl).toBe("https://velaterm.com/zh-CN/standalone");
     expect(s.browserTabs[parentId].openerTabId).toBeUndefined();
   });
 });

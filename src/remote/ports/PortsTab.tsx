@@ -36,10 +36,12 @@ export function PortsTab() {
 
   const forwards = snapshot?.forwards ?? [];
   const detected = snapshot?.detectionAvailable ? snapshot.detected : [];
+  const portProcesses = snapshot?.portProcesses ?? {};
   const selectedDetected = selectedPort && detected.includes(Number(selectedPort)) ? selectedPort : "";
   const detectedOptions = detected.map((port) => {
-    const label = String(port);
-    return { value: label, label };
+    const value = String(port);
+    const proc = portProcesses[value];
+    return { value, label: proc ? `${port} · ${proc}` : value };
   });
   const forwardDetected = () => {
     const port = parsePort(selectedDetected);
@@ -64,9 +66,13 @@ export function PortsTab() {
         ) : (
           forwards.map((f) => {
             const moved = f.lport !== f.rport;
+            const proc = portProcesses[String(f.rport)];
             return (
               <div className="ports-row" key={f.rport}>
-                <span className="port">{f.rport}</span>
+                <span className="port" title={proc ? `${f.rport} (${proc})` : undefined}>
+                  {f.rport}
+                  {proc ? <span className="port-proc"> · {proc}</span> : null}
+                </span>
                 <span
                   className={"local" + (moved ? " accent" : "")}
                   title={moved ? t("ports.localChanged", f.rport) : undefined}

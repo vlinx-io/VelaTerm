@@ -994,7 +994,7 @@ export interface BrowserTab {
   loading: boolean;
   /**
    * Hides the navigation toolbar and quick-access bar so the page fills the pane. Set for standalone
-   * experiences such as the game center, where browser chrome would be in the way.
+   * pages where browser chrome would be in the way.
    */
   chromeHidden: boolean;
   /** Browser tab that opened this one through a page popup; the standalone back control prefers it. */

@@ -41,7 +41,15 @@ contextBridge.exposeInMainWorld("vlxNative", {
   /** Absolute path of a File from a drop; empty for files that did not come from the local file system. */
   pathForFile: (file) => webUtils.getPathForFile(file),
   /** Open the account Remote relay URL in a dedicated application window. */
-  openAccountRemoteWindow: (url) => ipcRenderer.invoke("vlx:account:remote", url),
+  openAccountRemoteWindow: (url, deviceName) => ipcRenderer.invoke("vlx:account:remote", url, deviceName),
+  /** Open a local loopback SSH or paired-URL remote tunnel in a sandboxed dedicated window. */
+  openRemoteWindow: (opts) => ipcRenderer.invoke("vlx:remote:openWindow", opts),
+  /** Subscribe to closed Electron SSH remote windows so the sidecar can release local forwarding tunnels. */
+  onRemoteClosed: (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on("vlx:remote:closed", handler);
+    return () => ipcRenderer.removeListener("vlx:remote:closed", handler);
+  },
   openExternal: (url) => ipcRenderer.invoke("vlx:shell:openExternal", url),
   /** Open a path with the system default application (file manager). */
   openPath: (p) => ipcRenderer.invoke("vlx:shell:openPath", p),

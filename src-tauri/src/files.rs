@@ -1422,6 +1422,13 @@ pub fn read_file_base64(path: &str, offset: u64, max_len: u64) -> Result<FileChu
     })
 }
 
+/// Ensure and return the shared temporary upload directory (`temp_dir()/vlx-uploads`).
+pub fn upload_temp_dir() -> Result<String, String> {
+    let dir = std::env::temp_dir().join("vlx-uploads");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create upload directory: {e}"))?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
 /// Saves a pasted/dropped image to a local temporary directory and returns its absolute path.
 ///
 /// Browser/desktop uploads clipboard images to the server, writes the resulting path into the terminal, and lets

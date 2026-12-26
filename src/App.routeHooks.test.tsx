@@ -13,6 +13,7 @@ vi.mock("./components/Splitter", () => ({ Splitter: () => null }));
 vi.mock("./components/diff/changesRoute", () => ({ ChangesRoute: () => null }));
 vi.mock("./components/NotifyGuideModal", () => ({ NotifyGuideModal: () => null }));
 vi.mock("./components/QuitConfirmModal", () => ({ QuitConfirmModal: () => null }));
+vi.mock("./remote/RemoteCloseModal", () => ({ RemoteCloseModal: () => null }));
 vi.mock("./components/VelaSkillsModal", () => ({ VelaSkillsModal: () => null }));
 vi.mock("./hooks/useKeyboardShortcuts", () => ({ useKeyboardShortcuts: () => {} }));
 vi.mock("./hooks/useNotifications", () => ({ useNotifications: () => {} }));
@@ -40,6 +41,7 @@ vi.mock("./store/settingsWatch", () => ({
 vi.mock("./ipc/transport", () => ({
   diagnosticEvent: vi.fn(),
   isTauri: true,
+  isRemoteWindow: false,
 }));
 vi.mock("./ipc/spawnRecovery", () => ({ startSpawnRecovery: () => () => {} }));
 vi.mock("./ipc/shareBase", () => ({ isShareSurface: false }));

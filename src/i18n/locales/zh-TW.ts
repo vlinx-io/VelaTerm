@@ -554,7 +554,6 @@ const zhTW: typeof en = {
   "titlebar.themeDark": "深色", // Dark
   "titlebar.themeClassicDark": "經典深色", // Classic Dark
   "titlebar.themeLight": "淺色", // Light
-  "titlebar.gameCenter": "遊戲中心",
   "titlebar.browser": "內建瀏覽器", // Built-in Browser
   "titlebar.remoteAccess": "遠端存取（瀏覽器）", // Remote Access (Browser)
   "titlebar.connectRemote": "連線到遠端服務", // Connect to Remote Server
@@ -3262,6 +3261,43 @@ const zhTW: typeof en = {
   "mobile.quickSwitch": "切換會話", // Switch session
   "mobile.otherSessions": "其他會話", // Other sessions
   "mobile.currentSession": "目前", // Current
+  "changes.unifiedDiff": "單欄差異", // Unified diff
+  "mobile.attachMedia": "加入圖片或檔案", // Add photo or file
+  "mobile.regionTitle": "服務區域", // Service region
+  "mobile.regionGlobal": "國際區 (velaterm.com)", // Global (velaterm.com)
+  "mobile.regionChina": "中國大陸 (velaterm.cn)", // China Mainland (velaterm.cn)
+  "mobile.regionGlobalShort": "國際", // Global
+  "mobile.regionChinaShort": "中國", // CN
+  "mobile.passwordlessPairingDetected": "已偵測免密碼端對端加密配對連結", // Passwordless end-to-end encrypted pairing detected
+  "mobile.generateKey": "產生 Ed25519 金鑰", // Generate Ed25519 key
+  "mobile.importKeyFile": "匯入金鑰檔案", // Import key file
+  "mobile.keyGenerated": "已產生新的 Ed25519 金鑰對。連線前請先將公鑰加入遠端伺服器。", // Generated a new Ed25519 key pair...
+  "mobile.keyImported": "已匯入私鑰檔案。", // Private key imported.
+  "mobile.generatedPublicKeyHint": "請將以下公鑰加入遠端伺服器的 ~/.ssh/authorized_keys：", // Add this public key...
+  "mobile.copyPublicKey": "複製公鑰", // Copy public key
+  "mobile.copyAuthorizedKeysCmd": "複製設定命令", // Copy setup command
+  "mobile.publicKeyCopied": "已複製到剪貼簿。", // Copied to clipboard.
+  "mobile.otaReady": (version: string) => `更新 v${version} 已就緒`, // Update vX is ready
+  "mobile.otaApplyNow": "立即套用", // Restart to apply
+  "mobile.showSessions": "顯示會話清單", // Show session list
+  "mobile.hideSessions": "隱藏會話清單", // Hide session list
+  "mobile.selectSessionHint": "請從清單中選擇一個會話。", // Select a session from the list to begin.
+  "mobile.needsAttention": "待處理", // Needs attention
+  "mobile.searchContent": "搜尋對話全文", // Search conversations
+  "mobile.searchContentShort": "全文", // Content
+  "mobile.searchContentPlaceholder": "跨會話搜尋歷史對話內容…", // Search across all session messages…
+  "mobile.searchContentHint": "輸入關鍵字以搜尋所有會話的歷史訊息。", // Enter keywords...
+  "mobile.searchScopeLive": "進行中會話", // Active sessions
+  "mobile.searchScopeAll": "所有會話", // All sessions
+  "mobile.searchFailed": "搜尋服務暫時無法使用，請稍後再試。", // Search is temporarily unavailable.
+  "mobile.noMatches": "找不到相符的對話內容。", // No matching messages found.
+  "mobile.themeSwitchLight": "切換為淺色主題", // Switch to light theme
+  "mobile.themeSwitchDark": "切換為深色主題", // Switch to dark theme
+  "mobile.themeSwitchSystem": "跟隨系統主題", // Follow system theme
+  "mobile.findInTerminal": "在終端機中尋找", // Find in terminal
+  "mobile.resetZoom": "重設縮放", // Reset
+  "mobile.symbolsKey": "常用符號", // Symbols
+  "mobile.pasteKey": "貼上", // Paste
 
   "explorer.view": "檢視",
   "explorer.new": "新增",
@@ -3647,6 +3683,22 @@ const zhTW: typeof en = {
   "settings.chatPromptSuggestions": "提示詞建議",
   "settings.chatPromptSuggestionsHint": "在 Claude Code 中顯示下一則訊息的建議。建議產生設定的變更將在下次啟動 Claude Code 時生效。",
   "chat.promptSuggestionHint": "Tab 插入",
+  "plugins.uploadArchive": "上傳壓縮檔…",
+  "connect.passwordlessDetected": "已識別免密碼端對端加密配對連結。",
+  "remoteClose.title": (host: string) => `中斷與 ${host} 的連線`,
+  "remoteClose.activeSummary": (agents: number, terminals: number) => {
+    const parts: string[] = [];
+    if (agents > 0) parts.push(`${agents} 個執行中的智慧體工作階段`);
+    if (terminals > 0) parts.push(`${terminals} 個執行中的終端機`);
+    return parts.length > 0 ? `目前遠端主機有 ${parts.join("與 ")}。` : "目前遠端主機仍有執行中的工作階段。";
+  },
+  "remoteClose.body": "選擇「停止服務」會關閉遠端服務並終止此工作區內的所有作用中工作階段；選擇「保持背景執行」僅會關閉此視窗，下次連線時將自動沿用並保留現有工作階段。",
+  "remoteClose.rememberKeep": "記住此主機的選擇（一律保持背景執行）",
+  "remoteClose.rememberKeepHint": "下次關閉此主機視窗時直接中斷連線，不再顯示確認視窗。",
+  "remoteClose.stopServer": "停止服務",
+  "remoteClose.keepRunning": "保持背景執行",
+  "conn.sshServerStopped": "遠端服務已停止（主機可能已重新啟動）。",
+  "conn.restartServer": "重新啟動服務並連線",
 };
 
 export default zhTW;

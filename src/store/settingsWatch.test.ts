@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("../ipc/transport", () => ({
   invoke,
+  isTauri: true,
   isRemoteWindow: false,
   listen: vi.fn(),
   listenNative: vi.fn(),

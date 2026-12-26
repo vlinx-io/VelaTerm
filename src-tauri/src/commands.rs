@@ -833,11 +833,13 @@ pub async fn open_remote_window(
     // Preserve __TAURI_INTERNALS__; __VLX_FORCE_BROWSER__ alone selects WebSocket transport, while
     // internals are needed to write OSC 52 selection copies to the local clipboard through the plugin.
     let titlebar_js = crate::titlebar_init_script();
+    let defaults_js = remote_host_defaults_init_script(&app);
     let init_script = format!(
         r#"(function(){{
   window.__VLX_FORCE_BROWSER__=true;
   if(typeof window.OffscreenCanvas!=='undefined')window.OffscreenCanvas=undefined;
   {titlebar_js}
+  {defaults_js}
   window.__VLX_REMOTE__={{address:{addr_js}}};
   {autologin_js}
 }})();"#
@@ -886,6 +888,7 @@ pub async fn open_remote_window(
 pub async fn open_account_remote_window(
     app: AppHandle,
     device_id: String,
+    device_name: Option<String>,
     grant_id: Option<String>,
     full_grant_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
@@ -910,7 +913,7 @@ pub async fn open_account_remote_window(
                 if let Some(host_key) = probe["e2eeKey"].as_str() {
                     let proxy = std::sync::Arc::new(remote_proxy::start(relay, keys, host_key.to_string())?);
                     let url: url::Url = proxy.entry_url.parse().map_err(|e| format!("Invalid remote URL: {e}"))?;
-                    let window = build_account_remote_window(&app, url)?;
+                    let window = build_full_access_remote_window(&app, url, device_name.as_deref())?;
                     let keep = proxy.clone();
                     window.on_window_event(move |event| {
                         if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -934,7 +937,7 @@ pub async fn open_account_remote_window(
     .await
     .map_err(|e| format!("Remote window task failed: {e}"))??;
     let parsed: url::Url = url.parse().map_err(|e| format!("Invalid remote URL: {e}"))?;
-    build_account_remote_window(&app, parsed)?;
+    build_account_remote_window(&app, parsed, device_name.as_deref())?;
     Ok(outcome)
 }
 
@@ -952,7 +955,118 @@ pub(crate) fn is_remote_window_label(label: &str) -> bool {
     PREFIXES.iter().any(|p| label.starts_with(p))
 }
 
-fn build_account_remote_window(app: &AppHandle, url: url::Url) -> Result<tauri::WebviewWindow, String> {
+/// Build an inline init snippet that seeds a fresh remote window's `localStorage` with this desktop
+/// host's language, theme, and client-local UI preferences when those keys are absent, so opening a
+/// new remote host matches the operator's local appearance without flashing or overwriting existing
+/// per-origin choices.
+fn remote_host_defaults_init_script(app: &AppHandle) -> String {
+    let db = app.state::<Db>();
+    let settings = db
+        .conn
+        .lock()
+        .ok()
+        .and_then(|conn| repo::get_app_settings(&conn).ok())
+        .unwrap_or_default();
+    let mut seed = serde_json::Map::new();
+    for key in ["vlx-lang", "vlx-theme", "vlx-sound", "vlx-notify", "vlx-ui-zoom"] {
+        if let Some(val) = settings.get(key) {
+            seed.insert(key.to_string(), serde_json::Value::String(val.clone()));
+        }
+    }
+    // Extract only client-local UI fields from the host's vlx-settings JSON so remote workspace
+    // settings (like agentDefaults or defaultShell) are never pre-seeded from the local machine.
+    if let Some(raw) = settings.get("vlx-settings") {
+        if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(raw) {
+            const LOCAL_FIELDS: &[&str] = &[
+                "darkStyle", "lightStyle", "darkAccent", "lightAccent", "accent",
+                "density", "paneStyle", "dividerStyle", "navLayout",
+                "uiFontSize", "uiFontFamily", "uiMonoFontFamily",
+                "termFontFamily", "termFontSize", "termLineHeight",
+                "leftOptionAsMeta", "rightOptionAsMeta",
+                "chatFontFamily", "chatCodeFontFamily", "chatFontSize",
+                "chatLineHeight", "chatLetterSpacing", "shortcutOverrides",
+            ];
+            let mut filtered = serde_json::Map::new();
+            for field in LOCAL_FIELDS {
+                if let Some(val) = obj.get(*field) {
+                    filtered.insert((*field).to_string(), val.clone());
+                }
+            }
+            if !filtered.is_empty() {
+                if let Ok(serialized) = serde_json::to_string(&filtered) {
+                    seed.insert("vlx-settings".to_string(), serde_json::Value::String(serialized));
+                }
+            }
+        }
+    }
+    if seed.is_empty() {
+        return String::new();
+    }
+    let json = serde_json::to_string(&seed).unwrap_or_else(|_| "{}".into());
+    format!(
+        "try{{var _vlxSeed={json};for(var _k in _vlxSeed){{if(localStorage.getItem(_k)===null)localStorage.setItem(_k,_vlxSeed[_k]);}}}}catch(_e){{}}"
+    )
+}
+
+/// Build a full-access account Remote window backed by the local `remote_proxy` loopback listener.
+/// Mirrors `open_remote_window`: integrated titlebar chrome, host identity pill (`__VLX_REMOTE__`),
+/// host UI defaults, and loopback runtime capabilities (local fonts, downloads, clipboard, zoom).
+fn build_full_access_remote_window(
+    app: &AppHandle,
+    url: url::Url,
+    device_name: Option<&str>,
+) -> Result<tauri::WebviewWindow, String> {
+    let label = format!("account-remote-{}", uuid::Uuid::new_v4().simple());
+    let display_name = device_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Remote");
+    let addr_js = serde_json::to_string(display_name).unwrap_or_else(|_| "\"Remote\"".into());
+    let titlebar_js = crate::titlebar_init_script();
+    let defaults_js = remote_host_defaults_init_script(app);
+    let init_script = format!(
+        r#"(function(){{
+  window.__VLX_FORCE_BROWSER__=true;
+  if(typeof window.OffscreenCanvas!=='undefined')window.OffscreenCanvas=undefined;
+  {titlebar_js}
+  {defaults_js}
+  window.__VLX_REMOTE__={{address:{addr_js},transport:"remote"}};
+}})();"#
+    );
+
+    grant_remote_window_capability(app, &format!("remote-caps-{label}"), &label)
+        .map_err(|e| format!("Failed to grant remote window capability: {e}"))?;
+
+    let layout = crate::window_layout::policy();
+    let base_title = if device_name.map(str::trim).is_some_and(|s| !s.is_empty()) {
+        format!("VelaTerm · Remote: {display_name}")
+    } else {
+        "VelaTerm · Remote".to_string()
+    };
+    let win = crate::configure_integrated_window_builder(with_download_handler(
+        tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(url)),
+    ))
+        .title(&base_title)
+        .inner_size(layout.fallback_width, layout.fallback_height)
+        .min_inner_size(layout.min_width, layout.min_height)
+        .visible(false)
+        .theme(crate::native_theme(app))
+        .initialization_script(&init_script)
+        .disable_drag_drop_handler()
+        .build()
+        .map_err(|e| format!("Cannot open Remote window: {e}"))?;
+    crate::window_badge::register(app, &label, base_title);
+    crate::window_layout::apply(&win);
+    win.show().map_err(|e| format!("Cannot show Remote window: {e}"))?;
+    let _ = win.set_focus();
+    Ok(win)
+}
+
+fn build_account_remote_window(
+    app: &AppHandle,
+    url: url::Url,
+    device_name: Option<&str>,
+) -> Result<tauri::WebviewWindow, String> {
     let label = format!("account-remote-{}", uuid::Uuid::new_v4().simple());
     // Force the browser transport: the external page has no Tauri IPC capability, and the app talks to the
     // host over the WebSocket tunnel instead. Keep __TAURI_INTERNALS__ for clipboard and notification APIs.
@@ -961,8 +1075,12 @@ fn build_account_remote_window(app: &AppHandle, url: url::Url) -> Result<tauri::
   if(typeof window.OffscreenCanvas!=='undefined')window.OffscreenCanvas=undefined;
 })();"#;
     let layout = crate::window_layout::policy();
+    let base_title = match device_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => format!("VelaTerm · Remote: {name}"),
+        None => "VelaTerm · Remote".to_string(),
+    };
     let win = with_download_handler(tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(url)))
-        .title("VelaTerm · Remote")
+        .title(&base_title)
         .inner_size(layout.fallback_width, layout.fallback_height)
         .min_inner_size(layout.min_width, layout.min_height)
         .visible(false)
@@ -971,7 +1089,7 @@ fn build_account_remote_window(app: &AppHandle, url: url::Url) -> Result<tauri::
         .disable_drag_drop_handler()
         .build()
         .map_err(|e| format!("Cannot open Remote window: {e}"))?;
-    crate::window_badge::register(app, &label, "VelaTerm · Remote");
+    crate::window_badge::register(app, &label, base_title);
     crate::window_layout::apply(&win);
     win.show().map_err(|e| format!("Cannot show Remote window: {e}"))?;
     let _ = win.set_focus();
@@ -1283,6 +1401,7 @@ pub async fn ssh_connect(
     // and wait for a vlx://ssh-reconnect user kick.
     {
         let app_tun = app.clone();
+        let app_ports = app.clone();
         let session_tun = session.clone();
         crate::ssh_remote::watch_tunnel(
             host.clone(),
@@ -1294,6 +1413,9 @@ pub async fn ssh_connect(
                     "ssh://tunnel-state",
                     serde_json::json!({ "session": session_tun, "state": state }),
                 );
+            },
+            move |snapshot| {
+                let _ = app_ports.emit("ssh://ports-state", snapshot);
             },
         );
     }
@@ -1402,6 +1524,8 @@ fn grant_remote_window_capability<R: tauri::Runtime>(
             .permission("local-download:allow-cancel")
             .permission("clipboard-manager:allow-write-text")
             .permission("clipboard-manager:allow-write-image")
+            .permission("clipboard-manager:allow-read-text")
+            .permission("clipboard-manager:allow-read-image")
             .permission("notification:default")
             .permission("opener:allow-open-url")
             .permission("opener:allow-default-urls")
@@ -1419,6 +1543,101 @@ fn grant_remote_window_capability<R: tauri::Runtime>(
             .permission("core:window:allow-is-fullscreen")
             .permission("core:webview:allow-set-webview-zoom"),
     )
+}
+
+struct PendingRemoteClose {
+    acked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    host: String,
+    session: String,
+    kind: RemoteWindowKind,
+    app: AppHandle,
+    label: String,
+    closing: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn remote_close_registry() -> &'static std::sync::Mutex<std::collections::HashMap<String, PendingRemoteClose>> {
+    static REG: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, PendingRemoteClose>>> =
+        std::sync::OnceLock::new();
+    REG.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Stand down the native fallback watchdog once the remote window's frontend confirms it took over
+/// the close confirmation dialog.
+pub(crate) fn remote_close_ack(label: &str) {
+    if let Ok(map) = remote_close_registry().lock() {
+        if let Some(entry) = map.get(label) {
+            entry.acked.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// Execute the user's decision (`"stop"`, `"keep"`, or `"cancel"`) from the localized remote-close modal.
+pub(crate) fn remote_close_reply(label: &str, action: &str) {
+    let entry = remote_close_registry().lock().ok().and_then(|mut m| m.remove(label));
+    let Some(entry) = entry else { return };
+    match action {
+        "stop" => finish_remote_close(entry, true),
+        "keep" => finish_remote_close(entry, false),
+        _ => entry.closing.store(false, std::sync::atomic::Ordering::SeqCst),
+    }
+}
+
+fn finish_remote_close(entry: PendingRemoteClose, close_service: bool) {
+    std::thread::spawn(move || {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        if let Err(error) = entry.kind.disconnect(&entry.host, &entry.session, close_service) {
+            entry.closing.store(false, std::sync::atomic::Ordering::SeqCst);
+            entry
+                .app
+                .dialog()
+                .message(error)
+                .title("Cannot disconnect")
+                .kind(MessageDialogKind::Error)
+                .show(|_| {});
+            return;
+        }
+        if let Some(w) = entry.app.get_webview_window(&entry.label) {
+            let _ = w.destroy();
+        }
+    });
+}
+
+/// Native fallback dialog used only when the remote window's frontend fails to acknowledge a close
+/// request within the watchdog timeout (for example, a frozen or unloaded page).
+fn show_native_remote_close_dialog(entry: PendingRemoteClose) {
+    use tauri_plugin_dialog::{
+        DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+    };
+    // Native custom button labels also identify the callback result; keep dialog copy in English.
+    const BTN_STOP: &str = "Stop server";
+    const BTN_KEEP: &str = "Keep running";
+    const BTN_CANCEL: &str = "Cancel";
+    let app_dialog = entry.app.clone();
+    app_dialog
+        .dialog()
+        .message(
+            "\"Stop server\" shuts down the server and ends all active sessions in this workspace.\n\
+             \"Keep running\" leaves it running so the next connection reuses it — sessions are preserved.\n\
+             \"Cancel\" keeps this window open.",
+        )
+        .title("Disconnect remote")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            BTN_STOP.into(),
+            BTN_KEEP.into(),
+            BTN_CANCEL.into(),
+        ))
+        .show_with_result(move |result| {
+            let close_service = match result {
+                MessageDialogResult::Custom(s) if s == BTN_STOP => true,
+                MessageDialogResult::Custom(s) if s == BTN_KEEP => false,
+                _ => {
+                    entry.closing.store(false, std::sync::atomic::Ordering::SeqCst);
+                    return;
+                }
+            };
+            finish_remote_close(entry, close_service);
+        });
 }
 
 /// Open a window on the local HTTP forwarding port and inject its random password for LoginGate.
@@ -1447,11 +1666,13 @@ fn open_login_window(
     let kind_js = serde_json::to_string(&kind.name().to_lowercase()).unwrap();
     // Force WebSocket mode, provide auto-login, and identify the native connection for recovery events.
     let titlebar_js = crate::titlebar_init_script();
+    let defaults_js = remote_host_defaults_init_script(app);
     let init_script = format!(
         r#"(function(){{
   window.__VLX_FORCE_BROWSER__=true;
   if(typeof window.OffscreenCanvas!=='undefined')window.OffscreenCanvas=undefined;
   {titlebar_js}
+  {defaults_js}
   window.__VLX_REMOTE__={{address:{addr_js},session:{session_js},transport:{kind_js}}};
   window.__VLX_AUTOLOGIN__={{password:{pw_js}}};
 }})();"#
@@ -1491,9 +1712,14 @@ fn open_login_window(
     let label_for_close = label.clone();
     let closing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     win.on_window_event(move |event| {
-        if matches!(event, tauri::WindowEvent::Destroyed) && kind == RemoteWindowKind::Wsl {
-            let session = session_owned.clone();
-            std::thread::spawn(move || { let _ = crate::wsl_remote::disconnect(&session, false); });
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            if let Ok(mut map) = remote_close_registry().lock() {
+                map.remove(&label_for_close);
+            }
+            if kind == RemoteWindowKind::Wsl {
+                let session = session_owned.clone();
+                std::thread::spawn(move || { let _ = crate::wsl_remote::disconnect(&session, false); });
+            }
         }
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             // Prevent closing until the user's choice has been handled.
@@ -1513,46 +1739,44 @@ fn open_login_window(
                 });
                 return;
             }
-            use tauri_plugin_dialog::{
-                DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+            // Hand close confirmation to the localized, status-aware modal inside the remote window,
+            // armed with a 5-second watchdog that falls back to a native dialog if the page never acks.
+            let acked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let entry = PendingRemoteClose {
+                acked: acked.clone(),
+                host: host.clone(),
+                session: session.clone(),
+                kind,
+                app: app2.clone(),
+                label: label2.clone(),
+                closing: closing.clone(),
             };
-            // Native custom button labels also identify the callback result; keep dialog copy in English.
-            const BTN_STOP: &str = "Stop server";
-            const BTN_KEEP: &str = "Keep running";
-            const BTN_CANCEL: &str = "Cancel";
-            app_for_close
-                .dialog()
-                .message(
-                    "\"Stop server\" shuts down the server and ends all active sessions in this workspace.\n\
-                     \"Keep running\" leaves it running so the next connection reuses it — sessions are preserved.\n\
-                     \"Cancel\" keeps this window open.",
-                )
-                .title("Disconnect remote")
-                .kind(MessageDialogKind::Info)
-                .buttons(MessageDialogButtons::YesNoCancelCustom(
-                    BTN_STOP.into(),
-                    BTN_KEEP.into(),
-                    BTN_CANCEL.into(),
-                ))
-                .show_with_result(move |result| {
-                    // Cancel, Escape, or closing the dialog all cancel window closure and preserve the service.
-                    let close_service = match result {
-                        MessageDialogResult::Custom(s) if s == BTN_STOP => true,
-                        MessageDialogResult::Custom(s) if s == BTN_KEEP => false,
-                        _ => { closing.store(false, std::sync::atomic::Ordering::SeqCst); return; },
-                    };
-                    // Perform blocking disconnect/shutdown in the background, then destroy the window.
-                    std::thread::spawn(move || {
-                        if let Err(error) = kind.disconnect(&host, &session, close_service) {
-                            closing.store(false, std::sync::atomic::Ordering::SeqCst);
-                            app2.dialog().message(error).title("Cannot disconnect").kind(MessageDialogKind::Error).show(|_| {});
-                            return;
-                        }
-                        if let Some(w) = app2.get_webview_window(&label2) {
-                            let _ = w.destroy();
-                        }
-                    });
-                });
+            if let Ok(mut map) = remote_close_registry().lock() {
+                map.insert(label2.clone(), entry);
+            }
+            let payload = serde_json::json!({
+                "windowLabel": label2,
+                "host": host,
+                "session": session,
+                "transport": kind.name().to_lowercase(),
+            });
+            let emitted = app2.emit_to(&label2, "vlx://remote-close-requested", payload).is_ok();
+            if !emitted {
+                if let Some(fallback) = remote_close_registry().lock().ok().and_then(|mut m| m.remove(&label2)) {
+                    show_native_remote_close_dialog(fallback);
+                }
+                return;
+            }
+            let label_watch = label2.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                if acked.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(fallback) = remote_close_registry().lock().ok().and_then(|mut m| m.remove(&label_watch)) {
+                    show_native_remote_close_dialog(fallback);
+                }
+            });
         }
     });
 

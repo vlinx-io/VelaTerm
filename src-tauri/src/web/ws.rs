@@ -166,6 +166,11 @@ fn frame_permit_lane(msg: &Value) -> Option<bool> {
 /// below the client's 30-second snapshot timeout so a stuck connection closes before the request gives up.
 const REPLY_PATIENCE: Duration = Duration::from_secs(20);
 
+/// Maximum time a single outbound WebSocket frame write may block while kernel/SSH buffers drain over a slow
+/// VPN link. Kept slightly above `REPLY_PATIENCE` and below the client's 30-second snapshot timeout so normal
+/// 256-512 KiB bursts at 50-80 KiB/s do not falsely tear down the connection and trigger reconnect storms.
+const WRITE_PATIENCE: Duration = Duration::from_secs(25);
+
 /// An input or resize frame that arrived while its session's spawn was still running.
 struct DeferredPtyCall {
     id: Value,
@@ -318,7 +323,7 @@ async fn handle_socket(
                 },
                 None => msg,
             };
-            if !matches!(tokio::time::timeout(Duration::from_secs(5),ws_tx.send(msg)).await,Ok(Ok(()))) {
+            if !matches!(tokio::time::timeout(WRITE_PATIENCE,ws_tx.send(msg)).await,Ok(Ok(()))) {
                 break;
             }
         }
@@ -334,7 +339,9 @@ async fn handle_socket(
     let pty_state: SharedPtyState = Default::default();
     // Sessions with status/exit forwarding already registered, preventing duplicates.
     let mut listened: HashSet<String> = HashSet::new();
-    let mut chat_listened: HashSet<String> = HashSet::new();
+    // Per-event dynamic listeners (`chat://event/<sid>`, `translation://session/<sid>`) that clients may
+    // unsubscribe from when switching tabs or closing views, avoiding background bandwidth waste over VPN.
+    let mut chat_listeners: HashMap<String, ListenerId> = HashMap::new();
 
     // Register session-independent global forwarding. Share connections receive only the events the shared
     // session view consumes: tree refreshes, settings sync, and session state dots. Spawn/orchestration
@@ -413,9 +420,10 @@ async fn handle_socket(
                 permit,
                 &pty_state,
                 &mut listened,
-                &mut chat_listened,
+                &mut chat_listeners,
                 &mut event_ids,
                 share.clone(),
+                full_access.is_some(),
             );
         }
     }
@@ -464,9 +472,10 @@ async fn handle_socket(
                             permit,
                             &pty_state,
                             &mut listened,
-                            &mut chat_listened,
+                            &mut chat_listeners,
                             &mut event_ids,
                             share.clone(),
+                            full_access.is_some(),
                         );
                     }
                     Message::Close(_) => break,
@@ -499,6 +508,9 @@ async fn handle_socket(
     // Detach includes the source ID so a connection that owns terminal sizing releases it and broadcasts
     // Resized{owner:None}; remaining clients can then reclaim sizing after a page closes or network drops.
     for id in event_ids {
+        ctx.app.unlisten(id);
+    }
+    for (_, id) in chat_listeners {
         ctx.app.unlisten(id);
     }
     // Deregister before detaching so the host stops showing this client the moment the socket is gone,
@@ -641,12 +653,14 @@ fn handle_text(
     permit: Option<OwnedSemaphorePermit>,
     pty_state: &SharedPtyState,
     listened: &mut HashSet<String>,
-    // Sessions whose chat channel this connection forwards. Separate from `listened`: a session can have
-    // both a PTY and a chat engine, registered at different moments.
-    chat_listened: &mut HashSet<String>,
+    // Per-event dynamic listeners (`chat://event/<sid>`, `translation://session/<sid>`) registered on demand
+    // and removable via `{"t":"unlisten","name":...}` when a pane hides or unmounts.
+    chat_listeners: &mut HashMap<String, ListenerId>,
     event_ids: &mut Vec<ListenerId>,
     // Present on share-tunnel connections; all commands are filtered through the grant's scope.
     share: Option<super::share_policy::ShareScope>,
+    // True when a share-tunnel connection upgraded to full access via an owner-approved device proof.
+    full_access_approved: bool,
 ) {
     match msg.get("t").and_then(Value::as_str).unwrap_or("") {
         "invoke" => {
@@ -661,36 +675,37 @@ fn handle_text(
                 .filter(|v|v.len()==36 && uuid::Uuid::parse_str(v).is_ok()).map(str::to_owned);
             let trace_operation=msg.get("diagnostic").and_then(|v|v.get("operationId")).and_then(Value::as_str)
                 .filter(|v|v.len()==36 && uuid::Uuid::parse_str(v).is_ok()).map(str::to_owned);
-            // The caller's trust classification follows this instance's serve mode: Electron's loopback
-            // sidecar clients are local; LAN-exposed and share-tunnel instances serve remote clients.
-            let origin = CallOrigin::for_serve_mode(ctx.mode);
+            // Resolve trust origin: loopback sidecar is Local; approved full-access devices and
+            // standalone headless vela-server owners get RemoteAdmin; desktop LAN shares stay Remote.
+            let is_headless_server = matches!(ctx.app, crate::host::AppCtx::Headless(_));
+            let origin = CallOrigin::for_ws_connection(ctx.mode, full_access_approved, is_headless_server);
             // A chat session has no PTY, so its events have no pty-spawn to hang registration off. Register
             // them when the client first asks about that session — starting the engine or reading its state —
             // and do it before dispatching, since starting emits its first events synchronously. Share clients
             // only register sessions their grant covers, so no other session's events reach them.
             if matches!(cmd.as_str(), "chat_start" | "chat_snapshot" | "translation_session") {
                 if let Some(sid) = args.get("sessionId").and_then(Value::as_str) {
-                    let covered = share
-                        .as_ref()
-                        .is_none_or(|scope| scope.covers_session(&ctx.app, sid));
-                    if covered && chat_listened.insert(sid.to_string()) {
-                        event_ids.push(listen_forward(
-                            &ctx.app,
+                    if matches!(cmd.as_str(), "chat_start" | "chat_snapshot") {
+                        ensure_dynamic_session_listener(
+                            ctx,
+                            share.as_ref(),
                             &crate::agent::chat::engine::event_name(sid),
-                            out_tx.clone(),
-                        ));
-                        if share.is_none() {
-                            event_ids.push(listen_forward(&ctx.app, &format!("translation://session/{sid}"), out_tx.clone()));
-                        }
-                        // Work state reaches the sidebar through the channel PTY sessions use, so a session
-                        // that never spawns a PTY still needs it registered.
-                        if listened.insert(sid.to_string()) {
-                            event_ids.push(listen_forward(
-                                &ctx.app,
-                                &format!("pty://status/{sid}"),
-                                out_tx.clone(),
-                            ));
-                        }
+                            out_tx,
+                            chat_listeners,
+                            listened,
+                            event_ids,
+                        );
+                    }
+                    if cmd == "translation_session" {
+                        ensure_dynamic_session_listener(
+                            ctx,
+                            share.as_ref(),
+                            &format!("translation://session/{sid}"),
+                            out_tx,
+                            chat_listeners,
+                            listened,
+                            event_ids,
+                        );
                     }
                 }
             }
@@ -777,6 +792,10 @@ fn handle_text(
                 .get("attachOnly")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let since_offset = msg
+                .get("sinceOffset")
+                .and_then(Value::as_u64)
+                .filter(|_| attach_only);
             // Register status/exit forwarding once per session before spawn. Attach synchronously emits a state
             // snapshot during spawn, and a new agent emits its marker there as well, so later registration would
             // miss them. A listener left after failed spawn is harmless and is removed when the connection closes.
@@ -805,7 +824,8 @@ fn handle_text(
             let out_tx = out_tx.clone();
             let conn_source = conn_source.to_string();
             let pty_state = pty_state.clone();
-            let origin = CallOrigin::for_serve_mode(ctx.mode);
+            let is_headless_server = matches!(ctx.app, crate::host::AppCtx::Headless(_));
+            let origin = CallOrigin::for_ws_connection(ctx.mode, full_access_approved, is_headless_server);
             tokio::spawn(async move {
                 // An attach replays the session's whole scrollback. Reserve room for it before attaching, so a
                 // reconnect reattaching many busy terminals queues their replays instead of exceeding the budget.
@@ -815,7 +835,7 @@ fn handle_text(
                     return;
                 };
                 let _ = tokio::task::spawn_blocking(move || {
-                    let spawned = web_pty_spawn(&ctx, &sid, &args, &conn_source, attach_only, out_tx.clone(), ticket);
+                    let spawned = web_pty_spawn(&ctx, &sid, &args, &conn_source, attach_only, since_offset, out_tx.clone(), ticket);
                     // Serialize SpawnResult directly in camelCase to avoid maintaining parallel handwritten JSON. This
                     // automatically includes cols/rows/owner, the initial-size channel used by mirror mode.
                     let reply = match &spawned {
@@ -853,7 +873,64 @@ fn handle_text(
             }
             pty_state.lock().unwrap().subs.remove(sid);
         }
+        "listen" => {
+            if let Some(name) = msg.get("name").and_then(Value::as_str) {
+                ensure_dynamic_session_listener(
+                    ctx,
+                    share.as_ref(),
+                    name,
+                    out_tx,
+                    chat_listeners,
+                    listened,
+                    event_ids,
+                );
+            }
+        }
+        "unlisten" => {
+            if let Some(name) = msg.get("name").and_then(Value::as_str) {
+                if let Some(id) = chat_listeners.remove(name) {
+                    ctx.app.unlisten(id);
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+/// Register a per-session dynamic event (`chat://event/<sid>` or `translation://session/<sid>`) once per
+/// connection, enforcing share-grant authorization before subscribing.
+fn ensure_dynamic_session_listener(
+    ctx: &Ctx,
+    share: Option<&super::share_policy::ShareScope>,
+    event_name: &str,
+    out_tx: &outbound::Sender,
+    chat_listeners: &mut HashMap<String, ListenerId>,
+    listened: &mut HashSet<String>,
+    event_ids: &mut Vec<ListenerId>,
+) {
+    if let Some(sid) = event_name.strip_prefix("chat://event/") {
+        if sid.is_empty() || !share.is_none_or(|scope| scope.covers_session(&ctx.app, sid)) {
+            return;
+        }
+        chat_listeners
+            .entry(event_name.to_string())
+            .or_insert_with(|| listen_forward(&ctx.app, event_name, out_tx.clone()));
+        // Work state reaches the sidebar through the channel PTY sessions use, so a session
+        // that never spawns a PTY still needs it registered.
+        if listened.insert(sid.to_string()) {
+            event_ids.push(listen_forward(
+                &ctx.app,
+                &format!("pty://status/{sid}"),
+                out_tx.clone(),
+            ));
+        }
+    } else if let Some(sid) = event_name.strip_prefix("translation://session/") {
+        if sid.is_empty() || share.is_some() {
+            return;
+        }
+        chat_listeners
+            .entry(event_name.to_string())
+            .or_insert_with(|| listen_forward(&ctx.app, event_name, out_tx.clone()));
     }
 }
 
@@ -879,7 +956,7 @@ fn listen_forward(app: &AppCtx, name: &str, out_tx: outbound::Sender) -> Listene
     let name_owned = name.to_string();
     app.listen(name, move |payload| {
         let payload: Value = serde_json::from_str(payload).unwrap_or(Value::Null);
-        let presentation=name_owned.starts_with("chat://") && matches!(payload["type"].as_str(),Some("rows"|"replaceRows"));
+        let presentation=name_owned.starts_with("chat://") && matches!(payload["type"].as_str(),Some("rows"|"rowDelta"|"replaceRows"));
         let msg = json!({ "t": "event", "name": name_owned, "payload": payload });
         let message=Message::Text(msg.to_string());
         let _=if presentation {out_tx.presentation(message)} else {out_tx.send(message)};
@@ -924,6 +1001,7 @@ fn web_pty_spawn(
     args: &Value,
     conn_source: &str,
     attach_only: bool,
+    since_offset: Option<u64>,
     out_tx: outbound::Sender,
     ticket: outbound::ReplayTicket,
 ) -> Result<SpawnResult, String> {
@@ -1031,7 +1109,7 @@ fn web_pty_spawn(
     diagnostic.success();
     drop(diagnostic);
     let mgr = app.pty();
-    mgr.spawn(
+    mgr.spawn_with_offset(
         app.clone(),
         sid.to_string(),
         kind,
@@ -1049,6 +1127,7 @@ fn web_pty_spawn(
         None, // Browser clients do not currently send theme brightness; the workaround is desktop-only.
         conn_source,
         attach_only,
+        since_offset,
         sink,
     )
 }
@@ -1089,7 +1168,7 @@ mod tests {
         let (out_tx, mut out_rx) = outbound::channel();
         let pty_state = SharedPtyState::default();
         let mut listened = HashSet::new();
-        let mut chat_listened = HashSet::new();
+        let mut chat_listeners = HashMap::new();
         let mut event_ids = Vec::new();
         let frame = json!({"t": "invoke", "id": 1, "cmd": cmd, "args": {}});
         handle_text(
@@ -1100,9 +1179,10 @@ mod tests {
             Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),
             &pty_state,
             &mut listened,
-            &mut chat_listened,
+            &mut chat_listeners,
             &mut event_ids,
             None,
+            false,
         );
         match out_rx.recv().await.expect("expected a reply frame").message {
             Message::Text(t) => serde_json::from_str(&t).expect("reply must be JSON"),
@@ -1140,14 +1220,14 @@ mod tests {
     async fn translation_session_subscribes_once_before_returning_its_snapshot() {
         let ctx=test_ctx(ServeMode::LoopbackHttp);
         let (out_tx,mut out_rx)=outbound::channel();
-        let pty_state=SharedPtyState::default();let mut listened=HashSet::new();let mut chat_listened=HashSet::new();let mut event_ids=Vec::new();
+        let pty_state=SharedPtyState::default();let mut listened=HashSet::new();let mut chat_listeners=HashMap::new();let mut event_ids=Vec::new();
         let sid={let conn=ctx.app.db().conn.lock().unwrap();let project=crate::db::repo::create_virtual_project(&conn,"Translation event fixture").unwrap();
             let group=crate::db::repo::create_group(&conn,&project.id,None,"Default").unwrap();
             let session=crate::db::repo::create_session(&conn,&project.id,Some(&group.id),"Translation",SessionKind::Codex,None,None,None,None,None).unwrap();
             crate::db::repo::set_session_engine(&conn,&session.id,"chat").unwrap();session.id};
         for id in [1,2] {
             let frame=json!({"t":"invoke","id":id,"cmd":"translation_session","args":{"sessionId":sid}});
-            handle_text(&ctx,frame,"translation-test",&out_tx,Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),&pty_state,&mut listened,&mut chat_listened,&mut event_ids,None);
+            handle_text(&ctx,frame,"translation-test",&out_tx,Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),&pty_state,&mut listened,&mut chat_listeners,&mut event_ids,None,false);
             let message=tokio::time::timeout(std::time::Duration::from_secs(5),out_rx.recv()).await.unwrap().unwrap().message;
             let Message::Text(text)=message else {panic!("expected snapshot reply")};
             let value:Value=serde_json::from_str(&text).unwrap();assert_eq!(value["ok"],true);
@@ -1157,6 +1237,42 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["name"],format!("translation://session/{sid}"));
         assert!(tokio::time::timeout(std::time::Duration::from_millis(200),out_rx.recv()).await.is_err(),"the event is delivered once");
         for id in event_ids {ctx.app.unlisten(id);}
+        for (_, id) in chat_listeners {ctx.app.unlisten(id);}
+    }
+
+    #[tokio::test]
+    async fn dynamic_chat_listener_stops_forwarding_after_unlisten_and_resumes_on_listen() {
+        let ctx = test_ctx(ServeMode::LoopbackHttp);
+        let (out_tx, mut out_rx) = outbound::channel();
+        let pty_state = SharedPtyState::default();
+        let mut listened = HashSet::new();
+        let mut chat_listeners = HashMap::new();
+        let mut event_ids = Vec::new();
+        let event_name = "chat://event/session-a";
+
+        handle_text(&ctx, json!({"t":"listen","name":event_name}), "ws-test", &out_tx, None, &pty_state, &mut listened, &mut chat_listeners, &mut event_ids, None, false);
+        ctx.app.emit(event_name, json!({"type":"turnStarted","startedAt":1}));
+        let Message::Text(first) = tokio::time::timeout(Duration::from_secs(1), out_rx.recv()).await.unwrap().unwrap().message else {
+            panic!("expected forwarded chat event");
+        };
+        assert_eq!(serde_json::from_str::<Value>(&first).unwrap()["name"], event_name);
+
+        handle_text(&ctx, json!({"t":"unlisten","name":event_name}), "ws-test", &out_tx, None, &pty_state, &mut listened, &mut chat_listeners, &mut event_ids, None, false);
+        ctx.app.emit(event_name, json!({"type":"rows","rows":[]}));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), out_rx.recv()).await.is_err(),
+            "events emitted after unlisten must not be serialized or queued"
+        );
+
+        handle_text(&ctx, json!({"t":"listen","name":event_name}), "ws-test", &out_tx, None, &pty_state, &mut listened, &mut chat_listeners, &mut event_ids, None, false);
+        ctx.app.emit(event_name, json!({"type":"turnCompleted"}));
+        let Message::Text(resumed) = tokio::time::timeout(Duration::from_secs(1), out_rx.recv()).await.unwrap().unwrap().message else {
+            panic!("expected resumed chat event");
+        };
+        assert_eq!(serde_json::from_str::<Value>(&resumed).unwrap()["payload"]["type"], "turnCompleted");
+
+        for id in event_ids { ctx.app.unlisten(id); }
+        for (_, id) in chat_listeners { ctx.app.unlisten(id); }
     }
 
     async fn next_reply(out_rx:&mut outbound::Receiver) -> Value {
@@ -1171,10 +1287,10 @@ mod tests {
     async fn pty_input_waits_for_a_running_spawn() {
         let ctx=test_ctx(ServeMode::LoopbackHttp);
         let (out_tx,mut out_rx)=outbound::channel();
-        let pty_state=SharedPtyState::default();let mut listened=HashSet::new();let mut chat_listened=HashSet::new();let mut event_ids=Vec::new();
+        let pty_state=SharedPtyState::default();let mut listened=HashSet::new();let mut chat_listeners=HashMap::new();let mut event_ids=Vec::new();
         pty_state.lock().unwrap().spawning.insert("spawning-session".into(),Vec::new());
         let frame=json!({"t":"invoke","id":7,"cmd":"pty_write","args":{"sessionId":"spawning-session","data":"ls\r"}});
-        handle_text(&ctx,frame,"ws-test",&out_tx,None,&pty_state,&mut listened,&mut chat_listened,&mut event_ids,None);
+        handle_text(&ctx,frame,"ws-test",&out_tx,None,&pty_state,&mut listened,&mut chat_listeners,&mut event_ids,None,false);
         assert!(tokio::time::timeout(std::time::Duration::from_millis(100),out_rx.recv()).await.is_err(),"no reply before the spawn returns");
         let state=pty_state.lock().unwrap();
         let deferred=&state.spawning["spawning-session"];
@@ -1189,13 +1305,13 @@ mod tests {
     async fn pty_spawn_replies_before_input_sent_after_it() {
         let ctx=test_ctx(ServeMode::LoopbackHttp);
         let (out_tx,mut out_rx)=outbound::channel();
-        let pty_state=SharedPtyState::default();let mut listened=HashSet::new();let mut chat_listened=HashSet::new();let mut event_ids=Vec::new();
+        let pty_state=SharedPtyState::default();let mut listened=HashSet::new();let mut chat_listeners=HashMap::new();let mut event_ids=Vec::new();
         let frames=[
             json!({"t":"pty-spawn","id":1,"sid":"deleted-session","args":{"kind":"terminal"}}),
             json!({"t":"invoke","id":2,"cmd":"pty_write","args":{"sessionId":"deleted-session","data":"x"}}),
         ];
         for frame in frames {
-            handle_text(&ctx,frame,"ws-test",&out_tx,Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),&pty_state,&mut listened,&mut chat_listened,&mut event_ids,None);
+            handle_text(&ctx,frame,"ws-test",&out_tx,Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),&pty_state,&mut listened,&mut chat_listeners,&mut event_ids,None,false);
         }
         let spawn=next_reply(&mut out_rx).await;
         assert_eq!(spawn["id"],1);

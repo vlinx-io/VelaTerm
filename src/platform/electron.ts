@@ -198,6 +198,23 @@ const clipboard: ClipboardCapability = {
     }
     return "";
   },
+  async readImageBytes() {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.read === "function" && window.isSecureContext) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imageType = item.types.find((t) => t.startsWith("image/"));
+          if (!imageType) continue;
+          const blob = await item.getType(imageType);
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          if (bytes.byteLength > 0) return { bytes, mime: imageType };
+        }
+      }
+    } catch {
+      /* Return null when clipboard has no image or permission is unavailable. */
+    }
+    return null;
+  },
   async readImage() {
     return null;
   },

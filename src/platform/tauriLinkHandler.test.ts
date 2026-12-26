@@ -17,7 +17,7 @@ function setup(native = true) {
   return open;
 }
 
-function clickLink(href = "https://velaterm.com/game-center", target = "_blank", init: MouseEventInit = {}, prevented = false) {
+function clickLink(href = "https://velaterm.com/docs", target = "_blank", init: MouseEventInit = {}, prevented = false) {
   const anchor = document.createElement("a");
   anchor.href = href;
   anchor.target = target;
@@ -43,7 +43,7 @@ describe("application-scoped Tauri external links", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it.each(["https://velaterm.com/game-center", "http://localhost/game", "mailto:hello@example.com", "tel:+15555550123"])("opens a supported application link: %s", (href) => {
+  it.each(["https://velaterm.com/docs", "http://localhost/docs", "mailto:hello@example.com", "tel:+15555550123"])("opens a supported application link: %s", (href) => {
     const open = setup();
     expect(clickLink(href).defaultPrevented).toBe(true);
     expect(open).toHaveBeenCalledExactlyOnceWith(href);

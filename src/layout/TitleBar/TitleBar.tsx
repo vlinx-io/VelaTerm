@@ -273,7 +273,7 @@ export function TitleBar() {
   const setConnectOpen = (open: boolean | ((value: boolean) => boolean)) => {
     const visible = typeof open === "function" ? open(connectOpen) : open;
     const url = new URL(location.href);
-    if (visible) url.searchParams.set("connect", env.isElectron ? "remote" : "ssh");
+    if (visible) url.searchParams.set("connect", "ssh");
     else url.searchParams.delete("connect");
     sharingNavigate(url.href);
   };
@@ -608,7 +608,7 @@ export function TitleBar() {
                 href={(() => {
                   const url = new URL(location.href);
                   if (connectOpen) url.searchParams.delete("connect");
-                  else url.searchParams.set("connect", env.isElectron ? "remote" : "ssh");
+                  else url.searchParams.set("connect", "ssh");
                   return url.href;
                 })()}
                 onClick={(e) => {

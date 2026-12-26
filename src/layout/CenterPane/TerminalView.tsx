@@ -32,6 +32,7 @@ import {
 import { mapBackendError } from "../../ipc/backendError";
 import { useAgentRuntimeStatus } from "../../hooks/useAgentRuntime";
 import { flushNow as flushSettingsSync } from "../../ipc/settingsSync";
+import { uploadTempFile } from "../../ipc/transfer";
 import { isMac } from "../../ipc/transport";
 import { platform } from "../../platform";
 import { isLocalDesktop, resolveClipboardFiles } from "../../terminal/clipboardFiles";
@@ -207,7 +208,7 @@ export const TerminalView = memo(function TerminalView({
       }
 
       let image: File | null = null;
-      if (env.isTauri) {
+      if (env.isTauri || env.isElectron || env.isRemoteWindow || env.hasNativeHost) {
         try {
           image = await imageFromNativeClipboard();
         } catch {
@@ -216,7 +217,7 @@ export const TerminalView = memo(function TerminalView({
       }
 
       if (image) {
-        if (imagePasteMode === "agent" && supportsNativeImagePaste(session.kind)) {
+        if (isLocalDesktop() && imagePasteMode === "agent" && supportsNativeImagePaste(session.kind)) {
           await injectNativeImagePaste(session.id);
         } else {
           injectImages([image]);
@@ -500,9 +501,21 @@ export const TerminalView = memo(function TerminalView({
             const imgs = imagesFromDrop(e.dataTransfer);
             if (imgs.length) injectImages(imgs);
             if (e.dataTransfer.files.length <= imgs.length) return;
-            // Browsers and remote windows never learn local paths, and the files are not on the server anyway.
+            // Remote windows and browsers upload dropped non-image files to `$TMPDIR/vlx-uploads/`
+            // on the remote host and write their shell-escaped remote paths into the terminal.
             if (env.isBrowser) {
-              showImageError(t("drop.browserFilesHint"));
+              const imageSet = new Set(imgs);
+              const filesToUpload = Array.from(e.dataTransfer.files).filter((f) => !imageSet.has(f));
+              if (!filesToUpload.length) return;
+              void Promise.all(filesToUpload.map((f) => uploadTempFile(f)))
+                .then((paths) => {
+                  if (!paths.length) return;
+                  void ptyWrite(session.id, terminalDropText(paths));
+                  focusTerminal(session.id);
+                })
+                .catch(() => {
+                  showImageError(t("drop.browserFilesHint"));
+                });
               return;
             }
             void platform.dialog

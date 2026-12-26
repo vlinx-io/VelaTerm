@@ -1,11 +1,5 @@
 import { useSyncExternalStore } from "react";
-import {
-  emitNative,
-  isRemoteWindow,
-  listenNative,
-  remoteConnectionKind,
-  remoteSshSession,
-} from "../../ipc/transport";
+import * as transport from "../../ipc/transport";
 
 export type ForwardSource = "manual" | "detected";
 
@@ -20,7 +14,77 @@ export interface PortsSnapshot {
   detected: number[];
   forwards: PortForward[];
   detectionAvailable: boolean;
+  /** Optional map of remote port string -> listening process name (e.g. `node`, `python3`). */
+  portProcesses?: Record<string, string>;
   error?: string;
+}
+
+/** Parse a loopback HTTP(S) URL (`localhost`, `127.0.0.1`, `0.0.0.0`, `[::1]`) that carries an
+ *  explicit port number suitable for on-demand remote port forwarding. */
+export function parseLocalhostUrl(rawUrl: string): { url: URL; port: number } | null {
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    const host = url.hostname.toLowerCase();
+    if (host !== "localhost" && host !== "127.0.0.1" && host !== "0.0.0.0" && host !== "[::1]" && host !== "::1") {
+      return null;
+    }
+    if (!url.port) return null;
+    const port = Number(url.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { url, port };
+  } catch {
+    return null;
+  }
+}
+
+function rewriteForwardedUrl(url: URL, lport: number): string {
+  const next = new URL(url.href);
+  const host = next.hostname.toLowerCase();
+  if (host === "0.0.0.0" || host === "[::1]" || host === "::1") {
+    next.hostname = "localhost";
+  }
+  next.port = String(lport);
+  return next.href;
+}
+
+/**
+ * In SSH remote windows, clicking a remote `http(s)://localhost:<port>/...` link automatically
+ * establishes (or reuses) a local forward for `<port>` and rewrites the URL to the mapped local
+ * port so the operator's local browser can reach the remote web service in one click.
+ */
+export async function resolveRemoteUrlWithAutoForward(
+  rawUrl: string,
+  timeoutMs = 4000,
+): Promise<string> {
+  if (!portsSupported) return rawUrl;
+  const parsed = parseLocalhostUrl(rawUrl);
+  if (!parsed) return rawUrl;
+  const existing = state.snapshot?.forwards.find((f) => f.rport === parsed.port);
+  if (existing) {
+    return rewriteForwardedUrl(parsed.url, existing.lport);
+  }
+  await ensureListening();
+  return new Promise<string>((resolve) => {
+    let settled = false;
+    const finish = (result: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unsub();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(rawUrl), timeoutMs);
+    const unsub = subscribe(() => {
+      const match = state.snapshot?.forwards.find((f) => f.rport === parsed.port);
+      if (match) {
+        finish(rewriteForwardedUrl(parsed.url, match.lport));
+      } else if (state.error) {
+        finish(rawUrl);
+      }
+    });
+    void requestPorts("forward", parsed.port);
+  });
 }
 
 export type PortsAction = "list" | "forward" | "unforward" | "open";
@@ -31,7 +95,10 @@ export interface PortsState {
   error: string | null;
 }
 
-export const portsSupported = isRemoteWindow && !!remoteSshSession && remoteConnectionKind === "ssh";
+export const portsSupported =
+  Boolean(transport.isRemoteWindow) &&
+  Boolean(transport.remoteSshSession) &&
+  transport.remoteConnectionKind === "ssh";
 
 export const UNAVAILABLE_AFTER_MS = 3000;
 
@@ -46,8 +113,8 @@ function setState(next: PortsState) {
 }
 
 function ensureListening(): Promise<void> {
-  listening ??= listenNative<PortsSnapshot>("ssh://ports-state", (payload) => {
-    if (payload.session !== remoteSshSession) return;
+  listening ??= transport.listenNative<PortsSnapshot>("ssh://ports-state", (payload) => {
+    if (payload.session !== transport.remoteSshSession) return;
     if (unavailableTimer) {
       clearTimeout(unavailableTimer);
       unavailableTimer = null;
@@ -73,8 +140,8 @@ export async function requestPorts(action: PortsAction, rport?: number): Promise
     }, UNAVAILABLE_AFTER_MS);
   }
   try {
-    await emitNative("vlx://ports-request", {
-      session: remoteSshSession,
+    await transport.emitNative("vlx://ports-request", {
+      session: transport.remoteSshSession,
       action,
       ...(rport === undefined ? {} : { rport }),
     });

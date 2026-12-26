@@ -83,6 +83,19 @@ const WAKE_STALE_MS = 35_000;
 interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: unknown) => void;
+  sentAt: number;
+}
+
+/** Per-PTY byte cursor state used to request `O(missed)` incremental catch-up on WebSocket reconnect. */
+interface PtyCursor {
+  /** Last confirmed server byte offset prior to the current attach/reattach attempt. */
+  confirmedOffset?: number;
+  /** `streamOffset - replayBytes` once `pty-spawn` replies on the active connection; null before reply. */
+  baseOffset: number | null;
+  /** Replay byte length required before `baseOffset + rxBytes` becomes authoritative. */
+  replayBytes: number;
+  /** Binary payload bytes received for this PTY on the active connection. */
+  rxBytes: number;
 }
 
 /**
@@ -102,6 +115,11 @@ class TransportError extends Error {
 
 const textDecoder = new TextDecoder();
 const textEncoder = new TextEncoder();
+
+/** Whether an event channel is dynamically subscribed per session on the WebSocket server. */
+function isDynamicSessionEvent(name: string): boolean {
+  return name.startsWith("chat://event/") || name.startsWith("translation://session/");
+}
 
 /** Decode base64 into bytes. */
 function b64ToBytes(b64: string): Uint8Array {
@@ -251,6 +269,8 @@ class WsClient {
   private readonly ptyArgs = new Map<string, PtySpawnArgs>();
   /** sid -> current subscription ID, returned when detaching. */
   private readonly subIds = new Map<string, number>();
+  /** sid -> monotonic byte cursor for incremental reconnect catch-up. */
+  private readonly ptyCursors = new Map<string, PtyCursor>();
   /**
    * sid -> callbacks fired after WebSocket reconnection and delivery of all reattach replay frames.
    * usePtySession uses the latest respawn result to correct its mirrored grid and flush the replay.
@@ -286,6 +306,8 @@ class WsClient {
   private readonly connStateCbs = new Set<(state: ConnState, attempts: number) => void>();
   /** Time of the latest inbound message, including heartbeats, for idle detection. */
   private lastInbound = Date.now();
+  /** Most recent WebSocket RPC round-trip latency in milliseconds, used for adaptive terminal submit delay. */
+  private lastRpcRttMs: number | null = null;
   /** Idle-detection timer, started when a connection opens and stopped when it closes. */
   private idleTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -327,11 +349,14 @@ class WsClient {
   private tokenWaiters: Array<() => void> = [];
 
   constructor() {
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    this.url = `${proto}://${location.host}${shareBasePath}/ws`;
+    const proto = typeof location !== "undefined" && location.protocol === "https:" ? "wss" : "ws";
+    const host = typeof location !== "undefined" ? location.host : "127.0.0.1";
+    this.url = `${proto}://${host}${shareBasePath}/ws`;
     // Restore this window's session token so a refresh does not require another login.
     try {
-      this.sessionToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+      if (typeof sessionStorage !== "undefined") {
+        this.sessionToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+      }
     } catch {
       /* Storage is unavailable in rare environments; leave null and use the normal login flow. */
     }
@@ -341,6 +366,13 @@ class WsClient {
       window.addEventListener("online", () => this.wakeReconnect(true));
       // On window focus, reconnect only when suspicious to avoid disrupting healthy connections.
       window.addEventListener("focus", () => this.wakeReconnect(false));
+      // Native mobile shell foreground resume event: validate socket without reloading the WebView.
+      window.addEventListener("velaterm:app-resumed", () => this.wakeReconnect(false, 15_000));
+      // Native SSH tunnel rebuild callback: force immediate socket replacement while keeping DOM & drafts intact.
+      (window as Window & { __VELATERM_FORCE_RECONNECT__?: () => void }).__VELATERM_FORCE_RECONNECT__ =
+        () => this.forceReconnect();
+      (window as Window & { __VELATERM_WS_RTT__?: () => number | null }).__VELATERM_WS_RTT__ =
+        () => this.getLastRttMs();
       if (typeof document !== "undefined") {
         document.addEventListener("visibilitychange", () => {
           if (document.visibilityState === "visible") this.wakeReconnect(false);
@@ -589,6 +621,13 @@ class WsClient {
       }
     }, IDLE_CHECK_MS);
     this.idleTimer = timer;
+    // Re-subscribe any active dynamic per-session event listeners before resolving pendingConnect
+    // so panes re-syncing after reconnection never miss intermediate frames.
+    for (const [name, subs] of this.events.entries()) {
+      if (subs.size > 0 && isDynamicSessionEvent(name)) {
+        this.send({ t: "listen", name });
+      }
+    }
     // Recover by reattaching every registered PTY. attachOnly never revives a session closed by
     // another client during the outage as an empty shell; the server replays the mode prelude and
     // current screen.
@@ -611,6 +650,7 @@ class WsClient {
             this.ptySinks.delete(sid);
             this.ptyArgs.delete(sid);
             this.subIds.delete(sid);
+            this.ptyCursors.delete(sid);
             this.dispatchLocalEvent(`pty://exit/${sid}`, null);
           }
         });
@@ -768,6 +808,13 @@ class WsClient {
       const sidLen = view[0];
       const sid = textDecoder.decode(view.subarray(1, 1 + sidLen));
       const payload = view.subarray(1 + sidLen);
+      const cursor = this.ptyCursors.get(sid);
+      if (cursor) {
+        cursor.rxBytes += payload.byteLength;
+        if (cursor.baseOffset !== null && cursor.rxBytes >= cursor.replayBytes) {
+          cursor.confirmedOffset = cursor.baseOffset + cursor.rxBytes;
+        }
+      }
       this.ptySinks.get(sid)?.(payload);
       return;
     }
@@ -798,13 +845,21 @@ class WsClient {
       const p = this.pending.get(msg.id as number);
       if (!p) return;
       this.pending.delete(msg.id as number);
+      const rtt = Date.now() - p.sentAt;
+      if (Number.isFinite(rtt) && rtt >= 0 && rtt < 15_000) this.lastRpcRttMs = rtt;
       if (msg.ok) p.resolve(msg.result);
       // Stable backend gating codes (remote_*_forbidden) are localized here, at the single point
       // where every backend error enters the UI; other errors pass through unchanged.
       else p.reject(new Error(mapBackendError(String(msg.error ?? t("transport.cmdFailed")))));
     } else if (msg.t === "event") {
-      const subs = this.events.get(msg.name as string);
-      if (subs) for (const cb of subs) cb(msg.payload);
+      const name = msg.name as string;
+      const subs = this.events.get(name);
+      if (subs && subs.size > 0) {
+        for (const cb of subs) cb(msg.payload);
+      } else if (isDynamicSessionEvent(name)) {
+        // Self-heal an implicit server registration when no local subscriber remains for this session.
+        this.send({ t: "unlisten", name });
+      }
     } else if (msg.t === "error") {
       // The server reports connection-level failures such as rejected WS authentication before
       // closing the socket. Record them in the central error buffer for console/banner visibility;
@@ -850,7 +905,7 @@ class WsClient {
     }
     const id = this.nextId++;
     return new Promise<unknown>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve, reject, sentAt: Date.now() });
       this.send({ ...partial, id });
     });
   }
@@ -867,14 +922,29 @@ class WsClient {
   async listen<T>(name: string, cb: (payload: T) => void): Promise<UnlistenFn> {
     await this.ensure();
     let set = this.events.get(name);
+    const wasEmpty = !set || set.size === 0;
     if (!set) {
       set = new Set();
       this.events.set(name, set);
     }
     const wrapped: EventCb = (p) => cb(p as T);
     set.add(wrapped);
+    if (wasEmpty && isDynamicSessionEvent(name)) {
+      this.send({ t: "listen", name });
+    }
+    let active = true;
     return () => {
-      set?.delete(wrapped);
+      if (!active) return;
+      active = false;
+      const cur = this.events.get(name);
+      if (!cur) return;
+      cur.delete(wrapped);
+      if (cur.size === 0) {
+        this.events.delete(name);
+        if (isDynamicSessionEvent(name)) {
+          this.send({ t: "unlisten", name });
+        }
+      }
     };
   }
 
@@ -884,9 +954,24 @@ class WsClient {
     args: PtySpawnArgs,
     attachOnly = false,
   ): Promise<PtySpawnResult> {
+    let cursor = this.ptyCursors.get(sid);
+    if (!cursor) {
+      cursor = { baseOffset: null, replayBytes: 0, rxBytes: 0 };
+      this.ptyCursors.set(sid, cursor);
+    }
+    const sinceOffset = attachOnly ? cursor.confirmedOffset : undefined;
+    cursor.baseOffset = null;
+    cursor.replayBytes = 0;
+    cursor.rxBytes = 0;
     const res = (await this.request(
       attachOnly
-        ? { t: "pty-spawn", sid, args: { ...args, diagnosticRequestId: genId(), diagnosticOperationId: undefined }, attachOnly: true }
+        ? {
+            t: "pty-spawn",
+            sid,
+            args: { ...args, diagnosticRequestId: genId(), diagnosticOperationId: undefined },
+            attachOnly: true,
+            ...(sinceOffset !== undefined ? { sinceOffset } : {}),
+          }
         : { t: "pty-spawn", sid, args },
     )) as {
       pid: number;
@@ -896,8 +981,23 @@ class WsClient {
       cols: number;
       rows: number;
       owner: string | null;
+      streamOffset?: number;
+      replayBytes?: number;
+      incremental?: boolean;
     };
     this.subIds.set(sid, res.subId);
+    const liveCursor = this.ptyCursors.get(sid);
+    if (liveCursor === cursor) {
+      if (typeof res.streamOffset === "number" && typeof res.replayBytes === "number") {
+        cursor.baseOffset = res.streamOffset - res.replayBytes;
+        cursor.replayBytes = res.replayBytes;
+        if (cursor.rxBytes >= cursor.replayBytes) {
+          cursor.confirmedOffset = cursor.baseOffset + cursor.rxBytes;
+        }
+      } else {
+        cursor.confirmedOffset = undefined;
+      }
+    }
     return {
       pid: res.pid,
       launch: res.launch,
@@ -905,6 +1005,9 @@ class WsClient {
       cols: res.cols,
       rows: res.rows,
       owner: res.owner,
+      streamOffset: res.streamOffset,
+      replayBytes: res.replayBytes,
+      incremental: res.incremental,
     };
   }
 
@@ -912,6 +1015,7 @@ class WsClient {
     // Register the sink before spawning so an immediate initial replay cannot be missed.
     this.ptySinks.set(args.sessionId, onBytes);
     this.ptyArgs.set(args.sessionId, args);
+    this.ptyCursors.set(args.sessionId, { baseOffset: null, replayBytes: 0, rxBytes: 0 });
     return this.sendPtySpawn(args.sessionId, args);
   }
 
@@ -922,6 +1026,7 @@ class WsClient {
     this.ptySinks.delete(sid);
     this.ptyArgs.delete(sid);
     this.subIds.delete(sid);
+    this.ptyCursors.delete(sid);
     this.reattachCbs.delete(sid);
     this.reattachStartCbs.delete(sid);
   }
@@ -969,22 +1074,50 @@ class WsClient {
   }
 
   /**
+   * Silently exchange a fresh auto-login password (issued when a stopped remote SSH server was
+   * restarted in place) for a new session token and force WebSocket reconnection without reloading
+   * or closing the window.
+   */
+  async reauthenticateWithPassword(password: string): Promise<boolean> {
+    try {
+      const res = await fetch(apiUrl("/api/login"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      if (!res.ok) return false;
+      const body = (await res.json()) as { token?: string };
+      if (!body.token) return false;
+      this.setSessionToken(body.token);
+      this.forceReconnect();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Reconnect immediately after a network/window wakeup. `force` (the online event) reconnects
    * unconditionally; focus/visibility changes act only when the socket looks OPEN but has been
    * silent long enough to suggest a half-open connection. Because reconnectNow would return early
    * for an OPEN socket, close it first so onclose performs normal offline scheduling, then cancel
    * that backoff and attempt reconnection immediately.
    */
-  private wakeReconnect(force: boolean): void {
+  private wakeReconnect(force: boolean, staleMs = WAKE_STALE_MS): void {
     // There is nothing to reconnect before the first successful connection. Focus/network events
     // also fire on the login page (a new window is immediately focused), when credentials are not
     // ready and an early first connection would be rejected. Only a real post-mount request such
     // as invoke may initiate that first connection.
     if (!this.everConnected) return;
     const open = this.ws !== null && this.ws.readyState === WebSocket.OPEN;
-    if (open && !force && Date.now() - this.lastInbound < WAKE_STALE_MS) return;
+    if (open && !force && Date.now() - this.lastInbound < staleMs) return;
     if (open) this.ws!.close();
     this.reconnectNow();
+  }
+
+  /** Most recent measured RPC round-trip latency in milliseconds, or null before any reply. */
+  getLastRttMs(): number | null {
+    return this.lastRpcRttMs;
   }
 
   /** Source identifier supplied by the hello frame; null before connection. */

@@ -554,7 +554,6 @@ const ja: typeof en = {
   "titlebar.themeDark": "ダーク", // Dark
   "titlebar.themeClassicDark": "クラシックダーク", // Classic Dark
   "titlebar.themeLight": "ライト", // Light
-  "titlebar.gameCenter": "ゲームセンター",
   "titlebar.browser": "内蔵ブラウザ", // Built-in Browser
   "titlebar.remoteAccess": "リモートアクセス（ブラウザ）", // Remote Access (Browser)
   "titlebar.connectRemote": "リモートサーバーに接続", // Connect to Remote Server
@@ -3322,6 +3321,43 @@ const ja: typeof en = {
   "mobile.quickSwitch": "セッションを切り替え", // Switch session
   "mobile.otherSessions": "その他のセッション", // Other sessions
   "mobile.currentSession": "現在", // Current
+  "changes.unifiedDiff": "統合差分", // Unified diff
+  "mobile.attachMedia": "写真・ファイルを追加", // Add photo or file
+  "mobile.regionTitle": "サービス地域", // Service region
+  "mobile.regionGlobal": "グローバル (velaterm.com)", // Global (velaterm.com)
+  "mobile.regionChina": "中国本土 (velaterm.cn)", // China Mainland (velaterm.cn)
+  "mobile.regionGlobalShort": "Global", // Global
+  "mobile.regionChinaShort": "CN", // CN
+  "mobile.passwordlessPairingDetected": "パスワード不要のエンドツーエンド暗号化ペアリングを検出しました", // Passwordless end-to-end encrypted pairing detected
+  "mobile.generateKey": "Ed25519 鍵を生成", // Generate Ed25519 key
+  "mobile.importKeyFile": "鍵ファイルを読み込む", // Import key file
+  "mobile.keyGenerated": "新しい Ed25519 鍵ペアを生成しました。接続前に公開鍵をサーバーへ登録してください。", // Generated a new Ed25519 key pair...
+  "mobile.keyImported": "秘密鍵を読み込みました。", // Private key imported.
+  "mobile.generatedPublicKeyHint": "次の公開鍵をリモートサーバーの ~/.ssh/authorized_keys に追加してください：", // Add this public key...
+  "mobile.copyPublicKey": "公開鍵をコピー", // Copy public key
+  "mobile.copyAuthorizedKeysCmd": "設定コマンドをコピー", // Copy setup command
+  "mobile.publicKeyCopied": "クリップボードにコピーしました。", // Copied to clipboard.
+  "mobile.otaReady": (version: string) => `アップデート v${version} の準備が完了しました`, // Update vX is ready
+  "mobile.otaApplyNow": "再起動して適用", // Restart to apply
+  "mobile.showSessions": "セッション一覧を表示", // Show session list
+  "mobile.hideSessions": "セッション一覧を隠す", // Hide session list
+  "mobile.selectSessionHint": "一覧からセッションを選択してください。", // Select a session from the list to begin.
+  "mobile.needsAttention": "対応が必要", // Needs attention
+  "mobile.searchContent": "会話の全文検索", // Search conversations
+  "mobile.searchContentShort": "全文", // Content
+  "mobile.searchContentPlaceholder": "すべてのセッションのメッセージを検索…", // Search across all session messages…
+  "mobile.searchContentHint": "キーワードを入力して全セッションの履歴を検索します。", // Enter keywords...
+  "mobile.searchScopeLive": "アクティブなセッション", // Active sessions
+  "mobile.searchScopeAll": "すべてのセッション", // All sessions
+  "mobile.searchFailed": "現在検索を利用できません。しばらくしてからもう一度お試しください。", // Search is temporarily unavailable.
+  "mobile.noMatches": "一致するメッセージが見つかりません。", // No matching messages found.
+  "mobile.themeSwitchLight": "ライトテーマに切り替え", // Switch to light theme
+  "mobile.themeSwitchDark": "ダークテーマに切り替え", // Switch to dark theme
+  "mobile.themeSwitchSystem": "システムテーマに合わせる", // Follow system theme
+  "mobile.findInTerminal": "ターミナル内を検索", // Find in terminal
+  "mobile.resetZoom": "リセット", // Reset
+  "mobile.symbolsKey": "記号", // Symbols
+  "mobile.pasteKey": "貼り付け", // Paste
 
   "explorer.view": "表示",
   "explorer.new": "新規作成",
@@ -3707,6 +3743,22 @@ const ja: typeof en = {
   "settings.chatPromptSuggestions": "プロンプトの提案",
   "settings.chatPromptSuggestionsHint": "Claude Code で次のメッセージの候補を表示します。候補の生成設定は次回の Claude Code 起動時に反映されます。",
   "chat.promptSuggestionHint": "Tab で挿入",
+  "plugins.uploadArchive": "アーカイブをアップロード…",
+  "connect.passwordlessDetected": "パスワード不要のエンドツーエンド暗号化ペアリングリンクを検出しました。",
+  "remoteClose.title": (host: string) => `${host} から切断`,
+  "remoteClose.activeSummary": (agents: number, terminals: number) => {
+    const parts: string[] = [];
+    if (agents > 0) parts.push(`実行中のエージェントセッション ${agents} 件`);
+    if (terminals > 0) parts.push(`実行中のターミナル ${terminals} 件`);
+    return parts.length > 0 ? `このホストには ${parts.join("と ")}があります。` : "このホストには実行中のセッションがあります。";
+  },
+  "remoteClose.body": "「サーバーを停止」を選ぶとリモートサービスを終了し、このワークスペース内のすべてのセッションを終了します。「バックグラウンドで維持」を選ぶとこのウィンドウのみを閉じ、次回接続時に既存のセッションを引き継ぎます。",
+  "remoteClose.rememberKeep": "このホストでは常にバックグラウンドで維持する",
+  "remoteClose.rememberKeepHint": "次回ウィンドウを閉じるとき、確認せずにリモートサービスを維持したまま切断します。",
+  "remoteClose.stopServer": "サーバーを停止",
+  "remoteClose.keepRunning": "バックグラウンドで維持",
+  "conn.sshServerStopped": "リモートサーバーが停止しました（ホストが再起動した可能性があります）。",
+  "conn.restartServer": "サーバーを再起動して再接続",
 };
 
 export default ja;

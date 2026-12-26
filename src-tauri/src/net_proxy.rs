@@ -463,6 +463,127 @@ pub fn ureq_request(method: &str, url: &str) -> ureq::Request {
     ureq_builder_for(url).build().request(method, url)
 }
 
+/// Dial an outbound WebSocket, tunneling through an HTTP `CONNECT` proxy when `proxy_url_for`
+/// resolves one for the target URL. Loopback hosts and `no_proxy` rules always dial directly.
+pub async fn connect_websocket(
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+) -> Result<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    String,
+> {
+    let raw_url = request.uri().to_string();
+    let probe_url = if let Some(rest) = raw_url.strip_prefix("wss://") {
+        format!("https://{rest}")
+    } else if let Some(rest) = raw_url.strip_prefix("ws://") {
+        format!("http://{rest}")
+    } else {
+        raw_url.clone()
+    };
+    let Some(proxy_url) = proxy_url_for(&probe_url) else {
+        return tokio_tungstenite::connect_async(request)
+            .await
+            .map(|(socket, _)| socket)
+            .map_err(|e| e.to_string());
+    };
+    connect_websocket_via_proxy(request, &proxy_url).await
+}
+
+async fn connect_websocket_via_proxy(
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+    proxy_url: &str,
+) -> Result<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    String,
+> {
+    use base64::Engine;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let parsed_proxy = url::Url::parse(proxy_url).map_err(|_| "Invalid proxy URL".to_string())?;
+    let proxy_host = parsed_proxy
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or("Proxy URL is missing a host")?;
+    let proxy_port = parsed_proxy
+        .port_or_known_default()
+        .ok_or("Proxy URL is missing a port")?;
+
+    let target_host = request
+        .uri()
+        .host()
+        .ok_or("WebSocket URL is missing a host")?
+        .to_string();
+    let target_port = request.uri().port_u16().unwrap_or_else(|| {
+        if request.uri().scheme_str() == Some("wss") {
+            443
+        } else {
+            80
+        }
+    });
+    let authority = if target_host.contains(':') && !target_host.starts_with('[') {
+        format!("[{target_host}]:{target_port}")
+    } else {
+        format!("{target_host}:{target_port}")
+    };
+
+    let mut stream = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio::net::TcpStream::connect((proxy_host, proxy_port)),
+    )
+    .await
+    .map_err(|_| "Timed out connecting to proxy".to_string())?
+    .map_err(|e| format!("Failed to connect to proxy: {e}"))?;
+
+    let mut connect_req = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+    if !parsed_proxy.username().is_empty() || parsed_proxy.password().is_some() {
+        let raw_creds = format!(
+            "{}:{}",
+            parsed_proxy.username(),
+            parsed_proxy.password().unwrap_or("")
+        );
+        let encoded = base64::engine::general_purpose::STANDARD.encode(raw_creds.as_bytes());
+        connect_req.push_str(&format!("Proxy-Authorization: Basic {encoded}\r\n"));
+    }
+    connect_req.push_str("\r\n");
+
+    tokio::time::timeout(Duration::from_secs(15), stream.write_all(connect_req.as_bytes()))
+        .await
+        .map_err(|_| "Timed out writing proxy CONNECT request".to_string())?
+        .map_err(|e| format!("Failed writing proxy CONNECT request: {e}"))?;
+
+    let mut buf = Vec::with_capacity(512);
+    let mut byte = [0u8; 1];
+    loop {
+        if buf.len() >= 8192 {
+            return Err("Proxy response header too large".into());
+        }
+        let n = tokio::time::timeout(Duration::from_secs(15), stream.read(&mut byte))
+            .await
+            .map_err(|_| "Timed out reading proxy response".to_string())?
+            .map_err(|e| format!("Failed reading proxy response: {e}"))?;
+        if n == 0 {
+            return Err("Proxy closed connection before completing CONNECT".into());
+        }
+        buf.push(byte[0]);
+        if buf.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    let header_text = String::from_utf8_lossy(&buf);
+    let status_line = header_text.lines().next().unwrap_or("");
+    let status_ok = status_line
+        .split_whitespace()
+        .nth(1)
+        .is_some_and(|code| code == "200");
+    if !status_ok {
+        return Err(format!("Proxy rejected CONNECT tunnel: {status_line}"));
+    }
+
+    tokio_tungstenite::client_async_tls_with_config(request, stream, None, None)
+        .await
+        .map(|(socket, _)| socket)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -553,5 +674,72 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
         assert_eq!(proxy_url_for("http://localhost:8080/hook"), None);
         assert_eq!(proxy_url_for("https://git.corp.local/api"), None);
         set(prev);
+    }
+
+    #[test]
+    fn connect_websocket_tunnels_through_http_connect_proxy() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            // Start a local echo WebSocket server.
+            let ws_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let ws_port = ws_listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                if let Ok((stream, _)) = ws_listener.accept().await {
+                    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    if let Some(Ok(Message::Text(t))) = ws.next().await {
+                        let _ = ws.send(Message::Text(format!("echo:{t}"))).await;
+                    }
+                }
+            });
+
+            // Start a minimal HTTP CONNECT proxy on IPv4 loopback.
+            let proxy_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let proxy_port = proxy_listener.local_addr().unwrap().port();
+            let saw_connect = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let saw_connect_srv = saw_connect.clone();
+            tokio::spawn(async move {
+                if let Ok((mut client, _)) = proxy_listener.accept().await {
+                    let mut buf = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !buf.ends_with(b"\r\n\r\n") {
+                        if client.read(&mut byte).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        buf.push(byte[0]);
+                    }
+                    let req = String::from_utf8_lossy(&buf);
+                    if req.starts_with(&format!("CONNECT 127.0.0.1:{ws_port} HTTP/1.1")) {
+                        saw_connect_srv.store(true, std::sync::atomic::Ordering::SeqCst);
+                        client
+                            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                            .await
+                            .unwrap();
+                        let mut upstream = tokio::net::TcpStream::connect(("127.0.0.1", ws_port))
+                            .await
+                            .unwrap();
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+                    }
+                }
+            });
+
+            let request = format!("ws://127.0.0.1:{ws_port}/ws")
+                .into_client_request()
+                .unwrap();
+            let mut ws = connect_websocket_via_proxy(
+                request,
+                &format!("http://127.0.0.1:{proxy_port}"),
+            )
+            .await
+            .unwrap();
+            ws.send(Message::Text("hello".into())).await.unwrap();
+            let reply = ws.next().await.unwrap().unwrap();
+            assert_eq!(reply, Message::Text("echo:hello".into()));
+            assert!(saw_connect.load(std::sync::atomic::Ordering::SeqCst));
+        });
     }
 }

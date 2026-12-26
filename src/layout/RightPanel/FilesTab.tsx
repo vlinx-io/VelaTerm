@@ -71,10 +71,12 @@ import {
 import {
   cancelTransfer,
   clearFinishedTransfers,
+  collectDroppedUploadEntries,
   getTransfers,
   startDownload,
   startUpload,
   subscribeTransfers,
+  uploadDirectoryTree,
   type Transfer,
 } from "../../ipc/transfer";
 import { env, platform } from "../../platform";
@@ -181,27 +183,6 @@ function renderFileIcon(name: string, isDir: boolean, open = false) {
   const { icon, color } = fileIcon(name, isDir, open);
   const Cmp = lookupIcon(icon);
   return <Cmp size={isDir ? 14 : 13} style={{ color }} />;
-}
-
-/**
- * Files of a drop for upload. Uploading a folder would mean walking its entries recursively, which the transfer
- * path does not do, so folders are separated out and reported rather than failing later as unreadable files.
- */
-function filesFromDrop(transfer: DataTransfer): { files: File[]; skippedFolders: boolean } {
-  const items = Array.from(transfer.items ?? []);
-  const files: File[] = [];
-  let skippedFolders = false;
-  for (const item of items) {
-    if (item.webkitGetAsEntry?.()?.isDirectory) {
-      skippedFolders = true;
-      continue;
-    }
-    const f = item.getAsFile();
-    if (f) files.push(f);
-  }
-  // Fall back to the flat list where DataTransferItem is unavailable; folders then fail per file.
-  if (!items.length) files.push(...Array.from(transfer.files));
-  return { files, skippedFolders };
 }
 
 function FileRow({
@@ -335,6 +316,21 @@ function FileRow({
           {isRoot && rootHint && <span className="file-root-hint">{rootHint}</span>}
           {node.missing && <span className="file-root-missing">{t("files.folderMissing")}</span>}
           {!node.missing && node.badge && <span className={"gb gb-" + node.badge}>{node.badge}</span>}
+          {isMobileView() && !node.missing && (
+            <button
+              type="button"
+              draggable={false}
+              className="file-row-more"
+              aria-label={t("mobile.more")}
+              title={t("mobile.more")}
+              onClick={(e) => {
+                e.stopPropagation();
+                onContext(e, node, rootPath);
+              }}
+            >
+              <Icons.more size={14} />
+            </button>
+          )}
           {isExtraRoot && onRemoveRoot && (
             <button
               type="button"
@@ -417,6 +413,21 @@ function FileRow({
       <span className="ic">{renderFileIcon(node.name, false)}</span>
       <span className="nm">{node.name}</span>
       {node.badge && <span className={"gb gb-" + node.badge}>{node.badge}</span>}
+      {isMobileView() && (
+        <button
+          type="button"
+          draggable={false}
+          className="file-row-more"
+          aria-label={t("mobile.more")}
+          title={t("mobile.more")}
+          onClick={(e) => {
+            e.stopPropagation();
+            onContext(e, node, rootPath);
+          }}
+        >
+          <Icons.more size={14} />
+        </button>
+      )}
     </div>
   );
 }
@@ -1249,12 +1260,18 @@ export function FilesTab({
   };
 
   // Dropping onto a file targets its containing directory, matching how the create actions resolve a target.
-  // Remote clients upload the dropped files; on the desktop the files are on this machine and are copied.
+  // Remote clients upload the dropped files and folder trees; on the desktop files are copied locally.
   const onDropFiles = (node: FileNodeT, transfer: DataTransfer) => {
     const dir = node.isDir ? node.path : parentPathOf(node.path);
     if (canTransfer) {
-      const { files, skippedFolders } = filesFromDrop(transfer);
-      if (files.length || skippedFolders) void uploadInto(dir, files, skippedFolders);
+      // Capture dropped entries synchronously inside the drop handler before DataTransfer clears.
+      const pending = collectDroppedUploadEntries(transfer);
+      void pending.then(async ({ dirs, files }) => {
+        if (!dirs.length && !files.length) return;
+        setErr(null);
+        const landed = await uploadDirectoryTree(dir, dirs, files);
+        if (landed) await reloadDir(dir);
+      });
       return;
     }
     // The paths must be requested inside the drop handler, while the drop's data still exists.
@@ -1867,20 +1884,17 @@ export function FilesTab({
           ] as MenuItem[])
         : []),
       // Transfer actions, shown only for remote access where the server is a different machine.
+      // Files stream directly; directories stream as a ZIP archive via `create_download_ticket`.
       ...(canTransfer
         ? ([
-            ...(node.isDir
-              ? []
-              : [
-                  {
-                    label: t("transfer.download"),
-                    icon: <Icons.download size={14} />,
-                    onClick: () => {
-                      setErr(null);
-                      startDownload(node.path).catch((e) => setErr(e instanceof Error ? e.message : String(e)));
-                    },
-                  },
-                ]),
+            {
+              label: t("transfer.download"),
+              icon: <Icons.download size={14} />,
+              onClick: () => {
+                setErr(null);
+                startDownload(node.path).catch((e) => setErr(e instanceof Error ? e.message : String(e)));
+              },
+            },
             {
               label: t("transfer.upload"),
               icon: <Icons.upload size={14} />,

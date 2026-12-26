@@ -140,6 +140,8 @@ pub struct PortsSnapshot {
     pub detected: Vec<u16>,
     pub forwards: Vec<Forward>,
     pub detection_available: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub port_processes: BTreeMap<u16, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -151,6 +153,7 @@ pub struct ForwardRegistry {
     service_pid: Option<u32>,
     forwards: BTreeMap<u16, Forward>,
     listening: Vec<u16>,
+    port_processes: BTreeMap<u16, String>,
     detection_available: bool,
     detecting: bool,
 }
@@ -212,6 +215,27 @@ impl ForwardRegistry {
     pub fn set_listening(&mut self, listening: Option<Vec<u16>>) {
         self.detection_available = listening.is_some();
         self.listening = listening.unwrap_or_default();
+        if !self.detection_available {
+            self.port_processes.clear();
+        }
+    }
+
+    pub fn set_listening_with_processes(
+        &mut self,
+        result: Option<(Vec<u16>, BTreeMap<u16, String>)>,
+    ) {
+        match result {
+            Some((ports, procs)) => {
+                self.detection_available = true;
+                self.listening = ports;
+                self.port_processes = procs;
+            }
+            None => {
+                self.detection_available = false;
+                self.listening.clear();
+                self.port_processes.clear();
+            }
+        }
     }
 
     fn detected(&self) -> Vec<u16> {
@@ -220,11 +244,19 @@ impl ForwardRegistry {
     }
 
     pub fn snapshot(&self, session: &str, error: Option<String>) -> PortsSnapshot {
+        let detected = self.detected();
+        let mut port_processes = BTreeMap::new();
+        for &p in detected.iter().chain(self.forwards.keys()) {
+            if let Some(name) = self.port_processes.get(&p) {
+                port_processes.insert(p, name.clone());
+            }
+        }
         PortsSnapshot {
             session: session.to_string(),
-            detected: self.detected(),
+            detected,
             forwards: self.forwards.values().cloned().collect(),
             detection_available: self.detection_available,
+            port_processes,
             error,
         }
     }
@@ -261,28 +293,133 @@ pub fn forget_session(session: &str) -> Vec<u16> {
         .unwrap_or_default()
 }
 
+/// Snapshot a session's desired user forwards without clearing the registry, so tunnel rebuilds can
+/// recreate them across retries.
+pub fn snapshot_forwards(session: &str) -> Vec<Forward> {
+    registries()
+        .get(session)
+        .map(|r| r.forwards.values().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Restore user forwards after a tunnel rebuild using `open_forward(rport, preferred_lport)`.
+/// Prefers each forward's original local port, updates the registry with the live forwards, and
+/// returns the refreshed `PortsSnapshot` for broadcasting to remote windows.
+pub fn restore_forwards<F>(session: &str, desired: &[Forward], mut open_forward: F) -> PortsSnapshot
+where
+    F: FnMut(u16, Option<u16>) -> Result<u16, String>,
+{
+    let mut restored = Vec::with_capacity(desired.len());
+    let mut first_err: Option<String> = None;
+    for fwd in desired {
+        match open_forward(fwd.rport, Some(fwd.lport)) {
+            Ok(lport) => restored.push(Forward {
+                rport: fwd.rport,
+                lport,
+                source: fwd.source,
+            }),
+            Err(e) => {
+                crate::diagnostic_warn!(
+                    "[ssh-ports] failed to restore forward {} -> {} for {}: {}",
+                    fwd.rport,
+                    fwd.lport,
+                    session,
+                    e
+                );
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+    }
+    with_registry(session, |r| {
+        r.forwards.clear();
+        for f in restored {
+            r.forwards.insert(f.rport, f);
+        }
+        r.snapshot(session, first_err)
+    })
+}
+
 /// `2>/dev/null; true` keeps hosts without IPv6 (no tcp6 file) from failing the whole command; output
 /// without the `local_address` header (macOS, PowerShell) means detection is unavailable.
-const PROC_NET_CMD: &str = "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true";
+const PROC_NET_CMD: &str = "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; echo ---vela-procs---; ss -ltnp 2>/dev/null; true";
 
 const FD_MARKER: &str = "---vela-fds---";
+const PROCS_MARKER: &str = "---vela-procs---";
 
 /// With a known service PID the same exec also lists that process's fds, so its own listeners (e.g. the
 /// hook server on a random port) can be told apart from the user's.
 fn proc_net_cmd(service_pid: Option<u32>) -> String {
     match service_pid {
         Some(pid) => format!(
-            "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; echo {FD_MARKER}; ls -l /proc/{pid}/fd 2>/dev/null; true"
+            "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; echo {FD_MARKER}; ls -l /proc/{pid}/fd 2>/dev/null; echo {PROCS_MARKER}; ss -ltnp 2>/dev/null; true"
         ),
         None => PROC_NET_CMD.to_string(),
     }
 }
 
+/// Extract `port -> process` mappings from Linux `ss -ltnp` output, skipping `exclude_pid`.
+pub fn parse_linux_ss_processes(raw: &str, exclude_pid: Option<u32>) -> BTreeMap<u16, String> {
+    let mut map = BTreeMap::new();
+    for line in raw.lines() {
+        if !line.contains("LISTEN") || !line.contains("users:(") {
+            continue;
+        }
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        // `ss -ltnp`: State Recv-Q Send-Q Local_Address:Port Peer_Address:Port Process
+        if cols.len() < 6 {
+            continue;
+        }
+        let local = cols[3];
+        let Some((raw_addr, port_str)) = local.rsplit_once(':') else {
+            continue;
+        };
+        let addr = raw_addr.trim_start_matches('[').trim_end_matches(']');
+        if addr != "*" && !is_loopback_or_any_ip(addr) {
+            continue;
+        }
+        let Ok(port) = port_str.parse::<u16>() else {
+            continue;
+        };
+        let proc_col = cols[5..].join(" ");
+        if let Some(pid_start) = proc_col.find("pid=") {
+            let pid_digits: String = proc_col[pid_start + 4..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(pid) = pid_digits.parse::<u32>() {
+                if exclude_pid == Some(pid) {
+                    continue;
+                }
+            }
+        }
+        if let Some(q1) = proc_col.find('"') {
+            if let Some(q2) = proc_col[q1 + 1..].find('"') {
+                let name = proc_col[q1 + 1..q1 + 1 + q2].trim();
+                if !name.is_empty() {
+                    map.entry(port).or_insert_with(|| name.to_string());
+                }
+            }
+        }
+    }
+    map
+}
+
 /// Exact PID, not its descendants: remote terminals and the user's dev servers are children of vela-server
 /// and must stay visible. An empty or unreadable fd listing excludes nothing.
 fn parse_detection(out: &str) -> Vec<u16> {
-    let (tcp, fds) = out.split_once(FD_MARKER).unwrap_or((out, ""));
+    let (before_procs, _) = out.split_once(PROCS_MARKER).unwrap_or((out, ""));
+    let (tcp, fds) = before_procs.split_once(FD_MARKER).unwrap_or((before_procs, ""));
     parse_listening_ports(tcp, &parse_socket_inodes(fds))
+}
+
+fn parse_detection_with_processes(out: &str, service_pid: Option<u32>) -> (Vec<u16>, BTreeMap<u16, String>) {
+    let (before_procs, procs_section) = out.split_once(PROCS_MARKER).unwrap_or((out, ""));
+    let (tcp, fds) = before_procs.split_once(FD_MARKER).unwrap_or((before_procs, ""));
+    let ports = parse_listening_ports(tcp, &parse_socket_inodes(fds));
+    let procs = parse_linux_ss_processes(procs_section, service_pid);
+    (ports, procs)
 }
 
 const MACOS_LSOF_MARKER: &str = "---vela-macos-lsof---";
@@ -294,7 +431,7 @@ const MACOS_LSOF_MARKER: &str = "---vela-macos-lsof---";
 const MACOS_DETECT_CMD: &str = "/bin/sh -c 'out=$(/usr/sbin/netstat -anv -p tcp 2>/dev/null || true); \
 case \"$out\" in *Proto*\"Local Address\"*) printf \"%s\\n\" \"$out\" ;; *) \
 if [ -x /usr/sbin/lsof ]; then printf \"%s\\n\" \"---vela-macos-lsof---\"; \
-/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN -F pn 2>/dev/null || true; fi ;; esac'";
+/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN -F pcn 2>/dev/null || true; fi ;; esac'";
 
 const WIN_PORTS_MARKER: &str = "---vela-win-ports---";
 const WIN_NETSTAT_MARKER: &str = "---vela-win-netstat---";
@@ -308,7 +445,7 @@ $ErrorActionPreference='Stop'; $ok=$false; \
 if(Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue){\
 try{$rows=Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue; \
 Write-Output '---vela-win-ports---'; \
-if($rows){foreach($r in $rows){Write-Output \"$($r.LocalAddress)|$($r.LocalPort)|$($r.OwningProcess)\"}}; \
+if($rows){foreach($r in $rows){$pn='';try{$pn=(Get-Process -Id $r.OwningProcess -ErrorAction SilentlyContinue).ProcessName}catch{};Write-Output \"$($r.LocalAddress)|$($r.LocalPort)|$($r.OwningProcess)|$pn\"}}; \
 $ok=$true}catch{}}; \
 if(-not $ok){$o=& \"$env:SystemRoot\\System32\\netstat.exe\" -ano; \
 if($LASTEXITCODE -eq 0){Write-Output '---vela-win-netstat---'; $o}}";
@@ -367,64 +504,106 @@ fn macos_pid_column(header: &str) -> MacosPidCol {
 ///
 /// Returns `None` when the output lacks the `netstat` header, which signals that detection failed.
 pub fn parse_macos_netstat(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    parse_macos_netstat_with_processes(raw, exclude_pid).map(|(ports, _)| ports)
+}
+
+pub fn parse_macos_netstat_with_processes(
+    raw: &str,
+    exclude_pid: Option<u32>,
+) -> Option<(Vec<u16>, BTreeMap<u16, String>)> {
     let header = raw
         .lines()
         .find(|l| l.contains("Proto") && l.contains("Local Address") && l.contains("(state)"))?;
     let pid_col = macos_pid_column(header);
 
-    let mut ports: Vec<u16> = raw
-        .lines()
-        .filter_map(|line| {
-            let mut cols = line.split_whitespace();
-            let proto = cols.next()?;
-            if !proto.starts_with("tcp") {
-                return None;
+    let mut ports: Vec<u16> = Vec::new();
+    let mut procs: BTreeMap<u16, String> = BTreeMap::new();
+    for line in raw.lines() {
+        let mut cols = line.split_whitespace();
+        let Some(proto) = cols.next() else { continue };
+        if !proto.starts_with("tcp") {
+            continue;
+        }
+        let Some(_recv_q) = cols.next() else { continue };
+        let Some(_send_q) = cols.next() else { continue };
+        let Some(local) = cols.next() else { continue };
+        let Some(_foreign) = cols.next() else { continue };
+        let Some(state) = cols.next() else { continue };
+        if state != "LISTEN" {
+            continue;
+        }
+        let Some((addr, port_str)) = local.rsplit_once('.') else { continue };
+        if addr != "*" && !is_loopback_or_any_ip(addr) {
+            continue;
+        }
+        let Ok(port) = port_str.parse::<u16>() else { continue };
+        let (row_pid, proc_name) = match pid_col {
+            MacosPidCol::ProcessColonPid(skip) => {
+                let mut name_parts: Vec<&str> = Vec::new();
+                let mut found_pid = None;
+                for tok in cols.skip(skip) {
+                    if let Some((prefix, pid_s)) = tok.rsplit_once(':') {
+                        if let Ok(p) = pid_s.parse::<u32>() {
+                            if !prefix.is_empty() {
+                                name_parts.push(prefix);
+                            }
+                            found_pid = Some(p);
+                            break;
+                        }
+                    }
+                    name_parts.push(tok);
+                }
+                let name = if found_pid.is_some() && !name_parts.is_empty() {
+                    Some(name_parts.join(" "))
+                } else {
+                    None
+                };
+                (found_pid, name)
             }
-            let _recv_q = cols.next()?;
-            let _send_q = cols.next()?;
-            let local = cols.next()?;
-            let _foreign = cols.next()?;
-            let state = cols.next()?;
-            if state != "LISTEN" {
-                return None;
+            MacosPidCol::PidIndex(idx) => {
+                (cols.nth(idx).and_then(|tok| tok.parse::<u32>().ok()), None)
             }
-            let (addr, port_str) = local.rsplit_once('.')?;
-            if addr != "*" && !is_loopback_or_any_ip(addr) {
-                return None;
-            }
-            let port: u16 = port_str.parse().ok()?;
-            let row_pid = match pid_col {
-                // Process names may contain spaces (e.g. `OrbStack Helper:40928`), while none of the
-                // columns after `process:pid` contain `:`, so the first `:<u32>` token after the
-                // preceding numeric columns yields the PID.
-                MacosPidCol::ProcessColonPid(skip) => cols
-                    .skip(skip)
-                    .find_map(|tok| tok.rsplit_once(':').and_then(|(_, p)| p.parse::<u32>().ok())),
-                MacosPidCol::PidIndex(idx) => cols.nth(idx).and_then(|tok| tok.parse::<u32>().ok()),
-                MacosPidCol::None => None,
-            };
-            if exclude_pid.is_some() && row_pid == exclude_pid {
-                return None;
-            }
-            Some(port)
-        })
-        .collect();
+            MacosPidCol::None => (None, None),
+        };
+        if exclude_pid.is_some() && row_pid == exclude_pid {
+            continue;
+        }
+        ports.push(port);
+        if let Some(name) = proc_name {
+            procs.entry(port).or_insert(name);
+        }
+    }
     ports.sort_unstable();
     ports.dedup();
-    Some(ports)
+    Some((ports, procs))
 }
 
-/// Parse macOS `lsof -nP -iTCP -sTCP:LISTEN -F pn` output preceded by `MACOS_LSOF_MARKER`.
-///
-/// Field-mode output emits `p<pid>` lines followed by `f<fd>` and `n<addr>:<port>` lines for that PID.
+/// Parse macOS `lsof -nP -iTCP -sTCP:LISTEN -F pcn` (or `-F pn`) output preceded by `MACOS_LSOF_MARKER`.
 pub fn parse_macos_lsof(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    parse_macos_lsof_with_processes(raw, exclude_pid).map(|(ports, _)| ports)
+}
+
+pub fn parse_macos_lsof_with_processes(
+    raw: &str,
+    exclude_pid: Option<u32>,
+) -> Option<(Vec<u16>, BTreeMap<u16, String>)> {
     let (_, body) = raw.split_once(MACOS_LSOF_MARKER)?;
     let mut current_pid: Option<u32> = None;
+    let mut current_cmd: Option<String> = None;
     let mut ports: Vec<u16> = Vec::new();
+    let mut procs: BTreeMap<u16, String> = BTreeMap::new();
     for line in body.lines() {
         let line = line.trim();
         if let Some(pid_str) = line.strip_prefix('p') {
             current_pid = pid_str.parse::<u32>().ok();
+            current_cmd = None;
+            continue;
+        }
+        if let Some(cmd_str) = line.strip_prefix('c') {
+            let trimmed = cmd_str.trim();
+            if !trimmed.is_empty() {
+                current_cmd = Some(trimmed.to_string());
+            }
             continue;
         }
         let Some(name) = line.strip_prefix('n') else {
@@ -445,44 +624,65 @@ pub fn parse_macos_lsof(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>>
         }
         if let Ok(port) = port_str.parse::<u16>() {
             ports.push(port);
+            if let Some(ref cmd) = current_cmd {
+                procs.entry(port).or_insert_with(|| cmd.clone());
+            }
         }
     }
     ports.sort_unstable();
     ports.dedup();
-    Some(ports)
+    Some((ports, procs))
 }
 
+#[cfg(test)]
 fn parse_macos_detection(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    parse_macos_detection_with_processes(raw, exclude_pid).map(|(ports, _)| ports)
+}
+
+fn parse_macos_detection_with_processes(
+    raw: &str,
+    exclude_pid: Option<u32>,
+) -> Option<(Vec<u16>, BTreeMap<u16, String>)> {
     if raw.contains(MACOS_LSOF_MARKER) {
-        parse_macos_lsof(raw, exclude_pid)
+        parse_macos_lsof_with_processes(raw, exclude_pid)
     } else {
-        parse_macos_netstat(raw, exclude_pid)
+        parse_macos_netstat_with_processes(raw, exclude_pid)
     }
 }
 
-/// Parse `Get-NetTCPConnection` rows (`LocalAddress|LocalPort|OwningProcess`) preceded by
+/// Parse `Get-NetTCPConnection` rows (`LocalAddress|LocalPort|OwningProcess[|ProcessName]`) preceded by
 /// `WIN_PORTS_MARKER`, keeping only loopback or wildcard addresses and excluding `exclude_pid`.
 pub fn parse_windows_ports(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+    parse_windows_ports_with_processes(raw, exclude_pid).map(|(ports, _)| ports)
+}
+
+pub fn parse_windows_ports_with_processes(
+    raw: &str,
+    exclude_pid: Option<u32>,
+) -> Option<(Vec<u16>, BTreeMap<u16, String>)> {
     let (_, body) = raw.split_once(WIN_PORTS_MARKER)?;
-    let mut ports: Vec<u16> = body
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.trim().split('|');
-            let addr = parts.next()?.trim();
-            let port: u16 = parts.next()?.trim().parse().ok()?;
-            let pid: u32 = parts.next()?.trim().parse().ok()?;
-            if !is_loopback_or_any_ip(addr) {
-                return None;
-            }
-            if exclude_pid == Some(pid) {
-                return None;
-            }
-            Some(port)
-        })
-        .collect();
+    let mut ports: Vec<u16> = Vec::new();
+    let mut procs: BTreeMap<u16, String> = BTreeMap::new();
+    for line in body.lines() {
+        let mut parts = line.trim().split('|');
+        let Some(addr) = parts.next().map(str::trim) else { continue };
+        let Some(port) = parts.next().and_then(|s| s.trim().parse::<u16>().ok()) else { continue };
+        let Some(pid) = parts.next().and_then(|s| s.trim().parse::<u32>().ok()) else { continue };
+        let proc_name = parts.next().map(str::trim).filter(|s| !s.is_empty());
+        if !is_loopback_or_any_ip(addr) {
+            continue;
+        }
+        if exclude_pid == Some(pid) {
+            continue;
+        }
+        ports.push(port);
+        if let Some(name) = proc_name {
+            procs.entry(port).or_insert_with(|| name.to_string());
+        }
+    }
     ports.sort_unstable();
     ports.dedup();
-    Some(ports)
+    Some((ports, procs))
 }
 
 /// Parse Windows `netstat.exe -ano` output preceded by `WIN_NETSTAT_MARKER`.
@@ -531,11 +731,14 @@ pub fn parse_windows_netstat(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<
     Some(ports)
 }
 
-fn parse_windows_detection(raw: &str, exclude_pid: Option<u32>) -> Option<Vec<u16>> {
+fn parse_windows_detection_with_processes(
+    raw: &str,
+    exclude_pid: Option<u32>,
+) -> Option<(Vec<u16>, BTreeMap<u16, String>)> {
     if raw.contains(WIN_PORTS_MARKER) {
-        parse_windows_ports(raw, exclude_pid)
+        parse_windows_ports_with_processes(raw, exclude_pid)
     } else if raw.contains(WIN_NETSTAT_MARKER) {
-        parse_windows_netstat(raw, exclude_pid)
+        parse_windows_netstat(raw, exclude_pid).map(|ports| (ports, BTreeMap::new()))
     } else {
         None
     }
@@ -545,23 +748,23 @@ fn detect_listening_ports(
     t: &dyn SshTransport,
     sys: &RemoteSystem,
     service_pid: Option<u32>,
-) -> Option<Vec<u16>> {
+) -> Option<(Vec<u16>, BTreeMap<u16, String>)> {
     match (sys.os.as_str(), sys.shell) {
         ("linux", RemoteShell::Posix) => match t.exec(&proc_net_cmd(service_pid)) {
-            Ok(out) if out.contains("local_address") => Some(parse_detection(&out)),
+            Ok(out) if out.contains("local_address") => Some(parse_detection_with_processes(&out, service_pid)),
             _ => None,
         },
         ("macos", RemoteShell::Posix) => t
             .exec(MACOS_DETECT_CMD)
             .ok()
-            .and_then(|out| parse_macos_detection(&out, service_pid)),
+            .and_then(|out| parse_macos_detection_with_processes(&out, service_pid)),
         ("windows", RemoteShell::Powershell) => crate::ssh_remote::shell_exec(t, sys, WIN_PS_DETECT_CMD)
             .ok()
-            .and_then(|out| parse_windows_detection(&out, service_pid)),
+            .and_then(|out| parse_windows_detection_with_processes(&out, service_pid)),
         ("windows", RemoteShell::Posix) => t
             .exec(&win_posix_detect_cmd(service_pid))
             .ok()
-            .and_then(|out| parse_windows_detection(&out, service_pid)),
+            .and_then(|out| parse_windows_detection_with_processes(&out, service_pid)),
         _ => None,
     }
 }
@@ -625,7 +828,7 @@ fn refresh_detection_for(session: &str, t: &dyn SshTransport, sys: &RemoteSystem
     }
     let _clear = ClearDetecting(session);
     let listening = detect_listening_ports(t, sys, pid);
-    with_registry(session, |r| r.set_listening(listening));
+    with_registry(session, |r| r.set_listening_with_processes(listening));
 }
 
 fn unforward(session: &str, t: &dyn SshTransport, rport: u16) -> Result<(), String> {
@@ -1396,5 +1599,69 @@ tcp4       0      0  127.0.0.1.41001        *.*                    LISTEN      1
         assert_eq!(*t_other.exec_calls.lock().unwrap(), 0);
         assert!(!snap(s_other).detection_available);
         forget_session(s_other);
+    }
+
+    #[test]
+    fn restore_forwards_preserves_preferred_lport_and_updates_snapshot() {
+        let s = "ports-restore-test";
+        set_service_port(s, 41000, None);
+        with_registry(s, |r| {
+            r.insert(fwd(3000, 3000, ForwardSource::Detected));
+            r.insert(fwd(5432, 15432, ForwardSource::Manual));
+            r.insert(fwd(8080, 8080, ForwardSource::Manual));
+        });
+        let desired = snapshot_forwards(s);
+        assert_eq!(desired.len(), 3);
+
+        // Simulate 3000 keeping its port, 5432 reassigned because 15432 was taken, and 8080 failing.
+        let mut seen = Vec::new();
+        let snap = restore_forwards(s, &desired, |rport, pref| {
+            seen.push((rport, pref));
+            match rport {
+                3000 => Ok(pref.unwrap()),
+                5432 => Ok(25432),
+                _ => Err("bind failed".into()),
+            }
+        });
+        assert_eq!(seen, vec![(3000, Some(3000)), (5432, Some(15432)), (8080, Some(8080))]);
+        assert_eq!(
+            snap.forwards,
+            vec![
+                fwd(3000, 3000, ForwardSource::Detected),
+                fwd(5432, 25432, ForwardSource::Manual),
+            ]
+        );
+        assert_eq!(snap.error.as_deref(), Some("bind failed"));
+        // Snapshot in registry matches the restored set.
+        assert_eq!(snapshot_forwards(s), snap.forwards);
+        forget_session(s);
+    }
+
+    #[test]
+    fn extracts_process_names_for_linux_macos_and_windows_ports() {
+        let ss_out = "\
+State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port   Process
+LISTEN  0       511          127.0.0.1:18733        0.0.0.0:*      users:((\"node\",pid=2222,fd=20))
+LISTEN  0       128            0.0.0.0:18734        0.0.0.0:*      users:((\"python3\",pid=3333,fd=5))
+LISTEN  0       128          127.0.0.1:41000        0.0.0.0:*      users:((\"vela-server\",pid=9999,fd=9))
+";
+        let linux_procs = parse_linux_ss_processes(ss_out, Some(9999));
+        assert_eq!(linux_procs.get(&18733).map(String::as_str), Some("node"));
+        assert_eq!(linux_procs.get(&18734).map(String::as_str), Some("python3"));
+        assert!(!linux_procs.contains_key(&41000));
+
+        let mac_lsof = format!(
+            "{MACOS_LSOF_MARKER}\np1234\ncvite\nn127.0.0.1:18733\np9999\ncvela-server\nn127.0.0.1:41000\n"
+        );
+        let (mac_ports, mac_procs) = parse_macos_lsof_with_processes(&mac_lsof, Some(9999)).unwrap();
+        assert_eq!(mac_ports, vec![18733]);
+        assert_eq!(mac_procs.get(&18733).map(String::as_str), Some("vite"));
+
+        let win_out = format!(
+            "{WIN_PORTS_MARKER}\n127.0.0.1|18733|4520|node\n127.0.0.1|41000|7777|vela-server\n"
+        );
+        let (win_ports, win_procs) = parse_windows_ports_with_processes(&win_out, Some(7777)).unwrap();
+        assert_eq!(win_ports, vec![18733]);
+        assert_eq!(win_procs.get(&18733).map(String::as_str), Some("node"));
     }
 }

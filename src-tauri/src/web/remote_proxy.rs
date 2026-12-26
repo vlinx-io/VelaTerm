@@ -28,8 +28,9 @@ use axum::routing::get;
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message as RelayMessage;
@@ -61,8 +62,8 @@ pub struct RelaySession {
     cookie: Mutex<String>,
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+fn agent(target_url: &str) -> ureq::Agent {
+    crate::net_proxy::ureq_builder_for(target_url)
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(90))
         .redirects(0)
@@ -99,9 +100,10 @@ impl RelaySession {
             .map(|(_, t)| t.to_string())
             .filter(|t| !t.is_empty())
             .ok_or("Invalid browser ticket")?;
+        let login_url = format!("{}/api/device-link/browser-session", self.origin);
         let reply = response(
-            agent()
-                .post(&format!("{}/api/device-link/browser-session", self.origin))
+            agent(&login_url)
+                .post(&login_url)
                 .set("Origin", &self.origin)
                 .set("Content-Type", "application/json")
                 .send_string(&json!({"ticket": ticket}).to_string()),
@@ -130,8 +132,9 @@ impl RelaySession {
 
     /// Sends one request to the relay, signing in again once when the session has expired.
     fn send(&self, method: &str, path_and_query: &str, headers: &[(String, String)], body: &[u8]) -> Result<ureq::Response, String> {
+        let url = self.relay_url(path_and_query);
         let attempt = || {
-            let mut request = agent().request(method, &self.relay_url(path_and_query)).set("Cookie", &self.cookie());
+            let mut request = agent(&url).request(method, &url).set("Cookie", &self.cookie());
             for (name, value) in headers {
                 request = request.set(name, value);
             }
@@ -210,9 +213,71 @@ fn random() -> String {
     format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
 }
 
+/// Deterministically derive a local proxy port in 20000..=39999 from `(device_id, grant_id)` using
+/// FNV-1a so reopening the same full-access remote device keeps a stable loopback origin and preserves
+/// localStorage layout.
+pub(crate) fn stable_proxy_port(device_id: &str, grant_id: &str) -> u16 {
+    let mut h: u32 = 2166136261;
+    for b in device_id
+        .bytes()
+        .chain(std::iter::once(b':'))
+        .chain(grant_id.bytes())
+    {
+        h ^= b as u32;
+        h = h.wrapping_mul(16777619);
+    }
+    20000 + (h % 20000) as u16
+}
+
+/// Check that `[::1]:port` is not already claimed by another local process, without keeping any IPv6
+/// listener bound. Hosts without IPv6 count as free.
+fn loopback_v6_free(port: u16) -> bool {
+    !matches!(
+        std::net::TcpListener::bind(("::1", port)),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse
+    )
+}
+
+/// Bind the preferred stable port on IPv4 `127.0.0.1` when free on both `127.0.0.1` and `::1`;
+/// fall back to an OS-assigned ephemeral IPv4 loopback port if occupied.
+fn bind_preferred_loopback(device_id: &str, grant_id: &str) -> Result<std::net::TcpListener, String> {
+    let preferred = stable_proxy_port(device_id, grant_id);
+    if loopback_v6_free(preferred) {
+        if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", preferred)) {
+            return Ok(listener);
+        }
+    }
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|e| format!("Cannot open a local port: {e}"))
+}
+
+/// Registry of sidecar-managed loopback proxies for Electron remote windows, keyed by opaque ID so
+/// closing the BrowserWindow stops the proxy and releases its preferred stable loopback port.
+fn managed_proxies() -> &'static Mutex<HashMap<String, RemoteProxy>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<String, RemoteProxy>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Register a running `RemoteProxy` under a generated ID and return that ID for later shutdown.
+pub fn register_managed(proxy: RemoteProxy) -> String {
+    let id = random();
+    managed_proxies().lock().unwrap().insert(id.clone(), proxy);
+    id
+}
+
+/// Stop and remove a sidecar-managed `RemoteProxy` by ID. Returns true if an active proxy was stopped.
+pub fn stop_managed(id: &str) -> bool {
+    if let Some(proxy) = managed_proxies().lock().unwrap().remove(id) {
+        proxy.stop();
+        true
+    } else {
+        false
+    }
+}
+
 /// Starts the loopback proxy for a relay session whose host reported `host_key` as its E2EE key.
 pub fn start(relay: Arc<RelaySession>, device: Arc<ServerKeys>, host_key: String) -> Result<RemoteProxy, String> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("Cannot open a local port: {e}"))?;
+    let listener = bind_preferred_loopback(&relay.device_id, &relay.grant_id)?;
     listener.set_nonblocking(true).map_err(|e| format!("Cannot open a local port: {e}"))?;
     let port = listener.local_addr().map_err(|e| format!("Cannot open a local port: {e}"))?.port();
     let enter_code = random();
@@ -396,7 +461,7 @@ async fn connect_relay(
             request
                 .headers_mut()
                 .insert("Cookie", cookie.parse().map_err(|_| "invalid session".to_string())?);
-            tokio_tungstenite::connect_async(request).await.map(|(socket, _)| socket).map_err(|e| e.to_string())
+            crate::net_proxy::connect_websocket(request).await
         }
     };
     match dial(relay.cookie()).await {
@@ -639,5 +704,26 @@ mod tests {
         other.insert(header::COOKIE, HeaderValue::from_static("vlx_remote_proxy_x=secret"));
         assert!(!has_proxy_cookie(&other, "secret"));
         assert!(!has_proxy_cookie(&HeaderMap::new(), "secret"));
+    }
+
+    #[test]
+    fn stable_proxy_port_is_deterministic_and_falls_back_when_occupied() {
+        let p1 = stable_proxy_port(DEVICE, GRANT);
+        let p2 = stable_proxy_port(DEVICE, GRANT);
+        assert_eq!(p1, p2);
+        assert!((20000..=39999).contains(&p1));
+        assert_ne!(p1, stable_proxy_port(DEVICE, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"));
+
+        // Bind the preferred port on IPv4 loopback; bind_preferred_loopback must fall back to another port.
+        let holder = std::net::TcpListener::bind(("127.0.0.1", p1)).unwrap();
+        let fallback = bind_preferred_loopback(DEVICE, GRANT).unwrap();
+        let fallback_port = fallback.local_addr().unwrap().port();
+        assert_ne!(fallback_port, p1);
+        drop(fallback);
+        drop(holder);
+
+        // Once released, bind_preferred_loopback reclaims the stable port.
+        let reclaimed = bind_preferred_loopback(DEVICE, GRANT).unwrap();
+        assert_eq!(reclaimed.local_addr().unwrap().port(), p1);
     }
 }

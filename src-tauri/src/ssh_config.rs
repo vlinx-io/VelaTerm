@@ -24,7 +24,11 @@
 //! Tokio blocking context. It also does not resolve `%d`/`%u`/`%h` tokens or `Include` directives; these
 //! are noted as follow-ups if a real-world config demands them.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+
+/// Cap recursive `Include` depth to match OpenSSH safety bounds and avoid runaway config trees.
+const MAX_INCLUDE_DEPTH: usize = 8;
 
 /// Effective SSH configuration for a target host, distilled from the file.
 ///
@@ -47,6 +51,10 @@ pub struct HostConfig {
     /// `PreferredAuthentications`, split on commas and lowercased. `Some(list)` means the user has
     /// pinned an ordered set; anything not in the list must be skipped, including a password fallback.
     pub preferred_authentications: Option<Vec<String>>,
+    /// `ProxyJump` bastion specification (absent or `"none"` yields `None`).
+    pub proxy_jump: Option<String>,
+    /// `ProxyCommand` command line (absent or `"none"` yields `None`).
+    pub proxy_command: Option<String>,
 }
 
 impl HostConfig {
@@ -58,6 +66,11 @@ impl HostConfig {
             None => true,
             Some(list) => list.iter().any(|m| m == "password" || m == "keyboard-interactive"),
         }
+    }
+
+    /// True when the target reaches its host through a `ProxyJump` bastion or `ProxyCommand`.
+    pub fn uses_proxy(&self) -> bool {
+        self.proxy_jump.is_some() || self.proxy_command.is_some()
     }
 }
 
@@ -71,17 +84,89 @@ pub struct ResolvedTarget {
 }
 
 /// Read the standard SSH config path (`~/.ssh/config`) and return the effective `HostConfig` for
-/// `target`. A missing file yields `HostConfig::default()`, which is indistinguishable from a file that
-/// simply has no matching block; callers should treat both the same way.
+/// `target`, recursively expanding `Include` directives with depth and cycle guards.
 pub fn lookup(target: &str, home: Option<&Path>) -> HostConfig {
     let Some(home) = home else {
         return HostConfig::default();
     };
     let path = home.join(".ssh").join("config");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return HostConfig::default();
+    let mut out = HostConfig::default();
+    let mut visited = HashSet::new();
+    load_file_into(&path, target, Some(home), 0, &mut visited, &mut out);
+    out
+}
+
+fn load_file_into(
+    path: &Path,
+    target: &str,
+    home: Option<&Path>,
+    depth: usize,
+    visited: &mut HashSet<PathBuf>,
+    out: &mut HostConfig,
+) {
+    if depth > MAX_INCLUDE_DEPTH {
+        return;
+    }
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if !visited.insert(canon.clone()) {
+        return;
+    }
+    if let Ok(text) = std::fs::read_to_string(path) {
+        parse_lookup_into(&text, target, home, depth, visited, out);
+    }
+    visited.remove(&canon);
+}
+
+/// Expand an `Include` pattern (supporting `~/`, relative-to-`~/.ssh/`, and `*`/`?` wildcards on
+/// the filename or intermediate path segments) into sorted regular file paths.
+fn expand_include_paths(pattern: &str, home: Option<&Path>) -> Vec<PathBuf> {
+    let raw = unquote(pattern);
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let base_path = if let Some(rest) = raw.strip_prefix("~/") {
+        match home {
+            Some(h) => h.join(rest),
+            None => return Vec::new(),
+        }
+    } else if Path::new(raw).is_absolute() {
+        PathBuf::from(raw)
+    } else {
+        match home {
+            Some(h) => h.join(".ssh").join(raw),
+            None => PathBuf::from(raw),
+        }
     };
-    parse_lookup(&text, target, Some(home))
+    let text = base_path.to_string_lossy();
+    if !text.contains('*') && !text.contains('?') {
+        return if base_path.is_file() {
+            vec![base_path]
+        } else {
+            Vec::new()
+        };
+    }
+    let Some(parent) = base_path.parent() else {
+        return Vec::new();
+    };
+    let Some(file_pat) = base_path.file_name().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut matched: Vec<PathBuf> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.is_file() {
+                return None;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            glob_match(file_pat, &name).then_some(p)
+        })
+        .collect();
+    matched.sort();
+    matched
 }
 
 /// Resolve `[user@]host[:port]` against `~/.ssh/config` under `home`. Explicit `user` and `:port` in
@@ -111,9 +196,22 @@ pub fn resolve_target(host: &str, home: Option<&Path>) -> ResolvedTarget {
 }
 
 /// Parse `config` and return the effective `HostConfig` for `target`. `home` is used to expand a
-/// leading `~/` in `IdentityFile` values; passing `None` leaves the path as-is.
+/// leading `~/` in `IdentityFile` and `Include` values; passing `None` leaves the path as-is.
 pub fn parse_lookup(config: &str, target: &str, home: Option<&Path>) -> HostConfig {
     let mut out = HostConfig::default();
+    let mut visited = HashSet::new();
+    parse_lookup_into(config, target, home, 0, &mut visited, &mut out);
+    out
+}
+
+fn parse_lookup_into(
+    config: &str,
+    target: &str,
+    home: Option<&Path>,
+    depth: usize,
+    visited: &mut HashSet<PathBuf>,
+    out: &mut HostConfig,
+) {
     // Every `Host` block delimits a section. A file may start with directives before any Host line;
     // openssh applies those unconditionally, so treat the implicit initial section as matching `*`.
     let mut matches_current = true;
@@ -132,6 +230,14 @@ pub fn parse_lookup(config: &str, target: &str, home: Option<&Path>) -> HostConf
             continue;
         }
         if !matches_current {
+            continue;
+        }
+        if key_lc == "include" {
+            for token in value.split_whitespace() {
+                for inc_path in expand_include_paths(token, home) {
+                    load_file_into(&inc_path, target, home, depth + 1, visited, out);
+                }
+            }
             continue;
         }
         match key_lc.as_str() {
@@ -164,10 +270,21 @@ pub fn parse_lookup(config: &str, target: &str, home: Option<&Path>) -> HostConf
                         .collect(),
                 );
             }
+            "proxyjump" if out.proxy_jump.is_none() => {
+                let v = unquote(value);
+                if !v.is_empty() && !v.eq_ignore_ascii_case("none") {
+                    out.proxy_jump = Some(v.to_string());
+                }
+            }
+            "proxycommand" if out.proxy_command.is_none() => {
+                let v = unquote(value);
+                if !v.is_empty() && !v.eq_ignore_ascii_case("none") {
+                    out.proxy_command = Some(v.to_string());
+                }
+            }
             _ => {}
         }
     }
-    out
 }
 
 /// Strip an `# ...` trailing comment and surrounding whitespace.
@@ -404,6 +521,43 @@ Host       spaced-out # trailing comment
         assert_eq!(with_overrides.hostname, "192.168.1.50");
         assert_eq!(with_overrides.user.as_deref(), Some("bob"));
         assert_eq!(with_overrides.port, 2200);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expands_recursive_include_globs_with_cycle_guard_and_proxy_jump() {
+        let dir = std::env::temp_dir().join(format!("vlx-ssh-inc-{}", uuid::Uuid::new_v4().simple()));
+        let ssh_dir = dir.join(".ssh");
+        let inc_dir = ssh_dir.join("config.d");
+        std::fs::create_dir_all(&inc_dir).unwrap();
+        std::fs::write(
+            ssh_dir.join("config"),
+            "Include config.d/*\nHost fallback\n  User default\n",
+        )
+        .unwrap();
+        // Self-including cycle must terminate cleanly without infinite recursion.
+        std::fs::write(
+            inc_dir.join("01-bastion.conf"),
+            "Include ../config\nHost internal-db\n  HostName 10.20.30.40\n  User ops\n  Port 2202\n  ProxyJump bastion.example.com\n",
+        )
+        .unwrap();
+        std::fs::write(
+            inc_dir.join("02-direct.conf"),
+            "Host direct-box\n  HostName 10.0.0.5\n  ProxyJump none\n",
+        )
+        .unwrap();
+
+        let internal = resolve_target("internal-db", Some(&dir));
+        assert_eq!(internal.hostname, "10.20.30.40");
+        assert_eq!(internal.user.as_deref(), Some("ops"));
+        assert_eq!(internal.port, 2202);
+        assert_eq!(internal.config.proxy_jump.as_deref(), Some("bastion.example.com"));
+        assert!(internal.config.uses_proxy());
+
+        let direct = resolve_target("direct-box", Some(&dir));
+        assert_eq!(direct.hostname, "10.0.0.5");
+        assert!(!direct.config.uses_proxy());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

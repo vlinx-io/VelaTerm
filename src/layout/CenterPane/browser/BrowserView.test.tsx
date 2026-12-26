@@ -53,23 +53,23 @@ vi.mock("../../../hooks/nativeViewSuspend", () => ({
 import { platform } from "../../../platform";
 import { BrowserView } from "./BrowserView";
 
-/** Center-page metadata shared by tests: the standalone root that opened the game. */
-const CENTER = {
-  id: "browser-center",
-  url: "https://velaterm.com/zh-CN/game-center",
-  title: "Game Center",
+/** Standalone-page metadata shared by tests: the root page that opened a child page. */
+const STANDALONE_ROOT = {
+  id: "browser-standalone",
+  url: "https://velaterm.com/zh-CN/standalone",
+  title: "Standalone Page",
   loading: false,
   chromeHidden: true,
 };
 
-const GAME = {
-  id: "browser-game",
-  url: "https://velaterm.com/games/shooter/index.html",
-  title: "PIXEL WING",
+const CHILD_PAGE = {
+  id: "browser-child",
+  url: "https://velaterm.com/apps/demo/index.html",
+  title: "Demo App",
   loading: false,
   chromeHidden: true,
-  openerTabId: CENTER.id,
-  openerUrl: CENTER.url,
+  openerTabId: STANDALONE_ROOT.id,
+  openerUrl: STANDALONE_ROOT.url,
 };
 
 describe("BrowserView quick access integration", () => {
@@ -77,8 +77,8 @@ describe("BrowserView quick access integration", () => {
     // jsdom has no ResizeObserver; a visible BrowserView observes its placeholder for native-view bounds.
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     h.popup = null;
-    h.store.browserTabs = { [CENTER.id]: CENTER, [GAME.id]: GAME };
-    h.store.openTabs = [CENTER.id, GAME.id];
+    h.store.browserTabs = { [STANDALONE_ROOT.id]: STANDALONE_ROOT, [CHILD_PAGE.id]: CHILD_PAGE };
+    h.store.openTabs = [STANDALONE_ROOT.id, CHILD_PAGE.id];
   });
 
   afterEach(() => {
@@ -109,7 +109,7 @@ describe("BrowserView quick access integration", () => {
   });
 
   it("renders a compact toolbar without an address bar or quick access on a standalone page", () => {
-    render(<BrowserView hidden={false} tab={CENTER} />);
+    render(<BrowserView hidden={false} tab={STANDALONE_ROOT} />);
 
     expect(screen.queryByPlaceholderText("browser.addressPlaceholder")).toBeNull();
     expect(screen.queryByRole("button", { name: "ChatGPT" })).toBeNull();
@@ -119,57 +119,57 @@ describe("BrowserView quick access integration", () => {
   });
 
   it("falls back to page history when a standalone page has no opener", () => {
-    render(<BrowserView hidden={false} tab={CENTER} />);
+    render(<BrowserView hidden={false} tab={STANDALONE_ROOT} />);
 
     fireEvent.click(screen.getByTitle("browser.back"));
 
     expect(h.store.setActiveTab).not.toHaveBeenCalled();
     expect(h.navigate).not.toHaveBeenCalled();
-    expect(h.back).toHaveBeenCalledWith(CENTER.id);
+    expect(h.back).toHaveBeenCalledWith(STANDALONE_ROOT.id);
   });
 
   it("returns to the opener and closes the standalone child tab with the back control", () => {
-    render(<BrowserView hidden={false} tab={GAME} />);
+    render(<BrowserView hidden={false} tab={CHILD_PAGE} />);
 
     fireEvent.click(screen.getByTitle("browser.back"));
 
-    expect(h.store.setActiveTab).toHaveBeenCalledWith(CENTER.id);
-    expect(h.store.closeTab).toHaveBeenCalledWith(GAME.id);
+    expect(h.store.setActiveTab).toHaveBeenCalledWith(STANDALONE_ROOT.id);
+    expect(h.store.closeTab).toHaveBeenCalledWith(CHILD_PAGE.id);
     expect(h.navigate).not.toHaveBeenCalled();
   });
 
   it("navigates to the opener URL when the opener tab is already closed", () => {
-    h.store.openTabs = [GAME.id];
-    render(<BrowserView hidden={false} tab={GAME} />);
+    h.store.openTabs = [CHILD_PAGE.id];
+    render(<BrowserView hidden={false} tab={CHILD_PAGE} />);
 
     fireEvent.click(screen.getByTitle("browser.back"));
 
-    expect(h.navigate).toHaveBeenCalledWith(GAME.id, CENTER.url);
+    expect(h.navigate).toHaveBeenCalledWith(CHILD_PAGE.id, STANDALONE_ROOT.url);
     expect(h.store.closeTab).not.toHaveBeenCalled();
     expect(h.store.setActiveTab).not.toHaveBeenCalled();
   });
 
-  it("opens a game in the center tab and keeps back and forward in that tab", () => {
-    const { rerender } = render(<BrowserView hidden={false} tab={CENTER} />);
+  it("opens a popup in the standalone tab and keeps back and forward in that tab", () => {
+    const { rerender } = render(<BrowserView hidden={false} tab={STANDALONE_ROOT} />);
     expect(h.popup).not.toBeNull();
 
-    h.popup!({ url: GAME.url });
+    h.popup!({ url: CHILD_PAGE.url });
 
-    expect(h.navigate).toHaveBeenCalledWith(CENTER.id, GAME.url);
+    expect(h.navigate).toHaveBeenCalledWith(STANDALONE_ROOT.id, CHILD_PAGE.url);
     expect(h.store.openBrowserTab).not.toHaveBeenCalled();
 
-    rerender(<BrowserView hidden={false} tab={{ ...CENTER, url: GAME.url, title: GAME.title }} />);
+    rerender(<BrowserView hidden={false} tab={{ ...STANDALONE_ROOT, url: CHILD_PAGE.url, title: CHILD_PAGE.title }} />);
     fireEvent.click(screen.getByTitle("browser.back"));
     fireEvent.click(screen.getByTitle("browser.forward"));
 
-    expect(h.back).toHaveBeenCalledWith(CENTER.id);
-    expect(h.forward).toHaveBeenCalledWith(CENTER.id);
+    expect(h.back).toHaveBeenCalledWith(STANDALONE_ROOT.id);
+    expect(h.forward).toHaveBeenCalledWith(STANDALONE_ROOT.id);
     expect(h.store.closeTab).not.toHaveBeenCalled();
     expect(h.store.setActiveTab).not.toHaveBeenCalled();
   });
 
   it("opens Claude artifact popups in the system browser", () => {
-    render(<BrowserView tab={CENTER} hidden={false} />);
+    render(<BrowserView tab={STANDALONE_ROOT} hidden={false} />);
 
     h.popup!({ url: "https://claude.ai/artifact/MFRHaqC6HDcutPKorGdXR2" });
 
@@ -179,16 +179,16 @@ describe("BrowserView quick access integration", () => {
   });
 
   it("keeps ordinary browser popups in new tabs linked to their opener", () => {
-    const parent = { ...CENTER, chromeHidden: false };
-    h.store.browserTabs[CENTER.id] = parent;
+    const parent = { ...STANDALONE_ROOT, chromeHidden: false };
+    h.store.browserTabs[STANDALONE_ROOT.id] = parent;
     render(<BrowserView hidden={false} tab={parent} />);
 
-    h.popup!({ url: GAME.url });
+    h.popup!({ url: CHILD_PAGE.url });
 
-    expect(h.store.openBrowserTab).toHaveBeenCalledWith(GAME.url, {
+    expect(h.store.openBrowserTab).toHaveBeenCalledWith(CHILD_PAGE.url, {
       chromeHidden: false,
-      openerTabId: CENTER.id,
-      openerUrl: CENTER.url,
+      openerTabId: STANDALONE_ROOT.id,
+      openerUrl: STANDALONE_ROOT.url,
     });
     expect(h.navigate).not.toHaveBeenCalled();
   });

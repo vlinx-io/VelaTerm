@@ -24,7 +24,7 @@
 //! no download manager of their own, so the desktop host saves the file and reports back to the page, and the
 //! queue is the only place the user can see it happen.
 
-import { deletePath, listDir, renamePath, statFile, writeFileChunk } from "./info";
+import { createDir, deletePath, listDir, renamePath, statFile, writeFileChunk } from "./info";
 import { invoke, invokeNative } from "./transport";
 
 /** One queued transfer. */
@@ -470,4 +470,229 @@ export async function startUpload(file: File, destDir: string): Promise<boolean>
     cancelled.delete(t.id);
     samples.delete(t.id);
   }
+}
+
+/**
+ * Upload a local file into the server's temporary uploads directory (`$TMPDIR/vlx-uploads/`) under a
+ * collision-free timestamped name, returning the absolute server path once written. Used for remote
+ * plugin archive installation and drag-and-drop file attachment in remote Chat/Terminal panes.
+ */
+export async function uploadTempFile(file: File): Promise<string> {
+  const dir = await invoke<string>("upload_temp_dir");
+  const safeName = (file.name || "upload.bin").replace(/[^A-Za-z0-9._-]/g, "_");
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const sep = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  const dest = `${dir.replace(/[\\/]+$/, "")}${sep}${stamp}-${safeName}`;
+  const part = `${dest}${PART_SUFFIX}`;
+  const t = add(file.name || safeName, dest, file.size);
+  let started = false;
+  try {
+    let offset = 0;
+    let attempt = 0;
+    do {
+      if (cancelled.has(t.id)) {
+        await discardPart(part, started);
+        update(t.id, { state: "cancelled" });
+        throw new Error("Upload cancelled");
+      }
+      const slice = file.slice(offset, offset + TRANSFER_CHUNK);
+      const bytes = new Uint8Array(await slice.arrayBuffer());
+      try {
+        started = true;
+        offset = await writeFileChunk(part, offset, bytesToBase64(bytes));
+        attempt = 0;
+        update(t.id, { state: "active", retry: undefined, transferred: offset, ...trackRate(t, offset) });
+      } catch (e) {
+        if (++attempt > MAX_ATTEMPTS) throw e;
+        update(t.id, { state: "stalled", retry: attempt, bytesPerSec: undefined, etaSec: undefined });
+        await sleep(retryDelayMs(attempt));
+        offset = await statFile(part).then((st) => st.size, () => offset);
+        samples.delete(t.id);
+      }
+    } while (offset < file.size);
+
+    await renamePath(part, dest);
+    update(t.id, { state: "done", transferred: file.size, bytesPerSec: undefined, etaSec: undefined });
+    return dest;
+  } catch (e) {
+    await discardPart(part, started);
+    update(t.id, {
+      state: "failed",
+      error: e instanceof Error ? e.message : String(e),
+      bytesPerSec: undefined,
+      etaSec: undefined,
+    });
+    throw e;
+  } finally {
+    cancelled.delete(t.id);
+    samples.delete(t.id);
+  }
+}
+
+/** A file collected from a recursive folder drop together with its `/`-separated relative path. */
+export interface RelativeUploadFile {
+  file: File;
+  relativePath: string;
+}
+
+interface FsEntryLike {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  file?(success: (f: File) => void, error?: (err: unknown) => void): void;
+  createReader?(): {
+    readEntries(success: (entries: FsEntryLike[]) => void, error?: (err: unknown) => void): void;
+  };
+}
+
+function readAllDirectoryEntries(entry: FsEntryLike): Promise<FsEntryLike[]> {
+  return new Promise((resolve) => {
+    const reader = entry.createReader?.();
+    if (!reader) {
+      resolve([]);
+      return;
+    }
+    const collected: FsEntryLike[] = [];
+    const readNext = () => {
+      reader.readEntries(
+        (batch) => {
+          if (!batch.length) {
+            resolve(collected);
+            return;
+          }
+          collected.push(...batch);
+          readNext();
+        },
+        () => resolve(collected),
+      );
+    };
+    readNext();
+  });
+}
+
+function readEntryFile(entry: FsEntryLike): Promise<File | null> {
+  return new Promise((resolve) => {
+    if (!entry.file) {
+      resolve(null);
+      return;
+    }
+    entry.file(
+      (f) => resolve(f),
+      () => resolve(null),
+    );
+  });
+}
+
+/**
+ * Recursively collect files and relative subdirectory paths from a DataTransfer drop using
+ * `DataTransferItem.webkitGetAsEntry()`. Falls back to flat `transfer.files` where unavailable.
+ */
+export async function collectDroppedUploadEntries(
+  transfer: DataTransfer,
+): Promise<{ dirs: string[]; files: RelativeUploadFile[] }> {
+  const dirs: string[] = [];
+  const files: RelativeUploadFile[] = [];
+  const items = Array.from(transfer.items ?? []);
+  const rootEntries: FsEntryLike[] = [];
+  const plainFiles: File[] = [];
+
+  for (const item of items) {
+    const entry = (item as DataTransferItem & { webkitGetAsEntry?: () => FsEntryLike | null }).webkitGetAsEntry?.();
+    if (entry) {
+      rootEntries.push(entry);
+    } else {
+      const f = item.getAsFile();
+      if (f) plainFiles.push(f);
+    }
+  }
+
+  if (rootEntries.length > 0) {
+    const walk = async (entry: FsEntryLike, prefix: string) => {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory) {
+        dirs.push(rel);
+        const children = await readAllDirectoryEntries(entry);
+        for (const child of children) {
+          await walk(child, rel);
+        }
+      } else if (entry.isFile) {
+        const f = await readEntryFile(entry);
+        if (f) files.push({ file: f, relativePath: rel });
+      }
+    };
+    for (const root of rootEntries) {
+      await walk(root, "");
+    }
+    for (const f of plainFiles) {
+      files.push({ file: f, relativePath: f.name });
+    }
+    return { dirs, files };
+  }
+
+  const fallbackFiles = plainFiles.length ? plainFiles : Array.from(transfer.files ?? []);
+  for (const f of fallbackFiles) {
+    files.push({ file: f, relativePath: f.name });
+  }
+  return { dirs, files };
+}
+
+/**
+ * Create any dropped subdirectory tree on the remote server (shallowest first) and upload all
+ * collected files into their target subdirectories, using bounded concurrency (3) for small files
+ * and serial streaming for multi-chunk files so terminal traffic stays responsive.
+ */
+export async function uploadDirectoryTree(
+  destDir: string,
+  dirs: string[],
+  files: RelativeUploadFile[],
+): Promise<boolean> {
+  const sep = destDir.includes("\\") && !destDir.includes("/") ? "\\" : "/";
+  const base = destDir.replace(/[\\/]+$/, "");
+  const joinRel = (rel: string) => `${base}${sep}${rel.split("/").join(sep)}`;
+
+  const uniqueDirs = Array.from(new Set(dirs)).sort(
+    (a, b) => a.split("/").length - b.split("/").length,
+  );
+  let landed = false;
+  for (const relDir of uniqueDirs) {
+    try {
+      await createDir(joinRel(relDir));
+      landed = true;
+    } catch {
+      // Ignore already-existing directories so partial retries continue smoothly.
+    }
+  }
+
+  const small: RelativeUploadFile[] = [];
+  const large: RelativeUploadFile[] = [];
+  for (const item of files) {
+    if (item.file.size <= TRANSFER_CHUNK) small.push(item);
+    else large.push(item);
+  }
+
+  const targetDirFor = (relPath: string) => {
+    const idx = relPath.lastIndexOf("/");
+    return idx > 0 ? joinRel(relPath.slice(0, idx)) : base;
+  };
+
+  // Bounded 3-way concurrency for small files reduces round-trip latency on folder uploads.
+  const SMALL_CONCURRENCY = 3;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < small.length) {
+      const item = small[cursor++];
+      const ok = await startUpload(item.file, targetDirFor(item.relativePath));
+      if (ok) landed = true;
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(SMALL_CONCURRENCY, small.length) }, () => worker()),
+  );
+
+  for (const item of large) {
+    const ok = await startUpload(item.file, targetDirFor(item.relativePath));
+    if (ok) landed = true;
+  }
+
+  return landed;
 }

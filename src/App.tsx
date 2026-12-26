@@ -45,6 +45,8 @@ import { wsClient } from "./ipc/wsClient";
 import { startUpdateSchedule, useUpdateState } from "./ipc/updater";
 import { env, platform } from "./platform";
 import { ConnectionBanner } from "./remote/ConnectionBanner";
+import { RemoteCloseModal } from "./remote/RemoteCloseModal";
+import { portsSupported, resolveRemoteUrlWithAutoForward } from "./remote/ports/portsClient";
 import { ProjectDialogRoutes } from "./remote/ProjectDialogRoutes";
 import { AssistRequestListener } from "./layout/Assist/AssistRequests";
 import { startMirrorSync } from "./store/mirrorSync";
@@ -211,12 +213,24 @@ function App() {
         consumeOpenProject();
         return unlisten;
       });
-    // `view` opens files in document tabs and HTTP(S) URLs in built-in browser tabs. Remote browser
-    // clients ignore URL requests because child WebViews are desktop-native.
+    // `view` opens files in document tabs and HTTP(S) URLs in built-in browser tabs on desktop, or
+    // in the operator's external browser when running inside a remote window or browser tab.
     const unlistenView = onViewRequest((req) => {
       if (req.isUrl) {
-        // The built-in browser requires a Tauri child or Electron WebContentsView, so only desktop opens it.
-        if (!isTauri && !env.isElectron) return;
+        // Built-in browser tabs require a Tauri child or Electron WebContentsView; remote windows
+        // and browsers open external links directly via the platform opener instead of dropping them.
+        if (!isTauri && !env.isElectron) {
+          const openUrl = (target: string) =>
+            platform.opener.openExternal(target).catch((error: unknown) => {
+              console.warn("[view] failed to open remote link", safeError(error));
+            });
+          if (portsSupported) {
+            void resolveRemoteUrlWithAutoForward(req.path).then(openUrl);
+          } else {
+            void openUrl(req.path);
+          }
+          return;
+        }
         if (isClaudeArtifactUrl(req.path)) {
           void platform.opener.openExternal(req.path).catch((error: unknown) => {
             console.warn("[view] failed to open Claude artifact link", safeError(error));
@@ -379,6 +393,7 @@ function App() {
         {!isShareSurface && <OrchestrationInfoModal />}
       </Suspense>
       <QuitConfirmModal />
+      <RemoteCloseModal />
       <Suspense fallback={null}>
         <MergeModal />
       </Suspense>

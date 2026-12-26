@@ -6,6 +6,8 @@
 .login-card { box-sizing: border-box; width: min(100%, 360px); padding: 24px; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--bg-2); box-shadow: var(--shadow); }
 .login-brand { display: flex; align-items: center; gap: 12px; font-size: var(--ui-fs-xl); }
 .login-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: var(--bg-0); font-size: var(--ui-fs-2xl); font-weight: 800; }
+.login-logo { width: 32px; height: 32px; flex: none; object-fit: contain; background: transparent; content: var(--brand-logo-light); }
+:root[data-theme="dark"] .login-logo { content: var(--brand-logo-dark); }
 .login-card h1 { margin: 24px 0 8px; font-size: var(--ui-fs-xl); line-height: 1.4; }
 .login-card p { font-size: var(--ui-fs-lg); line-height: 1.65; color: var(--text-dim); margin: 0 0 20px; }
 .login-card .login-host { overflow-wrap: anywhere; font-size: var(--ui-fs); }
@@ -30,6 +32,7 @@
   .login-navigation button { font-size: var(--ui-fs-lg); }
   .login-brand { font-size: var(--ui-fs-2xl); }
   .login-mark { width: 44px; height: 44px; font-size: var(--ui-fs-2xl); border-radius: 12px; }
+  .login-logo { width: 36px; height: 36px; }
   .login-card h1 { font-size: var(--ui-fs-2xl); margin-top: 28px; }
   .login-card p, .login-label, .login-remember { font-size: var(--ui-fs-lg); }
   .login-card .login-host { font-size: var(--ui-fs-md); margin-bottom: 24px; }

@@ -78,6 +78,7 @@ pub struct Subscriber {
 pub struct ScrollbackBuffer {
     buf: VecDeque<u8>,
     cap: usize,
+    total_written: u64,
 }
 
 impl ScrollbackBuffer {
@@ -85,11 +86,13 @@ impl ScrollbackBuffer {
         Self {
             buf: VecDeque::new(),
             cap,
+            total_written: 0,
         }
     }
 
     /// Appends output, dropping oldest bytes above capacity.
     pub fn push(&mut self, data: &[u8]) {
+        self.total_written = self.total_written.saturating_add(data.len() as u64);
         self.buf.extend(data.iter().copied());
         if self.buf.len() > self.cap {
             let excess = self.buf.len() - self.cap;
@@ -97,9 +100,26 @@ impl ScrollbackBuffer {
         }
     }
 
+    /// Total raw bytes ever ingested into this stream since process launch.
+    pub fn total_written(&self) -> u64 {
+        self.total_written
+    }
+
     /// Contiguous current snapshot for attachment replay.
     pub fn snapshot(&self) -> Vec<u8> {
         self.buf.iter().copied().collect()
+    }
+
+    /// Contiguous slice of bytes ingested after `since_offset` when that cursor still lies within the
+    /// retained ring window `[total_written - buf.len(), total_written]`; `None` if the cursor fell behind
+    /// ring eviction or exceeds `total_written` (e.g. a restarted session).
+    pub fn slice_since(&self, since_offset: u64) -> Option<Vec<u8>> {
+        let start = self.total_written.saturating_sub(self.buf.len() as u64);
+        if since_offset < start || since_offset > self.total_written {
+            return None;
+        }
+        let skip = (since_offset - start) as usize;
+        Some(self.buf.iter().skip(skip).copied().collect())
     }
 }
 
@@ -292,6 +312,15 @@ pub struct OutputStream {
     subscribers: Vec<Subscriber>,
 }
 
+/// Outcome of attaching an output subscriber under the stream lock, allowing reconnecting clients to track
+/// their byte cursor and skip full-screen resets when an incremental delta satisfied the catch-up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttachMeta {
+    pub stream_offset: u64,
+    pub replay_bytes: u64,
+    pub incremental: bool,
+}
+
 impl OutputStream {
     pub fn new(ring_cap: usize) -> Self {
         Self {
@@ -327,12 +356,42 @@ impl OutputStream {
     /// snapshot immediately restores the visible screen. Both go out as one chunk, so a transport can treat the
     /// first chunk a new subscriber receives as its whole replay.
     pub fn attach(&mut self, id: u64, sink: OutputSink) {
+        let _ = self.attach_since(id, None, sink);
+    }
+
+    /// Attaches a subscriber, replaying only bytes after `since_offset` when that cursor still lies inside
+    /// the ring buffer; otherwise falls back to the full mode prelude plus snapshot.
+    pub fn attach_since(
+        &mut self,
+        id: u64,
+        since_offset: Option<u64>,
+        sink: OutputSink,
+    ) -> AttachMeta {
+        let stream_offset = self.ring.total_written();
+        if let Some(delta) = since_offset.and_then(|off| self.ring.slice_since(off)) {
+            let replay_bytes = delta.len() as u64;
+            if !delta.is_empty() {
+                sink(&delta);
+            }
+            self.subscribers.push(Subscriber { id, sink });
+            return AttachMeta {
+                stream_offset,
+                replay_bytes,
+                incremental: true,
+            };
+        }
         let mut replay = self.modes.prelude();
         replay.extend_from_slice(&self.ring.snapshot());
+        let replay_bytes = replay.len() as u64;
         if !replay.is_empty() {
             sink(&replay);
         }
         self.subscribers.push(Subscriber { id, sink });
+        AttachMeta {
+            stream_offset,
+            replay_bytes,
+            incremental: false,
+        }
     }
 
     /// Removes one subscriber on browser detach.
@@ -727,6 +786,62 @@ mod tests {
                 "a subscriber's byte stream should be a contiguous suffix of the full stream, losing and repeating nothing; actual length {}",
                 bytes.len()
             );
+        }
+    }
+
+    #[test]
+    fn attach_since_replays_only_missed_bytes_and_falls_back_when_evicted() {
+        let mut stream = OutputStream::new(10);
+        stream.ingest(b"\x1b[?1049h");
+        stream.ingest(b"012345");
+        assert_eq!(stream.ring.total_written(), 14);
+
+        // Exact up-to-date cursor sends zero bytes and marks incremental.
+        let got_zero = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let sink_zero = got_zero.clone();
+        let meta = stream.attach_since(
+            1,
+            Some(14),
+            Box::new(move |b| {
+                sink_zero.lock().unwrap().extend_from_slice(b);
+                true
+            }),
+        );
+        assert_eq!(meta, super::AttachMeta { stream_offset: 14, replay_bytes: 0, incremental: true });
+        assert!(got_zero.lock().unwrap().is_empty());
+
+        // Cursor inside retained ring window [4, 14] replays only the missed tail without mode prelude.
+        let got_delta = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let sink_delta = got_delta.clone();
+        let meta_delta = stream.attach_since(
+            2,
+            Some(11),
+            Box::new(move |b| {
+                sink_delta.lock().unwrap().extend_from_slice(b);
+                true
+            }),
+        );
+        assert_eq!(meta_delta, super::AttachMeta { stream_offset: 14, replay_bytes: 3, incremental: true });
+        assert_eq!(got_delta.lock().unwrap().as_slice(), b"345");
+
+        // Evicted cursor (< 4) or future cursor (> 14) falls back to full prelude + snapshot.
+        for stale in [2u64, 99u64] {
+            let got_full = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let sink_full = got_full.clone();
+            let meta_full = stream.attach_since(
+                3,
+                Some(stale),
+                Box::new(move |b| {
+                    sink_full.lock().unwrap().extend_from_slice(b);
+                    true
+                }),
+            );
+            assert!(!meta_full.incremental);
+            assert_eq!(meta_full.stream_offset, 14);
+            let full_bytes = got_full.lock().unwrap().clone();
+            assert_eq!(meta_full.replay_bytes, full_bytes.len() as u64);
+            assert!(full_bytes.starts_with(b"\x1b[?1049h"));
+            assert!(full_bytes.ends_with(b"012345"));
         }
     }
 }

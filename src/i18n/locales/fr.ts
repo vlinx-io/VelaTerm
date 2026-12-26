@@ -555,7 +555,6 @@ const fr: typeof en = {
   "titlebar.themeDark": "Sombre", // Dark
   "titlebar.themeClassicDark": "Sombre classique", // Classic Dark
   "titlebar.themeLight": "Clair", // Light
-  "titlebar.gameCenter": "Centre de jeux",
   "titlebar.browser": "Navigateur intégré", // Built-in Browser
   "titlebar.remoteAccess": "Accès distant (navigateur)", // Remote Access (Browser)
   "titlebar.connectRemote": "Se connecter à un serveur distant", // Connect to Remote Server
@@ -3346,6 +3345,43 @@ const fr: typeof en = {
   "mobile.quickSwitch": "Changer de session", // Switch session
   "mobile.otherSessions": "Autres sessions", // Other sessions
   "mobile.currentSession": "Actuelle", // Current
+  "changes.unifiedDiff": "Diff unifié", // Unified diff
+  "mobile.attachMedia": "Ajouter une photo ou un fichier", // Add photo or file
+  "mobile.regionTitle": "Région du service", // Service region
+  "mobile.regionGlobal": "International (velaterm.com)", // Global (velaterm.com)
+  "mobile.regionChina": "Chine continentale (velaterm.cn)", // China Mainland (velaterm.cn)
+  "mobile.regionGlobalShort": "Global", // Global
+  "mobile.regionChinaShort": "CN", // CN
+  "mobile.passwordlessPairingDetected": "Appairage chiffré de bout en bout sans mot de passe détecté", // Passwordless end-to-end encrypted pairing detected
+  "mobile.generateKey": "Générer une clé Ed25519", // Generate Ed25519 key
+  "mobile.importKeyFile": "Importer un fichier de clé", // Import key file
+  "mobile.keyGenerated": "Nouvelle paire de clés Ed25519 générée. Ajoutez la clé publique sur le serveur avant de vous connecter.", // Generated a new Ed25519 key pair...
+  "mobile.keyImported": "Clé privée importée.", // Private key imported.
+  "mobile.generatedPublicKeyHint": "Ajoutez cette clé publique à ~/.ssh/authorized_keys sur le serveur distant :", // Add this public key...
+  "mobile.copyPublicKey": "Copier la clé publique", // Copy public key
+  "mobile.copyAuthorizedKeysCmd": "Copier la commande", // Copy setup command
+  "mobile.publicKeyCopied": "Copié dans le presse-papiers.", // Copied to clipboard.
+  "mobile.otaReady": (version: string) => `La mise à jour v${version} est prête`, // Update vX is ready
+  "mobile.otaApplyNow": "Redémarrer pour appliquer", // Restart to apply
+  "mobile.showSessions": "Afficher les sessions", // Show session list
+  "mobile.hideSessions": "Masquer les sessions", // Hide session list
+  "mobile.selectSessionHint": "Sélectionnez une session dans la liste pour commencer.", // Select a session from the list to begin.
+  "mobile.needsAttention": "Attention requise", // Needs attention
+  "mobile.searchContent": "Rechercher dans les conversations", // Search conversations
+  "mobile.searchContentShort": "Contenu", // Content
+  "mobile.searchContentPlaceholder": "Rechercher dans tous les messages…", // Search across all session messages…
+  "mobile.searchContentHint": "Saisissez des mots-clés pour rechercher dans l'historique des sessions.", // Enter keywords...
+  "mobile.searchScopeLive": "Sessions actives", // Active sessions
+  "mobile.searchScopeAll": "Toutes les sessions", // All sessions
+  "mobile.searchFailed": "La recherche est temporairement indisponible. Veuillez réessayer.", // Search is temporarily unavailable.
+  "mobile.noMatches": "Aucun message correspondant trouvé.", // No matching messages found.
+  "mobile.themeSwitchLight": "Passer au thème clair", // Switch to light theme
+  "mobile.themeSwitchDark": "Passer au thème sombre", // Switch to dark theme
+  "mobile.themeSwitchSystem": "Suivre le thème système", // Follow system theme
+  "mobile.findInTerminal": "Rechercher dans le terminal", // Find in terminal
+  "mobile.resetZoom": "Réinitialiser", // Reset
+  "mobile.symbolsKey": "Symboles", // Symbols
+  "mobile.pasteKey": "Coller", // Paste
 
   "explorer.view": "Affichage",
   "explorer.new": "Nouveau",
@@ -3735,6 +3771,22 @@ const fr: typeof en = {
   "settings.chatPromptSuggestions": "Suggestions de messages",
   "settings.chatPromptSuggestionsHint": "Afficher des suggestions pour votre prochain message dans Claude Code. Les modifications de la génération des suggestions prennent effet au prochain démarrage de Claude Code.",
   "chat.promptSuggestionHint": "Tab pour insérer",
+  "plugins.uploadArchive": "Téléverser une archive…",
+  "connect.passwordlessDetected": "Lien d’appairage chiffré de bout en bout sans mot de passe détecté.",
+  "remoteClose.title": (host: string) => `Se déconnecter de ${host}`,
+  "remoteClose.activeSummary": (agents: number, terminals: number) => {
+    const parts: string[] = [];
+    if (agents > 0) parts.push(agents === 1 ? "1 session d’agent active" : `${agents} sessions d’agent actives`);
+    if (terminals > 0) parts.push(terminals === 1 ? "1 terminal actif" : `${terminals} terminaux actifs`);
+    return parts.length > 0 ? `${parts.join(" et ")} sur cet hôte.` : "Des sessions actives sont en cours sur cet hôte.";
+  },
+  "remoteClose.body": "« Arrêter le serveur » arrête le service distant et termine toutes les sessions actives de cet espace de travail. « Laisser actif » ferme uniquement cette fenêtre et conserve vos sessions pour la prochaine connexion.",
+  "remoteClose.rememberKeep": "Toujours laisser cet hôte actif en arrière-plan",
+  "remoteClose.rememberKeepHint": "La prochaine fois, fermer cette fenêtre sans confirmation tout en conservant le serveur distant.",
+  "remoteClose.stopServer": "Arrêter le serveur",
+  "remoteClose.keepRunning": "Laisser actif",
+  "conn.sshServerStopped": "Le serveur distant s’est arrêté (l’hôte a peut-être redémarré).",
+  "conn.restartServer": "Redémarrer le serveur et reconnecter",
 };
 
 export default fr;

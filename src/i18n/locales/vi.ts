@@ -554,7 +554,6 @@ const vi: typeof en = {
   "titlebar.themeDark": "Tối",
   "titlebar.themeClassicDark": "Tối cổ điển",
   "titlebar.themeLight": "Sáng",
-  "titlebar.gameCenter": "Trung tâm trò chơi",
   "titlebar.browser": "Trình duyệt tích hợp",
   "titlebar.remoteAccess": "Truy cập từ xa (Trình duyệt)",
   "titlebar.connectRemote": "Kết nối máy chủ từ xa",
@@ -3287,6 +3286,43 @@ const vi: typeof en = {
   "mobile.quickSwitch": "Chuyển phiên", // Switch session
   "mobile.otherSessions": "Các phiên khác", // Other sessions
   "mobile.currentSession": "Hiện tại", // Current
+  "changes.unifiedDiff": "Diff một cột", // Unified diff
+  "mobile.attachMedia": "Thêm ảnh hoặc tệp", // Add photo or file
+  "mobile.regionTitle": "Khu vực dịch vụ", // Service region
+  "mobile.regionGlobal": "Quốc tế (velaterm.com)", // Global (velaterm.com)
+  "mobile.regionChina": "Trung Quốc đại lục (velaterm.cn)", // China Mainland (velaterm.cn)
+  "mobile.regionGlobalShort": "Global", // Global
+  "mobile.regionChinaShort": "CN", // CN
+  "mobile.passwordlessPairingDetected": "Đã phát hiện liên kết ghép nối mã hóa đầu cuối không cần mật khẩu", // Passwordless end-to-end encrypted pairing detected
+  "mobile.generateKey": "Tạo khóa Ed25519", // Generate Ed25519 key
+  "mobile.importKeyFile": "Nhập tệp khóa", // Import key file
+  "mobile.keyGenerated": "Đã tạo cặp khóa Ed25519 mới. Hãy thêm khóa công khai lên máy chủ trước khi kết nối.", // Generated a new Ed25519 key pair...
+  "mobile.keyImported": "Đã nhập khóa bí mật.", // Private key imported.
+  "mobile.generatedPublicKeyHint": "Thêm khóa công khai này vào ~/.ssh/authorized_keys trên máy chủ từ xa:", // Add this public key...
+  "mobile.copyPublicKey": "Sao chép khóa công khai", // Copy public key
+  "mobile.copyAuthorizedKeysCmd": "Sao chép lệnh cài đặt", // Copy setup command
+  "mobile.publicKeyCopied": "Đã sao chép vào bảng nhớ tạm.", // Copied to clipboard.
+  "mobile.otaReady": (version: string) => `Bản cập nhật v${version} đã sẵn sàng`, // Update vX is ready
+  "mobile.otaApplyNow": "Khởi động lại để áp dụng", // Restart to apply
+  "mobile.showSessions": "Hiện danh sách phiên", // Show session list
+  "mobile.hideSessions": "Ẩn danh sách phiên", // Hide session list
+  "mobile.selectSessionHint": "Chọn một phiên từ danh sách để bắt đầu.", // Select a session from the list to begin.
+  "mobile.needsAttention": "Cần chú ý", // Needs attention
+  "mobile.searchContent": "Tìm nội dung hội thoại", // Search conversations
+  "mobile.searchContentShort": "Nội dung", // Content
+  "mobile.searchContentPlaceholder": "Tìm kiếm trong mọi tin nhắn phiên…", // Search across all session messages…
+  "mobile.searchContentHint": "Nhập từ khóa để tìm trong lịch sử tin nhắn của tất cả các phiên.", // Enter keywords...
+  "mobile.searchScopeLive": "Phiên đang hoạt động", // Active sessions
+  "mobile.searchScopeAll": "Tất cả phiên", // All sessions
+  "mobile.searchFailed": "Tìm kiếm tạm thời không khả dụng. Vui lòng thử lại sau.", // Search is temporarily unavailable.
+  "mobile.noMatches": "Không tìm thấy tin nhắn phù hợp.", // No matching messages found.
+  "mobile.themeSwitchLight": "Chuyển sang giao diện sáng", // Switch to light theme
+  "mobile.themeSwitchDark": "Chuyển sang giao diện tối", // Switch to dark theme
+  "mobile.themeSwitchSystem": "Theo giao diện hệ thống", // Follow system theme
+  "mobile.findInTerminal": "Tìm trong terminal", // Find in terminal
+  "mobile.resetZoom": "Đặt lại", // Reset
+  "mobile.symbolsKey": "Ký hiệu", // Symbols
+  "mobile.pasteKey": "Dán", // Paste
 
   "explorer.view": "Chế độ xem",
   "explorer.new": "Tạo mới",
@@ -3672,6 +3708,22 @@ const vi: typeof en = {
   "settings.chatPromptSuggestions": "Gợi ý lời nhắn",
   "settings.chatPromptSuggestionsHint": "Hiển thị gợi ý cho tin nhắn tiếp theo trong Claude Code. Thay đổi về cách tạo gợi ý sẽ có hiệu lực vào lần khởi động Claude Code tiếp theo.",
   "chat.promptSuggestionHint": "Tab để chèn",
+  "plugins.uploadArchive": "Tải lên gói lưu trữ…",
+  "connect.passwordlessDetected": "Đã nhận diện liên kết ghép nối mã hóa đầu cuối không cần mật khẩu.",
+  "remoteClose.title": (host: string) => `Ngắt kết nối khỏi ${host}`,
+  "remoteClose.activeSummary": (agents: number, terminals: number) => {
+    const parts: string[] = [];
+    if (agents > 0) parts.push(`${agents} phiên tác nhân đang hoạt động`);
+    if (terminals > 0) parts.push(`${terminals} terminal đang chạy`);
+    return parts.length > 0 ? `Máy chủ này hiện có ${parts.join(" và ")}.` : "Máy chủ này hiện có các phiên đang hoạt động.";
+  },
+  "remoteClose.body": "“Dừng máy chủ” sẽ tắt dịch vụ từ xa và kết thúc toàn bộ phiên đang hoạt động trong không gian làm việc này. “Tiếp tục chạy nền” chỉ đóng cửa sổ này và giữ nguyên phiên cho lần kết nối tiếp theo.",
+  "remoteClose.rememberKeep": "Luôn giữ máy chủ này chạy nền",
+  "remoteClose.rememberKeepHint": "Lần tới khi đóng cửa sổ này, ngắt kết nối ngay mà không hỏi và vẫn giữ máy chủ từ xa hoạt động.",
+  "remoteClose.stopServer": "Dừng máy chủ",
+  "remoteClose.keepRunning": "Tiếp tục chạy nền",
+  "conn.sshServerStopped": "Máy chủ từ xa đã dừng (có thể máy chủ đã khởi động lại).",
+  "conn.restartServer": "Khởi động lại máy chủ & kết nối lại",
 };
 
 export default vi;

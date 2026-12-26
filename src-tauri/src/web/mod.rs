@@ -31,8 +31,8 @@ pub(crate) mod share_server;
 // Outbound WebSocket tunnel dialing the relay and forwarding the share server's HTTP and WebSocket traffic.
 pub(crate) mod share_tunnel;
 pub(crate) mod public_relay;
-// Desktop loopback proxy that opens an account Remote host with full access (see remote_proxy.rs).
-#[cfg(feature = "gui")]
+// Desktop / Electron-sidecar loopback proxy that opens an account Remote host with full access.
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 pub(crate) mod remote_proxy;
 mod sniff;
 mod static_assets;

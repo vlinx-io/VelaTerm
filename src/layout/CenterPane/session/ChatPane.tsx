@@ -39,6 +39,7 @@ import { ModelCatalogStatus } from "./ModelCatalogStatus";
 import { useChatModels } from "./useChatModels";
 import { useT, type I18nKey } from "../../../i18n";
 import { onAntigravityModelsChanged } from "../../../ipc/events";
+import { uploadTempFile } from "../../../ipc/transfer";
 import { renameNode, setSessionTabColor } from "../../../ipc/tree";
 import {
   chatAutoContinueCancel,
@@ -94,6 +95,7 @@ import {
   type ChatRewindPreview,
   type ChatRewindScope,
   type ChatRow,
+  type ChatRowDelta,
   type ChatSnapshot,
   type QueuedMessage,
   type SendBehavior,
@@ -138,6 +140,7 @@ import { isShareSurface } from "../../../ipc/shareBase";
 import { formatSubmissionError, isAgentNotInstalledError, isPreviousAgentError, mapBackendError, stripAnsi } from "../../../ipc/backendError";
 import { usePermissionRestart } from "./permissionRestart";
 import { planExecuteInfo } from "../../../ipc/launch";
+import { navigateMobileSession } from "../../../mobile/sessionNavigation";
 import { DelegatedPermissionCard, PermissionCard, type PermissionAnswer } from "./permissionCards";
 import { AssistRequests } from "../../Assist/AssistRequests";
 import { isMode, type Mode } from "./permissions";
@@ -162,7 +165,7 @@ import { getTransportState, listen, onTransportReconnect, onTransportDisconnect 
 import { ConversationSyncStatus, HistoryIndexingProgress, type HistoryIndexingStats } from "./SyncProgress";
 import { TranslationTime } from "../../../translation/Time";
 import { useOutbox, emptySubmissions, acknowledgeSubmissions, createSubmission, deliverSubmission, discardSubmission, reconcileConfirmedSubmissions, retrySubmission, SENT_RECONCILE_MS, submissionsFor, ChatVersions, unconfirmedSubmissionRows } from "./outbox";
-import { ACTIVE_HISTORY_MAX_RAW_ROWS, cachedChat, cacheChat, mergeRows, reconcileChat, chatSyncMetrics, limitHistoryWindow } from "./chatCache";
+import { ACTIVE_HISTORY_MAX_RAW_ROWS, applyChatRowDeltas, cachedChat, cacheChat, mergeRows, reconcileChat, chatSyncMetrics, limitHistoryWindow } from "./chatCache";
 import { ChatSearch } from "./ChatSearch";
 import { HistorySearch } from "./HistorySearch";
 import { historyLocation, historyPageURL } from "./historyNavigation";
@@ -393,6 +396,7 @@ export function ChatPane({
   const coldSync = useRef(false);
   const tailSyncRequested = useRef(false);
   const refreshRef = useRef<(cold?: boolean) => Promise<void>>(async () => {});
+  const pauseLiveSubscriptionRef = useRef<() => void>(() => {});
   // The reader only keeps the server's index alive and lets it cancel a scan; page cursors are row ids.
   // A reader the server has already reclaimed is therefore dropped rather than reused.
   const dropHistoryReader = useCallback(() => {
@@ -614,7 +618,13 @@ export function ChatPane({
       void savePermissionDefault(session.kind, "bypassPermissions").catch(err => setError(String(err)));
     }
   }, setError);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => {
+    try {
+      return sessionStorage.getItem(`vlx-chat-draft:${session.id}`) ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [promptSuggestion, setPromptSuggestion] = useState<string | null>(null);
   const promptInvalidated = useRef(false);
   const invalidatePromptSuggestion = () => {
@@ -629,6 +639,24 @@ export function ChatPane({
   }, [promptSuggestionsEnabled]);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
+  // Debounce-mirror unsent chat draft per sessionId to sessionStorage as a safety net across background restarts.
+  useEffect(() => {
+    const key = `vlx-chat-draft:${session.id}`;
+    const timer = setTimeout(() => {
+      try {
+        if (draft) sessionStorage.setItem(key, draft);
+        else sessionStorage.removeItem(key);
+      } catch {
+        // Ignore storage quota or privacy-mode errors.
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [session.id, draft]);
+  const mobileAttachRef = useRef<HTMLInputElement>(null);
+  const openRelatedSession = (targetId: string) => {
+    if (mobile) navigateMobileSession(targetId);
+    else useTermStore.getState().openSession(targetId);
+  };
   // Only the browsing position and unsent draft are local. Recall reads the backend's conversation and queue.
   const inputHistory = useRef<{
     id: string | null;
@@ -860,6 +888,36 @@ export function ChatPane({
     });
   }, [session.id, windowOptionsFor]);
 
+  /** Apply incremental streaming deltas onto existing rows, scheduling a snapshot catch-up if a gap is detected. */
+  const applyRowDeltas = useCallback((incoming: ChatRow[], deltas: ChatRowDelta[], positions: Record<string, number> | undefined, onGap: () => void) => {
+    const pendingIds = new Set(submissionsFor(session.id).map(item => item.id));
+    setRows(prev => {
+      const known = snapshotRef.current;
+      const parked = known?.protocolVersion === 2 && Boolean(known.hasNewer) && !(pinnedRef.current && pendingIds.size > 0);
+      let base = prev;
+      if (incoming.length > 0) {
+        const visible = parked ? incoming.filter(row => prev.some(current => current.id === row.id)) : incoming;
+        base = mergeRows(prev, visible, known?.hasMore ?? false, pendingIds);
+      }
+      const applied = applyChatRowDeltas(base, deltas, positions, parked);
+      if (!applied.complete) {
+        queueMicrotask(onGap);
+        return base;
+      }
+      if (known?.protocolVersion !== 2) return applied.rows;
+      const window = limitHistoryWindow(applied.rows, parked ? "older" : "newer", windowOptionsFor(applied.rows));
+      if (window.droppedBefore && !pinnedRef.current) prependScroll.current ??= readingAnchor();
+      if (window.droppedBefore) setHasMore(true);
+      if (window.droppedAfter) {
+        setHasNewer(true);
+        pinnedRef.current = false;
+        setAway(true);
+      }
+      snapshotRef.current = { ...known, hasMore: known.hasMore || window.droppedBefore, hasNewer: parked ? (known.hasNewer || window.droppedAfter) : window.droppedAfter };
+      return window.rows;
+    });
+  }, [session.id, windowOptionsFor]);
+
   // Follow the conversation, then start the agent. Subscribing first means nothing said during startup is
   // missed; the snapshot afterwards covers anything that happened before this pane existed.
   useEffect(() => {
@@ -908,6 +966,21 @@ export function ChatPane({
           applyRows(event.rows);
 
           break;
+        case "rowDelta": {
+          const prevEpoch = versions.epoch;
+          const prevRev = versions.rows;
+          if (!versions.accept("rows", event.revision, event.epoch)) break;
+          downgradeFromIdleV2(event.protocolVersion);
+          applyRowDeltas(event.rows, event.deltas, event.positions, () => {
+            if (disposed) return;
+            if (versions.epoch === (event.epoch ?? prevEpoch) && versions.rows === (event.revision ?? prevRev)) {
+              versions.rows = prevRev;
+            }
+            tailSyncRequested.current = true;
+            void refreshRef.current();
+          });
+          break;
+        }
         case "replaceRows":
           setPromptSuggestion(null);
           promptInvalidated.current = true;
@@ -1170,11 +1243,38 @@ export function ChatPane({
       }
     };
     let un: ReturnType<typeof onChatEvent> | null = null;
+    let loading = false;
+    const hasInFlightSubmission = () =>
+      submissionsFor(session.id).some(item =>
+        item.status === "translating" ||
+        item.status === "sending" ||
+        item.status === "unknown" ||
+        item.status === "sent" ||
+        item.status === "queued",
+      );
+    const pauseIfHidden = () => {
+      if (
+        !hiddenRef.current ||
+        historyOnly ||
+        loading ||
+        un === null ||
+        sessionWaiters.current.length > 0 ||
+        shellSubmission.current?.pending ||
+        hasInFlightSubmission()
+      ) {
+        return;
+      }
+      const prev = un;
+      un = null;
+      pendingRefreshOnShow.current = true;
+      void prev.then((off) => off()).catch(() => {});
+    };
+    pauseLiveSubscriptionRef.current = pauseIfHidden;
     const subscribe = () => historyOnly ? Promise.resolve() : un ??= onChatEvent(session.id, event => {
       if (buffered) buffered.push(event);
       handleEvent(event);
+      if (hiddenRef.current) queueMicrotask(pauseIfHidden);
     }).catch(error => { un = null; throw error; });
-    let loading = false;
     // The conversation is on screen. Later refreshes (index progress, reconnects that succeeded) update it
     // in place instead of covering it with the synchronizing notice again.
     let synced = false;
@@ -1371,7 +1471,7 @@ export function ChatPane({
           setModel(remembered || undefined);
           setEffort(isEffort(rememberedEffort) ? rememberedEffort : "");
         }
-        pendingEvents.filter(event => !["rows", "replaceRows", "queued", "reset", "notification", "models"].includes(event.type)).forEach(handleEvent);
+        pendingEvents.filter(event => !["rows", "rowDelta", "replaceRows", "queued", "reset", "notification", "models"].includes(event.type)).forEach(handleEvent);
       } catch (err) {
         if (!disposed) {
           syncError = String(err);
@@ -1422,6 +1522,8 @@ export function ChatPane({
           void refresh(true);
         } else if (tailSyncRequested.current && !disposed && !failed) {
           void refresh();
+        } else if (!disposed) {
+          pauseIfHidden();
         }
         // Events were rendered as they arrived, including when the snapshot failed.
         void events;
@@ -1468,10 +1570,12 @@ export function ChatPane({
       disconnect();
       void un?.then((f) => f()).catch(() => {});
     };
-  }, [session.id, session.kind, applyRows, t, cacheId, historyOnly, initialMessageIndex,initialRecordOffset,initialRowId,dropHistoryReader]);
+  }, [session.id, session.kind, applyRows, applyRowDeltas, t, cacheId, historyOnly, initialMessageIndex,initialRecordOffset,initialRowId,dropHistoryReader]);
 
   useEffect(() => {
-    if (!hidden && pendingRefreshOnShow.current) {
+    if (hidden) {
+      pauseLiveSubscriptionRef.current();
+    } else if (pendingRefreshOnShow.current) {
       pendingRefreshOnShow.current = false;
       void refreshRef.current();
     }
@@ -2702,9 +2806,19 @@ export function ChatPane({
     // addFiles also explains the refusal to agents that only read text.
     if (allImages.length && (accepts || (onlyImages && env.isBrowser))) void addFiles(allImages);
     if (onlyImages && (accepts || env.isBrowser)) return;
-    // Browsers and remote windows never learn local paths, and the files are not on the server anyway.
+    // Remote windows and browsers upload dropped non-image files (or images for text-only agents)
+    // to `$TMPDIR/vlx-uploads/` on the server and insert their remote paths into the composer.
     if (env.isBrowser) {
-      setAttachNote(t("drop.browserFilesHint"));
+      const imageSet = accepts ? new Set(allImages) : new Set<File>();
+      const filesToUpload = Array.from(transfer.files).filter((f) => !imageSet.has(f));
+      if (!filesToUpload.length) return;
+      void Promise.all(filesToUpload.map((f) => uploadTempFile(f)))
+        .then((paths) => {
+          if (paths.length) insertDroppedPaths(paths);
+        })
+        .catch(() => {
+          setAttachNote(t("drop.browserFilesHint"));
+        });
       return;
     }
     void platform.dialog
@@ -2753,6 +2867,30 @@ export function ChatPane({
       const file = await imageFromNativeClipboard().catch(() => null);
       if (file) addFiles([file]);
     })();
+  };
+
+  /**
+   * Handle files selected via the mobile attachment picker: images go into `addFiles` for
+   * multimodal agents (Antigravity, Claude, Codex, OpenCode, etc.), while non-image files
+   * (or images for text-only agents) upload to `$TMPDIR/vlx-uploads/` and insert `@path` references.
+   */
+  const onMobileFilesSelected = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const picked = Array.from(fileList);
+    const accepts = acceptsChatImages(session.kind) && imageSupport !== false;
+    const imageFiles = accepts ? picked.filter((f) => f.type.startsWith("image/")) : [];
+    const imageSet = new Set(imageFiles);
+    const otherFiles = picked.filter((f) => !imageSet.has(f));
+    if (imageFiles.length > 0) void addFiles(imageFiles);
+    if (otherFiles.length > 0) {
+      void Promise.all(otherFiles.map((f) => uploadTempFile(f)))
+        .then((paths) => {
+          if (paths.length) insertDroppedPaths(paths);
+        })
+        .catch(() => {
+          setAttachNote(t("drop.browserFilesHint"));
+        });
+    }
   };
 
   // The composer also takes images and file paths; every other field in the pane (queue edits, questions, search) is text/paths only.
@@ -3827,7 +3965,7 @@ export function ChatPane({
                 <DelegatedPermissionCard
                   key={`${item.sessionId}:${item.request.id}`}
                   item={item}
-                  onOpenSession={(sid) => useTermStore.getState().openSession(sid)}
+                  onOpenSession={(sid) => openRelatedSession(sid)}
                   onAnswer={(req, reply) => answerDelegated(item, req, reply)}
                 />
               ))}
@@ -3953,7 +4091,7 @@ export function ChatPane({
                     <button
                       type="button"
                       className="vlx-btn vlx-btn-primary"
-                      onClick={() => useTermStore.getState().openSession(resolvedPlannerId)}
+                      onClick={() => openRelatedSession(resolvedPlannerId)}
                     >
                       {t("chat.goToPlanningSession")}
                     </button>
@@ -3965,6 +4103,7 @@ export function ChatPane({
             className={`sv-composer${composerDropOver ? " drop-target" : ""}`}
             ref={composerOptions.ref}
             data-options-expanded={mobile ? composerOptions.expanded : undefined}
+            data-has-draft={draft.length > 0 ? "true" : undefined}
             onDragOver={(e) => {
               if (clientCommandRunning) return;
               const internal = hasDraggedFiles(e.dataTransfer);
@@ -4006,7 +4145,7 @@ export function ChatPane({
                     <button
                       type="button"
                       className="vlx-btn vlx-btn-primary"
-                      onClick={() => useTermStore.getState().openSession(resolvedPlannerId)}
+                      onClick={() => openRelatedSession(resolvedPlannerId)}
                     >
                       {t("chat.backToPlanningSession")}
                     </button>
@@ -4173,6 +4312,10 @@ export function ChatPane({
                 style={composerStyle}
                 placeholder={composerPlaceholder}
                 title={suggestionTitle}
+                data-natural-text={mobile ? "true" : undefined}
+                autoCorrect={mobile ? "on" : undefined}
+                autoCapitalize={mobile ? "sentences" : undefined}
+                spellCheck={mobile ? true : undefined}
                 onChange={(e) => {
                   updateDraft(e.target.value);
                   setCaret(e.target.selectionStart ?? e.target.value.length);
@@ -4183,6 +4326,27 @@ export function ChatPane({
                 onKeyDown={composerKeyDown}
               />}
               {mobile && <div className="sv-quick-actions">
+                <button
+                  type="button"
+                  className="sv-options-toggle sv-attach-btn"
+                  disabled={clientCommandRunning || sending}
+                  aria-label={t("mobile.attachMedia")}
+                  title={t("mobile.attachMedia")}
+                  onClick={() => mobileAttachRef.current?.click()}
+                >
+                  <Icons.image size={18} />
+                </button>
+                <input
+                  ref={mobileAttachRef}
+                  type="file"
+                  accept={composerAcceptsImages ? "image/*,*/*" : "*/*"}
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    onMobileFilesSelected(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
                 <ComposerOptionsButton expanded={composerOptions.expanded} onToggle={composerOptions.toggle} />
                 {sendButton}
               </div>}

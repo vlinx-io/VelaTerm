@@ -41,6 +41,7 @@ const STREAM_CHUNK: usize = 64 * 1024;
 #[derive(Clone)]
 enum DownloadSource {
     File(PathBuf),
+    Directory { path: PathBuf, deny: Option<PathBuf> },
     Detail {branch:crate::agent::history_store::api::Branch,reference:String,revision:String,size:u64},
     Attachment {branch:crate::agent::history_store::api::Branch,reference:String,revision:String,mime:String},
     Markdown {branch:crate::agent::history_store::api::Branch,name:String,at:Option<String>},
@@ -68,6 +69,26 @@ pub fn issue(path: &str) -> String {
             token.clone(),
             Ticket {
                 source: DownloadSource::File(PathBuf::from(path)),
+                issued: Instant::now(),
+            },
+        );
+    }
+    format!("/api/download?token={token}")
+}
+
+/// Mint a streaming ZIP download URL for a directory. Remote callers supply `deny` (the canonical
+/// app data directory) so traversal never packs secret files even if a subfolder lives inside.
+pub fn issue_directory(path: &str, deny: Option<PathBuf>) -> String {
+    let token = uuid::Uuid::new_v4().simple().to_string() + &uuid::Uuid::new_v4().simple().to_string();
+    if let Ok(mut map) = tickets().lock() {
+        map.retain(|_, t| t.issued.elapsed() < TICKET_TTL);
+        map.insert(
+            token.clone(),
+            Ticket {
+                source: DownloadSource::Directory {
+                    path: PathBuf::from(path),
+                    deny,
+                },
                 issued: Instant::now(),
             },
         );
@@ -211,6 +232,7 @@ pub async fn handler(RawQuery(query): RawQuery, headers: HeaderMap) -> Response 
 
     let path=match source {
         DownloadSource::File(path)=>path,
+        DownloadSource::Directory { path, deny } => return directory_zip_response(path, deny).await,
         DownloadSource::Detail {branch,reference,revision,size}=>return detail_response(headers,branch,reference,revision,size).await,
         DownloadSource::Attachment {branch,reference,revision,mime}=>return attachment_response(branch,reference,revision,mime).await,
         DownloadSource::Markdown {branch,name,at}=>return markdown_response(branch,name,at).await,
@@ -273,6 +295,142 @@ pub async fn handler(RawQuery(query): RawQuery, headers: HeaderMap) -> Response 
         }
     }
     res
+}
+
+/// `std::io::Write` adapter that flushes bounded chunks into a Tokio channel so `zip::ZipWriter::new_stream`
+/// streams a directory archive directly into an HTTP response without buffering the whole archive in memory.
+struct ChannelZipWriter {
+    tx: tokio::sync::mpsc::Sender<Result<axum::body::Bytes, std::io::Error>>,
+    buf: Vec<u8>,
+}
+
+impl ChannelZipWriter {
+    fn new(tx: tokio::sync::mpsc::Sender<Result<axum::body::Bytes, std::io::Error>>) -> Self {
+        Self {
+            tx,
+            buf: Vec::with_capacity(STREAM_CHUNK),
+        }
+    }
+
+    fn flush_buf(&mut self) -> std::io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let chunk = axum::body::Bytes::from(std::mem::replace(
+            &mut self.buf,
+            Vec::with_capacity(STREAM_CHUNK),
+        ));
+        self.tx
+            .blocking_send(Ok(chunk))
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "client disconnected"))
+    }
+}
+
+impl std::io::Write for ChannelZipWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(data);
+        if self.buf.len() >= STREAM_CHUNK {
+            self.flush_buf()?;
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_buf()
+    }
+}
+
+fn write_directory_zip<W: std::io::Write>(
+    root: &std::path::Path,
+    deny: Option<&std::path::Path>,
+    writer: W,
+) -> std::io::Result<()> {
+    let mut zip = zip::ZipWriter::new_stream(writer);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
+    let mut copy_buf = vec![0u8; STREAM_CHUNK];
+
+    while let Some((dir, rel_prefix)) = stack.pop() {
+        let Ok(read_dir) = std::fs::read_dir(&dir) else { continue };
+        let mut entries: Vec<_> = read_dir.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let Ok(ft) = entry.file_type() else { continue };
+            // Never follow symlinks when archiving a directory: prevents loops and ACL escapes.
+            if ft.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if let Some(deny_root) = deny {
+                if let Ok(canon) = path.canonicalize() {
+                    if canon.starts_with(deny_root) {
+                        continue;
+                    }
+                }
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let rel = if rel_prefix.is_empty() {
+                name
+            } else {
+                format!("{rel_prefix}/{name}")
+            };
+            if ft.is_dir() {
+                let dir_entry = format!("{rel}/");
+                zip.add_directory(dir_entry, options)
+                    .map_err(|e| std::io::Error::other(e.to_string()))?;
+                stack.push((path, rel));
+            } else if ft.is_file() {
+                let Ok(mut f) = std::fs::File::open(&path) else { continue };
+                zip.start_file(rel, options)
+                    .map_err(|e| std::io::Error::other(e.to_string()))?;
+                use std::io::{Read, Write};
+                loop {
+                    let n = f.read(&mut copy_buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    zip.write_all(&copy_buf[..n])?;
+                }
+            }
+        }
+    }
+    use std::io::Write;
+    let mut inner = zip
+        .finish()
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    inner.flush()?;
+    Ok(())
+}
+
+async fn directory_zip_response(root: PathBuf, deny: Option<PathBuf>) -> Response {
+    match tokio::fs::metadata(&root).await {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => return (StatusCode::NOT_FOUND, "Not a directory").into_response(),
+        Err(e) => return (StatusCode::NOT_FOUND, format!("Failed to open directory: {e}")).into_response(),
+    }
+    let dir_name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "archive".to_string());
+    let zip_name = format!("{dir_name}.zip");
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(8);
+    tokio::task::spawn_blocking(move || {
+        let tx_err = tx.clone();
+        if let Err(err) = write_directory_zip(&root, deny.as_deref(), ChannelZipWriter::new(tx)) {
+            let _ = tx_err.blocking_send(Err(err));
+        }
+    });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|chunk| (chunk, rx))
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/zip")
+        .header(header::CONTENT_DISPOSITION, content_disposition(&zip_name))
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn detail_response(headers:HeaderMap,branch:crate::agent::history_store::api::Branch,reference:String,revision:String,size:u64) -> Response {
@@ -434,5 +592,40 @@ mod tests {
         assert_eq!(query_value(Some("a=1&token=abc&b=2"), "token").unwrap(), "abc");
         assert!(query_value(Some("a=1"), "token").is_none());
         assert!(query_value(None, "token").is_none());
+    }
+
+    #[test]
+    fn write_directory_zip_packs_nested_files_and_skips_denied_and_symlinks() {
+        let root = std::env::temp_dir().join(format!("vlx-zip-test-{}", uuid::Uuid::new_v4().simple()));
+        let sub = root.join("nested");
+        let secret = root.join("secret_data");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&secret).unwrap();
+        std::fs::write(root.join("readme.txt"), b"hello root").unwrap();
+        std::fs::write(sub.join("app.log"), b"nested log").unwrap();
+        std::fs::write(secret.join("token.json"), b"top secret").unwrap();
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(secret.join("token.json"), root.join("link.json"));
+
+        let deny = secret.canonicalize().unwrap();
+        let mut buf: Vec<u8> = Vec::new();
+        super::write_directory_zip(&root, Some(&deny), &mut buf).unwrap();
+
+        let cursor = std::io::Cursor::new(buf);
+        let mut archive = zip::ZipArchive::new(cursor).unwrap();
+        let mut names: Vec<String> = Vec::new();
+        for i in 0..archive.len() {
+            names.push(archive.by_index(i).unwrap().name().to_string());
+        }
+        assert!(names.contains(&"readme.txt".to_string()));
+        assert!(names.contains(&"nested/app.log".to_string()));
+        assert!(!names.iter().any(|n| n.contains("token.json") || n.contains("link.json")));
+
+        let mut content = String::new();
+        use std::io::Read;
+        archive.by_name("nested/app.log").unwrap().read_to_string(&mut content).unwrap();
+        assert_eq!(content, "nested log");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

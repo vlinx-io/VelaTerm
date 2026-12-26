@@ -26,13 +26,22 @@ use crate::models::{NodeKind, SessionKind};
 /// or read/rewrite the persisted remote-access credentials.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CallOrigin {
+    /// Local desktop IPC (`desktop_call`) or same-machine loopback sidecar (`LoopbackHttp`).
     Local,
+    /// Authenticated workspace owner over a remote transport: either a host-approved full-access
+    /// account device (`ShareTunnel` upgraded via `full_access`) or an owner connected to a
+    /// standalone headless `vela-server`. Permitted to manage workspace plugins and API keys
+    /// (write-only), while host-level management commands, stored-key reads, `remoteAccess.*`
+    /// settings, local file clipboard, and `data_dir` path ACLs stay locked to `Local`.
+    RemoteAdmin,
+    /// Standard remote client (paired LAN browser on a desktop host or restricted share visitor).
     Remote,
 }
 
 impl CallOrigin {
-    /// Map a serving mode to the trust origin of its WebSocket clients. String-matching on the `ws-N`
-    /// source ID cannot work here because Electron loopback and remote browsers both connect over WS.
+    /// Map a serving mode to the base trust origin of its WebSocket clients. String-matching on
+    /// the `ws-N` source ID cannot work here because Electron loopback and remote browsers both
+    /// connect over WS.
     pub fn for_serve_mode(mode: super::ServeMode) -> Self {
         match mode {
             super::ServeMode::LoopbackHttp => CallOrigin::Local,
@@ -41,6 +50,44 @@ impl CallOrigin {
             // authorized the visitor, so it gets the remote (non-management) command surface.
             super::ServeMode::ShareTunnel => CallOrigin::Remote,
         }
+    }
+
+    /// Resolve the effective trust origin for an authenticated WebSocket connection:
+    /// - `LoopbackHttp` is always `Local`.
+    /// - A `ShareTunnel` connection upgraded via an owner-approved `full_access` proof becomes `RemoteAdmin`.
+    /// - A `LanTls`/`LanHttp` connection to a standalone headless `vela-server` becomes `RemoteAdmin`.
+    pub fn for_ws_connection(
+        mode: super::ServeMode,
+        full_access_approved: bool,
+        is_headless_server: bool,
+    ) -> Self {
+        match mode {
+            super::ServeMode::LoopbackHttp => CallOrigin::Local,
+            super::ServeMode::ShareTunnel => {
+                if full_access_approved {
+                    CallOrigin::RemoteAdmin
+                } else {
+                    CallOrigin::Remote
+                }
+            }
+            super::ServeMode::LanTls | super::ServeMode::LanHttp => {
+                if is_headless_server {
+                    CallOrigin::RemoteAdmin
+                } else {
+                    CallOrigin::Remote
+                }
+            }
+        }
+    }
+
+    /// True for any non-local caller (`RemoteAdmin` or `Remote`).
+    pub fn is_remote(self) -> bool {
+        self != CallOrigin::Local
+    }
+
+    /// True when the caller may manage workspace-level plugins and write-only provider credentials.
+    pub fn can_manage_workspace_config(self) -> bool {
+        matches!(self, CallOrigin::Local | CallOrigin::RemoteAdmin)
     }
 }
 
@@ -89,6 +136,21 @@ const LOCAL_CLIPBOARD_CMDS: &[&str] = &[
 /// `url_hosts_list` return host metadata with a `has_password` flag, never the secret itself.
 /// No remote UI calls the gated commands (the URL-host flows are desktop GUI-only), so gating is
 /// regression-free by construction.
+/// Subset of `SECRET_CMDS` that configure workspace features (plugins and write-only provider keys,
+/// never returning plaintext secrets) and are therefore permitted for `CallOrigin::RemoteAdmin`.
+const WORKSPACE_CONFIG_CMDS: &[&str] = &[
+    "translation_save",
+    "translation_service_save",
+    "translation_service_delete",
+    "deepseek_set_config",
+    "gitea_set_config",
+    "plugin_install_archive",
+    "plugin_link_dev",
+    "plugin_set_enabled",
+    "plugin_reload",
+    "plugin_uninstall",
+];
+
 const SECRET_CMDS: &[&str] = &[
     "translation_save",
     "translation_service_save",
@@ -134,7 +196,7 @@ fn is_protected_setting(key: &str) -> bool {
 ///   need openat-style descriptor-anchored traversal, which std::fs does not expose; the threat
 ///   model (a paired remote device already trusted with a shell) accepts both.
 pub(crate) fn guard_remote_path(app: &AppCtx, origin: CallOrigin, path: &str) -> Result<(), String> {
-    if origin != CallOrigin::Remote {
+    if !origin.is_remote() {
         return Ok(());
     }
     let data_dir = app.data_dir()?;
@@ -232,14 +294,18 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
     }
     // Gate the management plane and secret-bearing commands before any argument parsing: remote paired
     // devices are trusted with a shell (threat model), but not with rotating/revoking the credentials
-    // that admit other devices, nor with reading/writing stored secrets. The machine-readable
-    // `code:detail` error format is mapped to a localized message in the frontend (wsClient.ts).
-    if origin == CallOrigin::Remote
-        && (MANAGEMENT_CMDS.contains(&cmd)
-            || SECRET_CMDS.contains(&cmd)
-            || LOCAL_CLIPBOARD_CMDS.contains(&cmd))
-    {
-        return Err(format!("remote_cmd_forbidden:{cmd}"));
+    // that admit other devices, nor with reading stored secrets. `RemoteAdmin` (approved full-access
+    // owner devices and standalone headless `vela-server` owners) may run workspace-level configuration
+    // commands (`WORKSPACE_CONFIG_CMDS`), while host management, local clipboard, and secret-read
+    // commands remain strictly local.
+    if origin.is_remote() {
+        let forbidden = MANAGEMENT_CMDS.contains(&cmd)
+            || LOCAL_CLIPBOARD_CMDS.contains(&cmd)
+            || (SECRET_CMDS.contains(&cmd)
+                && !(origin.can_manage_workspace_config() && WORKSPACE_CONFIG_CMDS.contains(&cmd)));
+        if forbidden {
+            return Err(format!("remote_cmd_forbidden:{cmd}"));
+        }
     }
     if cmd.starts_with("security_") {
         return crate::security::dispatch(app, cmd, args);
@@ -254,7 +320,12 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         return crate::assist::dispatch(app, cmd, args, origin);
     }
     if cmd.starts_with("translation_") {
-        return crate::agent::translation::dispatch(app, cmd, args, origin == CallOrigin::Local);
+        return crate::agent::translation::dispatch(
+            app,
+            cmd,
+            args,
+            origin.can_manage_workspace_config(),
+        );
     }
     if cmd.starts_with("memory_") {
         return crate::memory::dispatch(app, cmd, args);
@@ -478,7 +549,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         // ── Tree management orchestrated by command_core ──
         "list_tree" => {
             let mut tree = core::list_tree(app)?;
-            if origin == CallOrigin::Remote {
+            if origin.is_remote() {
                 for s in &mut tree.sessions {
                     s.env_json = crate::agent::env_vars::mask_env_json(s.env_json.as_deref());
                 }
@@ -599,7 +670,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 crate::db::repo::set_session_env_json(&conn, &created.id, env_json.as_deref())?;
                 created.env_json = env_json;
             }
-            if origin == CallOrigin::Remote {
+            if origin.is_remote() {
                 created.env_json = crate::agent::env_vars::mask_env_json(created.env_json.as_deref());
             }
             to_value(created)
@@ -621,7 +692,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             let sid = req_str(args, "id")?;
             let next_env = if args.get("envJson").is_some() {
                 let incoming = opt_str(args, "envJson");
-                let resolved = if origin == CallOrigin::Remote {
+                let resolved = if origin.is_remote() {
                     let existing = {
                         let conn = app.db().conn.lock().unwrap();
                         crate::db::repo::get_session_env_json(&conn, &sid)?
@@ -819,7 +890,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         // config, plaintext token fallback); local desktop/Electron callers keep the full map.
         "get_app_settings" => {
             let mut settings = core::get_app_settings(app)?;
-            if origin == CallOrigin::Remote {
+            if origin.is_remote() {
                 settings.retain(|k, _| !is_protected_setting(k));
                 if let Some(vlx) = settings.get_mut("vlx-settings") {
                     *vlx = crate::agent::env_vars::mask_vlx_settings_env(vlx);
@@ -843,7 +914,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 .unwrap_or_default();
             // Reject the whole batch instead of silently dropping protected keys: a silent drop would
             // fake success while the write never happened, hiding the ACL from legitimate tooling.
-            if origin == CallOrigin::Remote {
+            if origin.is_remote() {
                 if let Some(key) = entries.keys().find(|k| is_protected_setting(k)) {
                     return Err(format!("remote_setting_forbidden:{key}"));
                 }
@@ -920,7 +991,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             let cwd = req_str(args, "cwd")?;
             let path = req_str(args, "path")?;
             let side = opt_str(args, "side").unwrap_or_else(|| "all".into());
-            if origin == CallOrigin::Remote {
+            if origin.is_remote() {
                 // Compute the effective worktree path ONCE, gate it, and hand the SAME value through
                 // to the read: checked path and used path cannot diverge, and the repo_top git
                 // subprocess runs once instead of twice.
@@ -1674,17 +1745,27 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         "create_download_ticket" => {
             let path = req_str(args, "path")?;
             guard_remote_path(app, origin, &path)?;
-            // Refuse up front rather than minting a ticket that will 404, so the failure names the real cause.
-            files::stat_file(&path)?;
-            to_value(crate::web::download::issue(&path))
+            let resolved = crate::files::resolve_fs_path(&path);
+            let meta = std::fs::metadata(&resolved)
+                .map_err(|e| format!("Failed to read file metadata: {e}"))?;
+            if meta.is_dir() {
+                let deny = if origin.is_remote() {
+                    app.data_dir().ok().map(|d| d.canonicalize().unwrap_or(d))
+                } else {
+                    None
+                };
+                to_value(crate::web::download::issue_directory(&resolved, deny))
+            } else {
+                // Refuse non-regular files up front rather than minting a ticket that will 404.
+                files::stat_file(&path)?;
+                to_value(crate::web::download::issue(&path))
+            }
         }
         // Recording playback for WebSocket clients: desktop Tauri streams the file over a binary Channel,
-        // which a socket cannot carry, so the client fetches it through a download ticket instead. Local
-        // origins only, matching the desktop, where only the machine's own windows replay recordings.
+        // which a socket cannot carry, so authenticated full-workspace clients (Electron, SSH, WSL,
+        // paired URL, and full-access account Remote) fetch it through a short-lived read-only ticket.
+        // Restricted public-share guests are routed through `ShareScope::dispatch` and never reach here.
         "recording_download_ticket" => {
-            if origin != CallOrigin::Local {
-                return Err("Recording playback is only available on this computer.".into());
-            }
             let session_id = req_str(args, "sessionId")?;
             if session_id.is_empty()
                 || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -1697,6 +1778,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             }
             to_value(crate::web::download::issue(&path.to_string_lossy()))
         }
+        "upload_temp_dir" => to_value(files::upload_temp_dir()?),
         "stat_file" => to_value(files::stat_file(&req_str(args, "path")?)?),
         "read_file_base64" => {
             let path = req_str(args, "path")?;
@@ -1774,7 +1856,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
         // instead of letting it fail at save time.
         "deepseek_get_status" => {
             let mut status = to_value(core::deepseek_get_status(app))?;
-            status["editable"] = Value::Bool(origin != CallOrigin::Remote);
+            status["editable"] = Value::Bool(origin.can_manage_workspace_config());
             Ok(status)
         }
         "deepseek_set_config" => {
@@ -1784,7 +1866,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
                 args.get("apiKey").and_then(Value::as_str).unwrap_or_default(),
                 args.get("clearKey").and_then(Value::as_bool).unwrap_or(false),
             )?)?;
-            status["editable"] = Value::Bool(origin != CallOrigin::Remote);
+            status["editable"] = Value::Bool(origin.can_manage_workspace_config());
             Ok(status)
         }
         "gitea_get_status" => to_value(core::gitea_get_status(app)),
@@ -1814,22 +1896,96 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             &req_str(args, "title")?,
             &req_str(args, "body")?,
         )?),
-        // SSH/URL host history and remembered passwords are desktop GUI-only because remote UIs do not
-        // initiate nested connections. Their `crate::ssh_remote` dependency and dispatch branches are
-        // therefore GUI-gated; the minimal server falls through for these unused commands. Actual connect
-        // and password storage use the equally GUI-gated native `ssh_connect` command.
-        #[cfg(feature = "gui")]
+        // SSH/URL host history, client connection preparation, and remembered passwords. Shared between
+        // Tauri desktop (`gui`) and Electron's local loopback sidecar (`sidecar`), strictly gated to
+        // `CallOrigin::Local` so remote UIs can never initiate nested SSH/URL connections.
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
         "ssh_hosts_list" => to_value(core::ssh_hosts_list(app)?),
-        #[cfg(feature = "gui")]
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
         "ssh_host_forget" => {
             core::ssh_host_forget(app, &req_str(args, "target")?)?;
             Ok(Value::Null)
         }
-        #[cfg(feature = "gui")]
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "ssh_probe_host" => {
+            if origin != CallOrigin::Local {
+                return Err("remote_cmd_forbidden:ssh_probe_host".into());
+            }
+            to_value(crate::ssh_remote::probe_host_key(&req_str(args, "host")?)?)
+        }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "ssh_trust_host" => {
+            if origin != CallOrigin::Local {
+                return Err("remote_cmd_forbidden:ssh_trust_host".into());
+            }
+            crate::ssh_remote::trust_host(
+                &req_str(args, "host")?,
+                args.get("wasChanged").and_then(Value::as_bool).unwrap_or(false),
+            )?;
+            Ok(Value::Null)
+        }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "ssh_connect_prepare" => {
+            if origin != CallOrigin::Local {
+                return Err("remote_cmd_forbidden:ssh_connect_prepare".into());
+            }
+            core::ssh_connect_prepare(
+                app,
+                &req_str(args, "host")?,
+                opt_str(args, "password").as_deref(),
+                args.get("remember").and_then(Value::as_bool).unwrap_or(false),
+                args.get("sharedDb").and_then(Value::as_bool).unwrap_or(false),
+                args.get("mirror").and_then(Value::as_bool).unwrap_or(false),
+                opt_str(args, "connectId").as_deref(),
+            )
+        }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "ssh_disconnect" => {
+            if origin != CallOrigin::Local {
+                return Err("remote_cmd_forbidden:ssh_disconnect".into());
+            }
+            crate::ssh_remote::disconnect(
+                &req_str(args, "host")?,
+                &req_str(args, "session")?,
+                args.get("killRemote").and_then(Value::as_bool).unwrap_or(false),
+            );
+            Ok(Value::Null)
+        }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "connect_cancel" => {
+            if origin != CallOrigin::Local {
+                return Err("remote_cmd_forbidden:connect_cancel".into());
+            }
+            crate::connect_cancel::cancel(&req_str(args, "connectId")?);
+            Ok(Value::Null)
+        }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "probe_remote_fingerprint" => {
+            if origin != CallOrigin::Local {
+                return Err("remote_cmd_forbidden:probe_remote_fingerprint".into());
+            }
+            core::probe_remote_fingerprint(app, &req_str(args, "pairingUrl")?)
+        }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "url_trust_fingerprint" => {
+            if origin != CallOrigin::Local {
+                return Err("remote_cmd_forbidden:url_trust_fingerprint".into());
+            }
+            core::url_trust_fingerprint(app, &req_str(args, "pairingUrl")?, &req_str(args, "fingerprint")?)?;
+            Ok(Value::Null)
+        }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "url_tunnel_ensure" => {
+            if origin != CallOrigin::Local {
+                return Err("remote_cmd_forbidden:url_tunnel_ensure".into());
+            }
+            core::url_tunnel_ensure(&req_str(args, "pairingUrl")?)
+        }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
         "url_hosts_list" => to_value(core::url_hosts_list(app)?),
-        #[cfg(feature = "gui")]
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
         "url_host_password" => to_value(core::url_host_password(app, &req_str(args, "url")?)),
-        #[cfg(feature = "gui")]
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
         "url_host_record" => {
             core::url_host_record(
                 app,
@@ -1841,7 +1997,7 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             )?;
             Ok(Value::Null)
         }
-        #[cfg(feature = "gui")]
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
         "url_host_forget" => {
             core::url_host_forget(app, &req_str(args, "url")?)?;
             Ok(Value::Null)
@@ -2001,7 +2157,7 @@ fn artifact_dispatch(app: &AppCtx, cmd: &str, args: &Value, origin: CallOrigin) 
     // A remote caller may preview a folder that happens to contain the data directory; the grant then
     // refuses every file under it, matching the ACL guard_remote_path applies to the entry page.
     let deny = || -> Option<std::path::PathBuf> {
-        if origin != CallOrigin::Remote {
+        if !origin.is_remote() {
             return None;
         }
         app.data_dir().ok().map(|d| d.canonicalize().unwrap_or(d))
@@ -2053,7 +2209,7 @@ fn artifact_dispatch(app: &AppCtx, cmd: &str, args: &Value, origin: CallOrigin) 
 /// Media playback grants (see media.rs): short-lived per-file credentials for `<video>` and `<audio>`.
 fn media_dispatch(app: &AppCtx, cmd: &str, args: &Value, origin: CallOrigin) -> Result<Value, String> {
     let deny = || -> Option<std::path::PathBuf> {
-        if origin != CallOrigin::Remote {
+        if !origin.is_remote() {
             return None;
         }
         app.data_dir().ok().map(|d| d.canonicalize().unwrap_or(d))
@@ -3764,5 +3920,138 @@ mod tests {
             let err = dispatch(&app, cmd, &json!({}), "ws-1", CallOrigin::Remote).unwrap_err();
             assert_eq!(err, format!("remote_cmd_forbidden:{cmd}"));
         }
+    }
+
+    #[test]
+    fn recording_download_ticket_allows_authenticated_remote_clients() {
+        let app = test_ctx();
+        let rec_dir = app.data_dir().unwrap().join("recordings");
+        std::fs::create_dir_all(&rec_dir).unwrap();
+        std::fs::write(rec_dir.join("sess-remote-1.log"), b"hello recording").unwrap();
+
+        let ticket = dispatch(
+            &app,
+            "recording_download_ticket",
+            &json!({ "sessionId": "sess-remote-1" }),
+            "ws-1",
+            CallOrigin::Remote,
+        )
+        .expect("authenticated remote client must receive recording download ticket");
+        assert!(ticket.as_str().unwrap_or("").contains("/api/download?token="));
+
+        let missing = dispatch(
+            &app,
+            "recording_download_ticket",
+            &json!({ "sessionId": "nonexistent-session" }),
+            "ws-1",
+            CallOrigin::Remote,
+        )
+        .unwrap();
+        assert!(missing.is_null());
+
+        let invalid = dispatch(
+            &app,
+            "recording_download_ticket",
+            &json!({ "sessionId": "../escape" }),
+            "ws-1",
+            CallOrigin::Remote,
+        );
+        assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn remote_admin_unlocks_workspace_config_while_blocking_host_management_and_secret_reads() {
+        let app = test_ctx();
+
+        // RemoteAdmin sees editable=true on plugin & deepseek capabilities, while Remote stays read-only.
+        let admin_caps = dispatch(&app, "plugin_capabilities", &json!({}), "ws-1", CallOrigin::RemoteAdmin).unwrap();
+        assert_eq!(admin_caps["editable"], true);
+        let guest_caps = dispatch(&app, "plugin_capabilities", &json!({}), "ws-1", CallOrigin::Remote).unwrap();
+        assert_eq!(guest_caps["editable"], false);
+
+        let ds_admin = dispatch(&app, "deepseek_get_status", &json!({}), "ws-1", CallOrigin::RemoteAdmin).unwrap();
+        assert_eq!(ds_admin["editable"], true);
+        let ds_remote = dispatch(&app, "deepseek_get_status", &json!({}), "ws-1", CallOrigin::Remote).unwrap();
+        assert_eq!(ds_remote["editable"], false);
+
+        // Workspace config writes pass the ACL gate for RemoteAdmin (only failing on missing args/plugin).
+        for cmd in [
+            "plugin_install_archive",
+            "plugin_set_enabled",
+            "deepseek_set_config",
+            "gitea_set_config",
+            "translation_save",
+        ] {
+            let res = dispatch(&app, cmd, &json!({}), "ws-1", CallOrigin::RemoteAdmin);
+            if let Err(ref e) = res {
+                assert_ne!(e, &format!("remote_cmd_forbidden:{cmd}"), "{cmd} should pass RemoteAdmin gate");
+            }
+            let err_remote = dispatch(&app, cmd, &json!({}), "ws-1", CallOrigin::Remote).unwrap_err();
+            assert_eq!(err_remote, format!("remote_cmd_forbidden:{cmd}"));
+        }
+
+        // Host management, secret reads, and local clipboard stay blocked even for RemoteAdmin.
+        for cmd in [
+            "web_server_set_listen",
+            "web_pairing_create",
+            "mirror_set_enabled",
+            "translation_service_key",
+            "url_host_password",
+            "clipboard_read_files",
+        ] {
+            let err = dispatch(&app, cmd, &json!({}), "ws-1", CallOrigin::RemoteAdmin).unwrap_err();
+            assert_eq!(err, format!("remote_cmd_forbidden:{cmd}"));
+        }
+
+        // Protected settings & data_dir path ACL still apply to RemoteAdmin.
+        let err = dispatch(
+            &app,
+            "set_app_settings",
+            &json!({ "entries": { "remoteAccess.bind": "all" } }),
+            "ws-1",
+            CallOrigin::RemoteAdmin,
+        )
+        .unwrap_err();
+        assert_eq!(err, "remote_setting_forbidden:remoteAccess.bind");
+
+        // for_ws_connection maps full-access ShareTunnel and headless LanTls/LanHttp to RemoteAdmin.
+        use super::super::ServeMode;
+        assert_eq!(CallOrigin::for_ws_connection(ServeMode::LoopbackHttp, false, false), CallOrigin::Local);
+        assert_eq!(CallOrigin::for_ws_connection(ServeMode::ShareTunnel, true, false), CallOrigin::RemoteAdmin);
+        assert_eq!(CallOrigin::for_ws_connection(ServeMode::ShareTunnel, false, false), CallOrigin::Remote);
+        assert_eq!(CallOrigin::for_ws_connection(ServeMode::LanTls, false, true), CallOrigin::RemoteAdmin);
+        assert_eq!(CallOrigin::for_ws_connection(ServeMode::LanTls, false, false), CallOrigin::Remote);
+    }
+
+    #[cfg(any(feature = "gui", feature = "sidecar"))]
+    #[test]
+    fn sidecar_ssh_and_url_connection_commands_require_local_origin() {
+        let app = test_ctx();
+        for cmd in [
+            "ssh_probe_host",
+            "ssh_trust_host",
+            "ssh_connect_prepare",
+            "ssh_disconnect",
+            "connect_cancel",
+            "probe_remote_fingerprint",
+            "url_trust_fingerprint",
+            "url_tunnel_ensure",
+            "public_account_remote_prepare",
+            "public_account_remote_proxy_stop",
+        ] {
+            for origin in [CallOrigin::Remote, CallOrigin::RemoteAdmin] {
+                let err = dispatch(&app, cmd, &json!({}), "ws-1", origin).unwrap_err();
+                assert_eq!(err, format!("remote_cmd_forbidden:{cmd}"), "{cmd} must reject {origin:?}");
+            }
+        }
+        let stopped = dispatch(
+            &app,
+            "public_account_remote_proxy_stop",
+            &json!({ "proxyId": "nonexistent" }),
+            "desktop",
+            CallOrigin::Local,
+        )
+        .unwrap();
+        assert_eq!(stopped["stopped"], false);
     }
 }

@@ -214,6 +214,12 @@ pub enum Commands {
         action: ConfigAction,
     },
 
+    /// Manage external VelaTerm plugins (list, install, link, enable, disable, uninstall)
+    Plugin {
+        #[command(subcommand)]
+        action: PluginAction,
+    },
+
     /// Run environment, network, database, and AI agent runtime diagnostics
     Doctor,
 
@@ -242,6 +248,46 @@ pub enum Commands {
         /// Skip interactive confirmation prompts
         #[arg(short = 'y', long)]
         yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PluginAction {
+    /// List installed and linked plugins
+    List,
+
+    /// Install a plugin from a local `.vlxplugin`/`.zip` archive path or HTTP(S) URL
+    Install {
+        /// Local archive file path or `https://` / `http://` download URL
+        source: String,
+    },
+
+    /// Link a local plugin development directory containing `manifest.json`
+    Link {
+        /// Directory path on this machine
+        path: String,
+    },
+
+    /// Enable an installed plugin
+    Enable {
+        /// Plugin identifier
+        id: String,
+    },
+
+    /// Disable an installed plugin
+    Disable {
+        /// Plugin identifier
+        id: String,
+    },
+
+    /// Uninstall a plugin
+    Uninstall {
+        /// Plugin identifier
+        id: String,
+
+        /// Also delete the plugin's persistent data directory
+        #[arg(long = "remove-data")]
+        remove_data: bool,
     },
 }
 
@@ -572,6 +618,41 @@ mod tests {
         assert!(matches!(
             show_qr.command,
             Some(Commands::Pairing { action: PairingAction::Show { qr: true, .. } })
+        ));
+    }
+
+    #[test]
+    fn parses_plugin_subcommands() {
+        let list = parse_argv(&["plugin", "list"]).unwrap();
+        assert!(matches!(
+            list.command,
+            Some(Commands::Plugin { action: PluginAction::List })
+        ));
+
+        let install = parse_argv(&["plugin", "install", "/tmp/explorer.vlxplugin"]).unwrap();
+        assert!(matches!(
+            install.command,
+            Some(Commands::Plugin { action: PluginAction::Install { ref source } })
+                if source == "/tmp/explorer.vlxplugin"
+        ));
+
+        let enable = parse_argv(&["plugin", "enable", "explorer"]).unwrap();
+        assert!(matches!(
+            enable.command,
+            Some(Commands::Plugin { action: PluginAction::Enable { ref id } }) if id == "explorer"
+        ));
+
+        let disable = parse_argv(&["plugin", "disable", "rebased"]).unwrap();
+        assert!(matches!(
+            disable.command,
+            Some(Commands::Plugin { action: PluginAction::Disable { ref id } }) if id == "rebased"
+        ));
+
+        let uninstall = parse_argv(&["plugin", "uninstall", "explorer", "--remove-data"]).unwrap();
+        assert!(matches!(
+            uninstall.command,
+            Some(Commands::Plugin { action: PluginAction::Uninstall { ref id, remove_data: true } })
+                if id == "explorer"
         ));
     }
 

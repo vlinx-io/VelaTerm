@@ -553,7 +553,6 @@ const zhCN: typeof en = {
   "titlebar.themeDark": "暗色",
   "titlebar.themeClassicDark": "经典暗色",
   "titlebar.themeLight": "亮色",
-  "titlebar.gameCenter": "游戏中心",
   "titlebar.browser": "内置浏览器",
   "titlebar.remoteAccess": "远程访问（浏览器）",
   "titlebar.connectRemote": "连接远程服务",
@@ -3259,6 +3258,43 @@ const zhCN: typeof en = {
   "mobile.quickSwitch": "切换会话", // Switch session
   "mobile.otherSessions": "其他会话", // Other sessions
   "mobile.currentSession": "当前", // Current
+  "changes.unifiedDiff": "单栏差异", // Unified diff
+  "mobile.attachMedia": "添加图片或文件", // Add photo or file
+  "mobile.regionTitle": "服务区域", // Service region
+  "mobile.regionGlobal": "国际区 (velaterm.com)", // Global (velaterm.com)
+  "mobile.regionChina": "中国大陆 (velaterm.cn)", // China Mainland (velaterm.cn)
+  "mobile.regionGlobalShort": "国际", // Global
+  "mobile.regionChinaShort": "中国", // CN
+  "mobile.passwordlessPairingDetected": "已识别免密端到端加密配对链接", // Passwordless end-to-end encrypted pairing detected
+  "mobile.generateKey": "生成 Ed25519 密钥", // Generate Ed25519 key
+  "mobile.importKeyFile": "导入私钥文件", // Import key file
+  "mobile.keyGenerated": "已生成新的 Ed25519 密钥对。连接前请先将公钥添加到远端服务器。", // Generated a new Ed25519 key pair...
+  "mobile.keyImported": "已导入私钥文件。", // Private key imported.
+  "mobile.generatedPublicKeyHint": "请将以下公钥添加到远端服务器的 ~/.ssh/authorized_keys：", // Add this public key...
+  "mobile.copyPublicKey": "复制公钥", // Copy public key
+  "mobile.copyAuthorizedKeysCmd": "复制配置命令", // Copy setup command
+  "mobile.publicKeyCopied": "已复制到剪贴板。", // Copied to clipboard.
+  "mobile.otaReady": (version: string) => `更新 v${version} 已就绪`, // Update vX is ready
+  "mobile.otaApplyNow": "立即应用", // Restart to apply
+  "mobile.showSessions": "显示会话列表", // Show session list
+  "mobile.hideSessions": "隐藏会话列表", // Hide session list
+  "mobile.selectSessionHint": "请从左侧列表选择一个会话。", // Select a session from the list to begin.
+  "mobile.needsAttention": "待处理", // Needs attention
+  "mobile.searchContent": "搜索对话全文", // Search conversations
+  "mobile.searchContentShort": "搜全文", // Content
+  "mobile.searchContentPlaceholder": "跨会话搜索历史对话内容…", // Search across all session messages…
+  "mobile.searchContentHint": "输入关键词以搜索所有会话的历史消息。", // Enter keywords...
+  "mobile.searchScopeLive": "活动会话", // Active sessions
+  "mobile.searchScopeAll": "全部会话", // All sessions
+  "mobile.searchFailed": "搜索服务暂时不可用，请稍后重试。", // Search is temporarily unavailable.
+  "mobile.noMatches": "未找到匹配的对话内容。", // No matching messages found.
+  "mobile.themeSwitchLight": "切换为浅色主题", // Switch to light theme
+  "mobile.themeSwitchDark": "切换为深色主题", // Switch to dark theme
+  "mobile.themeSwitchSystem": "主题跟随系统", // Follow system theme
+  "mobile.findInTerminal": "在终端中查找", // Find in terminal
+  "mobile.resetZoom": "重置缩放", // Reset
+  "mobile.symbolsKey": "常用符号", // Symbols
+  "mobile.pasteKey": "粘贴", // Paste
 
   "explorer.view": "视图",
   "explorer.new": "新建",
@@ -3644,6 +3680,22 @@ const zhCN: typeof en = {
   "settings.chatPromptSuggestions": "提示词建议",
   "settings.chatPromptSuggestionsHint": "在 Claude Code 中显示下一条消息的建议。建议生成设置的更改将在下次启动 Claude Code 时生效。",
   "chat.promptSuggestionHint": "Tab 插入",
+  "plugins.uploadArchive": "上传压缩包…",
+  "connect.passwordlessDetected": "已识别免密端到端加密配对链接。",
+  "remoteClose.title": (host: string) => `断开与 ${host} 的连接`,
+  "remoteClose.activeSummary": (agents: number, terminals: number) => {
+    const parts: string[] = [];
+    if (agents > 0) parts.push(`${agents} 个运行中的智能体会话`);
+    if (terminals > 0) parts.push(`${terminals} 个运行中的终端`);
+    return parts.length > 0 ? `当前远端主机有 ${parts.join("和 ")}。` : "当前远端主机仍有运行中的会话。";
+  },
+  "remoteClose.body": "选择“停止服务”将关闭远端服务并终止该工作区内的全部活动会话；选择“保持后台运行”仅关闭此窗口，下次连接时可自动复用并保留现有会话。",
+  "remoteClose.rememberKeep": "记住此主机的选择（始终保持后台运行）",
+  "remoteClose.rememberKeepHint": "下次关闭此主机窗口时直接断开连接，不再弹出确认框。",
+  "remoteClose.stopServer": "停止服务",
+  "remoteClose.keepRunning": "保持后台运行",
+  "conn.sshServerStopped": "远端服务已停止（主机可能已重启）。",
+  "conn.restartServer": "重启服务并重连",
 };
 
 export default zhCN;

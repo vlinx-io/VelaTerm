@@ -564,7 +564,6 @@ const ru: typeof en = {
   "titlebar.themeDark": "Тёмная", // Dark
   "titlebar.themeClassicDark": "Классическая тёмная", // Classic Dark
   "titlebar.themeLight": "Светлая", // Light
-  "titlebar.gameCenter": "Игровой центр",
   "titlebar.browser": "Встроенный браузер", // Built-in Browser
   "titlebar.remoteAccess": "Удалённый доступ (браузер)", // Remote Access (Browser)
   "titlebar.connectRemote": "Подключиться к удалённому серверу", // Connect to Remote Server
@@ -3351,6 +3350,43 @@ const ru: typeof en = {
   "mobile.quickSwitch": "Переключить сессию", // Switch session
   "mobile.otherSessions": "Другие сессии", // Other sessions
   "mobile.currentSession": "Текущая", // Current
+  "changes.unifiedDiff": "Единый diff", // Unified diff
+  "mobile.attachMedia": "Добавить фото или файл", // Add photo or file
+  "mobile.regionTitle": "Регион сервиса", // Service region
+  "mobile.regionGlobal": "Глобальный (velaterm.com)", // Global (velaterm.com)
+  "mobile.regionChina": "Материковый Китай (velaterm.cn)", // China Mainland (velaterm.cn)
+  "mobile.regionGlobalShort": "Global", // Global
+  "mobile.regionChinaShort": "CN", // CN
+  "mobile.passwordlessPairingDetected": "Обнаружено беспарольное сквозное шифрованное сопряжение", // Passwordless end-to-end encrypted pairing detected
+  "mobile.generateKey": "Создать ключ Ed25519", // Generate Ed25519 key
+  "mobile.importKeyFile": "Импортировать файл ключа", // Import key file
+  "mobile.keyGenerated": "Создана новая пара ключей Ed25519. Добавьте открытый ключ на сервер перед подключением.", // Generated a new Ed25519 key pair...
+  "mobile.keyImported": "Закрытый ключ импортирован.", // Private key imported.
+  "mobile.generatedPublicKeyHint": "Добавьте этот открытый ключ в ~/.ssh/authorized_keys на удалённом сервере:", // Add this public key...
+  "mobile.copyPublicKey": "Копировать открытый ключ", // Copy public key
+  "mobile.copyAuthorizedKeysCmd": "Копировать команду настройки", // Copy setup command
+  "mobile.publicKeyCopied": "Скопировано в буфер обмена.", // Copied to clipboard.
+  "mobile.otaReady": (version: string) => `Обновление v${version} готово`, // Update vX is ready
+  "mobile.otaApplyNow": "Перезапустить и применить", // Restart to apply
+  "mobile.showSessions": "Показать список сессий", // Show session list
+  "mobile.hideSessions": "Скрыть список сессий", // Hide session list
+  "mobile.selectSessionHint": "Выберите сессию из списка, чтобы начать.", // Select a session from the list to begin.
+  "mobile.needsAttention": "Требуют внимания", // Needs attention
+  "mobile.searchContent": "Поиск по переписке", // Search conversations
+  "mobile.searchContentShort": "Текст", // Content
+  "mobile.searchContentPlaceholder": "Поиск по сообщениям всех сессий…", // Search across all session messages…
+  "mobile.searchContentHint": "Введите ключевые слова для поиска по истории всех сессий.", // Enter keywords...
+  "mobile.searchScopeLive": "Активные сессии", // Active sessions
+  "mobile.searchScopeAll": "Все сессии", // All sessions
+  "mobile.searchFailed": "Поиск временно недоступен. Попробуйте позже.", // Search is temporarily unavailable.
+  "mobile.noMatches": "Совпадающие сообщения не найдены.", // No matching messages found.
+  "mobile.themeSwitchLight": "Переключить на светлую тему", // Switch to light theme
+  "mobile.themeSwitchDark": "Переключить на тёмную тему", // Switch to dark theme
+  "mobile.themeSwitchSystem": "Как в системе", // Follow system theme
+  "mobile.findInTerminal": "Найти в терминале", // Find in terminal
+  "mobile.resetZoom": "Сбросить", // Reset
+  "mobile.symbolsKey": "Символы", // Symbols
+  "mobile.pasteKey": "Вставить", // Paste
 
   "explorer.view": "Вид",
   "explorer.new": "Создать",
@@ -3740,6 +3776,22 @@ const ru: typeof en = {
   "settings.chatPromptSuggestions": "Предложения сообщений",
   "settings.chatPromptSuggestionsHint": "Показывать подсказки для следующего сообщения в Claude Code. Изменения настроек генерации подсказок вступят в силу при следующем запуске Claude Code.",
   "chat.promptSuggestionHint": "Tab — вставить",
+  "plugins.uploadArchive": "Загрузить архив…",
+  "connect.passwordlessDetected": "Обнаружена беспарольная ссылка сопряжения со сквозным шифрованием.",
+  "remoteClose.title": (host: string) => `Отключиться от ${host}`,
+  "remoteClose.activeSummary": (agents: number, terminals: number) => {
+    const parts: string[] = [];
+    if (agents > 0) parts.push(`активных сессий агентов: ${agents}`);
+    if (terminals > 0) parts.push(`работающих терминалов: ${terminals}`);
+    return parts.length > 0 ? `На этом узле работают сессии (${parts.join(", ")}).` : "На этом узле есть активные сессии.";
+  },
+  "remoteClose.body": "«Остановить сервер» завершает удалённую службу и все активные сессии в этом рабочем пространстве. «Оставить работать» закрывает только это окно и сохраняет сессии до следующего подключения.",
+  "remoteClose.rememberKeep": "Всегда оставлять этот узел работать в фоне",
+  "remoteClose.rememberKeepHint": "В следующий раз закрывать окно без подтверждения, не останавливая удалённый сервер.",
+  "remoteClose.stopServer": "Остановить сервер",
+  "remoteClose.keepRunning": "Оставить работать",
+  "conn.sshServerStopped": "Удалённый сервер остановлен (возможно, узел был перезагружен).",
+  "conn.restartServer": "Перезапустить сервер и подключиться",
 };
 
 export default ru;

@@ -41,6 +41,12 @@ pub struct SpawnResult {
     /// Current size owner: the caller on launch, or the existing owner on attach. Clients enter mirror mode
     /// when this does not match their source ID.
     pub owner: Option<String>,
+    /// Monotonic total bytes ingested by the PTY stream at the moment this subscriber attached.
+    pub stream_offset: u64,
+    /// Bytes emitted in the initial attach/reattach replay chunk before live output resumed.
+    pub replay_bytes: u64,
+    /// Whether reattach replayed only missed bytes since `since_offset` rather than a full screen snapshot.
+    pub incremental: bool,
 }
 
 /// Monitor-thread polling interval.
@@ -296,6 +302,52 @@ impl PtyManager {
         attach_only: bool,
         first_sink: OutputSink,
     ) -> Result<SpawnResult, String> {
+        self.spawn_with_offset(
+            app,
+            id,
+            kind,
+            shell,
+            cwd,
+            dark,
+            cols,
+            rows,
+            hook,
+            resume_id,
+            fork,
+            init_prompt,
+            extra_args,
+            permission_mode,
+            theme,
+            source,
+            attach_only,
+            None,
+            first_sink,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_with_offset(
+        &self,
+        app: AppCtx,
+        id: String,
+        kind: SessionKind,
+        shell: Option<String>,
+        cwd: Option<String>,
+        dark: Option<bool>,
+        cols: u16,
+        rows: u16,
+        hook: HookEndpoint,
+        resume_id: Option<String>,
+        fork: bool,
+        init_prompt: Option<String>,
+        extra_args: Option<String>,
+        permission_mode: Option<String>,
+        theme: Option<String>,
+        source: &str,
+        attach_only: bool,
+        since_offset: Option<u64>,
+        first_sink: OutputSink,
+    ) -> Result<SpawnResult, String> {
         if !kind.has_terminal_interface() {
             return Err(format!("{} has no terminal interface. Open this conversation in the conversation view.",
                 crate::agent::launch_options::label(kind)));
@@ -324,15 +376,18 @@ impl PtyManager {
                 let map = self.sessions.lock().unwrap();
                 if let Some(session) = map.get(&id) {
                     let pid = session.pid;
-                    let sub_id = attach_sink(session, first_sink.take().unwrap());
+                    let (sub_id, attach_meta) =
+                        attach_sink_since(session, since_offset, first_sink.take().unwrap());
                     // Return current dimensions and ownership before replay so mirrored full-screen TUIs use the right width.
                     let (cur_cols, cur_rows) = *session.size.lock().unwrap();
                     let owner = session.size_owner.lock().unwrap().clone();
                     drop(map);
-                    // Nudge the row count to trigger SIGWINCH and force a complete redraw. Replay may not contain
-                    // the alternate screen's current frame, leaving new clients blank until the next redraw.
-                    // Call after dropping `map` because `nudge_winch` locks `sessions` itself.
-                    nudge_winch(&self.sessions, &id);
+                    // Nudge the row count to trigger SIGWINCH and force a complete redraw only on full snapshot
+                    // attaches. Incremental reconnects keep the client's existing terminal buffer intact and
+                    // avoid forcing full-screen TUIs to emit tens of KiB of redraw escape sequences over VPN.
+                    if !attach_meta.incremental {
+                        nudge_winch(&self.sessions, &id);
+                    }
                     // Replay the status snapshot for late clients. Existing clients receive identical idempotent
                     // values. Mark cached state as silent because replay is not a new transition and must not notify.
                     let event = StatusSignal::event_name(&id);
@@ -355,6 +410,9 @@ impl PtyManager {
                         cols: cur_cols,
                         rows: cur_rows,
                         owner,
+                        stream_offset: attach_meta.stream_offset,
+                        replay_bytes: attach_meta.replay_bytes,
+                        incremental: attach_meta.incremental,
                     });
                 }
             }
@@ -1643,6 +1701,9 @@ impl PtyManager {
             cols,
             rows,
             owner: Some(source.to_string()),
+            stream_offset: 0,
+            replay_bytes: 0,
+            incremental: false,
         })
     }
 
@@ -1798,6 +1859,9 @@ impl PtyManager {
             cols,
             rows,
             owner: Some(source.to_string()),
+            stream_offset: 0,
+            replay_bytes: 0,
+            incremental: false,
         })
     }
 
@@ -2258,12 +2322,21 @@ fn resize_allowed(owner: Option<&str>, source: &str, takeover: bool) -> bool {
     takeover || owner.is_none() || owner == Some(source)
 }
 
-/// Attaches a subscriber atomically under the output lock: send mode prelude, replay current output, then
-/// register it. Mutual exclusion with ingest guarantees the snapshot plus every later chunk exactly once.
-fn attach_sink(session: &PtySession, sink: OutputSink) -> u64 {
+/// Attaches a subscriber atomically under the output lock: replay incremental tail when `since_offset` is still
+/// retained, or send mode prelude plus current output otherwise, then register it. Mutual exclusion with ingest
+/// guarantees the replay plus every later chunk exactly once.
+fn attach_sink_since(
+    session: &PtySession,
+    since_offset: Option<u64>,
+    sink: OutputSink,
+) -> (u64, super::session::AttachMeta) {
     let sub_id = NEXT_SUB_ID.fetch_add(1, Ordering::SeqCst);
-    session.stream.lock().unwrap().attach(sub_id, sink);
-    sub_id
+    let meta = session
+        .stream
+        .lock()
+        .unwrap()
+        .attach_since(sub_id, since_offset, sink);
+    (sub_id, meta)
 }
 
 /// Opens or creates a session recording and returns an append-only `Recorder`.

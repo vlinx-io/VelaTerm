@@ -80,7 +80,7 @@ export function useTextFieldMenu({
         return;
       }
     }
-    if (onImage && env.isTauri) {
+    if (onImage && acceptsImages && (env.isTauri || env.isElectron || env.isRemoteWindow || env.hasNativeHost)) {
       const image = await imageFromNativeClipboard().catch(() => null);
       if (image) {
         if (canEdit(field)) onImage(image);

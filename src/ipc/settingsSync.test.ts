@@ -4,8 +4,12 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("./transport", () => ({ invoke }));
+const { invoke, mockTransport } = vi.hoisted(() => {
+  const invoke = vi.fn();
+  const mockTransport = { invoke, isTauri: true, isElectronShell: false };
+  return { invoke, mockTransport };
+});
+vi.mock("./transport", () => mockTransport);
 
 import { flushNow, pushSetting, reconcileSettings } from "./settingsSync";
 
@@ -16,6 +20,8 @@ async function enableSync() {
 }
 
 beforeEach(() => {
+  mockTransport.isTauri = true;
+  mockTransport.isElectronShell = false;
   invoke.mockReset();
   localStorage.clear();
 });
@@ -48,5 +54,87 @@ describe("flushNow", () => {
     await enableSync();
     await flushNow(50);
     expect(invoke).toHaveBeenCalledTimes(1); // only reconcileSettings' own read
+  });
+});
+
+describe("remote browser settings isolation", () => {
+  it("keeps client-local UI preferences isolated from remote app_settings while syncing workspace keys", async () => {
+    mockTransport.isTauri = false;
+    mockTransport.isElectronShell = false;
+    localStorage.setItem("vlx-theme", "dark");
+    localStorage.setItem("vlx-lang", "zh-CN");
+    localStorage.setItem("vlx-settings", JSON.stringify({
+      darkStyle: "classic",
+      termFontSize: 15,
+      shortcutOverrides: { splitRight: "Alt+D" },
+      spawnConfirm: true,
+    }));
+
+    invoke.mockResolvedValueOnce({
+      "vlx-theme": "light",
+      "vlx-lang": "ja",
+      "vlx-record-sessions": "1",
+      "vlx-settings": JSON.stringify({
+        darkStyle: "soft",
+        termFontSize: 12,
+        spawnConfirm: false,
+        defaultShell: "/bin/zsh",
+      }),
+    });
+
+    const changed = await reconcileSettings();
+
+    // Client-local keys are untouched by remote values.
+    expect(localStorage.getItem("vlx-theme")).toBe("dark");
+    expect(localStorage.getItem("vlx-lang")).toBe("zh-CN");
+    expect(changed.has("vlx-theme")).toBe(false);
+    expect(changed.has("vlx-lang")).toBe(false);
+
+    // Server workspace keys reconcile normally.
+    expect(localStorage.getItem("vlx-record-sessions")).toBe("1");
+    expect(changed.has("vlx-record-sessions")).toBe(true);
+
+    // vlx-settings merges remote workspace fields while preserving local display/font/shortcut fields.
+    expect(JSON.parse(localStorage.getItem("vlx-settings")!)).toEqual({
+      darkStyle: "classic",
+      termFontSize: 15,
+      shortcutOverrides: { splitRight: "Alt+D" },
+      spawnConfirm: false,
+      defaultShell: "/bin/zsh",
+    });
+
+    // Changing a client-local preference never writes to the remote backend.
+    invoke.mockReset();
+    pushSetting("vlx-theme", "light");
+    pushSetting("vlx-lang", "en");
+    pushSetting("vlx-settings", JSON.stringify({
+      darkStyle: "soft",
+      termFontSize: 16,
+      shortcutOverrides: { splitRight: "Alt+D" },
+      spawnConfirm: false,
+      defaultShell: "/bin/zsh",
+    }));
+    await flushNow();
+    expect(invoke).not.toHaveBeenCalled();
+
+    // Changing a workspace field pushes ONLY workspace updates while preserving the remote host's own display fields.
+    invoke.mockResolvedValueOnce(undefined);
+    pushSetting("vlx-settings", JSON.stringify({
+      darkStyle: "soft",
+      termFontSize: 16,
+      spawnConfirm: true,
+      defaultShell: "/bin/bash",
+    }));
+    await flushNow();
+    expect(invoke).toHaveBeenCalledWith("set_app_settings", {
+      entries: {
+        "vlx-settings": JSON.stringify({
+          darkStyle: "soft",
+          termFontSize: 12,
+          spawnConfirm: true,
+          defaultShell: "/bin/bash",
+        }),
+      },
+    });
   });
 });

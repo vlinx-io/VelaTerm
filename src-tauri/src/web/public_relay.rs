@@ -637,8 +637,110 @@ pub fn dispatch(app: &AppCtx, cmd: &str, args: &Value) -> Result<Value, String> 
             let url = browser_ticket_url(app, device_id, grant_id)?;
             Ok(json!({"url": url}))
         }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "public_account_remote_prepare" => {
+            // Sidecar counterpart to Tauri's `open_account_remote_window`: attempts a full-access
+            // loopback `remote_proxy` upgrade when `fullGrantId` is provided, falling back to the
+            // standard browser-ticket relay URL while reporting approval or version-mismatch state.
+            use super::{e2ee::ServerKeys, remote_proxy};
+            let device_id = args["deviceId"]
+                .as_str()
+                .filter(|v| uuid::Uuid::parse_str(v).is_ok())
+                .ok_or("Invalid device ID")?;
+            let grant_id = args["grantId"].as_str();
+            let full_grant_id = args["fullGrantId"]
+                .as_str()
+                .filter(|v| uuid::Uuid::parse_str(v).is_ok());
+
+            let mut outcome = json!({"access": "chat"});
+            if let Some(full) = full_grant_id {
+                let attempt = (|| -> Result<_, String> {
+                    let relay = remote_proxy::RelaySession::open(app, device_id, full)?;
+                    let keys = std::sync::Arc::new(ServerKeys::load_or_create(&app.data_dir()?)?);
+                    let probe = relay.probe(keys.public_key_b64())?;
+                    Ok((relay, keys, probe))
+                })();
+                if let Ok((relay, keys, probe)) = attempt {
+                    let host_version = probe["version"].as_str().unwrap_or_default().to_string();
+                    let same_version = host_version == env!("CARGO_PKG_VERSION");
+                    if probe["access"] == "full" && same_version {
+                        if let Some(host_key) = probe["e2eeKey"].as_str() {
+                            let proxy = remote_proxy::start(relay, keys, host_key.to_string())?;
+                            let entry_url = proxy.entry_url.clone();
+                            let proxy_id = remote_proxy::register_managed(proxy);
+                            let defaults = host_ui_defaults(app);
+                            return Ok(json!({
+                                "access": "full",
+                                "url": entry_url,
+                                "proxyId": proxy_id,
+                                "defaults": defaults,
+                            }));
+                        }
+                    }
+                    outcome["approval"] = probe["approval"].clone();
+                    outcome["fingerprint"] = probe["fingerprint"].clone();
+                    if probe["access"] == "full" && !same_version {
+                        outcome["hostVersion"] = json!(host_version);
+                    }
+                }
+            }
+            let url = browser_ticket_url(app, device_id, grant_id)?;
+            outcome["url"] = json!(url);
+            Ok(outcome)
+        }
+        #[cfg(any(feature = "gui", feature = "sidecar"))]
+        "public_account_remote_proxy_stop" => {
+            let proxy_id = args["proxyId"].as_str().ok_or("Missing proxyId")?;
+            let stopped = super::remote_proxy::stop_managed(proxy_id);
+            Ok(json!({"stopped": stopped}))
+        }
         _ => Err("Unknown public sharing command".into()),
     }
+}
+
+/// Collect client-local UI preferences from this host's `app_settings` so freshly opened Electron
+/// remote windows inherit the operator's local language, theme, and zoom on first load.
+#[cfg(any(feature = "gui", feature = "sidecar"))]
+fn host_ui_defaults(app: &AppCtx) -> serde_json::Map<String, Value> {
+    let settings = app
+        .db()
+        .conn
+        .lock()
+        .ok()
+        .and_then(|conn| crate::db::repo::get_app_settings(&conn).ok())
+        .unwrap_or_default();
+    let mut seed = serde_json::Map::new();
+    for key in ["vlx-lang", "vlx-theme", "vlx-sound", "vlx-notify", "vlx-ui-zoom"] {
+        if let Some(val) = settings.get(key) {
+            seed.insert(key.to_string(), Value::String(val.clone()));
+        }
+    }
+    if let Some(raw) = settings.get("vlx-settings") {
+        if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(raw) {
+            const LOCAL_FIELDS: &[&str] = &[
+                "darkStyle", "lightStyle", "darkAccent", "lightAccent", "accent",
+                "density", "paneStyle", "dividerStyle", "navLayout",
+                "uiFontSize", "uiFontFamily", "uiMonoFontFamily",
+                "fontSize", "fontFamily", "lineHeight", "termCursorStyle",
+                "termCursorBlink", "termScrollback", "termRenderer", "termScrollSpeed",
+                "chatFontSize", "chatMonoFontSize", "chatLineHeight", "chatCodeFontFamily",
+                "editorFontSize", "editorFontFamily", "editorLineHeight", "editorTabSize",
+                "editorWordWrap", "shortcuts", "shortcutPreset",
+            ];
+            let mut filtered = serde_json::Map::new();
+            for field in LOCAL_FIELDS {
+                if let Some(val) = obj.get(*field) {
+                    filtered.insert((*field).to_string(), val.clone());
+                }
+            }
+            if !filtered.is_empty() {
+                if let Ok(serialized) = serde_json::to_string(&Value::Object(filtered)) {
+                    seed.insert("vlx-settings".to_string(), Value::String(serialized));
+                }
+            }
+        }
+    }
+    seed
 }
 
 /// Starts device linking: registers this host's name and E2EE key with the account service and returns the

@@ -460,3 +460,120 @@ describe("decodePairingCode", () => {
     expect(Array.from(parsed!.serverPub)).toEqual(Array.from(pub));
   });
 });
+
+describe("wsClient dynamic session listeners and PTY incremental cursors", () => {
+  it("sends listen on first subscriber, unlisten when last unsubscribes, and self-heals stray events", async () => {
+    const client = wsClient as unknown as {
+      ensure: () => Promise<void>;
+      ws: WebSocket | null;
+      events: Map<string, Set<(p: unknown) => void>>;
+    };
+    const previous = client.ws;
+    const ensure = vi.spyOn(client, "ensure").mockResolvedValue();
+    const sent: Record<string, unknown>[] = [];
+    vi.stubGlobal("WebSocket", { OPEN: 1 });
+    client.ws = {
+      readyState: 1,
+      send: (raw: string) => sent.push(JSON.parse(raw)),
+    } as unknown as WebSocket;
+
+    try {
+      const off1 = await wsClient.listen("chat://event/sess-1", () => {});
+      const off2 = await wsClient.listen("chat://event/sess-1", () => {});
+      expect(sent).toEqual([{ t: "listen", name: "chat://event/sess-1" }]);
+
+      off1();
+      expect(sent).toHaveLength(1);
+      off2();
+      expect(sent).toEqual([
+        { t: "listen", name: "chat://event/sess-1" },
+        { t: "unlisten", name: "chat://event/sess-1" },
+      ]);
+
+      // A stray server-pushed session event with zero local listeners triggers an immediate unlisten.
+      internals.onMessage({
+        data: JSON.stringify({ t: "event", name: "chat://event/sess-stray", payload: { type: "rows", rows: [] } }),
+      });
+      expect(sent[2]).toEqual({ t: "unlisten", name: "chat://event/sess-stray" });
+    } finally {
+      ensure.mockRestore();
+      client.ws = previous;
+    }
+  });
+
+  it("tracks confirmed PTY stream offset regardless of reply vs binary replay ordering and sends sinceOffset on reattach", async () => {
+    const client = wsClient as unknown as {
+      request: (message: Record<string, unknown>) => Promise<unknown>;
+      sendPtySpawn: (sid: string, args: PtySpawnArgs, attachOnly: boolean) => Promise<PtySpawnResult>;
+      ws: WebSocket | null;
+    };
+    const previous = client.ws;
+    vi.stubGlobal("WebSocket", { OPEN: 1 });
+    client.ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket;
+
+    const sid = "pty-cursor-test";
+    const args: PtySpawnArgs = { sessionId: sid, kind: "terminal", cols: 80, rows: 24 };
+    const received: Uint8Array[] = [];
+
+    const makeBinaryFrame = (id: string, bytes: Uint8Array): ArrayBuffer => {
+      const idBytes = new TextEncoder().encode(id);
+      const frame = new Uint8Array(1 + idBytes.length + bytes.length);
+      frame[0] = idBytes.length;
+      frame.set(idBytes, 1);
+      frame.set(bytes, 1 + idBytes.length);
+      return frame.buffer;
+    };
+
+    const requests: Record<string, unknown>[] = [];
+    const requestSpy = vi.spyOn(client, "request").mockImplementation(async (msg) => {
+      requests.push(msg);
+      if (!msg.attachOnly) {
+        // Reply arrives before the 12-byte replay (8-byte prelude + 4-byte ring) and a 5-byte live chunk.
+        return {
+          pid: 10,
+          launch: null,
+          subId: 1,
+          attached: true,
+          cols: 80,
+          rows: 24,
+          owner: "ws-1",
+          streamOffset: 100,
+          replayBytes: 12,
+          incremental: false,
+        };
+      }
+      return {
+        pid: 10,
+        launch: null,
+        subId: 2,
+        attached: true,
+        cols: 80,
+        rows: 24,
+        owner: "ws-1",
+        streamOffset: 108,
+        replayBytes: 3,
+        incremental: true,
+      };
+    });
+
+    try {
+      await wsClient.spawnPty(args, (b) => received.push(b));
+      // Replay arrives after reply (`12` bytes), bringing cursor to `streamOffset` = 100; then `5` live bytes -> 105.
+      internals.onMessage({ data: makeBinaryFrame(sid, new Uint8Array(12)) });
+      internals.onMessage({ data: makeBinaryFrame(sid, new Uint8Array(5)) });
+
+      const reattached = await client.sendPtySpawn(sid, args, true);
+      expect(reattached.incremental).toBe(true);
+      expect(requests[1]).toMatchObject({
+        t: "pty-spawn",
+        sid,
+        attachOnly: true,
+        sinceOffset: 105,
+      });
+    } finally {
+      requestSpy.mockRestore();
+      wsClient.teardownPty(sid);
+      client.ws = previous;
+    }
+  });
+});

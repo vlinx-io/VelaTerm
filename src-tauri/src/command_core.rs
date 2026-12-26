@@ -958,11 +958,11 @@ pub fn git_pr_status(ctx: &AppCtx, cwd: &str) -> Result<Option<crate::git::pr::P
     crate::git::pr::current_pr_status(ctx.db(), &app_identifier(ctx), cwd)
 }
 
-// SSH host history and remembered passwords. These commands are **desktop-only** because Connect Remote is hidden
-// from the remote web UI. Gate them and `crate::ssh_remote` behind the gui feature so headless builds omit them.
+// SSH host history, connection preparation, and remembered passwords. Shared between Tauri desktop
+// (`gui`) and the Electron sidecar (`sidecar`); minimal headless `vela-server` omits them.
 
 /// Lists previously connected SSH hosts newest-first, including whether each password is stored in Keychain.
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 pub fn ssh_hosts_list(ctx: &AppCtx) -> Result<Vec<crate::ssh_remote::SshHostInfo>, String> {
     let id = app_identifier(ctx);
     // Release the database lock before potentially slow per-host Keychain reads.
@@ -987,17 +987,17 @@ pub fn ssh_hosts_list(ctx: &AppCtx) -> Result<Vec<crate::ssh_remote::SshHostInfo
 }
 
 /// Forgets a host by deleting its history row and remembered Keychain password.
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 pub fn ssh_host_forget(ctx: &AppCtx, target: &str) -> Result<(), String> {
     crate::ssh_remote::delete_password(&app_identifier(ctx), "ssh", target);
     let conn = ctx.db().conn.lock().unwrap();
     repo::delete_ssh_host(&conn, target)
 }
 
-// Paired-URL history and remembered login passwords, also desktop-only because remote web UI cannot open remotes.
+// Paired-URL history and remembered login passwords, shared by GUI and Electron sidecar.
 
 /// Recent paired-URL entry returned to the frontend, including whether its login password is in Keychain.
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UrlHostInfo {
@@ -1008,7 +1008,7 @@ pub struct UrlHostInfo {
 }
 
 /// Lists opened pairing URLs newest-first with remembered-password status.
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 pub fn url_hosts_list(ctx: &AppCtx) -> Result<Vec<UrlHostInfo>, String> {
     let id = app_identifier(ctx);
     let urls = {
@@ -1025,7 +1025,7 @@ pub fn url_hosts_list(ctx: &AppCtx) -> Result<Vec<UrlHostInfo>, String> {
 }
 
 /// Reads a pairing URL's remembered password for automatic login, returning None when absent.
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 pub fn url_host_password(ctx: &AppCtx, url: &str) -> Option<String> {
     crate::ssh_remote::load_password(&app_identifier(ctx), "url", url)
 }
@@ -1033,7 +1033,7 @@ pub fn url_host_password(ctx: &AppCtx, url: &str) -> Option<String> {
 /// Records a successfully opened pairing URL. If `remember` and a password are provided, store it only in the
 /// `{identifier}.url` Keychain service, never the database. A successful connection with `remember=false` removes
 /// any existing password, matching the frontend's restored checkbox semantics.
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 pub fn url_host_record(
     ctx: &AppCtx,
     url: &str,
@@ -1059,11 +1059,192 @@ pub fn url_host_record(
 }
 
 /// Forgets a pairing URL by deleting its history and remembered Keychain password.
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "sidecar"))]
 pub fn url_host_forget(ctx: &AppCtx, url: &str) -> Result<(), String> {
     crate::ssh_remote::delete_password(&app_identifier(ctx), "url", url);
     let conn = ctx.db().conn.lock().unwrap();
     repo::delete_url_host(&conn, url)
+}
+
+#[cfg(any(feature = "gui", feature = "sidecar"))]
+fn parse_pairing_endpoint(pairing_url: &str) -> Result<(String, u16, String), String> {
+    let remote: url::Url = pairing_url
+        .trim()
+        .parse()
+        .map_err(|e| format!("Invalid pairing link: {e}"))?;
+    let host = remote
+        .host_str()
+        .ok_or("Pairing link is missing a hostname")?
+        .to_string();
+    let port = remote
+        .port_or_known_default()
+        .ok_or("Pairing link is missing a port")?;
+    let fragment = remote.fragment().unwrap_or("").to_string();
+    Ok((host, port, fragment))
+}
+
+/// Probe a pairing URL's remote TLS certificate fingerprint against SQLite TOFU state (used by
+/// the Electron sidecar; Tauri GUI calls its own async wrapper in `commands.rs`).
+#[cfg(any(feature = "gui", feature = "sidecar"))]
+pub fn probe_remote_fingerprint(ctx: &AppCtx, pairing_url: &str) -> Result<serde_json::Value, String> {
+    let (host, port, _) = parse_pairing_endpoint(pairing_url)?;
+    let fingerprint = crate::web::tunnel::probe_fingerprint(&host, port)?;
+    let host_port = format!("{host}:{port}");
+    let status = {
+        let conn = ctx.db().conn.lock().unwrap();
+        match repo::get_url_host_key(&conn, &host_port)? {
+            None => crate::ssh_remote::HostKeyStatus::New,
+            Some(fp) if fp == fingerprint => crate::ssh_remote::HostKeyStatus::Known,
+            Some(_) => crate::ssh_remote::HostKeyStatus::Changed,
+        }
+    };
+    Ok(serde_json::json!({
+        "status": status,
+        "fingerprint": fingerprint,
+    }))
+}
+
+/// Store a user-confirmed TLS fingerprint for a pairing URL endpoint.
+#[cfg(any(feature = "gui", feature = "sidecar"))]
+pub fn url_trust_fingerprint(ctx: &AppCtx, pairing_url: &str, fingerprint: &str) -> Result<(), String> {
+    let (host, port, _) = parse_pairing_endpoint(pairing_url)?;
+    let host_port = format!("{host}:{port}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let conn = ctx.db().conn.lock().unwrap();
+    repo::upsert_url_host_key(&conn, &host_port, fingerprint, now)
+}
+
+/// Ensure a local loopback TLS-stripping tunnel for a pairing URL and return its local URL for
+/// the Electron shell to open in a dedicated remote window.
+#[cfg(any(feature = "gui", feature = "sidecar"))]
+pub fn url_tunnel_ensure(pairing_url: &str) -> Result<serde_json::Value, String> {
+    let (host, port, fragment) = parse_pairing_endpoint(pairing_url)?;
+    if !fragment.starts_with("pair=") {
+        return Err("Pairing link is missing the #pair=… part".to_string());
+    }
+    let display_addr = format!("{host}:{port}");
+    let local_port = crate::web::tunnel::ensure(host, port)?;
+    Ok(serde_json::json!({
+        "localPort": local_port,
+        "displayAddr": display_addr,
+        "url": format!("http://127.0.0.1:{local_port}/#{fragment}"),
+    }))
+}
+
+/// Run the full SSH connect pipeline from the local sidecar (for Electron shells), returning the
+/// local forwarding port and one-time auto-login credentials so Electron can open the window.
+#[cfg(any(feature = "gui", feature = "sidecar"))]
+pub fn ssh_connect_prepare(
+    ctx: &AppCtx,
+    host: &str,
+    password: Option<&str>,
+    remember: bool,
+    shared_db: bool,
+    mirror: bool,
+    connect_id: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let data_dir = ctx.data_dir()?;
+    let identifier = app_identifier(ctx);
+    let _cancel_token = crate::connect_cancel::register(connect_id.map(str::to_owned));
+    let _cancel_scope = _cancel_token.handle().enter();
+
+    let typed_pw = password.map(str::to_string).filter(|p| !p.is_empty());
+    let saved_pw = if typed_pw.is_none() {
+        crate::ssh_remote::load_password(&identifier, "ssh", host)
+    } else {
+        None
+    };
+
+    let progress_ctx = ctx.clone();
+    let progress = |stage: &str, percent: Option<u8>| {
+        progress_ctx.emit(
+            "ssh://progress",
+            serde_json::json!({ "stage": stage, "percent": percent }),
+        );
+    };
+
+    let res = if let Some(ref pw) = typed_pw {
+        let r = crate::ssh_remote::connect(
+            &data_dir,
+            host,
+            crate::ssh_remote::SshAuth::Password(pw.clone()),
+            shared_db,
+            mirror,
+            &progress,
+        )?;
+        if remember {
+            crate::ssh_remote::store_password(&identifier, "ssh", host, pw);
+        }
+        r
+    } else {
+        match crate::ssh_remote::connect(
+            &data_dir,
+            host,
+            crate::ssh_remote::SshAuth::Auto,
+            shared_db,
+            mirror,
+            &progress,
+        ) {
+            Ok(r) => r,
+            Err(e) if e.contains(crate::ssh_remote::AUTH_REQUIRED_TAG) => {
+                if let Some(pw) = saved_pw {
+                    match crate::ssh_remote::connect(
+                        &data_dir,
+                        host,
+                        crate::ssh_remote::SshAuth::Password(pw),
+                        shared_db,
+                        mirror,
+                        &progress,
+                    ) {
+                        Ok(r) => r,
+                        Err(e2) => {
+                            crate::ssh_remote::delete_password(&identifier, "ssh", host);
+                            return Err(format!("{}{e2}", crate::ssh_remote::AUTH_REQUIRED_TAG));
+                        }
+                    }
+                } else {
+                    return Err(e);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    };
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    {
+        let conn = ctx.db().conn.lock().unwrap();
+        let _ = repo::upsert_ssh_host(&conn, host, now, shared_db, mirror);
+    }
+
+    let watch_ctx = ctx.clone();
+    let ports_ctx = ctx.clone();
+    let session_tun = res.session.clone();
+    crate::ssh_remote::watch_tunnel(
+        host.to_string(),
+        res.session.clone(),
+        identifier,
+        res.local_port,
+        move |state| {
+            watch_ctx.emit(
+                "ssh://tunnel-state",
+                serde_json::json!({ "session": session_tun, "state": state }),
+            );
+        },
+        move |snapshot| {
+            ports_ctx.emit(
+                "ssh://ports-state",
+                serde_json::to_value(snapshot).unwrap_or(serde_json::Value::Null),
+            );
+        },
+    );
+
+    serde_json::to_value(&res).map_err(|e| format!("Failed to serialize SSH result: {e}"))
 }
 
 // Session content: search, transcripts, and usage.

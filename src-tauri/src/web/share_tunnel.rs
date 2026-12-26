@@ -207,7 +207,7 @@ async fn connect_once(
             .parse()
             .map_err(|_| "invalid device token".to_string())?,
     );
-    let (socket, _) = tokio_tungstenite::connect_async(request)
+    let socket = crate::net_proxy::connect_websocket(request)
         .await
         .map_err(|e| format!("cannot reach the account service: {e}"))?;
     let _connected = ConnectedGuard::enter(app);

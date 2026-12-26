@@ -60,6 +60,20 @@ pub struct RusshTransport {
     user_forwards: Mutex<HashMap<u16, JoinHandle<()>>>,
 }
 
+/// Preferred algorithms for `russh` connections: negotiate post-auth `zlib@openssh.com` or standard `zlib`
+/// ahead of `none` so forwarded WebSocket JSON and PTY output are compressed over slow VPN links.
+/// (`russh::Preferred::COMPRESSED` in russh 0.62 still lists `NONE` first, so order it explicitly here.)
+fn compressed_preferred() -> russh::Preferred {
+    russh::Preferred {
+        compression: std::borrow::Cow::Borrowed(&[
+            russh::compression::ZLIB_LEGACY,
+            russh::compression::ZLIB,
+            russh::compression::NONE,
+        ]),
+        ..russh::Preferred::DEFAULT
+    }
+}
+
 impl RusshTransport {
     /// Connect and authenticate after trust_host has stored the host key. `Auto` tries unencrypted
     /// default keys; `Password` uses password plus keyboard-interactive fallback. Rejected public-key
@@ -93,7 +107,9 @@ impl RusshTransport {
 
         let config = Arc::new(client::Config {
             inactivity_timeout: Some(Duration::from_secs(3600)),
-            keepalive_interval: Some(Duration::from_secs(30)),
+            keepalive_interval: Some(Duration::from_secs(15)),
+            keepalive_max: 3,
+            preferred: compressed_preferred(),
             ..Default::default()
         });
 
@@ -355,7 +371,10 @@ impl SshTransport for RusshTransport {
 
     fn open_forward(&self, rport: u16) -> Result<u16, String> {
         let lport = pick_local_port(&self.orig_host)?;
+        self.open_forward_on(rport, lport)
+    }
 
+    fn open_forward_on(&self, rport: u16, lport: u16) -> Result<u16, String> {
         let listener = self
             .rt
             .block_on(async { TcpListener::bind(("127.0.0.1", lport)).await })
@@ -369,6 +388,16 @@ impl SshTransport for RusshTransport {
             return Err(e);
         }
         Ok(lport)
+    }
+
+    fn is_alive(&self) -> bool {
+        if self.handle.is_closed() {
+            return false;
+        }
+        match self.forwards.lock() {
+            Ok(tasks) => !tasks.is_empty() && tasks.iter().all(|t| !t.is_finished()),
+            Err(_) => false,
+        }
     }
 
     fn open_user_forward(&self, rport: u16, preferred_lport: Option<u16>) -> Result<u16, String> {
@@ -430,5 +459,23 @@ impl SshTransport for RusshTransport {
 
     fn session(&self) -> &str {
         &self.session_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compressed_preferred_prioritizes_zlib_before_none() {
+        let pref = compressed_preferred();
+        assert_eq!(
+            pref.compression.as_ref(),
+            &[
+                russh::compression::ZLIB_LEGACY,
+                russh::compression::ZLIB,
+                russh::compression::NONE,
+            ]
+        );
     }
 }

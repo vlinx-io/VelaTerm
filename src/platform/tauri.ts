@@ -199,16 +199,34 @@ const clipboard: ClipboardCapability = {
     return "";
   },
   async readImageBytes() {
-    if (!env.isTauri) return null;
-    await ensureClipboardResponsive();
-    const { invoke } = await import("@tauri-apps/api/core");
-    const raw = await invoke<ArrayBuffer>("clipboard_read_image");
-    const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
-    if (!bytes.byteLength) return null;
-    return { bytes, mime: detectImageMime(bytes) };
+    if (env.isTauri) {
+      await ensureClipboardResponsive();
+      const { invoke } = await import("@tauri-apps/api/core");
+      const raw = await invoke<ArrayBuffer>("clipboard_read_image");
+      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+      if (!bytes.byteLength) return null;
+      return { bytes, mime: detectImageMime(bytes) };
+    }
+    if (!env.isRemoteWindow) return null;
+    // Remote windows have clipboard-manager:allow-read-image via runtime capability, so read RGBA and
+    // encode to PNG bytes for the uploadImage WebSocket path.
+    const image = await clipboard.readImage();
+    if (!image || !image.width || !image.height || image.rgba.length !== image.width * image.height * 4) {
+      return null;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(image.rgba), image.width, image.height), 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) return null;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return bytes.byteLength ? { bytes, mime: "image/png" } : null;
   },
   async readImage() {
-    if (!env.isTauri) return null;
+    if (!env.isTauri && !env.isRemoteWindow) return null;
     await ensureClipboardResponsive();
     const { readImage } = await import("@tauri-apps/plugin-clipboard-manager");
     const image = await readImage();

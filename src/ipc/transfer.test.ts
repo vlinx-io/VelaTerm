@@ -19,11 +19,13 @@ import { invoke, invokeNative } from "./transport";
 import {
   cancelTransfer,
   clearFinishedTransfers,
+  collectDroppedUploadEntries,
   getTransfers,
   startDownload,
   startUpload,
   subscribeTransfers,
   TRANSFER_CHUNK,
+  uploadDirectoryTree,
 } from "./transfer";
 
 /** Files present on the fake server, keyed by absolute path. */
@@ -432,5 +434,126 @@ describe("startDownload", () => {
         : original(cmd, args),
     );
     await expect(startDownload("/srv/proj/missing.bin")).rejects.toThrow("metadata");
+  });
+});
+
+describe("folder drag-drop upload", () => {
+  it("recursively collects directories and nested files via webkitGetAsEntry", async () => {
+    const nestedFile = fakeFile("app.ts", makeBytes(16));
+    const rootFile = fakeFile("README.md", makeBytes(8));
+    const subDirEntry = {
+      isFile: false,
+      isDirectory: true,
+      name: "src",
+      createReader: () => {
+        let done = false;
+        return {
+          readEntries: (ok: (entries: unknown[]) => void) => {
+            if (done) {
+              ok([]);
+              return;
+            }
+            done = true;
+            ok([
+              {
+                isFile: true,
+                isDirectory: false,
+                name: "app.ts",
+                file: (cb: (f: File) => void) => cb(nestedFile),
+              },
+            ]);
+          },
+        };
+      },
+    };
+    const rootDirEntry = {
+      isFile: false,
+      isDirectory: true,
+      name: "demo",
+      createReader: () => {
+        let done = false;
+        return {
+          readEntries: (ok: (entries: unknown[]) => void) => {
+            if (done) {
+              ok([]);
+              return;
+            }
+            done = true;
+            ok([
+              subDirEntry,
+              {
+                isFile: true,
+                isDirectory: false,
+                name: "README.md",
+                file: (cb: (f: File) => void) => cb(rootFile),
+              },
+            ]);
+          },
+        };
+      },
+    };
+    const fakeTransfer = {
+      items: [{ kind: "file", webkitGetAsEntry: () => rootDirEntry }],
+      files: [],
+    } as unknown as DataTransfer;
+
+    const collected = await collectDroppedUploadEntries(fakeTransfer);
+    expect(collected.dirs).toEqual(["demo", "demo/src"]);
+    expect(collected.files.map((item) => [item.relativePath, item.file.name])).toEqual([
+      ["demo/src/app.ts", "app.ts"],
+      ["demo/README.md", "README.md"],
+    ]);
+  });
+
+  it("creates nested directories before uploading files in uploadDirectoryTree", async () => {
+    const createdDirs: string[] = [];
+    const original = vi.mocked(invoke).mockImplementation((cmd, args) => {
+      calls.push(cmd);
+      if (cmd === "create_dir") {
+        createdDirs.push((args as { path: string }).path);
+        return Promise.resolve(null) as Promise<never>;
+      }
+      return mockDefaultInvoke(cmd, args);
+    });
+    function mockDefaultInvoke(cmd: string, args?: Record<string, unknown>) {
+      const a = (args ?? {}) as Record<string, never>;
+      const path = a.path as unknown as string;
+      switch (cmd) {
+        case "list_dir":
+          return Promise.resolve([]) as Promise<never>;
+        case "write_file_chunk": {
+          const offset = a.offset as unknown as number;
+          const chunk = b64ToBytes(a.bytesB64 as unknown as string);
+          const cur = offset === 0 ? new Uint8Array(0) : (disk.get(path) ?? new Uint8Array(0));
+          const next = new Uint8Array(cur.length + chunk.length);
+          next.set(cur);
+          next.set(chunk, cur.length);
+          disk.set(path, next);
+          return Promise.resolve(next.length) as Promise<never>;
+        }
+        case "rename_path": {
+          disk.set(a.to as unknown as string, disk.get(a.from as unknown as string)!);
+          disk.delete(a.from as unknown as string);
+          return Promise.resolve(null) as Promise<never>;
+        }
+        default:
+          return Promise.reject(new Error(`unexpected command ${cmd}`));
+      }
+    }
+    void original;
+
+    const uploaded = await uploadDirectoryTree(
+      "/srv/proj",
+      ["demo/src", "demo"],
+      [
+        { file: fakeFile("index.ts", makeBytes(32)), relativePath: "demo/src/index.ts" },
+        { file: fakeFile("README.md", makeBytes(12)), relativePath: "demo/README.md" },
+      ],
+    );
+
+    expect(uploaded).toBe(true);
+    expect(createdDirs).toEqual(["/srv/proj/demo", "/srv/proj/demo/src"]);
+    expect(disk.get("/srv/proj/demo/README.md")?.length).toBe(12);
+    expect(disk.get("/srv/proj/demo/src/index.ts")?.length).toBe(32);
   });
 });

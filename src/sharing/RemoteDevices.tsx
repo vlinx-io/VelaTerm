@@ -48,7 +48,7 @@ export function RemoteDevices({onClose}: {onClose: () => void}) {
       // The workspace grant lets the desktop ask for full access first; the host decides and the window falls
       // back to conversations when this device is not approved there.
       const fullGrantId = d.access.find(scope => scope.scope === "machine")?.id;
-      void invoke<OpenResult | undefined>("open_account_remote_window", {deviceId:d.id, fullGrantId}).then(result => {
+      void invoke<OpenResult | undefined>("open_account_remote_window", {deviceId:d.id, deviceName:d.name, fullGrantId}).then(result => {
         if (result?.approval === "pending" && result.fingerprint) setNotice({kind:"pending", command:`vela-server devices approve ${result.fingerprint}`});
         else if (result?.hostVersion) setNotice({kind:"version", version:result.hostVersion});
         else onClose();

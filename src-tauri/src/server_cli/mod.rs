@@ -8,6 +8,7 @@ pub mod daemon;
 pub mod doctor;
 pub mod output;
 pub mod pairing;
+pub mod plugin;
 pub mod qr;
 pub mod service;
 pub mod update;
@@ -252,6 +253,7 @@ fn execute(cli: Cli, env_password: Option<String>) -> Result<(), String> {
             }
             ConfigAction::Reset { key } => config::reset(&data_dir, region_override, &key, out),
         },
+        Some(Commands::Plugin { action }) => plugin::run(&data_dir, region_override, action, out),
         Some(Commands::Doctor) => doctor::run(&data_dir, region_override, out),
         Some(Commands::Update { version, check }) => {
             update::run(&data_dir, region_override, version.as_deref(), check, out)
@@ -1019,17 +1021,21 @@ fn uninstall_cmd(
     let exe = std::env::current_exe()
         .and_then(|p| p.canonicalize().or_else(|_| Ok(p)))
         .map_err(|e| format!("cannot locate vela-server executable: {e}"))?;
-    let npm_pkg = update::detect_npm_package(&exe);
+    let managed = update::detect_managed_install(&exe);
 
     if !yes {
-        let prompt = match (&npm_pkg, purge) {
-            (Some(pkg), true) => format!(
-                "Stop vela-server, remove its OS service, AND permanently delete data directory {}? (Remove the npm package separately with `npm uninstall -g {pkg}`.)",
-                data_dir.display()
+        let prompt = match (&managed, purge) {
+            (Some(mgr), true) => format!(
+                "Stop vela-server, remove its OS service, AND permanently delete data directory {}? (Remove the {} package separately with `{}`.)",
+                data_dir.display(),
+                mgr.manager(),
+                mgr.uninstall_command()
             ),
-            (Some(pkg), false) => format!(
-                "Stop vela-server and remove its OS service? (Data directory {} will be kept; remove the npm package with `npm uninstall -g {pkg}`.)",
-                data_dir.display()
+            (Some(mgr), false) => format!(
+                "Stop vela-server and remove its OS service? (Data directory {} will be kept; remove the {} package with `{}`.)",
+                data_dir.display(),
+                mgr.manager(),
+                mgr.uninstall_command()
             ),
             (None, true) => format!(
                 "Uninstall vela-server ({}) AND permanently delete data directory {}?",
@@ -1057,7 +1063,7 @@ fn uninstall_cmd(
     let _ = daemon::stop_daemon(data_dir, true, Duration::from_secs(10), quiet);
 
     let mut removed_binary = false;
-    if npm_pkg.is_none() {
+    if managed.is_none() {
         // Remove `~/.local/bin/vela-server` only when it is a symlink targeting this executable.
         if let Some(home) = crate::host::home_dir() {
             let link = home.join(".local").join("bin").join("vela-server");
@@ -1117,15 +1123,17 @@ fn uninstall_cmd(
             "purgedDataDir": purged_data,
             "dataDir": data_dir.to_string_lossy(),
         });
-        if let Some(ref pkg) = npm_pkg {
-            payload["managedBy"] = json!("npm");
-            payload["uninstallCommand"] = json!(format!("npm uninstall -g {pkg}"));
+        if let Some(ref mgr) = managed {
+            payload["managedBy"] = json!(mgr.manager());
+            payload["uninstallCommand"] = json!(mgr.uninstall_command());
         }
         return print_json(&payload);
     }
-    if let Some(pkg) = npm_pkg {
+    if let Some(mgr) = managed {
         out.say(&format!(
-            "Stopped daemon and removed service. This installation is managed by npm; remove the package with:\n  npm uninstall -g {pkg}"
+            "Stopped daemon and removed service. This installation is managed by {}; remove the package with:\n  {}",
+            mgr.manager(),
+            mgr.uninstall_command()
         ));
     } else if removed_binary {
         out.say(&format!("Removed vela-server binary at {}.", exe.display()));

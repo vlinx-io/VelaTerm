@@ -62,9 +62,12 @@ const state = {
   restarts: 0,
   /** @type {BrowserWindow | null} */
   win: null,
-  /** Open account Remote windows; they close with the application, so the quit confirmation mentions them. */
+  /** Open remote windows (account Remote, SSH, paired URL); they close with the application, so the quit confirmation mentions them. */
   /** @type {Set<BrowserWindow>} */
   remoteWindows: new Set(),
+  /** Per-remote-window init data keyed by webContents.id; autologin is consumed on first read while remote identity persists across reloads. */
+  /** @type {Map<number, { remote: Record<string, unknown> | null, autologin: Record<string, unknown> | null, defaults: Record<string, string> | null }>} */
+  remoteWindowInitData: new Map(),
   /** Per-window base titles and pending counts driving window titles and the summed Dock badge. */
   /** @type {Map<BrowserWindow, { baseTitle: string, count: number }>} */
   windowBadges: new Map(),
@@ -1054,7 +1057,66 @@ function registerNativeIpc() {
     state.pendingServiceRestartNotice = false;
     return pending;
   });
-  ipcMain.handle("vlx:account:remote", async (event, url) => {
+  ipcMain.on("vlx:remote:initData", (event) => {
+    const entry = state.remoteWindowInitData.get(event.sender.id);
+    if (!entry) {
+      event.returnValue = null;
+      return;
+    }
+    // Hand out the one-shot auto-login credential once, while keeping remote identity for page reloads.
+    const payload = { remote: entry.remote, autologin: entry.autologin, defaults: entry.defaults };
+    entry.autologin = null;
+    event.returnValue = payload;
+  });
+  ipcMain.handle("vlx:remote:openWindow", async (event, opts) => {
+    if (event.sender !== state.win?.webContents) throw new Error("Invalid Remote window request");
+    let target;
+    try { target = new URL(String(opts?.url ?? "")); } catch { throw new Error("Invalid Remote URL"); }
+    // Restrict this bridge strictly to local loopback tunnel/proxy endpoints owned by the sidecar.
+    if (target.protocol !== "http:" || target.hostname !== LOOPBACK) {
+      throw new Error("Remote window URL must target local loopback");
+    }
+    const display = screen.getDisplayMatching(state.win.getBounds());
+    const layout = windowLayout.windowOptions(windowPolicy, display.workArea);
+    const title =
+      typeof opts?.title === "string" && opts.title.trim() ? opts.title.trim() : "VelaTerm · Remote";
+    const win = new BrowserWindow({
+      ...layout,
+      icon: windowIcon(),
+      title,
+      backgroundColor: "#1e1e1e",
+      webPreferences: {
+        preload: path.join(__dirname, "remote-preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    const wcId = win.webContents.id;
+    const remote = opts?.remote && typeof opts.remote === "object" ? opts.remote : null;
+    const autologin = opts?.autologin && typeof opts.autologin === "object" ? opts.autologin : null;
+    const defaults = opts?.defaults && typeof opts.defaults === "object" ? opts.defaults : null;
+    const sshHost = typeof opts?.sshHost === "string" && opts.sshHost ? opts.sshHost : null;
+    const sshSession = typeof opts?.sshSession === "string" && opts.sshSession ? opts.sshSession : null;
+    const proxyId = typeof opts?.proxyId === "string" && opts.proxyId ? opts.proxyId : null;
+    state.remoteWindows.add(win);
+    state.remoteWindowInitData.set(wcId, { remote, autologin, defaults });
+    win.on("closed", () => {
+      state.remoteWindows.delete(win);
+      state.remoteWindowInitData.delete(wcId);
+      if (state.win && !state.win.isDestroyed() && ((sshHost && sshSession) || proxyId)) {
+        state.win.webContents.send("vlx:remote:closed", {
+          ...(sshHost && sshSession ? { sshHost, sshSession } : {}),
+          ...(proxyId ? { proxyId } : {}),
+        });
+      }
+    });
+    win.setMenuBarVisibility(false);
+    win.webContents.setUserAgent(win.webContents.getUserAgent().replace(/\s*Electron\/\S+/, ""));
+    guardAppNavigation(win.webContents, false);
+    await win.loadURL(target.href);
+  });
+  ipcMain.handle("vlx:account:remote", async (event, url, deviceName) => {
     if (event.sender !== state.win?.webContents) throw new Error("Invalid Remote window request");
     let target;
     try { target = new URL(String(url)); } catch { throw new Error("Invalid Remote URL"); }
@@ -1065,8 +1127,10 @@ function registerNativeIpc() {
     // for this app's own window.
     const display = screen.getDisplayMatching(state.win.getBounds());
     const layout = windowLayout.windowOptions(windowPolicy, display.workArea);
+    const trimmedName = typeof deviceName === "string" ? deviceName.trim() : "";
+    const title = trimmedName ? `VelaTerm · Remote: ${trimmedName}` : "VelaTerm · Remote";
     const win = new BrowserWindow({...layout,icon:windowIcon(),
-      title:"VelaTerm · Remote", webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true}});
+      title, webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true}});
     state.remoteWindows.add(win);
     win.on("closed", () => state.remoteWindows.delete(win));
     win.setMenuBarVisibility(false);

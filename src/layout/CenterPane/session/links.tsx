@@ -7,6 +7,7 @@ import { isClaudeArtifactUrl } from "../../../ipc/browserUrl";
 import { safeError } from "../../../ipc/diagnosticSafety";
 
 import { platform } from "../../../platform";
+import { portsSupported, resolveRemoteUrlWithAutoForward } from "../../../remote/ports/portsClient";
 import { useTermStore } from "../../../store/termStore";
 
 /** Resolve relative transcript links against the session, including panes that are not focused. */
@@ -104,11 +105,18 @@ export function SessionLink({ href, children }: { href: string; children: ReactN
     setError(null);
     if (target.kind === "file") {
       useTermStore.getState().openDocTab(target.path);
-    } else {
+    } else if (!portsSupported) {
       void platform.opener.openExternal(target.url).catch((err: unknown) => {
         console.warn("[links] failed to open external link", safeError(err));
         setError(t("share.openLinkFailed"));
       });
+    } else {
+      void resolveRemoteUrlWithAutoForward(target.url)
+        .then((resolved) => platform.opener.openExternal(resolved))
+        .catch((err: unknown) => {
+          console.warn("[links] failed to open external link", safeError(err));
+          setError(t("share.openLinkFailed"));
+        });
     }
   };
   return <>

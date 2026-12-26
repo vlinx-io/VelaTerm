@@ -126,6 +126,58 @@ impl PluginManager {
         }
     }
 
+    /// Load `registry.json` and plugin manifests into memory without spawning backend sidecars.
+    /// Used by short-lived `vela-server plugin` CLI subcommands so they exit cleanly without orphans.
+    pub fn load_metadata_only(&self, app: &AppCtx) {
+        let Ok(data_dir) = app.data_dir() else {
+            return;
+        };
+        let Ok(reg) = registry::load_registry(&data_dir) else {
+            return;
+        };
+        let mut inner = self.inner.lock().unwrap();
+        inner.plugins.clear();
+        for (id, rec) in reg.plugins {
+            let rev = next_revision(&mut inner);
+            let root = PathBuf::from(&rec.path);
+            match PluginManifest::load_from_dir(&root) {
+                Ok(manifest) => {
+                    let status = if rec.enabled {
+                        PluginRuntimeStatus::Stopped
+                    } else {
+                        PluginRuntimeStatus::Disabled
+                    };
+                    inner.plugins.insert(
+                        id,
+                        LoadedPlugin {
+                            record: rec,
+                            manifest: Some(manifest),
+                            process: None,
+                            status,
+                            last_error: None,
+                            host_token: None,
+                            revision: rev,
+                        },
+                    );
+                }
+                Err(err) => {
+                    inner.plugins.insert(
+                        id,
+                        LoadedPlugin {
+                            record: rec,
+                            manifest: None,
+                            process: None,
+                            status: PluginRuntimeStatus::Error,
+                            last_error: Some(err),
+                            host_token: None,
+                            revision: rev,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     /// Load `registry.json`, synchronize shims/skills, and spawn enabled plugin sidecars asynchronously.
     pub fn start(&self, app: AppCtx) {
         if !host_enabled() {
@@ -379,7 +431,7 @@ impl PluginManager {
             if !entry.record.enabled {
                 return Err(format!("Plugin '{plugin_id}' is disabled."));
             }
-            if origin == CallOrigin::Remote
+            if origin.is_remote()
                 && entry
                     .manifest
                     .as_ref()
@@ -403,7 +455,7 @@ impl PluginManager {
                 "args": args,
                 "origin": match origin {
                     CallOrigin::Local => "local",
-                    CallOrigin::Remote => "remote",
+                    CallOrigin::RemoteAdmin | CallOrigin::Remote => "remote",
                 },
             }),
             Duration::from_secs(120),
@@ -873,7 +925,7 @@ pub fn dispatch(
             serde_json::to_value(list).map_err(|e| e.to_string())
         }
         "plugin_capabilities" => Ok(json!({
-            "editable": origin != CallOrigin::Remote,
+            "editable": origin.can_manage_workspace_config(),
         })),
         "plugin_read_asset" => {
             let plugin_id = str_arg(args, "pluginId")?;

@@ -12,6 +12,7 @@
 //! Tauri main window, and Tauri remote-connection windows).
 
 import { useSyncExternalStore } from "react";
+import { pushSetting } from "../ipc/settingsSync";
 // The unified environment view rather than named exports: test doubles provide the `env` object, and a
 // missing extra export must not break module loading for pages that never zoom.
 import { env } from "./env";
@@ -96,6 +97,7 @@ export function setUiZoom(value: number): void {
   } catch {
     /* Ignore unavailable localStorage; the level still applies for this run. */
   }
+  pushSetting(STORAGE_KEY, String(next));
   for (const fn of listeners) fn();
   void applyNative(next).catch((e) => console.warn("[ui-zoom] apply failed", e));
 }
