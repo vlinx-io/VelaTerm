@@ -2,7 +2,7 @@
 
 Name:           vela-server
 Version:        0.3.11
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Headless server and CLI daemon for VelaTerm
 
 # Project code is MIT; vendored crates use permissive/dual OSI licenses.
@@ -34,6 +34,10 @@ VelaTerm remote terminal sessions, PTY multiplexing, and AI coding agents.
 if [ -d vendor ] && [ ! -d src-tauri/vendor ]; then
   mv vendor src-tauri/vendor
 fi
+
+# Remove stray executable bits on vendored Rust sources so brp-mangle-shebangs
+# does not mistake `#![allow(...)]` attributes for script shebangs.
+find src-tauri/vendor -type f -name '*.rs' -exec chmod 0644 {} +
 
 mkdir -p src-tauri/.cargo
 cat > src-tauri/.cargo/config.toml <<'EOF'
@@ -85,6 +89,9 @@ export CARGO_HOME="$PWD/.cargo-home"
 %{_datadir}/fish/vendor_completions.d/vela-server.fish
 
 %changelog
+* Sat Dec 26 2026 VLINX Software <release@velaterm.com> - 0.3.11-3
+- Clear stray executable bits on vendored .rs files so brp-mangle-shebangs succeeds
+
 * Sat Dec 26 2026 VLINX Software <release@velaterm.com> - 0.3.11-2
 - Run cargo build inside src-tauri so vendored config is picked up and keep debuginfo for rpmbuild
 
