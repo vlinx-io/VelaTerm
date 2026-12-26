@@ -2,7 +2,7 @@
 
 Name:           vela-server
 Version:        0.3.11
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Headless server and CLI daemon for VelaTerm
 
 # Project code is MIT; vendored crates use permissive/dual OSI licenses.
@@ -18,6 +18,7 @@ ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo >= 1.80
 BuildRequires:  rust >= 1.80
 BuildRequires:  gcc
+BuildRequires:  gcc-c++
 BuildRequires:  pkgconfig
 BuildRequires:  systemd-rpm-macros
 
@@ -48,13 +49,16 @@ mkdir -p dist
 
 %build
 export CARGO_HOME="$PWD/.cargo-home"
+export CARGO_PROFILE_RELEASE_STRIP=none
 export RUSTFLAGS="-C opt-level=3 -C debuginfo=2"
-cargo build \
-  --release \
-  --offline \
-  --locked \
-  --no-default-features \
-  --manifest-path src-tauri/Cargo.toml
+(
+  cd src-tauri
+  cargo build \
+    --release \
+    --offline \
+    --locked \
+    --no-default-features
+)
 
 %install
 install -D -m 0755 src-tauri/target/release/velaterm %{buildroot}%{_bindir}/vela-server
@@ -81,5 +85,8 @@ export CARGO_HOME="$PWD/.cargo-home"
 %{_datadir}/fish/vendor_completions.d/vela-server.fish
 
 %changelog
+* Sat Dec 26 2026 VLINX Software <release@velaterm.com> - 0.3.11-2
+- Run cargo build inside src-tauri so vendored config is picked up and keep debuginfo for rpmbuild
+
 * Fri Dec 25 2026 VLINX Software <release@velaterm.com> - 0.3.11-1
 - Initial Fedora/EPEL source package for vela-server 0.3.11

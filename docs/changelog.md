@@ -1,11 +1,24 @@
 # Changelog
 
-> Created: 2026-07-09 16:10 · Updated: 2026-12-20
+> Created: 2026-07-09 16:10 · Updated: 2026-12-26
 
 All notable changes to VelaTerm are documented here, newest first.
 v0.1.91 is the first public release; earlier version numbers were internal iterations and are not covered.
 
 ---
+
+## v0.3.12 — 2026-12-26
+
+- 🌐 Overhauled remote workspaces across SSH, URL, and same-account Remote access with stable ports, native SSH and URL windows on Linux desktop, independent local appearance and zoom preferences without repeating onboarding, `ProxyJump` and recursive `~/.ssh/config` `Include` support, automatic port-forwarding recovery and `localhost` link forwarding, and a close-window confirmation dialog for active remote sessions.
+- 📂 Added recursive folder drag-and-drop upload, streaming ZIP directory downloads, automatic upload when dropping non-image files into remote conversations, incremental terminal reconnects, passwordless `#pair=` link detection, and remote plugin management via Settings and `vela-server plugin`.
+- 📱 Upgraded the Mobile App to v0.1.4 with signed incremental OTA updates, background keep-alive and persistent iOS storage, Mainland China (`velaterm.cn`) support, in-app Ed25519 SSH key generation and import, camera and photo attachments with draft preservation, mobile task and global search sheets, foldable and tablet split layouts, unified diffs, and touch terminal pinch-to-zoom and find.
+- 🐧 Added official signed APT (Debian/Ubuntu) and YUM/DNF (RHEL/Fedora) repositories alongside `.deb` and `.rpm` desktop packages for both `velaterm` and `vela-server`, with `vela-server update` and `doctor` recognizing package-manager installs automatically.
+- 🗂️ Added a chronological session list view to each sidebar pane with Pending sessions pinned at the top and two-step archive/delete confirmation, freed title space from hidden row actions while keeping status badges aligned, and stopped the first click in Projects from scrolling back to the active session.
+- ✨ Added Claude Code prompt suggestions in both plain and Markdown conversation editors with a toggle in Settings, and surfaced newly released local Claude Code CLI models in the model picker right away with deduplicated snapshots and live refresh.
+- 🔗 Added Open in VelaTerm to the right-click menu on conversation links so files open directly in built-in document and media tabs (matching `vopen`) and web URLs open in the built-in browser tab on desktop.
+- 💬 Added one-click stop-and-retry when a conversation message fails due to a lingering agent process, synced Codex conversation read state with the Codex app server, and improved streaming performance on long replies with incremental text updates.
+- 🧩 Expanded the plugin host API with agent catalog, model listing, and session stop controls alongside a unified read-only security audit permission policy across Antigravity, Claude, Codex, OpenCode, and ZCode.
+- 🧭 Replaced the orchestration standing-by hourglass with a clean pause icon, added fast localized hover tooltips to status indicators across the sidebar and tab bar, and removed the Game Center entry from the activity bar.
 
 ## v0.3.11 — 2026-12-20
 

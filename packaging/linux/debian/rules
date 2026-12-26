@@ -13,12 +13,11 @@ override_dh_auto_configure:
 	fi
 
 override_dh_auto_build:
-	cargo build \
+	cd src-tauri && cargo build \
 		--release \
 		--offline \
 		--locked \
-		--no-default-features \
-		--manifest-path src-tauri/Cargo.toml
+		--no-default-features
 
 override_dh_auto_test:
 	src-tauri/target/release/velaterm --version

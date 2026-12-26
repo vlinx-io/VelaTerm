@@ -1,6 +1,6 @@
 {
   "name": "@velaterm/server",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "description": "Headless daemon and CLI for VelaTerm remote sessions and AI coding agents",
   "license": "MIT",
   "author": "VLINX Software",
