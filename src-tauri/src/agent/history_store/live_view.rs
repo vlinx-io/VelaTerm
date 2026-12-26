@@ -175,6 +175,22 @@ pub fn head(app:&AppCtx,session:&str,state:&Live) -> Result<Option<Value>,String
     Ok(Some(page))
 }
 
+/// Non-blocking pre-launch history page for the initial startup `reset` event.
+///
+/// Returns `(Some(page), true)` when the index has already reached the launch cut, `(Some(page), false)`
+/// when a partial scan already has rows in memory to keep the view populated while indexing finishes,
+/// or `(None, false)` when no pre-cut rows have been indexed yet.
+pub fn startup_head(app:&AppCtx,session:&str,state:&Live) -> Result<(Option<Value>,bool),String> {
+    let full=api::prepare(app,session)?;
+    let mut page=full.before_process(&state.cut)?.page_with(None,None,None,true)?;
+    let complete=page["indexing"]!=true || page["coverage"]=="error";
+    let has_rows=page["rows"].as_array().is_some_and(|rows|!rows.is_empty());
+    if !complete && !has_rows {return Ok((None,false));}
+    let base=page["knownRows"].as_i64().unwrap_or(0);shift(&mut page,base,&full.generation);
+    page["historyGeneration"]=json!(full.generation);
+    Ok((Some(page),complete))
+}
+
 /// Put a history page in front of the timeline's newest window, within one page of bytes. The
 /// history rows go only when that window already reaches the first live row.
 pub fn compose(head:&Value,live_rows:Vec<Value>,live_positions:serde_json::Map<String,Value>,timeline_complete:bool,row_protocol:u8) -> Result<Value,String> {

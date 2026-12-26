@@ -470,10 +470,17 @@ fn journal_path(app: &AppCtx, kind: SessionKind, native: &str) -> Option<PathBuf
 }
 
 /// Show the recorded conversation while the agent replays it, so a resumed view does not go blank.
+/// When the native recording exceeds the single-read budget and a launch cut is available, switch
+/// the process to paged history instead of leaving an empty timeline.
 pub(super) fn prefill(app: &AppCtx, proc: &Arc<ChatProcess>, native: &str) {
     let rows = match wire::replay(app.data_dir().ok().as_deref(), proc.kind, native) {
         Ok(rows) => rows,
-        Err(_) => return,
+        Err(err) => {
+            if err.starts_with("detail_requires_paging:") && proc.history_cut.is_some() {
+                proc.history_paged.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
     };
     proc.timeline.lock().unwrap().replace_all(rows);
 }
@@ -615,6 +622,7 @@ fn handle_response(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: 
                 // The recorded conversation is gone for good: stop expecting its id so the replacement the
                 // agent opens next passes the identity guard (and still claims its own writer lease).
                 *proc.expected_native.lock().unwrap() = None;
+                proc.history_paged.store(false, Ordering::Relaxed);
                 emit(app, session_id, json!({"type":"error","message":format!(
                     "{} could not reopen that conversation; a new one has been started. Earlier messages stay in this view.",
                     wire::label(proc.kind))}));
@@ -872,6 +880,17 @@ fn finish_replay(proc: &Arc<ChatProcess>) {
         let lines = journal_with_turn_ends(&lines, &durations);
         (replay.rows, lines, state.journal.clone(), state.startup_prompt.clone())
     };
+    if proc.history_paged.load(Ordering::Relaxed) {
+        // Earlier rows are already served from `history_store` up to the pre-launch cut; only keep
+        // a prompt accepted during startup on the live timeline so the replay cannot duplicate them.
+        if let Some(prompt) = startup_prompt {
+            let mut timeline = proc.timeline.lock().unwrap();
+            if timeline.get(&prompt.id).is_none() {
+                timeline.upsert(super::user_row(prompt.id, &prompt.text, prompt.images, Some(prompt.sent_at as i64)));
+            }
+        }
+        return;
+    }
     let mut rows = rows;
     super::super::shell::map_replayed_rows(&mut rows);
     if let Some(prompt) = startup_prompt {
@@ -7021,6 +7040,34 @@ while True:
         assert!(matches!(&replayed[1], ChatRow::Assistant { text, .. } if text == "Readiness analysis finished."));
         assert!(matches!(&replayed[2], ChatRow::User { text, .. } if text == "Follow up"));
         assert!(matches!(&replayed[3], ChatRow::Error { message, .. } if message == "INTERNAL (code 500): Internal error encountered."));
+    }
+
+    #[test]
+    fn paged_antigravity_history_does_not_duplicate_rows_when_legacy_agent_falls_back_to_session_load() {
+        let app = ctx("acp-paged-load-no-dup");
+        let (proc, mut agent) = wired(SessionKind::Antigravity);
+        proc.ready.store(false, Ordering::Relaxed);
+        proc.history_paged.store(true, Ordering::Relaxed);
+        app.chat().sessions.lock().unwrap().insert("s".into(), proc.clone());
+
+        bootstrap(&app, &proc, Some("s1"), Some("/w"), None);
+        let init = written(&mut agent);
+        // Legacy agent without `sessionCapabilities.resume` falls back to `session/load`.
+        reply(&app, &proc, &init, json!({"agentCapabilities": {"loadSession": true}}));
+        let load = written(&mut agent);
+        assert_eq!(load["method"], "session/load");
+
+        // Queue a startup prompt while `session/load` streams historical chunks.
+        app.chat()
+            .send_identified(&app, "s", "New follow-up", vec![], "queue", None)
+            .unwrap();
+        notify(&app, &proc, json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "Old turn"}}));
+        notify(&app, &proc, json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Old reply"}}));
+        reply(&app, &proc, &load, json!({"sessionId": "s1"}));
+
+        let live_rows = proc.timeline.lock().unwrap().rows.clone();
+        assert_eq!(live_rows.len(), 1, "replayed pre-cut turns must not duplicate paged history on the live timeline");
+        assert!(matches!(&live_rows[0], ChatRow::User { text, .. } if text == "New follow-up"));
     }
 
     #[test]

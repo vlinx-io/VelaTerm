@@ -2505,11 +2505,24 @@ impl ChatManager {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
+        let inherited_paged_cut = self.sessions.lock().unwrap().get(session_id).and_then(|previous| {
+            (previous.kind == kind
+                && previous.auth_restart.load(Ordering::Relaxed)
+                && previous.history_paged.load(Ordering::Relaxed))
+                .then(|| previous.history_cut.clone())
+                .flatten()
+        });
+        let inherit_paged = inherited_paged_cut.is_some();
         // Sizes only, taken before the agent can append: everything past them is this process's own.
         // A fork writes a new recording, so it has no earlier offset to cut at.
-        // ACP agents replay their history through `session/load` instead of a recording offset.
-        let history_cut=resume.filter(|_| !fork && !acp_protocol::supported(kind))
-            .and_then(|id|crate::agent::history_store::api::ProcessCut::capture(kind,id));
+        // ACP agents other than Antigravity replay their history through `session/load` instead of a
+        // recording offset; Antigravity resumes without replay and pages from its cut when its native
+        // transcript exceeds the in-memory prefill budget.
+        let history_cut = inherited_paged_cut.or_else(|| {
+            resume
+                .filter(|_| !fork && (!acp_protocol::supported(kind) || kind == SessionKind::Antigravity))
+                .and_then(|id| crate::agent::history_store::api::ProcessCut::capture(kind, id))
+        });
         let mut child = match cmd.spawn() {
             Ok(child) => child,
             Err(error) => { owner.retire(app,session_id); return Err(spawn_failure(kind,bin,cwd,&error)); }
@@ -2546,7 +2559,7 @@ impl ChatManager {
             timeline: Mutex::new(Timeline::default()),
             permissions: Mutex::new(HashMap::new()),
             history_cut,
-            history_paged:AtomicBool::new(false),
+            history_paged:AtomicBool::new(inherit_paged),
             codex_client_ids:kind==SessionKind::Codex && codex_identity::supported(bin),
             codex_pending_user_ids:Mutex::new(HashMap::new()),
             commands: Mutex::new(Vec::new()),
@@ -2627,10 +2640,12 @@ impl ChatManager {
             reap_timeout_override: Mutex::new(None),
         });
 
-        if let Some(native) = resume.filter(|_| acp_protocol::supported(kind)) {
-            acp::prefill(app, &proc, native);
-        } else if let Some(native) = resume.filter(|_| kind == SessionKind::Zcode && !fork) {
-            zcode::prefill(&proc, native);
+        if !inherit_paged {
+            if let Some(native) = resume.filter(|_| acp_protocol::supported(kind)) {
+                acp::prefill(app, &proc, native);
+            } else if let Some(native) = resume.filter(|_| kind == SessionKind::Zcode && !fork) {
+                zcode::prefill(&proc, native);
+            }
         }
 
         let restored_auth = self.sessions.lock().unwrap().get(session_id)
@@ -2641,7 +2656,31 @@ impl ChatManager {
             .unwrap()
             .insert(session_id.to_string(), proc.clone());
 
-        emit(app, session_id, reset_event(&proc));
+        let mut need_paged_announce = false;
+        if let Some(live) = self.paged_history(session_id) {
+            match crate::agent::history_store::live_view::startup_head(app, session_id, &live) {
+                Ok((Some(head), complete)) => {
+                    match paged_timeline_event(&proc, &head, "reset") {
+                        Ok(event) => emit(app, session_id, event),
+                        Err(message) => {
+                            emit(app, session_id, reset_event(&proc));
+                            emit(app, session_id, json!({"type":"historyReadError","message":message}));
+                        }
+                    }
+                    need_paged_announce = !complete;
+                }
+                Ok((None, _)) => {
+                    emit(app, session_id, reset_event(&proc));
+                    need_paged_announce = true;
+                }
+                Err(message) => {
+                    emit(app, session_id, reset_event(&proc));
+                    emit(app, session_id, json!({"type":"historyReadError","message":message}));
+                }
+            }
+        } else {
+            emit(app, session_id, reset_event(&proc));
+        }
         if restored_auth {
             emit_extras(app, session_id, &proc);
             emit_queue(app, session_id, &proc);
@@ -2725,10 +2764,15 @@ impl ChatManager {
             }
             _ => unreachable!(),
         }
-        // ZCode delivers its own history through its subscription, and ACP through `session/load`, which the
-        // handshake already asked for; replaying the store too would draw it twice.
-        if let Some(native)=resume.filter(|_| kind != SessionKind::Zcode && !acp_protocol::supported(kind)) {
-            spawn_history_restore(app.clone(),session_id.into(),proc.clone(),native.into());
+        // ZCode delivers its own history through its subscription, and ACP through `session/load` (or
+        // `acp::prefill` / `startup_head` for Antigravity); replaying the store too would draw it twice.
+        if need_paged_announce {
+            let (app, sid, proc) = (app.clone(), session_id.to_string(), proc.clone());
+            std::thread::spawn(move || announce_paged_history(&app, &sid, &proc));
+        } else if !inherit_paged {
+            if let Some(native)=resume.filter(|_| kind != SessionKind::Zcode && !acp_protocol::supported(kind)) {
+                spawn_history_restore(app.clone(),session_id.into(),proc.clone(),native.into());
+            }
         }
         Ok(())
     }
@@ -5594,28 +5638,41 @@ fn announce_paged_history(app:&AppCtx,session:&str,proc:&Arc<ChatProcess>) {
     };
     let _callback=proc.callbacks.read().unwrap();
     if proc.released.load(Ordering::Relaxed) || !app.chat().owns_process(session,proc) {return;}
-    // Hold the timeline while the reset is built and sent: a row update emitted in between would
-    // carry a newer revision, and the client would then discard this reset as stale.
+    // Emit `replaceRows` rather than `reset` so an already-running turn keeps its active clock,
+    // queued follow-ups, permissions, capabilities, and extras while the history page settles in front.
+    match paged_timeline_event(proc,&head,"replaceRows") {
+        Ok(event)=>emit(app,session,event),
+        Err(message)=>emit(app,session,json!({"type":"historyReadError","message":message})),
+    }
+}
+
+/// Build a `"reset"` or `"replaceRows"` event that places a paged `head` in front of the live timeline
+/// while holding the timeline lock so concurrent row updates cannot overtake its revision.
+fn paged_timeline_event(proc:&ChatProcess,head:&Value,event_type:&str) -> Result<Value,String> {
     let mut timeline=proc.timeline.lock().unwrap();
+    timeline.reset_flushed();
     timeline.revision+=1;
-    let start=timeline.rows.len().saturating_sub(SNAPSHOT_PAGE_ROWS);
+    let start=bounded_window_start(&timeline.rows,timeline.rows.len());
     let rows=&timeline.rows[start..];
     let wire=timeline.wire_window(rows);
     let first=rows.len()-wire.len();
     let positions=wire.iter().enumerate().filter_map(|(offset,row)|row["id"].as_str()
         .map(|id|(id.to_owned(),json!(start+first+offset)))).collect::<serde_json::Map<_,_>>();
     let complete=start+first==0;
-    let row_protocol=1;
     let window_protocol=proc.protocol_version();
-    match crate::agent::history_store::live_view::compose(&head,wire,positions,complete,row_protocol) {
-        Ok(value)=>emit(app,session,json!({"type":"reset","epoch":proc.started_at,"revision":timeline.revision,
-            // Messages recorded before the launch come first on the rail.
-            "userMessages":head["userMessages"].as_array().cloned().unwrap_or_default().into_iter()
-                .chain(super::user_messages::outline(&timeline.rows).into_iter().filter_map(|message|serde_json::to_value(message).ok())).collect::<Vec<_>>(),
-            "rows":value["rows"],"protocolVersion":window_protocol,
-            "positions":value["positions"],"hasMore":value["hasMore"]})),
-        Err(message)=>emit(app,session,json!({"type":"historyReadError","message":message})),
-    }
+    let value=crate::agent::history_store::live_view::compose(head,wire,positions,complete,1)?;
+    Ok(json!({
+        "type":event_type,
+        "epoch":proc.started_at,
+        "revision":timeline.revision,
+        // Messages recorded before the launch come first on the rail.
+        "userMessages":head["userMessages"].as_array().cloned().unwrap_or_default().into_iter()
+            .chain(super::user_messages::outline(&timeline.rows).into_iter().filter_map(|message|serde_json::to_value(message).ok())).collect::<Vec<_>>(),
+        "rows":value["rows"],
+        "protocolVersion":window_protocol,
+        "positions":value["positions"],
+        "hasMore":value["hasMore"],
+    }))
 }
 
 /// One bounded piece of a waiting message's text, so a long draft is read without a page-sized frame.
@@ -11204,6 +11261,176 @@ mod tests {
         assert_eq!(rows.last().unwrap()["id"], "acp-u89");
         assert_eq!(history["hasMore"], true);
         assert_ne!(history.get("protocolVersion").and_then(|v| v.as_u64()), Some(2));
+    }
+
+    #[test]
+    fn antigravity_large_transcript_pages_history_across_prefill_live_turns_and_snapshots() {
+        struct BrainCleanup {
+            conv_id: String,
+            dir: std::path::PathBuf,
+        }
+        impl Drop for BrainCleanup {
+            fn drop(&mut self) {
+                crate::agent::antigravity::set_test_system_dir(&self.conv_id, None);
+                let _ = std::fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        let app = ctx("agy-large-paged-history");
+        let conv_id = format!("test-agy-large-{}", uuid::Uuid::new_v4());
+        let brain_dir = std::env::temp_dir().join(&conv_id);
+        let sys_dir = brain_dir.join(".system_generated");
+        crate::agent::antigravity::set_test_system_dir(&conv_id, Some(sys_dir.clone()));
+        let _cleanup = BrainCleanup { conv_id: conv_id.clone(), dir: brain_dir };
+        let logs_dir = sys_dir.join("logs");
+        std::fs::create_dir_all(&logs_dir).unwrap();
+        let transcript_path = logs_dir.join("transcript_full.jsonl");
+
+        // Exceed `PAGE_BYTES * 64` (32 MiB) so `acp::prefill` hits `detail_requires_paging:`.
+        {
+            use std::io::{BufWriter, Write};
+            let mut writer = BufWriter::new(std::fs::File::create(&transcript_path).unwrap());
+            let payload = "x".repeat(1024 * 1024);
+            for idx in 0..34 {
+                writeln!(
+                    writer,
+                    "{}",
+                    json!({
+                        "step_index": idx * 2,
+                        "type": "USER_INPUT",
+                        "content": format!("<USER_REQUEST>Historical prompt {idx}</USER_REQUEST>\n<ADDITIONAL_METADATA>{payload}</ADDITIONAL_METADATA>")
+                    })
+                )
+                .unwrap();
+                writeln!(
+                    writer,
+                    "{}",
+                    json!({
+                        "step_index": idx * 2 + 1,
+                        "type": "PLANNER_RESPONSE",
+                        "status": "DONE",
+                        "content": format!("Historical answer {idx}")
+                    })
+                )
+                .unwrap();
+            }
+            writer.flush().unwrap();
+        }
+        assert!(
+            std::fs::metadata(&transcript_path).unwrap().len()
+                > (crate::agent::history_store::limits::PAGE_BYTES as u64) * 64
+        );
+
+        let session = {
+            let conn = app.db().conn.lock().unwrap();
+            let project = crate::db::repo::create_virtual_project(&conn, "test").unwrap();
+            let group = crate::db::repo::create_group(&conn, &project.id, None, "Default").unwrap();
+            let s = crate::db::repo::create_session(
+                &conn,
+                &project.id,
+                Some(&group.id),
+                "Large Antigravity",
+                SessionKind::Antigravity,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            crate::db::repo::set_agent_session_id(&conn, &s.id, &conv_id, SessionKind::Antigravity).unwrap();
+            s
+        };
+
+        // Warm the idle v2 index the same way opening the pane before sending does.
+        loop {
+            let idle = crate::web::dispatch::dispatch(
+                &app,
+                "chat_snapshot",
+                &json!({ "sessionId": session.id, "preferBounded": true }),
+                crate::pty::manager::DESKTOP_SOURCE,
+                crate::web::dispatch::CallOrigin::Local,
+            )
+            .unwrap();
+            assert_eq!(idle["protocolVersion"], 2);
+            if idle["indexing"] != true {
+                assert!(!idle["rows"].as_array().unwrap().is_empty());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+
+        // Capture the launch cut and run `acp::prefill`, which must switch the process to paged v2.
+        let mut proc = inert_process(SessionKind::Antigravity);
+        Arc::get_mut(&mut proc).unwrap().history_cut =
+            crate::agent::history_store::api::ProcessCut::capture(SessionKind::Antigravity, &conv_id);
+        *proc.agent_session_id.lock().unwrap() = Some(conv_id.clone());
+        acp::prefill(&app, &proc, &conv_id);
+        assert!(
+            proc.history_paged.load(Ordering::Relaxed),
+            "oversized Antigravity transcript must enable paged history instead of silently dropping history"
+        );
+        app.chat().sessions.lock().unwrap().insert(session.id.clone(), proc.clone());
+
+        // Startup reset immediately carries the pre-launch history rows without a blank gap.
+        let live = app.chat().paged_history(&session.id).expect("paged history active");
+        let (head, complete) =
+            crate::agent::history_store::live_view::startup_head(&app, &session.id, &live).unwrap();
+        assert!(complete);
+        let reset = paged_timeline_event(&proc, &head.unwrap(), "reset").unwrap();
+        assert_eq!(reset["type"], "reset");
+        assert_eq!(reset["protocolVersion"], 2);
+        let reset_rows = reset["rows"].as_array().unwrap();
+        assert!(
+            reset_rows.iter().any(|r| r["text"] == "Historical answer 33"),
+            "initial startup reset must include pre-launch history"
+        );
+
+        // Sending a new prompt appends after the paged history rather than hiding earlier turns.
+        proc.timeline.lock().unwrap().upsert(ChatRow::User {
+            id: "live-u1".into(),
+            text: "Continue pushing forward!".into(),
+            images: vec![],
+            at: Some(1_700_000_000_000),
+        });
+        let running_snap = crate::web::dispatch::dispatch(
+            &app,
+            "chat_snapshot",
+            &json!({ "sessionId": session.id, "preferBounded": true, "protocolVersion": 2 }),
+            crate::pty::manager::DESKTOP_SOURCE,
+            crate::web::dispatch::CallOrigin::Local,
+        )
+        .unwrap();
+        assert_eq!(running_snap["protocolVersion"], 2);
+        let snap_rows = running_snap["rows"].as_array().unwrap();
+        assert_eq!(snap_rows.last().unwrap()["id"], "live-u1");
+        assert!(
+            snap_rows.iter().any(|r| r["text"] == "Historical answer 33"),
+            "running snapshot must keep pre-launch history above the new prompt"
+        );
+        assert_eq!(running_snap["hasMore"], true);
+
+        // Paging backwards from the oldest visible row loads earlier pre-launch turns.
+        let oldest_visible = snap_rows[0]["id"].as_str().unwrap().to_string();
+        let older_page = crate::web::dispatch::dispatch(
+            &app,
+            "chat_snapshot",
+            &json!({
+                "sessionId": session.id,
+                "preferBounded": true,
+                "protocolVersion": 2,
+                "window": { "before": oldest_visible, "epoch": proc.started_at },
+            }),
+            crate::pty::manager::DESKTOP_SOURCE,
+            crate::web::dispatch::CallOrigin::Local,
+        )
+        .unwrap();
+        assert_eq!(older_page["protocolVersion"], 2);
+        assert_eq!(older_page["pageKind"], "history");
+        assert!(
+            older_page["rows"].as_array().unwrap().iter().any(|r| r["text"] == "Historical prompt 0"),
+            "older pre-launch history must remain pageable while the process is running"
+        );
     }
 
     /// A client away for a long time owes more than one response carries, by row count or by bytes.

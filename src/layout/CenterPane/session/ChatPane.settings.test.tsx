@@ -357,6 +357,92 @@ it("downgrades off idle v2 paging and loads earlier live ACP messages after rese
   expect(historyCalls[1]?.window).toEqual({ before: "acp-u1", epoch: 7, historyOnly: false });
 });
 
+it("keeps v2 paged history and active turn state when a large Antigravity session starts and settles background pages", async () => {
+  snapshotOverrides = {
+    protocolVersion: 2,
+    historyGeneration: "agy-gen",
+    readJobId: "index:agy",
+    coverage: "partial",
+    indexing: true,
+    hasMore: true,
+    hasNewer: false,
+    rows: [{ kind: "assistant", id: "agy-h-10", text: "Partial indexed history", streaming: false, detailProtocol: 2, historyGeneration: "agy-gen" }],
+  };
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  const historyCalls: Array<Record<string, unknown>> = [];
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    const record = (args ?? {}) as Record<string, unknown>;
+    const before = (record.window as { before?: string } | undefined)?.before;
+    if (command === "chat_snapshot" && before) {
+      historyCalls.push(record);
+      return Promise.resolve({
+        protocolVersion: 2,
+        historyGeneration: "agy-gen",
+        submissionReceipts: true,
+        running: true,
+        model: "old-model",
+        mode: "default",
+        queue: [],
+        permissions: [],
+        commands: [],
+        configKeys: [],
+        pageKind: "history",
+        startedAt: 9,
+        hasNewer: false,
+        hasMore: false,
+        rows: [{ kind: "user", id: "agy-h-1", text: "Earliest paged prompt", detailProtocol: 2, historyGeneration: "agy-gen" }],
+      }) as Promise<never>;
+    }
+    return previous(command, args);
+  });
+  const view = await mountPane("antigravity");
+  await screen.findByText("Partial indexed history");
+
+  // Startup emits a v2 reset with partial rows, user sends a prompt and starts a turn, then background indexing settles via replaceRows.
+  act(() => {
+    eventCallback({
+      type: "reset",
+      protocolVersion: 2,
+      epoch: 9,
+      revision: 1,
+      hasMore: true,
+      positions: { "agy-h-10": -1 },
+      rows: [{ kind: "assistant", id: "agy-h-10", text: "Partial indexed history", streaming: false, detailProtocol: 2, historyGeneration: "agy-gen" }],
+    });
+    eventCallback({ type: "turnStarted", startedAt: Date.now() - 7000 });
+    eventCallback({
+      type: "rows",
+      protocolVersion: 2,
+      epoch: 9,
+      revision: 2,
+      positions: { "live-u1": 0 },
+      rows: [{ kind: "user", id: "live-u1", text: "Continue pushing forward!", detailProtocol: 1 }],
+    });
+    eventCallback({
+      type: "replaceRows",
+      protocolVersion: 2,
+      epoch: 9,
+      revision: 3,
+      hasMore: true,
+      positions: { "agy-h-33": -1, "live-u1": 0 },
+      rows: [
+        { kind: "assistant", id: "agy-h-33", text: "Latest pre-launch answer", streaming: false, detailProtocol: 2, historyGeneration: "agy-gen" },
+        { kind: "user", id: "live-u1", text: "Continue pushing forward!", detailProtocol: 1 },
+      ],
+    });
+  });
+
+  await screen.findByText("Latest pre-launch answer");
+  await screen.findByText("Continue pushing forward!");
+  expect(screen.getByText(/Working/)).toBeTruthy();
+
+  fireEvent.click(view.container.querySelector(".sv-history-more")!);
+  await screen.findByText("Earliest paged prompt");
+  expect(historyCalls).toHaveLength(1);
+  expect(historyCalls[0]?.protocolVersion).toBe(2);
+  expect(historyCalls[0]?.historyGeneration).toBe("agy-gen");
+});
+
 it("keeps the running model visible on discovery failure and restores choices after retry", async () => {
   const previous = vi.mocked(invoke).getMockImplementation()!;
   let failModels = true;

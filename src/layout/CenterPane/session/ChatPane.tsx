@@ -991,7 +991,8 @@ export function ChatPane({
           downgradeFromIdleV2(event.protocolVersion);
           setUserMessages(event.userMessages ?? []);
           {
-            const window = snapshotRef.current?.protocolVersion === 2
+            const nextProtocol = event.protocolVersion ?? snapshotRef.current?.protocolVersion;
+            const window = nextProtocol === 2
               ? limitHistoryWindow(event.rows, "newer", windowOptionsFor(event.rows))
               : undefined;
             const nextRows = window?.rows ?? event.rows;
@@ -1000,16 +1001,18 @@ export function ChatPane({
             setRows(nextRows);
             setHasMore(nextHasMore);
             setHasNewer(nextHasNewer);
-            if (snapshotRef.current) {
+            const historyGen = nextRows.find(row => row.historyGeneration)?.historyGeneration ?? snapshotRef.current?.historyGeneration;
+            if (snapshotRef.current || nextProtocol === 2) {
               snapshotRef.current = {
-                ...snapshotRef.current,
+                ...(snapshotRef.current ?? { running: true, queue: [], permissions: [], commands: [], configKeys: [] }),
+                ...(historyGen !== undefined ? { historyGeneration: historyGen } : {}),
                 userMessages: event.userMessages ?? [],
                 rows: nextRows,
                 hasMore: nextHasMore,
                 hasNewer: nextHasNewer,
-                rowsRevision: event.revision ?? snapshotRef.current.rowsRevision,
+                rowsRevision: event.revision ?? snapshotRef.current?.rowsRevision,
                 ...(event.epoch !== undefined ? { startedAt: event.epoch } : {}),
-                ...(event.protocolVersion !== undefined ? { protocolVersion: event.protocolVersion } : {}),
+                ...(nextProtocol !== undefined ? { protocolVersion: nextProtocol } : {}),
               };
             }
             if (event.protocolVersion !== undefined) setProtocolVersion(event.protocolVersion);
@@ -1031,7 +1034,8 @@ export function ChatPane({
           setUserMessages(event.userMessages ?? []);
           versions.queue = 0;
           {
-            const window = snapshotRef.current?.protocolVersion === 2
+            const nextProtocol = event.protocolVersion ?? snapshotRef.current?.protocolVersion;
+            const window = nextProtocol === 2
               ? limitHistoryWindow(event.rows ?? [], "newer", windowOptionsFor(event.rows ?? []))
               : undefined;
             const nextRows = window?.rows ?? event.rows ?? [];
@@ -1041,8 +1045,20 @@ export function ChatPane({
             setHasMore(nextHasMore);
             setHasNewer(nextHasNewer);
             setQueue([]);
-            snapshotRef.current = snapshotRef.current?.protocolVersion === 2
-              ? { ...snapshotRef.current, userMessages: event.userMessages ?? [], rows: nextRows, queue: [], hasMore: nextHasMore, hasNewer: nextHasNewer, startedAt: event.epoch, rowsRevision: event.revision }
+            const historyGen = nextRows.find(row => row.historyGeneration)?.historyGeneration ?? snapshotRef.current?.historyGeneration;
+            snapshotRef.current = nextProtocol === 2
+              ? {
+                  ...(snapshotRef.current ?? { running: true, permissions: [], commands: [], configKeys: [] }),
+                  protocolVersion: 2,
+                  ...(historyGen !== undefined ? { historyGeneration: historyGen } : {}),
+                  userMessages: event.userMessages ?? [],
+                  rows: nextRows,
+                  queue: [],
+                  hasMore: nextHasMore,
+                  hasNewer: nextHasNewer,
+                  startedAt: event.epoch,
+                  rowsRevision: event.revision,
+                }
               : undefined;
             if (event.protocolVersion !== undefined) setProtocolVersion(event.protocolVersion);
           }

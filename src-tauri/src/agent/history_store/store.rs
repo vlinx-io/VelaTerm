@@ -462,7 +462,13 @@ impl Store {
         let hasher=if tail {None} else {Some(std::rc::Rc::new(std::cell::RefCell::new(BlockHasher::resume(&source.index,&mut file,start)?)))};
         file.seek(SeekFrom::Start(start)).map_err(|e|e.to_string())?;
         let validation=file.try_clone().map_err(|e|e.to_string())?;
-        let scan_file=std::cell::RefCell::new(file.try_clone().map_err(|e|e.to_string())?);
+        // Open an independent file description rather than `try_clone()`: `dup()` shares the kernel
+        // file offset, so `Scanned::raw` seeking on a truncated field would move `file` underneath `Projector`.
+        let independent=File::open(&source.segment.path).map_err(|e|format!("History source is unavailable: {e}"))?;
+        if source::identity(&independent.metadata().map_err(|e|e.to_string())?)!=stamp.identity {
+            return Err("source_changed: history source was replaced before scanning".into());
+        }
+        let scan_file=std::cell::RefCell::new(independent);
         let reader=Hashing {file:&mut file,hasher:hasher.clone(),cancel};
         let mut parser=Projector::for_history(reader.take(limit-start), start, kind);
         let mut gaps=false;let mut checkpoints=Vec::new();let mut published=start;let mut checked=start;
