@@ -1,0 +1,35 @@
+%define _binary_payload w2.xzdio
+%define _source_payload w2.xzdio
+%define debug_package %{nil}
+%define __strip /bin/true
+%define __os_install_post %{nil}
+
+Name:           vela-server
+Version:        @VERSION@
+Release:        1
+Summary:        Headless server and CLI daemon for VelaTerm
+License:        MIT
+URL:            https://velaterm.com/docs/vela-server
+Vendor:         VLINX Software
+Packager:       VLINX Software <release@velaterm.com>
+AutoReqProv:    no
+Requires:       ca-certificates
+
+%description
+Headless server and CLI daemon for VelaTerm remote sessions, terminal
+multiplexing, and AI coding agents.
+
+%install
+install -D -m 0755 @BIN_PATH@ %{buildroot}/usr/bin/vela-server
+install -D -m 0644 @SERVICE_PATH@ %{buildroot}/usr/lib/systemd/user/vela-server.service
+install -D -m 0644 @BASH_COMP@ %{buildroot}/usr/share/bash-completion/completions/vela-server
+install -D -m 0644 @ZSH_COMP@ %{buildroot}/usr/share/zsh/site-functions/_vela-server
+install -D -m 0644 @FISH_COMP@ %{buildroot}/usr/share/fish/vendor_completions.d/vela-server.fish
+
+%files
+%defattr(-,root,root,-)
+/usr/bin/vela-server
+/usr/lib/systemd/user/vela-server.service
+/usr/share/bash-completion/completions/vela-server
+/usr/share/zsh/site-functions/_vela-server
+/usr/share/fish/vendor_completions.d/vela-server.fish

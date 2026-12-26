@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.velaterm.VelaTerm</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>VelaTerm</name>
+  <summary>Multi-session terminal manager and AI coding agent workspace</summary>
+  <developer id="com.velaterm">
+    <name>VLINX Software</name>
+  </developer>
+  <description>
+    <p>
+      VelaTerm is a multi-session terminal multiplexer and AI coding agent workspace
+      built for developers running parallel terminals and coding agents across local
+      and remote machines.
+    </p>
+    <ul>
+      <li>Organize sessions in a persistent project, group, and session tree with split panes</li>
+      <li>Track live status, permissions, and transcripts for Claude Code, Codex, Antigravity, OpenCode, and other CLI agents</li>
+      <li>Isolate parallel tasks with built-in Git worktree spawning and diff review</li>
+      <li>Connect to remote Linux, macOS, and WSL hosts over SSH or encrypted remote relay</li>
+      <li>Open Markdown notes, source files, and documentation tabs alongside terminal sessions</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.velaterm.VelaTerm.desktop</launchable>
+  <url type="homepage">https://velaterm.com</url>
+  <url type="bugtracker">https://github.com/vlinx-io/VelaTerm/issues</url>
+  <url type="vcs-browser">https://github.com/vlinx-io/VelaTerm</url>
+  <url type="help">https://velaterm.com/docs</url>
+  <categories>
+    <category>Development</category>
+    <category>System</category>
+    <category>TerminalEmulator</category>
+  </categories>
+  <keywords>
+    <keyword>terminal</keyword>
+    <keyword>ssh</keyword>
+    <keyword>multiplexer</keyword>
+    <keyword>ai</keyword>
+    <keyword>agent</keyword>
+    <keyword>developer</keyword>
+  </keywords>
+  <screenshots>
+    <screenshot type="default">
+      <caption>VelaTerm multi-session workspace with project tree and terminal panes</caption>
+      <image>https://raw.githubusercontent.com/vlinx-io/VelaTerm/main/docs/assets/velaterm-intro-cover-3a-equation-en.jpg</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.3.11" date="2026-12-20">
+      <url type="details">https://velaterm.com/docs/changelog</url>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1" />
+</component>

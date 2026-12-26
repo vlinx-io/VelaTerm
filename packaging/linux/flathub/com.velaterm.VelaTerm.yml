@@ -1,0 +1,58 @@
+app-id: com.velaterm.VelaTerm
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '24.08'
+command: velaterm
+separate-locales: false
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.freedesktop.secrets
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+
+modules:
+  - name: velaterm
+    buildsystem: simple
+    build-commands:
+      - |
+        ar x velaterm.deb
+        tar -xf data.tar.*
+        install -dm755 /app/velaterm
+        cp -a opt/VelaTerm/. /app/velaterm/
+        chmod 755 /app/velaterm/velaterm /app/velaterm/resources/velaterm
+        install -Dm755 velaterm.sh /app/bin/velaterm
+        install -Dm644 com.velaterm.VelaTerm.desktop /app/share/applications/com.velaterm.VelaTerm.desktop
+        install -Dm644 com.velaterm.VelaTerm.metainfo.xml /app/share/metainfo/com.velaterm.VelaTerm.metainfo.xml
+        install -Dm644 usr/share/icons/hicolor/128x128/apps/velaterm.png /app/share/icons/hicolor/128x128/apps/com.velaterm.VelaTerm.png
+        if [ -f usr/share/icons/hicolor/512x512/apps/velaterm.png ]; then
+          install -Dm644 usr/share/icons/hicolor/512x512/apps/velaterm.png /app/share/icons/hicolor/512x512/apps/com.velaterm.VelaTerm.png
+        fi
+    sources:
+      - type: file
+        only-arches:
+          - x86_64
+        url: https://dl.velaterm.com/0.3.11/velaterm_0.3.11_amd64.deb
+        sha256: eb4ee4adf904fcbc1526d92cf3308fbcf730672dbd07792a24805ccbc76166cc
+        dest-filename: velaterm.deb
+      - type: file
+        only-arches:
+          - aarch64
+        url: https://dl.velaterm.com/0.3.11/velaterm_0.3.11_arm64.deb
+        sha256: 886c44b26991c4f9aec412605235b1c51223fb8f593bfb7cc6e03ea218268a04
+        dest-filename: velaterm.deb
+      - type: file
+        path: velaterm.sh
+      - type: file
+        path: com.velaterm.VelaTerm.desktop
+      - type: file
+        path: com.velaterm.VelaTerm.metainfo.xml

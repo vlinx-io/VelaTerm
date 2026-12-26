@@ -1,0 +1,14 @@
+[Unit]
+Description=VelaTerm Server Daemon
+Documentation=https://velaterm.com/docs/vela-server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/vela-server daemon run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

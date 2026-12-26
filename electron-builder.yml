@@ -16,6 +16,8 @@ appId: io.vlinx.vlxterm.electron
 # Use the distinct name VelaTerm-Electron so it can coexist with the Tauri VelaTerm.app in ~/Soft (see scripts/release.sh).
 productName: VelaTerm-Electron
 copyright: Copyright © VLINX Software
+extraMetadata:
+  homepage: https://velaterm.com
 
 directories:
   output: dist-electron
@@ -104,15 +106,35 @@ win:
     - nsis
 
 # Linux ships this edition as its only desktop app. scripts/release.sh overrides the product name, executable
-# name and artifact name so the AppImage keeps the name, file name and data directory of the Tauri AppImage
-# it replaces. Its backend is the `sidecar` build of velaterm (no WebKitGTK). electron-builder's AppRun adds
-# --no-sandbox by itself where unprivileged user namespaces are unavailable (for example Ubuntu 24.04).
+# name and AppImage artifact name so the AppImage keeps the name, file name and data directory of the Tauri
+# AppImage it replaces. Its backend is the `sidecar` build of velaterm (no WebKitGTK). AppImage's AppRun adds
+# --no-sandbox where unprivileged user namespaces are unavailable, while .deb/.rpm packages rely on system
+# installation under /opt/VelaTerm with package-manager upgrades via APT and YUM/DNF repositories.
 linux:
   icon: src-tauri/icons/icon.png
   category: Development
+  maintainer: VLINX Software <release@velaterm.com>
+  vendor: VLINX Software
   synopsis: Terminal and AI agent session manager
+  description: Multi-session terminal manager and AI coding agent workspace for Linux.
+  desktop:
+    entry:
+      Name: VelaTerm
+      Comment: Terminal and AI agent session manager
+      Categories: Development;System;TerminalEmulator;
+      StartupWMClass: velaterm
   target:
     - AppImage
+
+deb:
+  packageName: velaterm
+  artifactName: "velaterm_${version}_${arch}.${ext}"
+  compression: xz
+
+rpm:
+  packageName: velaterm
+  artifactName: "velaterm-${version}-1.${arch}.${ext}"
+  compression: xz
 
 # macOS/Windows automatic updates (placeholder): electron-updater requires a publish provider (such as GitHub
 # or S3) and signed packages. This remains follow-up work. Uncomment and complete this example when enabling it:

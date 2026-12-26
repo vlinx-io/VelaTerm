@@ -1,0 +1,37 @@
+#!/usr/bin/make -f
+export DH_VERBOSE = 1
+export CARGO_HOME = $(CURDIR)/debian/.cargo-home
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	mkdir -p $(CURDIR)/dist
+	if [ -d $(CURDIR)/src-tauri/vendor ]; then \
+		mkdir -p $(CURDIR)/src-tauri/.cargo; \
+		printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "vendor"\n' > $(CURDIR)/src-tauri/.cargo/config.toml; \
+	fi
+
+override_dh_auto_build:
+	cargo build \
+		--release \
+		--offline \
+		--locked \
+		--no-default-features \
+		--manifest-path src-tauri/Cargo.toml
+
+override_dh_auto_test:
+	src-tauri/target/release/velaterm --version
+
+override_dh_auto_install:
+	install -D -m 0755 src-tauri/target/release/velaterm debian/vela-server/usr/bin/vela-server
+	install -D -m 0644 packaging/linux/vela-server.service debian/vela-server/usr/lib/systemd/user/vela-server.service
+	src-tauri/target/release/velaterm completions bash \
+		| install -D -m 0644 /dev/stdin debian/vela-server/usr/share/bash-completion/completions/vela-server
+	src-tauri/target/release/velaterm completions zsh \
+		| install -D -m 0644 /dev/stdin debian/vela-server/usr/share/zsh/vendor-completions/_vela-server
+	src-tauri/target/release/velaterm completions fish \
+		| install -D -m 0644 /dev/stdin debian/vela-server/usr/share/fish/vendor_completions.d/vela-server.fish
+
+override_dh_auto_clean:
+	rm -rf $(CURDIR)/debian/.cargo-home $(CURDIR)/src-tauri/target

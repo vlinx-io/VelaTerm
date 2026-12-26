@@ -1,0 +1,58 @@
+name: velaterm
+base: core24
+version: '0.3.11'
+summary: Multi-session terminal manager and AI coding agent workspace
+description: |
+  VelaTerm is a multi-session terminal multiplexer and AI coding agent workspace
+  with a persistent project/group/session tree, Git worktree spawning, live agent
+  status tracking, and end-to-end encrypted remote access.
+website: https://velaterm.com
+source-code: https://github.com/vlinx-io/VelaTerm
+issues: https://github.com/vlinx-io/VelaTerm/issues
+license: MIT
+grade: stable
+confinement: classic
+
+platforms:
+  amd64:
+    build-on: [amd64]
+    build-for: [amd64]
+  arm64:
+    build-on: [arm64]
+    build-for: [arm64]
+
+apps:
+  velaterm:
+    command: opt/VelaTerm/velaterm
+    desktop: usr/share/applications/velaterm.desktop
+
+parts:
+  velaterm:
+    plugin: nil
+    build-packages:
+      - binutils
+      - curl
+      - xz-utils
+    override-build: |
+      set -euo pipefail
+      case "${CRAFT_ARCH_BUILD_FOR}" in
+        amd64)
+          DEB="velaterm_${CRAFT_PROJECT_VERSION}_amd64.deb"
+          SHA="eb4ee4adf904fcbc1526d92cf3308fbcf730672dbd07792a24805ccbc76166cc"
+          ;;
+        arm64)
+          DEB="velaterm_${CRAFT_PROJECT_VERSION}_arm64.deb"
+          SHA="886c44b26991c4f9aec412605235b1c51223fb8f593bfb7cc6e03ea218268a04"
+          ;;
+        *)
+          echo "Unsupported arch: ${CRAFT_ARCH_BUILD_FOR}" >&2
+          exit 1
+          ;;
+      esac
+      curl -fsSL "https://dl.velaterm.com/${CRAFT_PROJECT_VERSION}/${DEB}" -o "${DEB}"
+      echo "${SHA}  ${DEB}" | sha256sum -c -
+      ar x "${DEB}"
+      tar -xf data.tar.* -C "${CRAFT_PART_INSTALL}"
+      sed -i 's|^Exec=.*|Exec=velaterm %U|' "${CRAFT_PART_INSTALL}/usr/share/applications/velaterm.desktop"
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/128x128/apps/velaterm.png|' \
+        "${CRAFT_PART_INSTALL}/usr/share/applications/velaterm.desktop"

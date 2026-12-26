@@ -1,0 +1,24 @@
+Source: vela-server
+Section: utils
+Priority: optional
+Maintainer: VLINX Software <release@velaterm.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ cargo (>= 1.80),
+ rustc (>= 1.80),
+ pkg-config,
+Standards-Version: 4.7.0
+Homepage: https://velaterm.com/docs/vela-server
+Vcs-Browser: https://github.com/vlinx-io/VelaTerm
+Vcs-Git: https://github.com/vlinx-io/VelaTerm.git
+Rules-Requires-Root: no
+
+Package: vela-server
+Architecture: amd64 arm64
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ ca-certificates,
+Description: Headless server and CLI daemon for VelaTerm
+ VelaTerm Server (vela-server) is the headless server and CLI daemon for
+ VelaTerm remote terminal sessions, PTY multiplexing, and AI coding agents.

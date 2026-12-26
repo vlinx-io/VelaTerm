@@ -21,6 +21,63 @@ use super::service;
 
 const WINDOWS_OLD_EXE: &str = ".vela-server.old.exe";
 pub const DEFAULT_NPM_PACKAGE: &str = "@velaterm/server";
+pub const DEFAULT_LINUX_PACKAGE: &str = "vela-server";
+
+/// Package manager that owns the currently installed `vela-server` binary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagedInstall {
+    Npm { package: String },
+    Apt { package: String },
+    Rpm { package: String },
+}
+
+impl ManagedInstall {
+    /// Short identifier emitted in JSON output (`"npm"`, `"apt"`, `"rpm"`).
+    pub fn manager(&self) -> &'static str {
+        match self {
+            Self::Npm { .. } => "npm",
+            Self::Apt { .. } => "apt",
+            Self::Rpm { .. } => "rpm",
+        }
+    }
+
+    /// Owning package name.
+    pub fn package(&self) -> &str {
+        match self {
+            Self::Npm { package } | Self::Apt { package } | Self::Rpm { package } => package,
+        }
+    }
+
+    /// User-facing upgrade command for this package manager.
+    pub fn upgrade_command(&self, requested: Option<&str>) -> String {
+        match self {
+            Self::Npm { package } => npm_upgrade_command(package, requested),
+            Self::Apt { package } => match requested
+                .map(|v| v.trim().trim_start_matches('v'))
+                .filter(|v| !v.is_empty())
+            {
+                Some(ver) => format!("sudo apt update && sudo apt install --only-upgrade {package}={ver}"),
+                None => format!("sudo apt update && sudo apt install --only-upgrade {package}"),
+            },
+            Self::Rpm { package } => match requested
+                .map(|v| v.trim().trim_start_matches('v'))
+                .filter(|v| !v.is_empty())
+            {
+                Some(ver) => format!("sudo dnf upgrade {package}-{ver}"),
+                None => format!("sudo dnf upgrade {package}"),
+            },
+        }
+    }
+
+    /// User-facing uninstall command for this package manager.
+    pub fn uninstall_command(&self) -> String {
+        match self {
+            Self::Npm { package } => format!("npm uninstall -g {package}"),
+            Self::Apt { package } => format!("sudo apt remove {package}"),
+            Self::Rpm { package } => format!("sudo dnf remove {package}"),
+        }
+    }
+}
 
 /// Detect whether `exe` resides inside a `@velaterm/server` npm package directory
 /// (`node_modules/@velaterm/server/...`) or its user-level npm cache (`npm-cache`).
@@ -75,6 +132,90 @@ pub fn current_npm_package() -> Option<String> {
     match exe {
         Some(path) => detect_npm_package(&path),
         None => detect_npm_package(Path::new("")),
+    }
+}
+
+/// Parse the package name from `dpkg-query -S <path>` output (e.g. `vela-server:amd64: /usr/bin/vela-server`).
+pub fn parse_dpkg_owner(stdout: &str) -> Option<String> {
+    let line = stdout.lines().next()?.trim();
+    let head = line.split(": ").next()?.trim();
+    let pkg = head.split(':').next()?.trim();
+    if pkg.is_empty() { None } else { Some(pkg.to_string()) }
+}
+
+/// Return true if `exe` sits in a system package-managed prefix (`/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`)
+/// rather than a user-local directory such as `~/.velaterm/bin` or `/usr/local/bin`.
+pub fn is_system_managed_linux_path(exe: &Path) -> bool {
+    let s = exe.to_string_lossy();
+    s.starts_with("/usr/bin/")
+        || s.starts_with("/usr/sbin/")
+        || s.starts_with("/bin/")
+        || s.starts_with("/sbin/")
+}
+
+#[cfg(target_os = "linux")]
+fn probe_linux_package_manager(exe: &Path) -> Option<ManagedInstall> {
+    if !is_system_managed_linux_path(exe) {
+        return None;
+    }
+    let path_str = exe.to_string_lossy();
+    if let Ok(out) = std::process::Command::new("dpkg-query")
+        .args(["-S", path_str.as_ref()])
+        .output()
+    {
+        if out.status.success() {
+            if let Some(package) = parse_dpkg_owner(&String::from_utf8_lossy(&out.stdout)) {
+                return Some(ManagedInstall::Apt { package });
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("rpm")
+        .args(["-qf", "--queryformat", "%{NAME}", path_str.as_ref()])
+        .output()
+    {
+        if out.status.success() {
+            let pkg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !pkg.is_empty() && !pkg.contains(' ') {
+                return Some(ManagedInstall::Rpm { package: pkg });
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn probe_linux_package_manager(_exe: &Path) -> Option<ManagedInstall> {
+    None
+}
+
+/// Detect whether `exe` is managed by npm, APT, or RPM.
+pub fn detect_managed_install(exe: &Path) -> Option<ManagedInstall> {
+    if let Some(package) = detect_npm_package(exe) {
+        return Some(ManagedInstall::Npm { package });
+    }
+    if let Ok(method) = std::env::var("VELA_SERVER_INSTALL_METHOD") {
+        if method.eq_ignore_ascii_case("apt") {
+            return Some(ManagedInstall::Apt {
+                package: DEFAULT_LINUX_PACKAGE.to_string(),
+            });
+        }
+        if method.eq_ignore_ascii_case("rpm") {
+            return Some(ManagedInstall::Rpm {
+                package: DEFAULT_LINUX_PACKAGE.to_string(),
+            });
+        }
+    }
+    probe_linux_package_manager(exe)
+}
+
+/// Return the owning package manager for the currently running `vela-server` executable.
+pub fn current_managed_install() -> Option<ManagedInstall> {
+    let exe = std::env::current_exe()
+        .ok()
+        .map(|p| p.canonicalize().unwrap_or(p));
+    match exe {
+        Some(path) => detect_managed_install(&path),
+        None => detect_managed_install(Path::new("")),
     }
 }
 
@@ -207,7 +348,7 @@ pub fn run(
     };
 
     let current = crate::VERSION;
-    let npm_pkg = current_npm_package();
+    let managed = current_managed_install();
     let target = match requested {
         Some(v) => v.trim().trim_start_matches('v').to_string(),
         None => server_supply::fetch_latest_version()?,
@@ -222,17 +363,17 @@ pub fn run(
                 "updateAvailable": is_newer(&target, current),
                 "region": region_str,
             });
-            if let Some(ref pkg) = npm_pkg {
-                payload["managedBy"] = json!("npm");
-                payload["upgradeCommand"] = json!(npm_upgrade_command(pkg, None));
+            if let Some(ref mgr) = managed {
+                payload["managedBy"] = json!(mgr.manager());
+                payload["upgradeCommand"] = json!(mgr.upgrade_command(None));
             }
             return print_json(&payload);
         }
         if is_newer(&target, current) {
-            if let Some(ref pkg) = npm_pkg {
+            if let Some(ref mgr) = managed {
                 out.say(&format!(
                     "Update available: vela-server {current} -> {target} (run `{}` to upgrade).",
-                    npm_upgrade_command(pkg, None)
+                    mgr.upgrade_command(None)
                 ));
             } else {
                 out.say(&format!(
@@ -245,10 +386,12 @@ pub fn run(
         return Ok(());
     }
 
-    if let Some(pkg) = npm_pkg {
-        let cmd = npm_upgrade_command(&pkg, requested);
+    if let Some(mgr) = managed {
+        let cmd = mgr.upgrade_command(requested);
         return Err(format!(
-            "this vela-server installation is managed by npm ({pkg}). Upgrade it with:\n  {cmd}\nAfter upgrading, run `vela-server restart` if a background daemon or service is running."
+            "this vela-server installation is managed by {} ({}). Upgrade it with:\n  {cmd}\nAfter upgrading, run `vela-server restart` if a background daemon or service is running.",
+            mgr.manager(),
+            mgr.package()
         ));
     }
 
@@ -426,5 +569,43 @@ mod tests {
             npm_upgrade_command("@velaterm/server", Some("v0.3.11")),
             "npm install -g @velaterm/server@0.3.11"
         );
+    }
+
+    #[test]
+    fn formats_apt_and_rpm_managed_commands() {
+        let apt = ManagedInstall::Apt { package: "vela-server".into() };
+        assert_eq!(apt.manager(), "apt");
+        assert_eq!(
+            apt.upgrade_command(None),
+            "sudo apt update && sudo apt install --only-upgrade vela-server"
+        );
+        assert_eq!(
+            apt.upgrade_command(Some("v0.3.12")),
+            "sudo apt update && sudo apt install --only-upgrade vela-server=0.3.12"
+        );
+        assert_eq!(apt.uninstall_command(), "sudo apt remove vela-server");
+
+        let rpm = ManagedInstall::Rpm { package: "vela-server".into() };
+        assert_eq!(rpm.manager(), "rpm");
+        assert_eq!(rpm.upgrade_command(None), "sudo dnf upgrade vela-server");
+        assert_eq!(rpm.upgrade_command(Some("0.3.12")), "sudo dnf upgrade vela-server-0.3.12");
+        assert_eq!(rpm.uninstall_command(), "sudo dnf remove vela-server");
+    }
+
+    #[test]
+    fn parses_dpkg_owner_and_system_paths() {
+        assert_eq!(
+            parse_dpkg_owner("vela-server: /usr/bin/vela-server\n"),
+            Some("vela-server".to_string())
+        );
+        assert_eq!(
+            parse_dpkg_owner("vela-server:amd64: /usr/bin/vela-server\n"),
+            Some("vela-server".to_string())
+        );
+        assert_eq!(parse_dpkg_owner(""), None);
+
+        assert!(is_system_managed_linux_path(Path::new("/usr/bin/vela-server")));
+        assert!(!is_system_managed_linux_path(Path::new("/usr/local/bin/vela-server")));
+        assert!(!is_system_managed_linux_path(Path::new("/home/me/.velaterm/bin/vela-server")));
     }
 }

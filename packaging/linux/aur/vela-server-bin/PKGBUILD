@@ -1,0 +1,36 @@
+# Maintainer: VLINX Software <release@velaterm.com>
+pkgname=vela-server-bin
+pkgver=0.3.11
+pkgrel=1
+pkgdesc="Headless server and CLI daemon for VelaTerm remote sessions and AI coding agents"
+arch=('x86_64' 'aarch64')
+url="https://velaterm.com/docs/vela-server"
+license=('MIT')
+depends=('ca-certificates' 'glibc')
+provides=('vela-server')
+conflicts=('vela-server')
+options=('!strip' '!debug')
+
+source=(
+  "vela-server.service"
+  "LICENSE"
+)
+source_x86_64=("vela-server-${pkgver}-x86_64.zip::https://dl.velaterm.com/server/${pkgver}/linux-x86_64/vela-server.zip")
+source_aarch64=("vela-server-${pkgver}-aarch64.zip::https://dl.velaterm.com/server/${pkgver}/linux-aarch64/vela-server.zip")
+
+sha256sums=(
+  'SKIP'
+  'SKIP'
+)
+sha256sums_x86_64=('3e8be642741732b604fe570fa09100f76a935c20366520ebb2eb6420d9aa2470')
+sha256sums_aarch64=('47d109310d01778fdb01ca28252394b1f18b83929271a7e020544d7ed2ab103e')
+
+package() {
+  install -Dm755 "${srcdir}/vela-server" "${pkgdir}/usr/bin/vela-server"
+  install -Dm644 "${srcdir}/vela-server.service" "${pkgdir}/usr/lib/systemd/user/vela-server.service"
+  install -Dm644 "${srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+
+  "${pkgdir}/usr/bin/vela-server" completions bash | install -Dm644 /dev/stdin "${pkgdir}/usr/share/bash-completion/completions/vela-server"
+  "${pkgdir}/usr/bin/vela-server" completions zsh  | install -Dm644 /dev/stdin "${pkgdir}/usr/share/zsh/site-functions/_vela-server"
+  "${pkgdir}/usr/bin/vela-server" completions fish | install -Dm644 /dev/stdin "${pkgdir}/usr/share/fish/vendor_completions.d/vela-server.fish"
+}

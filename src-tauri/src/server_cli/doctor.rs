@@ -224,8 +224,8 @@ pub fn collect(data_dir: &Path, region_override: Option<Region>) -> Result<Docto
     match update::fetch_latest_version_fast(Duration::from_secs(3)) {
         Some(latest) => {
             let has_newer = update::is_newer(&latest, crate::VERSION);
-            let upgrade_hint = match update::current_npm_package() {
-                Some(pkg) => update::npm_upgrade_command(&pkg, None),
+            let upgrade_hint = match update::current_managed_install() {
+                Some(mgr) => mgr.upgrade_command(None),
                 None => "vela-server update".to_string(),
             };
             checks.push(DoctorCheck {

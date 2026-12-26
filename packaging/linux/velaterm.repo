@@ -1,0 +1,7 @@
+[velaterm]
+name=VelaTerm
+baseurl=https://dl.velaterm.com/rpm/$basearch
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://dl.velaterm.com/gpg.key

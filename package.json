@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.3.11",
   "description": "VelaTerm — a terminal multiplexer GUI that manages terminals and AI agent sessions in one project/group/session tree",
+  "homepage": "https://velaterm.com",
   "author": "VLINX Software",
   "type": "module",
   "packageManager": "pnpm@11.5.2",

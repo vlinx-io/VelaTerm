@@ -1,0 +1,56 @@
+name: vela-server
+base: core24
+version: '0.3.11'
+summary: Headless server and CLI daemon for VelaTerm
+description: |
+  Headless server and CLI daemon for VelaTerm remote sessions, terminal
+  multiplexing, and AI coding agents (Claude Code, Codex, Antigravity,
+  OpenCode, and more).
+website: https://velaterm.com/docs/vela-server
+source-code: https://github.com/vlinx-io/VelaTerm
+issues: https://github.com/vlinx-io/VelaTerm/issues
+license: MIT
+grade: stable
+confinement: classic
+
+platforms:
+  amd64:
+    build-on: [amd64]
+    build-for: [amd64]
+  arm64:
+    build-on: [arm64]
+    build-for: [arm64]
+
+apps:
+  vela-server:
+    command: bin/vela-server
+    completer: share/bash-completion/completions/vela-server
+
+parts:
+  vela-server:
+    plugin: nil
+    build-packages:
+      - curl
+      - unzip
+    override-build: |
+      set -euo pipefail
+      case "${CRAFT_ARCH_BUILD_FOR}" in
+        amd64)
+          PLAT="linux-x86_64"
+          SHA="3e8be642741732b604fe570fa09100f76a935c20366520ebb2eb6420d9aa2470"
+          ;;
+        arm64)
+          PLAT="linux-aarch64"
+          SHA="47d109310d01778fdb01ca28252394b1f18b83929271a7e020544d7ed2ab103e"
+          ;;
+        *)
+          echo "Unsupported arch: ${CRAFT_ARCH_BUILD_FOR}" >&2
+          exit 1
+          ;;
+      esac
+      curl -fsSL "https://dl.velaterm.com/server/${CRAFT_PROJECT_VERSION}/${PLAT}/vela-server.zip" -o vela-server.zip
+      echo "${SHA}  vela-server.zip" | sha256sum -c -
+      unzip -p vela-server.zip vela-server > vela-server
+      install -Dm755 vela-server "${CRAFT_PART_INSTALL}/bin/vela-server"
+      "${CRAFT_PART_INSTALL}/bin/vela-server" completions bash \
+        | install -Dm644 /dev/stdin "${CRAFT_PART_INSTALL}/share/bash-completion/completions/vela-server"

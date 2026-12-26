@@ -1,0 +1,24 @@
+pkgbase = vela-server-bin
+	pkgdesc = Headless server and CLI daemon for VelaTerm remote sessions and AI coding agents
+	pkgver = 0.3.11
+	pkgrel = 1
+	url = https://velaterm.com/docs/vela-server
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	depends = ca-certificates
+	depends = glibc
+	provides = vela-server
+	conflicts = vela-server
+	options = !strip
+	options = !debug
+	source = vela-server.service
+	source = LICENSE
+	sha256sums = SKIP
+	sha256sums = SKIP
+	source_x86_64 = vela-server-0.3.11-x86_64.zip::https://dl.velaterm.com/server/0.3.11/linux-x86_64/vela-server.zip
+	sha256sums_x86_64 = 3e8be642741732b604fe570fa09100f76a935c20366520ebb2eb6420d9aa2470
+	source_aarch64 = vela-server-0.3.11-aarch64.zip::https://dl.velaterm.com/server/0.3.11/linux-aarch64/vela-server.zip
+	sha256sums_aarch64 = 47d109310d01778fdb01ca28252394b1f18b83929271a7e020544d7ed2ab103e
+
+pkgname = vela-server-bin

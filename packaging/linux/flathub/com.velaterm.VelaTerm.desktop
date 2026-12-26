@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=VelaTerm
+Comment=Multi-session terminal manager and AI coding agent workspace
+Exec=velaterm %U
+Icon=com.velaterm.VelaTerm
+Terminal=false
+Categories=Development;TerminalEmulator;
+StartupWMClass=velaterm
+StartupNotify=true
