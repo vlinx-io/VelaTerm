@@ -507,8 +507,16 @@
 .m-session-content .sv-composer[data-options-expanded="false"] .sv-controls,
 .m-session-content .sv-composer[data-options-expanded="false"] .sv-action-feedback { display: none; }
 .m-session-content .sv-action-feedback { flex-wrap: wrap; white-space: normal; }
-.m-session-content .sv-composer textarea { padding: 12px 0 12px 12px; min-height: 64px; width: calc(100% - 104px); }
+.m-session-content .sv-composer textarea { padding: 12px 0 12px 12px; min-height: 64px; width: calc(100% - 156px); }
 .m-session-content .sv-composer[data-options-expanded="false"] textarea:not(:focus) { min-height: 52px; height: 52px !important; white-space: nowrap; overflow: hidden; }
+/* Preserve multiline draft visibility when the mobile composer loses focus while non-empty. */
+.m-session-content .sv-composer[data-options-expanded="false"][data-has-draft="true"] textarea:not(:focus) {
+  min-height: 52px;
+  height: auto !important;
+  max-height: 112px;
+  white-space: pre-wrap;
+  overflow-y: auto;
+}
 .m-session-content .sv-composer[data-options-expanded="true"] .sv-controls { padding: 6px; gap: 4px; }
 .m-session-content .sv-quick-actions { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; }
 .m-session-content .sv-options-toggle { display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 10px; color: var(--text-secondary); background: var(--bg-2); border: 1px solid var(--border); }
@@ -968,4 +976,285 @@
   display: grid;
   place-items: center;
   color: var(--status-error);
+}
+
+/* ── Adaptive Foldable / Tablet Master-Detail Two-Column Layout (>= 768px) ── */
+.m-wide .m-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.m-wide .m-master {
+  flex: none;
+  width: clamp(280px, 34vw, 340px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--bg-1);
+}
+.m-wide .m-detail {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.m-detail-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  color: var(--text-dim);
+  text-align: center;
+}
+.m-detail-empty p { margin: 0; font-size: var(--ui-fs); }
+
+/* Active session row in Master-Detail: sharp straight-line indicator inset vertically past rounded corners. */
+.m-row { position: relative; }
+.m-row.active {
+  background: var(--accent-soft);
+}
+.m-row.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0;
+  background: var(--accent);
+}
+
+/* ── Top Needs-Attention Pinned Section ── */
+.m-attention-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 6px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+}
+.m-attention-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  color: var(--accent);
+}
+.m-attention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.m-attention-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  color: var(--text);
+  text-align: left;
+  touch-action: manipulation;
+}
+.m-attention-item.active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.m-attention-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0;
+  background: var(--accent);
+}
+.m-attention-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Cross-Session Content Search Sheet & TaskView Sheet ── */
+.m-search-content-btn {
+  flex: none;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  color: var(--accent);
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+.m-search-sheet,
+.m-task-sheet {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-1);
+  color: var(--text);
+  overflow: hidden;
+}
+.m-task-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.m-search-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px calc(24px + env(safe-area-inset-bottom));
+}
+.m-search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  color: var(--text);
+  text-align: left;
+  touch-action: manipulation;
+}
+.m-search-hit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.m-search-hit-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-search-hit-snippet {
+  margin: 0;
+  font-size: var(--ui-fs-xs);
+  line-height: 1.5;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.m-search-hit-snippet mark {
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+.m-seg-tab { position: relative; }
+.m-seg-tab.on::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 0;
+  background: var(--accent);
+}
+
+/* ── Mobile Terminal Shell, RunStrip, Search Bar & Mirror Zoom Reset ── */
+.m-term-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.m-term-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--border);
+}
+.m-term-search input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  color: var(--text);
+  font-size: var(--ui-fs-sm);
+}
+.m-term-search-btn {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.m-zoom-reset {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  z-index: 6;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent-line);
+  background: var(--bg-2);
+  color: var(--accent);
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+  touch-action: manipulation;
+}
+.m-inspector-body .file-row-more {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  border-radius: var(--r-sm);
+}
+.m-inspector-body .file-row-more:active {
+  background: var(--bg-active);
+  color: var(--text);
 }

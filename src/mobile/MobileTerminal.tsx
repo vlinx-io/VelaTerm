@@ -1,18 +1,14 @@
-//! Lightweight mobile replacement for TerminalView. It retains usePtySession integration
-//! (spawn or attach, scrollback replay, reconnect recovery, and size mirroring) plus pasted or
-//! dropped image injection, while omitting pane headers, context menus, split callbacks, and Git status.
-//!
-//! Unlike desktop, mobile mounts only the current session. Returning to the list detaches without
-//! killing the shared browser-side session; reopening attaches again and replays its output.
-//!
-//! When attaching to a desktop-owned session, usePtySession defaults to mirror mode: grid dimensions
-//! stay fixed to the PTY and CSS scales the terminal. Input does not claim sizing; the mirror badge
-//! lets the user explicitly take ownership using this device's dimensions.
+//! Lightweight mobile replacement for TerminalView. Retains `usePtySession` integration
+//! (spawn/attach, scrollback replay, reconnect recovery, size mirroring), pasted/dropped image
+//! injection, `RunStrip` (`vrun` background tasks), in-terminal search, and Mirror-mode pinch zoom.
 
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import Icons from "../components/Icons";
 import { useT } from "../i18n";
 import { usePtySession } from "../hooks/usePtySession";
+import { RunStrip } from "../layout/CenterPane/RunStrip";
 import { imagesFromClipboard, imagesFromDrop } from "../terminal/imageInput";
+import { clearSearch, findNext, findPrevious } from "../terminal/registry";
 import type { Session, SessionKind } from "../types";
 import { useTouchTerminal } from "./useTouchTerminal";
 import { useMobileBackClaim } from "./backStack";
@@ -46,6 +42,8 @@ export function MobileTerminal({
   onImages,
   imgError,
   onTap,
+  searchOpen = false,
+  onCloseSearch,
 }: {
   session: Session;
   cwd?: string;
@@ -55,6 +53,9 @@ export function MobileTerminal({
   imgError?: string | null;
   /** Replaces the default tap action of focusing the terminal for keystroke input. */
   onTap?: () => void;
+  /** Whether the compact in-terminal search bar is open. */
+  searchOpen?: boolean;
+  onCloseSearch?: () => void;
 }) {
   const t = useT();
   const { containerRef, starting, sizeMode, ptyDims, takeoverSize } = usePtySession(
@@ -62,100 +63,203 @@ export function MobileTerminal({
     cwd,
     false,
   );
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Touch layer: swipe to scroll, tap for the keyboard, long-press to select, and suppress synthetic mouse events.
+  // Touch layer: swipe to scroll, tap for keyboard, long-press to select, and pinch-zoom in mirror mode.
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const { overlay, copy, cancel } = useTouchTerminal(wrapRef, session.id, onTap);
+  const { overlay, copy, cancel, zoom, resetZoom } = useTouchTerminal(
+    wrapRef,
+    session.id,
+    onTap,
+    sizeMode === "mirror",
+  );
+
+  useEffect(() => {
+    if (sizeMode !== "mirror") resetZoom();
+  }, [sizeMode, resetZoom]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      searchInputRef.current?.focus();
+    } else if (searchQuery) {
+      clearSearch(session.id);
+    }
+  }, [searchOpen, searchQuery, session.id]);
+
+  useMobileBackClaim(() => {
+    if (searchOpen) {
+      clearSearch(session.id);
+      onCloseSearch?.();
+      return true;
+    }
+    return false;
+  }, searchOpen);
+
   useMobileBackClaim(() => {
     cancel();
     return true;
   }, overlay !== null);
 
-  return (
-    <div
-      ref={wrapRef}
-      className="m-term"
-      // Use the capture phase (`onPasteCapture`): xterm's textarea paste listener always calls
-      // stopPropagation, so a bubbling onPaste never fires. For images, also stop propagation so
-      // xterm does not perform an empty text paste. Leave plain text to xterm's normal paste path.
-      onPasteCapture={(e) => {
-        const imgs = imagesFromClipboard(e.clipboardData);
-        if (imgs.length) {
-          e.preventDefault();
-          e.stopPropagation();
-          onImages(imgs);
-        }
-      }}
-      onDragOver={(e) => {
-        if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
-      }}
-      onDrop={(e) => {
-        const imgs = imagesFromDrop(e.dataTransfer);
-        if (imgs.length) {
-          e.preventDefault();
-          onImages(imgs);
-        }
-      }}
-    >
-      <div ref={containerRef} className="m-term-host" />
+  const closeSearchBar = () => {
+    clearSearch(session.id);
+    setSearchQuery("");
+    onCloseSearch?.();
+  };
 
-      {/* Touch-selection overlay: highlight rectangles, two draggable handles, and a copy/cancel bar.
-          useTouchTerminal derives text and coordinates through the public buffer API. The overlay
-          and handles ignore pointer events; the wrapper's touch listener detects handle drags by
-          coordinates. `data-ctl` lets toolbar buttons receive clicks without stealing focus. */}
-      {overlay && (
-        <>
-          {overlay.rects.map((r, i) => (
-            <div
-              key={i}
-              className="m-sel-rect"
-              style={{ left: r.x, top: r.y, width: r.w, height: r.h }}
-            />
-          ))}
-          {overlay.start && (
-            <div
-              className="m-sel-handle"
-              style={{ left: overlay.start.x, top: overlay.start.y }}
-            />
-          )}
-          {overlay.end && (
-            <div
-              className="m-sel-handle"
-              style={{ left: overlay.end.x, top: overlay.end.y }}
-            />
-          )}
-          <div className="m-sel-bar" data-ctl>
-            <button type="button" className="m-sel-btn" data-ctl onClick={copy}>
-              {t("mobile.selCopy")}
-            </button>
-            <button type="button" className="m-sel-btn" data-ctl onClick={cancel}>
-              {t("mobile.selCancel")}
-            </button>
-          </div>
-        </>
-      )}
-      {/* Mirror badge: this client scales the terminal to a PTY size owned elsewhere. Clicking takes
-          ownership, resizes the PTY to this window, and moves other clients into mirror mode. It is
-          hidden in fit mode. Preventing pointerdown's default preserves xterm focus and keyboard state. */}
-      {sizeMode === "mirror" && (
-        <button
-          type="button"
-          className="m-mirror-badge"
-          // `data-ctl` lets the touch layer pass this control through without focusing or starting selection.
-          data-ctl
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={takeoverSize}
-        >
-          {t("term.mirrorBadgeMobile", ptyDims ? ` ${ptyDims.cols}×${ptyDims.rows}` : "")}
-        </button>
-      )}
-      {/* Image-upload error banner, cleared by the parent after five seconds. Console-only errors were too easy to miss. */}
-      {imgError && <div className="m-img-error">{imgError}</div>}
-      {starting && (
-        <div className="m-starting">
-          {t("term.starting", AGENT_DISPLAY_NAMES[session.kind] ?? "Claude")}
+  const zoomed = sizeMode === "mirror" && zoom.scale > 1.01;
+
+  return (
+    <div className="m-term-shell">
+      <RunStrip sessionId={session.id} />
+      {searchOpen && (
+        <div className="m-term-search" data-ctl>
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            placeholder={t("search.placeholder")}
+            aria-label={t("mobile.findInTerminal")}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSearchQuery(v);
+              if (v) findNext(session.id, v);
+              else clearSearch(session.id);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (searchQuery) {
+                  if (e.shiftKey) findPrevious(session.id, searchQuery);
+                  else findNext(session.id, searchQuery);
+                }
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                closeSearchBar();
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="vlx-btn m-term-search-btn"
+            aria-label={t("common.prev")}
+            onClick={() => { if (searchQuery) findPrevious(session.id, searchQuery); }}
+          >
+            <Icons.chevUp size={14} />
+          </button>
+          <button
+            type="button"
+            className="vlx-btn m-term-search-btn"
+            aria-label={t("common.next")}
+            onClick={() => { if (searchQuery) findNext(session.id, searchQuery); }}
+          >
+            <Icons.chevD size={14} />
+          </button>
+          <button
+            type="button"
+            className="vlx-btn m-term-search-btn"
+            aria-label={t("common.close")}
+            onClick={closeSearchBar}
+          >
+            <Icons.close size={14} />
+          </button>
         </div>
       )}
+      <div
+        ref={wrapRef}
+        className="m-term"
+        onPasteCapture={(e) => {
+          const imgs = imagesFromClipboard(e.clipboardData);
+          if (imgs.length) {
+            e.preventDefault();
+            e.stopPropagation();
+            onImages(imgs);
+          }
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const imgs = imagesFromDrop(e.dataTransfer);
+          if (imgs.length) {
+            e.preventDefault();
+            onImages(imgs);
+          }
+        }}
+      >
+        <div
+          ref={containerRef}
+          className="m-term-host"
+          style={
+            zoomed
+              ? {
+                  transform: `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.scale})`,
+                  transformOrigin: "0 0",
+                }
+              : undefined
+          }
+        />
+
+        {overlay && (
+          <>
+            {overlay.rects.map((r, i) => (
+              <div
+                key={i}
+                className="m-sel-rect"
+                style={{ left: r.x, top: r.y, width: r.w, height: r.h }}
+              />
+            ))}
+            {overlay.start && (
+              <div
+                className="m-sel-handle"
+                style={{ left: overlay.start.x, top: overlay.start.y }}
+              />
+            )}
+            {overlay.end && (
+              <div
+                className="m-sel-handle"
+                style={{ left: overlay.end.x, top: overlay.end.y }}
+              />
+            )}
+            <div className="m-sel-bar" data-ctl>
+              <button type="button" className="m-sel-btn" data-ctl onClick={copy}>
+                {t("mobile.selCopy")}
+              </button>
+              <button type="button" className="m-sel-btn" data-ctl onClick={cancel}>
+                {t("mobile.selCancel")}
+              </button>
+            </div>
+          </>
+        )}
+        {zoomed && (
+          <button
+            type="button"
+            className="m-zoom-reset"
+            data-ctl
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={resetZoom}
+          >
+            {Math.round(zoom.scale * 100)}% · {t("mobile.resetZoom")}
+          </button>
+        )}
+        {sizeMode === "mirror" && (
+          <button
+            type="button"
+            className="m-mirror-badge"
+            data-ctl
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={takeoverSize}
+          >
+            {t("term.mirrorBadgeMobile", ptyDims ? ` ${ptyDims.cols}×${ptyDims.rows}` : "")}
+          </button>
+        )}
+        {imgError && <div className="m-img-error">{imgError}</div>}
+        {starting && (
+          <div className="m-starting">
+            {t("term.starting", AGENT_DISPLAY_NAMES[session.kind] ?? "Claude")}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

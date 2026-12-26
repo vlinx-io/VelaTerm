@@ -45,11 +45,14 @@ import javax.crypto.spec.GCMParameterSpec
 @CapacitorPlugin(name = "VelaRemote")
 class VelaRemotePlugin : Plugin() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val downloadWorker = Executors.newSingleThreadExecutor()
+    private val otaWorker = Executors.newSingleThreadExecutor()
     private val cleanupWorker = Executors.newSingleThreadExecutor()
     private var reconnectPage: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var client: SSHClient? = null
     @Volatile private var listener: ServerSocket? = null
+    @Volatile private var activeLocalPort: Int = 0
     private val generation = java.util.concurrent.atomic.AtomicInteger(0)
     private val trustLock = Any()
     @Volatile private var cancelPageTrust: (() -> Unit)? = null
@@ -119,15 +122,19 @@ class VelaRemotePlugin : Plugin() {
         oldDialog?.setOnDismissListener(null); oldDialog?.dismiss()
         oldWeb?.stopLoading(); oldWeb?.destroy()
     }
+    private data class PendingStreamDownload(val url: String, val token: String, val origin: String)
     private var pickingFile=false
     private var fileResult: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
     private var chooser: androidx.activity.result.ActivityResultLauncher<android.content.Intent>? = null
     private var downloadChooser: androidx.activity.result.ActivityResultLauncher<android.content.Intent>? = null
+    private var keyImportChooser: androidx.activity.result.ActivityResultLauncher<android.content.Intent>? = null
+    private var keyImportCall: PluginCall? = null
     private val downloadPending=java.util.concurrent.atomic.AtomicBoolean(false)
     private var downloadBytes:ByteArray? = null
+    private var pendingStreamDownload: PendingStreamDownload? = null
     private var scanCall: PluginCall? = null
     private var scanner: androidx.activity.result.ActivityResultLauncher<com.journeyapps.barcodescanner.ScanOptions>? = null
-    private val texts by lazy { MobileText(context) }
+    private val texts get() = MobileText(context)
     override fun load() {
         notifications = TaskNotifications(activity)
         consumeNotification(activity.intent)
@@ -152,18 +159,225 @@ class VelaRemotePlugin : Plugin() {
         }
 
         downloadChooser=activity.activityResultRegistry.register("vela-remote-download",androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
-            val bytes=downloadBytes;downloadBytes=null;downloadPending.set(false)
+            val bytes=downloadBytes;downloadBytes=null
+            val streamJob=pendingStreamDownload;pendingStreamDownload=null
+            downloadPending.set(false)
             val target=result.data?.data
-            if(result.resultCode==android.app.Activity.RESULT_OK && target!=null && bytes!=null) worker.execute {
+            if(result.resultCode==android.app.Activity.RESULT_OK && target!=null) {
+                if (streamJob != null) {
+                    downloadWorker.execute { streamDownloadToUri(streamJob, target) }
+                } else if (bytes != null) {
+                    downloadWorker.execute {
+                        try {
+                            context.contentResolver.openOutputStream(target)?.use{it.write(bytes)} ?: fail(texts.get("mobile.native.saveLocationFailed"))
+                            main.post{pageStatus?.text=texts.get("mobile.native.fileSaved")}
+                        } catch(_:Exception){main.post{pageStatus?.text=texts.get("mobile.native.fileSaveFailed")}}
+                    }
+                }
+            }
+        }
+        keyImportChooser=activity.activityResultRegistry.register("vela-remote-key-import",androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+            val call=keyImportCall; keyImportCall=null
+            if (call == null) return@register
+            val uri=result.data?.data
+            if (result.resultCode != android.app.Activity.RESULT_OK || uri == null) {
+                call.resolve(JSObject().put("cancelled", true))
+                return@register
+            }
+            worker.execute {
                 try {
-                    context.contentResolver.openOutputStream(target)?.use{it.write(bytes)} ?: fail(texts.get("mobile.native.saveLocationFailed"))
-                    main.post{pageStatus?.text=texts.get("mobile.native.fileSaved")}
-                } catch(_:Exception){main.post{pageStatus?.text=texts.get("mobile.native.fileSaveFailed")}}
+                    val raw = context.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(4096)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > 65536) fail(texts.get("mobile.native.privateKeyRequired"))
+                        }
+                        out.toByteArray()
+                    } ?: fail(texts.get("mobile.native.privateKeyRequired"))
+                    val text = String(raw, StandardCharsets.UTF_8)
+                    if (text.isBlank()) fail(texts.get("mobile.native.privateKeyRequired"))
+                    call.resolve(JSObject().put("privateKey", text))
+                } catch (_: Exception) {
+                    call.reject(texts.get("mobile.native.privateKeyRequired"), "INVALID_KEY")
+                }
             }
         }
         chooser=activity.activityResultRegistry.register("vela-remote-files",androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
             fileResult?.onReceiveValue(android.webkit.WebChromeClient.FileChooserParams.parseResult(result.resultCode,result.data));fileResult=null
         }
+    }
+    private fun streamDownloadToUri(job: PendingStreamDownload, target: android.net.Uri) {
+        try {
+            val conn = java.net.URL(job.url).openConnection() as java.net.HttpURLConnection
+            if (conn is javax.net.ssl.HttpsURLConnection) {
+                val pinned = runCatching { readStore().optJSONObject("keys")?.optString("tls:${job.origin}") }.getOrNull().orEmpty()
+                if (pinned.isNotEmpty()) {
+                    val expectedUri = URI(job.origin)
+                    val tm = object : javax.net.ssl.X509TrustManager {
+                        override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {}
+                        override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {
+                            val leaf = chain.firstOrNull() ?: throw java.security.cert.CertificateException("empty chain")
+                            val fp = "SHA256:" + Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(leaf.encoded), Base64.NO_WRAP or Base64.NO_PADDING)
+                            if (fp != pinned) throw java.security.cert.CertificateException("pin mismatch")
+                        }
+                        override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+                    }
+                    val ssl = javax.net.ssl.SSLContext.getInstance("TLS")
+                    ssl.init(null, arrayOf<javax.net.ssl.TrustManager>(tm), SecureRandom())
+                    conn.sslSocketFactory = ssl.socketFactory
+                    conn.hostnameVerifier = javax.net.ssl.HostnameVerifier { host, _ -> host == expectedUri.host }
+                }
+            }
+            conn.connectTimeout = 15000
+            conn.readTimeout = 60000
+            conn.instanceFollowRedirects = false
+            if (job.token.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer ${job.token}")
+            try {
+                if (conn.responseCode !in 200..299) fail(texts.get("mobile.native.downloadRetry"))
+                context.contentResolver.openOutputStream(target)?.use { out ->
+                    conn.inputStream.use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                        }
+                        out.flush()
+                    }
+                } ?: fail(texts.get("mobile.native.saveLocationFailed"))
+                main.post { pageStatus?.text = texts.get("mobile.native.fileSaved") }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            main.post { pageStatus?.text = texts.get("mobile.native.fileSaveFailed") }
+        }
+    }
+    private fun currentRegion(): String {
+        val saved = prefs.getString("region", null)
+        if (saved == "cn" || saved == "global") return saved
+        val tz = java.util.TimeZone.getDefault().id
+        val tag = context.resources.configuration.locales[0].toLanguageTag().lowercase(java.util.Locale.ROOT)
+        val isCn = tz in setOf("Asia/Shanghai", "Asia/Chongqing", "Asia/Harbin", "Asia/Urumqi")
+            || (tag.startsWith("zh") && !tag.contains("hant") && !tag.contains("tw") && !tag.contains("hk"))
+        return if (isCn) "cn" else "global"
+    }
+    private fun regionHost(): String = if (currentRegion() == "cn") "velaterm.cn" else "velaterm.com"
+    private fun regionOrigin(): String = "https://${regionHost()}"
+    private fun otaBaseUrls(): List<String> =
+        if (currentRegion() == "cn") listOf("https://dl.velaterm.cn/mobile-ota/v1", "https://dl.velaterm.com/mobile-ota/v1")
+        else listOf("https://dl.velaterm.com/mobile-ota/v1", "https://dl.velaterm.cn/mobile-ota/v1")
+
+    @PluginMethod fun region(call: PluginCall) = run(call) {
+        val action = call.getString("action") ?: "get"
+        if (action == "set") {
+            val next = (call.getString("region") ?: "").trim().lowercase(java.util.Locale.ROOT)
+            if (next != "cn" && next != "global") fail(texts.get("mobile.native.accountActionInvalid"))
+            prefs.edit().putString("region", next).apply()
+        }
+        JSObject().put("region", currentRegion()).put("origin", regionOrigin())
+    }
+    private fun sshString(bytes: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream(4 + bytes.size)
+        val len = bytes.size
+        out.write((len ushr 24) and 0xFF)
+        out.write((len ushr 16) and 0xFF)
+        out.write((len ushr 8) and 0xFF)
+        out.write(len and 0xFF)
+        out.write(bytes)
+        return out.toByteArray()
+    }
+    @PluginMethod fun generateKey(call: PluginCall) = run(call) {
+        val gen = org.bouncycastle.crypto.generators.Ed25519KeyPairGenerator()
+        gen.init(org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters(SecureRandom()))
+        val pair = gen.generateKeyPair()
+        val privParams = pair.private as org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
+        val pubParams = pair.public as org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
+        val pubRaw = pubParams.encoded
+        val privRaw = privParams.encoded
+        val keyType = "ssh-ed25519".toByteArray(StandardCharsets.US_ASCII)
+
+        val pubBlob = java.io.ByteArrayOutputStream().apply {
+            write(sshString(keyType))
+            write(sshString(pubRaw))
+        }.toByteArray()
+        val publicKey = "ssh-ed25519 ${Base64.encodeToString(pubBlob, Base64.NO_WRAP)} velaterm-mobile"
+
+        val check = ByteArray(4).also { SecureRandom().nextBytes(it) }
+        val privBlockOut = java.io.ByteArrayOutputStream().apply {
+            write(check); write(check)
+            write(sshString(keyType))
+            write(sshString(pubRaw))
+            write(sshString(privRaw + pubRaw))
+            write(sshString("velaterm-mobile".toByteArray(StandardCharsets.US_ASCII)))
+        }
+        var pad = 1
+        while (privBlockOut.size() % 8 != 0) { privBlockOut.write(pad); pad++ }
+        val full = java.io.ByteArrayOutputStream().apply {
+            write("openssh-key-v1\u0000".toByteArray(StandardCharsets.US_ASCII))
+            write(sshString("none".toByteArray(StandardCharsets.US_ASCII)))
+            write(sshString("none".toByteArray(StandardCharsets.US_ASCII)))
+            write(sshString(ByteArray(0)))
+            write(byteArrayOf(0, 0, 0, 1))
+            write(sshString(pubBlob))
+            write(sshString(privBlockOut.toByteArray()))
+        }.toByteArray()
+        val b64 = Base64.encodeToString(full, Base64.NO_WRAP)
+        val lines = mutableListOf("-----BEGIN OPENSSH PRIVATE KEY-----")
+        var idx = 0
+        while (idx < b64.length) {
+            lines.add(b64.substring(idx, minOf(idx + 70, b64.length)))
+            idx += 70
+        }
+        lines.add("-----END OPENSSH PRIVATE KEY-----")
+        JSObject().put("privateKey", lines.joinToString("\n") + "\n").put("publicKey", publicKey)
+    }
+    @PluginMethod fun importKeyFile(call: PluginCall) {
+        main.post {
+            if (keyImportCall != null) {
+                call.reject(texts.get("mobile.native.scanBusy"), "IMPORT_BUSY")
+                return@post
+            }
+            val launcher = keyImportChooser ?: run {
+                call.reject(texts.get("mobile.native.scannerNotReady"), "IMPORT_UNAVAILABLE")
+                return@post
+            }
+            keyImportCall = call
+            pickingFile = true
+            try {
+                launcher.launch(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                })
+            } catch (_: Exception) {
+                keyImportCall = null
+                pickingFile = false
+                call.reject(texts.get("mobile.native.savePickerFailed"), "IMPORT_UNAVAILABLE")
+            }
+        }
+    }
+    @PluginMethod fun confirmOtaBoot(call: PluginCall) {
+        OtaBundleManager.getInstance(context).confirmBoot()
+        call.resolve()
+    }
+    @PluginMethod fun getOtaStatus(call: PluginCall) {
+        call.resolve(OtaBundleManager.getInstance(context).statusPayload())
+    }
+    @PluginMethod fun syncOtaBundle(call: PluginCall) {
+        val customUrl = call.getString("baseUrl")?.trim().orEmpty()
+        val urls = if (customUrl.isNotEmpty()) listOf(customUrl) else otaBaseUrls()
+        otaWorker.execute {
+            val result = OtaBundleManager.getInstance(context).syncBundle(urls) { progress ->
+                notifyListeners("otaProgress", progress)
+            }
+            call.resolve(result)
+        }
+    }
+    @PluginMethod fun applyPendingOtaBundle(call: PluginCall) {
+        call.resolve(OtaBundleManager.getInstance(context).applyPendingBundleOnMain())
     }
     @PluginMethod fun notifications(call: PluginCall) {
         val action = call.getString("action") ?: "status"
@@ -349,10 +563,34 @@ class VelaRemotePlugin : Plugin() {
             return String(output,StandardCharsets.UTF_8).trim()
         }
     }
-    private fun resource(name: String)=context.assets.open(name).bufferedReader().use { it.readText() }
+    private fun execWithInput(command: String, input: String, ssh: SSHClient): String {
+        ssh.startSession().use { session ->
+            val cmd = session.exec(command)
+            cmd.outputStream.use { out ->
+                out.write(input.toByteArray(StandardCharsets.US_ASCII))
+                out.flush()
+            }
+            val collected = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(8192)
+            while (true) {
+                val count = cmd.inputStream.read(chunk)
+                if (count < 0) break
+                collected.write(chunk, 0, count)
+                if (collected.size() > 1024 * 1024) fail(texts.get("mobile.native.responseTooLarge"))
+            }
+            val output = collected.toByteArray()
+            cmd.join(180, TimeUnit.SECONDS)
+            return String(output, StandardCharsets.UTF_8).trim()
+        }
+    }
+    private fun resource(name: String): String =
+        runCatching { OtaBundleManager.getInstance(context).readBootstrapText(name) }.getOrNull()
+            ?: context.assets.open(name).bufferedReader().use { it.readText() }
     // download.js is shared with the page context and reads its texts from this object instead of carrying them itself.
     private fun downloadTexts(strings: MobileText)="window.__VELATERM_DOWNLOAD_TEXT__="+JSONObject().put("mobile.native.downloadRetry",strings.get("mobile.native.downloadRetry")).put("mobile.native.downloadTooLarge",strings.get("mobile.native.downloadTooLarge")).toString()+";"
-    private fun powershell(script: String)="powershell.exe -NoProfile -NonInteractive -EncodedCommand "+Base64.encodeToString(script.toByteArray(Charsets.UTF_16LE),Base64.NO_WRAP)
+    /** Run an ASCII PowerShell script via stdin (`-Command -`) so antivirus products like Huorong do not block `-EncodedCommand`. */
+    private fun execPowerShellStdin(script: String, ssh: SSHClient): String =
+        execWithInput("powershell -NoProfile -NonInteractive -Command -", script + "\n\n", ssh)
     private fun allocate(row: JSONObject): ServerSocket {
         var preferred=row.optInt("localPort",0)
         repeat(100) {
@@ -416,10 +654,12 @@ class VelaRemotePlugin : Plugin() {
         if(row.getString("service")=="auto") {
             val windows= !execute("uname -s").contains(Regex("Linux|Darwin|MINGW|CYGWIN"))
             val discover=JSONObject(resource("discover.json"))
-            var record=try { JSONObject(execute(if(windows) powershell(discover.getString("windows")) else discover.getString("posix"))) } catch(_: Exception) { JSONObject() }
+            var record=try { JSONObject(if(windows) execPowerShellStdin(discover.getString("windows"), ssh) else execute(discover.getString("posix"))) } catch(_: Exception) { JSONObject() }
             if(!record.has("port") || row.optBoolean("prepare")) {
                 val code=resource("bootstrap-code.txt").trim()
-                val command="${if(windows) "python" else "python3"} -c \"$code\"${if(row.optBoolean("prepare")) " --install" else ""}"
+                val installArg = if(row.optBoolean("prepare")) " --install" else ""
+                val regionArg = " --region ${currentRegion()}"
+                val command="${if(windows) "python" else "python3"} -c \"$code\"$installArg$regionArg"
                 val output=execute(command)
                 record=try { JSONObject(output) } catch(_: Exception) { fail(texts.get("mobile.native.pythonRequired")) }
                 if(record.has("error")) fail(record.getString("error"))
@@ -432,6 +672,7 @@ class VelaRemotePlugin : Plugin() {
         synchronized(this) {
             if (generation.get() != epoch) { socket.close(); fail(texts.get("mobile.native.connectionCancelled")) }
             listener=socket
+            activeLocalPort=socket.localPort
         }
         val forwarder=ssh.newLocalPortForwarder(Parameters("127.0.0.1",socket.localPort,"127.0.0.1",servicePort),socket)
         Thread({try { forwarder.listen() } catch(_:Exception) { if(generation.get() ==epoch) state("disconnected") }},"vela-ssh-forward").start()
@@ -455,7 +696,7 @@ class VelaRemotePlugin : Plugin() {
         return if (cleaned.length == 12) cleaned.toString() else null
     }
     private fun accountRequest(path: String, token: String? = null, body: JSONObject? = null): Any {
-        val connection = java.net.URL("https://velaterm.com$path").openConnection() as javax.net.ssl.HttpsURLConnection
+        val connection = java.net.URL("${regionOrigin()}$path").openConnection() as javax.net.ssl.HttpsURLConnection
         try {
             connection.connectTimeout=15000;connection.readTimeout=40000;connection.instanceFollowRedirects=false
             token?.let {connection.setRequestProperty("Authorization","Bearer $it")}
@@ -492,7 +733,7 @@ class VelaRemotePlugin : Plugin() {
     }
     private fun accountPage(address: String) {
         val uri=android.net.Uri.parse(address)
-        if(uri.scheme!="https" || uri.host!="velaterm.com" || uri.port!=-1 || uri.userInfo!=null) fail(texts.get("mobile.native.accountAddressInvalid"))
+        if(uri.scheme!="https" || (uri.host!="velaterm.com" && uri.host!="velaterm.cn") || uri.port!=-1 || uri.userInfo!=null) fail(texts.get("mobile.native.accountAddressInvalid"))
         androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(activity,uri)
     }
     private fun openAccountPage(address: String) {
@@ -546,7 +787,7 @@ class VelaRemotePlugin : Plugin() {
                 val value=accountRequest("/api/device-link/host/browser-ticket",token ?: fail(texts.get("mobile.native.signInFirst")),body) as JSONObject
                 if (body.has("deviceId") || body.has("grantId")) {
                     val address = value.getString("url"); val uri = URI(address)
-                    check(uri.scheme == "https" && uri.host == "velaterm.com" && uri.port == -1 && uri.userInfo == null)
+                    check(uri.scheme == "https" && (uri.host == "velaterm.com" || uri.host == "velaterm.cn") && uri.port == -1 && uri.userInfo == null)
                     val open = java.util.concurrent.FutureTask<Unit> {
                         val grantId = body.optString("grantId").takeIf { it.isNotEmpty() }
                         if (grantId != null && browser != null && NotificationSessionRouting.matchesConnection("account_${grantId.lowercase()}", activeId, web?.url)) {
@@ -583,6 +824,7 @@ class VelaRemotePlugin : Plugin() {
         if (epoch != null && generation.get() != epoch) return {}
         val oldListener = listener; listener = null
         val oldClient = client; client = null
+        activeLocalPort = 0
         return {
             try { oldListener?.close() } catch (_: Exception) {}
             try { oldClient?.close() } catch (_: Exception) {}
@@ -618,6 +860,30 @@ class VelaRemotePlugin : Plugin() {
         cancelPageTrust = { synchronized(trustLock) { trustLoad.close() }; cancelChallenges() }
         view.settings.javaScriptEnabled=true;view.settings.domStorageEnabled=true
         view.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface fun downloadUrl(rawUrl: String, name: String, token: String) {
+                val targetUri = try { URI(rawUrl) } catch (_: Exception) { return }
+                if (targetUri.scheme != uri.scheme || targetUri.host != uri.host) return
+                val targetPort = if (targetUri.port == -1) (if (targetUri.scheme == "https") 443 else 80) else targetUri.port
+                val expectedPort = if (uri.port == -1) (if (uri.scheme == "https") 443 else 80) else uri.port
+                if (targetPort != expectedPort) return
+                if (!downloadPending.compareAndSet(false, true)) return
+                main.post {
+                    if (web !== view) { downloadPending.set(false); return@post }
+                    pendingStreamDownload = PendingStreamDownload(rawUrl, token, origin)
+                    pickingFile = true
+                    val filename = name.substringAfterLast('/').substringAfterLast('\\').take(180).ifBlank { "download" }
+                    try {
+                        downloadChooser?.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                            type = "application/octet-stream"
+                            putExtra(android.content.Intent.EXTRA_TITLE, filename)
+                        })
+                    } catch (_: Exception) {
+                        pendingStreamDownload = null; downloadPending.set(false)
+                        pageStatus?.text = texts.get("mobile.native.savePickerFailed")
+                    }
+                }
+            }
             @android.webkit.JavascriptInterface fun save(name:String,encoded:String) {
                 if(encoded.length>89478488 || !downloadPending.compareAndSet(false,true))return
                 try {
@@ -701,14 +967,6 @@ class VelaRemotePlugin : Plugin() {
                 .setNegativeButton(strings.get("common.cancel"),null).show()
         }
         layout.addView(view,android.widget.FrameLayout.LayoutParams(-1,-1))
-        if (connectionId == "account") {
-            val height = (48 * activity.resources.displayMetrics.density).toInt()
-            (view.layoutParams as android.widget.FrameLayout.LayoutParams).bottomMargin = height
-            layout.addView(Button(activity).apply {
-                text = strings.get("mobile.backConnections"); textSize = 16f
-                setOnClickListener { if (web === view) browser?.dismiss() }
-            }, android.widget.FrameLayout.LayoutParams(-1, height, android.view.Gravity.BOTTOM))
-        }
         layout.addView(recoveryView,android.widget.FrameLayout.LayoutParams(-1,-1))
         view.webChromeClient=object:android.webkit.WebChromeClient() {
             override fun onShowFileChooser(v:WebView,callback:android.webkit.ValueCallback<Array<android.net.Uri>>,params:FileChooserParams):Boolean {
@@ -795,7 +1053,7 @@ class VelaRemotePlugin : Plugin() {
                 beginLoading()
                 val current = android.net.Uri.parse(url)
                 val pending = requestedAccountSession
-                if (activeId == "account" && pending != null && current.host == "velaterm.com" && current.pathSegments.firstOrNull() == "r") {
+                if (activeId == "account" && pending != null && (current.host == "velaterm.com" || current.host == "velaterm.cn") && current.pathSegments.firstOrNull() == "r") {
                     requestedAccountSession = null
                     if (pending.matches(Regex("[A-Za-z0-9_-]{1,128}"))) {
                         v.stopLoading(); v.loadUrl(NotificationSessionRouting.withSession(url, pending))
@@ -824,7 +1082,7 @@ class VelaRemotePlugin : Plugin() {
                 val current = android.net.Uri.parse(view.url)
                 val path = current.pathSegments
                 val notificationId = if (connectionId == "account") {
-                    check(current.host == "velaterm.com" && path.size >= 2 && path[0] == "r")
+                    check((current.host == "velaterm.com" || current.host == "velaterm.cn") && path.size >= 2 && path[0] == "r")
                     "account_" + UUID.fromString(path[1]).toString()
                 } else connectionId
                 val push = PushRegistration.get(context)
@@ -880,7 +1138,7 @@ class VelaRemotePlugin : Plugin() {
         if(!supportsPasswordStorage || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) { state("error");showPageError(strings.get("mobile.native.webViewOutdated")) }
         else {
             val script=if(password.isNotEmpty()) "window.__VLX_AUTOLOGIN__={password:${JSONObject.quote(password)}};" else ""
-            WebViewCompat.addDocumentStartJavaScript(view,"window.__VELATERM_CONNECTION_MENU__=true;"+script+downloadTexts(strings)+resource("download.js")+if (supportsPasswordStorage) resource("login.js")+"\n"+resource("notifications.js")+"\n"+resource("haptics.js")+"\n"+resource("page-readiness.js") else "",setOf(origin))
+            WebViewCompat.addDocumentStartJavaScript(view,"window.__VELATERM_CONNECTION_MENU__=true;window.__VELATERM_CONNECTION_TITLE__=${JSONObject.quote(title)};"+script+downloadTexts(strings)+resource("download.js")+if (supportsPasswordStorage) resource("login.js")+"\n"+resource("notifications.js")+"\n"+resource("haptics.js")+"\n"+resource("page-readiness.js") else "",setOf(origin))
             view.loadUrl(pageAddress)
         }
         val dialog=androidx.activity.ComponentDialog(activity,android.R.style.Theme_DeviceDefault_NoActionBar)
@@ -946,13 +1204,88 @@ class VelaRemotePlugin : Plugin() {
         }
     }
     override fun handleOnNewIntent(intent: android.content.Intent) { super.handleOnNewIntent(intent); consumeNotification(intent) }
+    private fun probeLocalHealth(port: Int): Boolean {
+        if (port <= 0) return false
+        return try {
+            val conn = java.net.URL("http://127.0.0.1:$port/api/mode").openConnection() as java.net.HttpURLConnection
+            try {
+                conn.connectTimeout = 2000
+                conn.readTimeout = 2000
+                conn.useCaches = false
+                conn.responseCode == 200
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+    private fun notifyAppResumed(view: WebView, forceReconnect: Boolean) {
+        val script = if (forceReconnect) {
+            "window.dispatchEvent(new Event('velaterm:app-resumed')); if (typeof window.__VELATERM_FORCE_RECONNECT__ === 'function') window.__VELATERM_FORCE_RECONNECT__();"
+        } else {
+            "window.dispatchEvent(new Event('velaterm:app-resumed'));"
+        }
+        main.post {
+            if (web === view) view.evaluateJavascript(script, null)
+        }
+    }
+    private fun handleForegroundResume() {
+        val id = activeId ?: return
+        val currentWeb = web ?: return
+        if (browserFailed || recovery?.visibility != android.view.View.GONE) return
+        if (id == "account") {
+            notifyAppResumed(currentWeb, forceReconnect = false)
+            return
+        }
+        val expectedEpoch = generation.get()
+        val currentPort = activeLocalPort
+        worker.execute {
+            if (generation.get() != expectedEpoch) return@execute
+            val row = try { find(id) } catch (_: Exception) { return@execute }
+            if (row.optString("mode") == "url") {
+                notifyAppResumed(currentWeb, forceReconnect = false)
+                return@execute
+            }
+            val probePort = if (currentPort > 0) currentPort else row.optInt("localPort", 0)
+            if (probeLocalHealth(probePort)) {
+                if (generation.get() == expectedEpoch) notifyAppResumed(currentWeb, forceReconnect = false)
+                return@execute
+            }
+            // SSH tunnel dropped while backgrounded: silently rebuild on the same localPort without destroying WebView.
+            val nextEpoch = advanceGeneration()
+            closeTransport()
+            try {
+                if (generation.get() != nextEpoch) return@execute
+                val latestRow = find(id)
+                if (probePort > 0) latestRow.put("localPort", probePort)
+                val (nextAddress, secret) = establish(latestRow, nextEpoch)
+                if (generation.get() != nextEpoch) return@execute
+                val nextPort = runCatching { URI(nextAddress).port }.getOrDefault(-1)
+                if (nextPort == probePort || probePort <= 0) {
+                    notifyAppResumed(currentWeb, forceReconnect = true)
+                } else {
+                    main.post {
+                        if (generation.get() == nextEpoch && web === currentWeb) {
+                            showBrowser(nextAddress, secret, latestRow.optString("name", "VelaTerm"), preserveCurrentPath = true)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                if (generation.get() == nextEpoch) {
+                    closeTransportInBackground(nextEpoch)
+                    notifyAppResumed(currentWeb, forceReconnect = false)
+                }
+            }
+        }
+    }
     override fun handleOnResume() {
         super.handleOnResume()
         PushRegistration.get(context).resume()
         if(!suspended)return
         suspended=false
         if(pickingFile){pickingFile=false;return}
-        if (activeId != null) reconnectPage?.invoke()
+        if (activeId != null) handleForegroundResume()
     }
-    override fun handleOnDestroy() { cancelPageTrust?.invoke();cancelPageTrust=null;trustPrompts.close();notifications.close(); scanner?.unregister();scanCall?.reject(texts.get("mobile.native.scanCancelled"), "SCAN_UNAVAILABLE");scanCall=null; advanceGeneration();closeTransportInBackground();cleanupWorker.shutdown();fileResult?.onReceiveValue(null);chooser?.unregister();downloadChooser?.unregister();downloadBytes=null;worker.shutdownNow();super.handleOnDestroy() }
+    override fun handleOnDestroy() { cancelPageTrust?.invoke();cancelPageTrust=null;trustPrompts.close();notifications.close(); scanner?.unregister();scanCall?.reject(texts.get("mobile.native.scanCancelled"), "SCAN_UNAVAILABLE");scanCall=null;keyImportChooser?.unregister();keyImportCall?.reject(texts.get("mobile.native.scanCancelled"), "IMPORT_CANCELLED");keyImportCall=null; advanceGeneration();closeTransportInBackground();cleanupWorker.shutdown();downloadWorker.shutdownNow();otaWorker.shutdownNow();fileResult?.onReceiveValue(null);chooser?.unregister();downloadChooser?.unregister();downloadBytes=null;pendingStreamDownload=null;worker.shutdownNow();super.handleOnDestroy() }
 }

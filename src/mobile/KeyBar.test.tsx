@@ -3,7 +3,10 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 const write = vi.hoisted(() => vi.fn());
 vi.mock("../i18n", () => ({ useT: () => (key: string) => key }));
 vi.mock("../ipc/commands", () => ({ ptyWrite: write }));
-vi.mock("../terminal/registry", () => ({ isAppCursorMode: () => false }));
+vi.mock("../terminal/registry", () => ({
+  isAppCursorMode: () => false,
+  isBracketedPasteMode: () => true,
+}));
 import { KeyBar } from "./KeyBar";
 
 afterEach(() => {
@@ -27,22 +30,29 @@ const mount = (agent: boolean, directInput = false) =>
   );
 
 describe("mobile key bar", () => {
-  it("shows compact agent keys with compose and direct-input toggles", () => {
+  it("shows compact agent keys with compose, symbols, paste, and direct-input toggles", () => {
     write.mockResolvedValue(undefined);
     mount(true, false);
-    expect(labels()).toEqual(["✎", "⌨", "Esc", "⇧Tab", "↑", "↓", "⏎", "^C", "📷"]);
+    expect(labels()).toEqual(["✎", "⌨", "Esc", "⇧Tab", "/-|", "↑", "↓", "⏎", "^C", "📋", "📷"]);
     fireEvent.click(screen.getByText("⇧Tab"));
     expect(write).toHaveBeenCalledWith("s1", "\x1b[Z");
   });
 
-  it("expands full terminal keys when an agent session enters direct-input mode", () => {
+  it("expands full terminal keys including Alt when an agent session enters direct-input mode", () => {
     mount(true, true);
-    expect(labels()).toEqual(["✎", "⌨", "Esc", "Tab", "⇧Tab", "Ctrl", "↑", "↓", "←", "→", "⏎", "^C", "📷"]);
+    expect(labels()).toEqual(["✎", "⌨", "Esc", "Tab", "⇧Tab", "Ctrl", "Alt", "/-|", "↑", "↓", "←", "→", "⏎", "^C", "📋", "📷"]);
   });
 
-  it("keeps the full set in a shell", () => {
+  it("keeps the full set in a shell and supports Alt and Symbols rows", () => {
+    write.mockResolvedValue(undefined);
     mount(false);
-    expect(labels()).toEqual(["✎", "⌨", "Esc", "Tab", "⇧Tab", "Ctrl", "↑", "↓", "←", "→", "⏎", "^C", "📷"]);
+    expect(labels()).toEqual(["✎", "⌨", "Esc", "Tab", "⇧Tab", "Ctrl", "Alt", "/-|", "↑", "↓", "←", "→", "⏎", "^C", "📋", "📷"]);
+    fireEvent.click(screen.getByText("Alt"));
+    fireEvent.click(screen.getByText("M-b"));
+    expect(write).toHaveBeenLastCalledWith("s1", "\x1bb");
+    fireEvent.click(screen.getByText("/-|"));
+    fireEvent.click(screen.getByText("|"));
+    expect(write).toHaveBeenLastCalledWith("s1", "|");
   });
 
   it("repeats arrow keys while held and stops on pointer release", () => {

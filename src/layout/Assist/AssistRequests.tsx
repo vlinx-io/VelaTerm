@@ -9,6 +9,8 @@ import Select from "../../components/Select";
 import { useT } from "../../i18n";
 import { assistClaim, assistGet, assistMark, assistPending, assistRun, assistRunAll, assistSkipAll, type AssistAction, type AssistPlan } from "../../ipc/assist";
 import { onAssistChanged, onAssistRequest } from "../../ipc/events";
+import { isMobileView } from "../../mobile/detect";
+import { navigateMobileSession } from "../../mobile/sessionNavigation";
 import { useTermStore } from "../../store/termStore";
 import { afterHostAction, describeAction, label, performAction, references, waitsForEarlier } from "./actions";
 import "./assist.css";
@@ -51,7 +53,12 @@ export function AssistRequestListener() {
     const keep = (stop: () => void) => { if (live) stops.push(stop); else stop(); };
     const focusSession = (sessionId: string) => {
       const state = useTermStore.getState();
-      if (state.activeSessionId !== sessionId && state.sessions.some(session => session.id === sessionId)) state.openSession(sessionId);
+      if (!state.sessions.some(session => session.id === sessionId)) return;
+      if (isMobileView()) {
+        if (state.mobileActiveSessionId !== sessionId) navigateMobileSession(sessionId);
+        return;
+      }
+      if (state.activeSessionId !== sessionId) state.openSession(sessionId);
     };
     void onAssistRequest(({ id, sessionId, noConfirm }) => {
       if (noConfirm) {

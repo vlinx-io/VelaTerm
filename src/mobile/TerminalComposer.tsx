@@ -5,14 +5,28 @@
 //! Return inserts a newline, as on the phone keyboard; the send button, Cmd+Enter, or Ctrl+Enter
 //! submits. Buttons prevent the pointerdown default so the textarea keeps focus and the keyboard stays up.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Icons from "../components/Icons";
 import { useT } from "../i18n";
 import { imagesFromClipboard } from "../terminal/imageInput";
 import { submitToTerminal } from "./terminalSubmit";
 
-// Unsent text per session for this page load, so closing the box or leaving the session keeps it.
+// Unsent text per session for this page load, mirrored to sessionStorage as a background-restart safety net.
 const drafts = new Map<string, string>();
+
+function draftStorageKey(sessionId: string): string {
+  return `vlx-term-draft:${sessionId}`;
+}
+
+function readStoredDraft(sessionId: string): string {
+  const mem = drafts.get(sessionId);
+  if (mem !== undefined) return mem;
+  try {
+    return sessionStorage.getItem(draftStorageKey(sessionId)) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 function storeDraft(sessionId: string, text: string) {
   if (text) drafts.set(sessionId, text);
@@ -36,11 +50,25 @@ export function TerminalComposer({
   onImages: (files: File[]) => void;
 }) {
   const t = useT();
-  const [draft, setDraftState] = useState(() => drafts.get(sessionId) ?? "");
+  const [draft, setDraftState] = useState(() => readStoredDraft(sessionId));
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const draftRef = useRef(draft);
   const sendingRef = useRef(false);
+
+  // Debounce-mirror unsent draft to sessionStorage so background restarts never drop a typed command.
+  useEffect(() => {
+    const key = draftStorageKey(sessionId);
+    const timer = setTimeout(() => {
+      try {
+        if (draft) sessionStorage.setItem(key, draft);
+        else sessionStorage.removeItem(key);
+      } catch {
+        // Ignore storage errors.
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [sessionId, draft]);
 
   const setDraft = (text: string) => {
     draftRef.current = text;
@@ -91,6 +119,10 @@ export function TerminalComposer({
           value={draft}
           aria-label={t("mobile.compose")}
           placeholder={t("mobile.composePlaceholder")}
+          data-natural-text="true"
+          autoCorrect="on"
+          autoCapitalize="sentences"
+          spellCheck={true}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {

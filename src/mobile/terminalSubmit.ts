@@ -6,8 +6,14 @@
 
 import { ptyWrite } from "../ipc/commands";
 
-/** Delay between the text and Enter. */
+/** Default fallback delay between the text and Enter when no WebSocket RTT sample is available yet. */
 export const SUBMIT_ENTER_DELAY_MS = 500;
+
+/** Adaptive enter delay clamped to `[80ms, 350ms]` based on measured WebSocket round-trip latency. */
+export function computeSubmitEnterDelay(rttMs: number | null): number {
+  if (rttMs === null || !Number.isFinite(rttMs) || rttMs < 0) return SUBMIT_ENTER_DELAY_MS;
+  return Math.max(80, Math.min(350, Math.round(rttMs * 1.5)));
+}
 
 /** Bytes for the text part. Control characters are removed so the message cannot inject keys or end
  * the paste early; tabs and newlines stay. Without bracketed paste, newlines become Returns, as typed. */
@@ -18,6 +24,11 @@ export function terminalSubmitText(text: string, bracketed: boolean): string {
 
 export async function submitToTerminal(sessionId: string, text: string, bracketed = true) {
   await ptyWrite(sessionId, terminalSubmitText(text, bracketed));
-  await new Promise((resolve) => setTimeout(resolve, SUBMIT_ENTER_DELAY_MS));
+  const rtt =
+    typeof window !== "undefined"
+      ? (window as Window & { __VELATERM_WS_RTT__?: () => number | null }).__VELATERM_WS_RTT__?.() ?? null
+      : null;
+  const delay = computeSubmitEnterDelay(rtt);
+  await new Promise((resolve) => setTimeout(resolve, delay));
   await ptyWrite(sessionId, "\r");
 }

@@ -1,7 +1,7 @@
 {
   "protocolVersion": 1,
   "sshPort": 22,
-  "version": "0.3.9",
+  "version": "0.3.11",
   "minimumPort": 10000,
   "maximumPort": 49151
 }

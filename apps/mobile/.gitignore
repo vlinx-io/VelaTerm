@@ -1,5 +1,7 @@
 node_modules/
 dist/
+dist-ota/
+.keys/
 .build/
 .gradle/
 **/build/

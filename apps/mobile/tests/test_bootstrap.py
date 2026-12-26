@@ -2,13 +2,17 @@
 import base64
 import hashlib
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
+import zipfile
 
 SOURCE = Path(__file__).resolve().parents[1] / "plugins/remote/shared/bootstrap.py"
 spec = importlib.util.spec_from_file_location("bootstrap", SOURCE)
@@ -18,9 +22,67 @@ spec.loader.exec_module(bootstrap)
 
 class BootstrapTests(unittest.TestCase):
     def test_artifact_origin_is_restricted(self):
-        for url in ["http://dl.velaterm.com/file", "https://dl.velaterm.com.evil.test/file", "file:///tmp/file"]:
+        for url in [
+            "http://dl.velaterm.com/file",
+            "https://dl.velaterm.com.evil.test/file",
+            "https://dl.velaterm.cn.evil.test/file",
+            "file:///tmp/file",
+        ]:
             with self.assertRaises(ValueError):
                 bootstrap.fetch(url)
+        self.assertTrue(bootstrap.is_trusted_url("https://dl.velaterm.com/server/0.3.11/server-manifest.json"))
+        self.assertTrue(bootstrap.is_trusted_url("https://dl.velaterm.cn/server/0.3.11/server-manifest.json"))
+        self.assertEqual(
+            bootstrap.rewrite_origin("https://dl.velaterm.com/a/b", "cn"),
+            "https://dl.velaterm.cn/a/b",
+        )
+
+    def test_normalize_daemon_and_legacy_records(self):
+        self.assertEqual(
+            bootstrap.normalize_record({"controlPort": 18888, "controlPassword": "secret", "pid": 1234}),
+            {"port": 18888, "password": "secret", "pid": 1234},
+        )
+        self.assertEqual(
+            bootstrap.normalize_record({"port": 19999, "password": "pw"}),
+            {"port": 19999, "password": "pw", "pid": None},
+        )
+        self.assertIsNone(bootstrap.normalize_record({"controlPort": 0, "controlPassword": "secret"}))
+        self.assertIsNone(bootstrap.normalize_record({"port": 18888}))
+
+    def test_zip_unpack_and_path_traversal_rejection(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("vela-server", b"ELF-BINARY-DATA")
+        self.assertEqual(bootstrap.unpack_zip_binary(buf.getvalue(), "vela-server"), b"ELF-BINARY-DATA")
+
+        evil = io.BytesIO()
+        with zipfile.ZipFile(evil, "w") as zf:
+            zf.writestr("../vela-server", b"evil")
+        with self.assertRaises(ValueError):
+            bootstrap.unpack_zip_binary(evil.getvalue(), "vela-server")
+
+    def test_stale_lock_self_heals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock_dir = Path(directory) / "mobile-bootstrap.lock"
+            lock_dir.mkdir()
+            # Simulate an expired lock from 10 minutes ago.
+            (lock_dir / "meta.json").write_text(json.dumps({"pid": 999999, "ts": time.time() - 600}))
+            bootstrap.acquire_lock(lock_dir)
+            meta = json.loads((lock_dir / "meta.json").read_text())
+            self.assertEqual(meta["pid"], os.getpid())
+            bootstrap.release_lock(lock_dir)
+            self.assertFalse(lock_dir.exists())
+
+    def test_active_lock_raises_sanitized_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock_dir = Path(directory) / "mobile-bootstrap.lock"
+            lock_dir.mkdir()
+            (lock_dir / "meta.json").write_text(json.dumps({"pid": os.getpid(), "ts": time.time()}))
+            with self.assertRaises(bootstrap.BootstrapError) as ctx:
+                bootstrap.acquire_lock(lock_dir)
+            self.assertEqual(ctx.exception.code, "LOCK_BUSY")
+            self.assertNotIn(".velaterm", str(ctx.exception))
+            bootstrap.release_lock(lock_dir)
 
     def test_hash_mismatch_is_rejected_before_signature_execution(self):
         with patch.object(bootstrap.subprocess, "run") as run:

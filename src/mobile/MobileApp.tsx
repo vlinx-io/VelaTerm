@@ -1,14 +1,12 @@
-//! Mobile root component with two-level navigation: session list to full-screen terminal.
+//! Mobile root component supporting both single-column phone navigation (`< 768px`) and
+//! adaptive Master-Detail two-column layout (`>= 768px`) for unfolded foldables, iPads, and tablets.
 //!
-//! It shares the desktop data layer (`transport`, `wsClient`, `termStore`, and `usePtySession`),
-//! while managing its own layout. Mirror mode shares the underlying session and terminal I/O,
-//! not the client-specific layout. Startup mirrors App.tsx: apply appearance, load the tree, and
-//! subscribe to global events. Differences:
-//! - `useKeyboardShortcuts` is omitted because phones have no physical shortcut keys;
-//! - `view://request` is ignored because mobile has no document tabs;
-//! - navigation uses session URLs without mirroring tab, split, or keep-alive store state.
+//! Shares the desktop data layer (`transport`, `wsClient`, `termStore`, `usePtySession`), while
+//! integrating native mobile bridges (connection menu, LIFO back stack, push notifications, haptics)
+//! plus `MobileTaskSheet` (Antigravity/Claude/OpenCode subagents), `AssistRequestListener` (`vapp`),
+//! and `onViewRequest` (`vopen` / `vartifact` -> `MobileFileSheet`).
 
-import { lazy, Suspense, useCallback, useEffect } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { isShareSurface } from "../ipc/shareBase";
 import { isTauri } from "../ipc/transport";
 import { wsClient } from "../ipc/wsClient";
@@ -24,11 +22,13 @@ import { SplitTaskConfirmModal } from "../components/SplitTaskConfirmModal";
 import { BindPlanExecuteModal } from "../components/BindPlanExecuteModal";
 import { OrchestrationInfoModal } from "../components/OrchestrationInfoModal";
 import { SpawnConfirmModal } from "../components/SpawnConfirmModal";
+import { AssistRequestListener } from "../layout/Assist/AssistRequests";
 import { useNotifications } from "../hooks/useNotifications";
 import {
   onPresetsChanged,
   onSessionState,
   onTreeChanged,
+  onViewRequest,
 } from "../ipc/events";
 import { startSpawnRecovery } from "../ipc/spawnRecovery";
 import { ConnectionBanner } from "../remote/ConnectionBanner";
@@ -61,6 +61,29 @@ const DirectoryPickerModal = lazy(() =>
 const MobileFileSheet = lazy(() =>
   import("./MobileFileSheet").then((m) => ({ default: m.MobileFileSheet })),
 );
+const MobileTaskSheet = lazy(() =>
+  import("./MobileTaskSheet").then((m) => ({ default: m.MobileTaskSheet })),
+);
+
+const WIDE_BREAKPOINT_PX = 768;
+
+function useWideMobileViewport(): boolean {
+  const [wide, setWide] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= WIDE_BREAKPOINT_PX : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const update = () => setWide(window.innerWidth >= WIDE_BREAKPOINT_PX);
+    window.addEventListener("resize", update);
+    const mq = window.matchMedia?.(`(min-width: ${WIDE_BREAKPOINT_PX}px)`);
+    mq?.addEventListener?.("change", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      mq?.removeEventListener?.("change", update);
+    };
+  }, []);
+  return wide;
+}
 
 function MobileApp() {
   const projects = useTermStore((s) => s.projects);
@@ -79,12 +102,14 @@ function MobileApp() {
   const clearNotification = useTermStore((s) => s.clearNotification);
   const setMobileActiveSession = useTermStore((s) => s.setMobileActiveSession);
 
-  // The currently viewed session; null displays the list. TerminalPage owns mount/unmount behavior.
+  // The currently viewed session; null displays the list (or empty detail pane on wide screens).
   const { sessionId: openId, view, panel } = useMobileSessionNavigation();
   const pluginSearch = usePluginLocation();
   const activePluginRoute = readPluginRoute(pluginSearch);
   const tr = useT();
   const treeLoaded = useTermStore((s) => s.treeLoaded);
+  const wide = useWideMobileViewport();
+  const [masterCollapsed, setMasterCollapsed] = useState(false);
 
   useInstallMobileBackBridge();
   useNotifications();
@@ -115,6 +140,17 @@ function MobileApp() {
     const unlistenPresets = onPresetsChanged(() => {
       void useTermStore.getState().loadAgentPresets();
     });
+    // Route vopen / vartifact requests directly into MobileFileSheet (or system browser for external URLs).
+    const unlistenView = isShareSurface
+      ? Promise.resolve(() => {})
+      : onViewRequest((req) => {
+          if (!req?.path) return;
+          if (req.isUrl) {
+            window.open(req.path, "_blank", "noopener,noreferrer");
+            return;
+          }
+          useTermStore.getState().openDocTab(req.path);
+        });
     const offConnState = isTauri
       ? undefined
       : wsClient.onConnState((state) => {
@@ -140,6 +176,7 @@ function MobileApp() {
       void unlistenTree.then((fn) => fn());
       void unlistenPresets.then((fn) => fn());
       void unlistenSessionState.then((fn) => fn());
+      void unlistenView.then((fn) => fn());
       setMobileActiveSession(null);
     };
     // Run only once on mount.
@@ -201,9 +238,9 @@ function MobileApp() {
   const cwd = session ? (session.cwd ?? projectRoot(project) ?? undefined) : undefined;
 
   return (
-    <div className="m-app">
+    <div className={wide ? "m-app m-wide" : "m-app"}>
       {activePluginRoute ? (
-        <div className="m-plugin-page" style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+        <div className="m-plugin-page" style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, flex: 1 }}>
           <header className="m-header" style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button
               type="button"
@@ -218,6 +255,48 @@ function MobileApp() {
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
             <PluginCenterRoute />
           </div>
+        </div>
+      ) : wide ? (
+        <div className="m-split">
+          {!masterCollapsed && (
+            <aside className="m-master" aria-label={tr("mobile.workspaceTitle")}>
+              <SessionListPage
+                onOpen={open}
+                activeSessionId={session?.id ?? null}
+                loading={treeRequest.loading}
+                error={treeRequest.error}
+                onRefresh={refreshAll}
+              />
+            </aside>
+          )}
+          <main className="m-detail">
+            {session ? (
+              <TerminalPage
+                session={session}
+                project={project}
+                cwd={cwd}
+                onBack={back}
+                view={view}
+                panel={panel}
+                wide={true}
+                sidebarOpen={!masterCollapsed}
+                onToggleSidebar={() => setMasterCollapsed((v) => !v)}
+              />
+            ) : (
+              <div className="m-detail-empty">
+                {masterCollapsed && (
+                  <button
+                    type="button"
+                    className="vlx-btn"
+                    onClick={() => setMasterCollapsed(false)}
+                  >
+                    {tr("mobile.showSessions")}
+                  </button>
+                )}
+                <p>{tr("mobile.selectSessionHint")}</p>
+              </div>
+            )}
+          </main>
         </div>
       ) : session ? (
         <TerminalPage
@@ -237,6 +316,7 @@ function MobileApp() {
         />
       )}
       <SpawnConfirmModal />
+      {!isShareSurface && <AssistRequestListener />}
       {!isShareSurface && <SplitTaskConfirmModal />}
       {!isShareSurface && <BindPlanExecuteModal />}
       {!isShareSurface && <OrchestrationInfoModal />}
@@ -245,6 +325,7 @@ function MobileApp() {
           <NewAgentSessionRoute />
           <DirectoryPickerModal />
           <MobileFileSheet sessionId={session?.id ?? null} />
+          <MobileTaskSheet sessionId={session?.id ?? null} />
         </Suspense>
       )}
       <ConnectionBanner />

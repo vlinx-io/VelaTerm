@@ -3,6 +3,7 @@ import Capacitor
 import UIKit
 import SafariServices
 import AVFoundation
+import UniformTypeIdentifiers
 import WebKit
 import Security
 import Crypto
@@ -82,20 +83,28 @@ private final class Relay: ChannelInboundHandler {
 }
 
 @objc(VelaRemotePlugin)
-public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControllerDelegate {
+public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControllerDelegate, UIDocumentPickerDelegate {
     public let identifier = "VelaRemotePlugin"
     public let jsName = "VelaRemote"
-    public let pluginMethods: [CAPPluginMethod] = ["list", "save", "remove", "connect", "disconnect", "status", "scanURL", "account", "notifications"].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+    public let pluginMethods: [CAPPluginMethod] = [
+        "list", "save", "remove", "connect", "disconnect", "status",
+        "scanURL", "account", "notifications", "region",
+        "generateKey", "importKeyFile",
+        "confirmOtaBoot", "getOtaStatus", "syncOtaBundle", "applyPendingOtaBundle",
+    ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     let vault = Vault()
     private var client: SSHClient?
     private var listener: Channel?
+    private var activeLocalPort: Int = 0
     private var children: [Channel] = []
     private let childrenLock = NSLock()
     private var task: Task<Void, Never>?
+    private var resumeTask: Task<Void, Never>?
     private var generation = 0
     private var activeID: String?
     private var browser: ProjectBrowser?
     private var prompts: TrustPromptCoordinator!
+    private var keyImportCall: CAPPluginCall?
     public override func load() {
         prompts = TrustPromptCoordinator { [weak self] request, finish in
             guard let self else { finish(false); return {} }
@@ -246,8 +255,146 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
         }
         return cleaned.count == 12 ? cleaned : nil
     }
+    private func currentRegion() -> String {
+        if let saved = (try? vault.read())?["region"] as? String, saved == "cn" || saved == "global" {
+            return saved
+        }
+        let lang = (Locale.preferredLanguages.first ?? "").lowercased()
+        let tz = TimeZone.current.identifier
+        let isCn = tz == "Asia/Shanghai" || tz == "Asia/Chongqing" || tz == "Asia/Harbin" || tz == "Asia/Urumqi"
+            || (lang.hasPrefix("zh") && !lang.contains("hant") && !lang.contains("tw") && !lang.contains("hk"))
+        return isCn ? "cn" : "global"
+    }
+    private func regionHost() -> String { currentRegion() == "cn" ? "velaterm.cn" : "velaterm.com" }
+    private func regionOrigin() -> String { "https://" + regionHost() }
+    private func otaBaseUrls() -> [String] {
+        currentRegion() == "cn"
+            ? ["https://dl.velaterm.cn/mobile-ota/v1", "https://dl.velaterm.com/mobile-ota/v1"]
+            : ["https://dl.velaterm.com/mobile-ota/v1", "https://dl.velaterm.cn/mobile-ota/v1"]
+    }
+    @objc func region(_ call: CAPPluginCall) {
+        let action = call.getString("action") ?? "get"
+        do {
+            if action == "set" {
+                let value = (call.getString("region") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard value == "cn" || value == "global" else {
+                    call.reject(MobileText.get("mobile.native.accountActionInvalid"), "INVALID_REGION")
+                    return
+                }
+                try vault.update { $0["region"] = value }
+            }
+            let current = currentRegion()
+            call.resolve(["region": current, "origin": regionOrigin()])
+        } catch {
+            call.reject(error.localizedDescription, "STORAGE_ERROR")
+        }
+    }
+    private static func sshString(_ data: Data) -> Data {
+        var len = UInt32(data.count).bigEndian
+        var out = Data(bytes: &len, count: 4)
+        out.append(data)
+        return out
+    }
+    private static func generateOpenSSHEd25519Keypair() -> (privateKey: String, publicKey: String) {
+        let key = Curve25519.Signing.PrivateKey()
+        let pubRaw = key.publicKey.rawRepresentation
+        let privRaw = key.rawRepresentation
+        let keyType = Data("ssh-ed25519".utf8)
+        let pubBlob = sshString(keyType) + sshString(pubRaw)
+        let publicKey = "ssh-ed25519 \(pubBlob.base64EncodedString()) velaterm-mobile"
+
+        var checkInt = UInt32.random(in: 0...UInt32.max).bigEndian
+        let checkData = Data(bytes: &checkInt, count: 4)
+        var privBlock = Data()
+        privBlock.append(checkData)
+        privBlock.append(checkData)
+        privBlock.append(sshString(keyType))
+        privBlock.append(sshString(pubRaw))
+        privBlock.append(sshString(privRaw + pubRaw))
+        privBlock.append(sshString(Data("velaterm-mobile".utf8)))
+        var pad: UInt8 = 1
+        while privBlock.count % 8 != 0 {
+            privBlock.append(pad)
+            pad &+= 1
+        }
+
+        var full = Data("openssh-key-v1\0".utf8)
+        full.append(sshString(Data("none".utf8)))
+        full.append(sshString(Data("none".utf8)))
+        full.append(sshString(Data()))
+        var count = UInt32(1).bigEndian
+        full.append(Data(bytes: &count, count: 4))
+        full.append(sshString(pubBlob))
+        full.append(sshString(privBlock))
+
+        let b64 = full.base64EncodedString()
+        var lines: [String] = ["-----BEGIN OPENSSH PRIVATE KEY-----"]
+        var idx = b64.startIndex
+        while idx < b64.endIndex {
+            let next = b64.index(idx, offsetBy: 70, limitedBy: b64.endIndex) ?? b64.endIndex
+            lines.append(String(b64[idx..<next]))
+            idx = next
+        }
+        lines.append("-----END OPENSSH PRIVATE KEY-----")
+        return (lines.joined(separator: "\n") + "\n", publicKey)
+    }
+    @objc func generateKey(_ call: CAPPluginCall) {
+        let pair = Self.generateOpenSSHEd25519Keypair()
+        call.resolve(["privateKey": pair.privateKey, "publicKey": pair.publicKey])
+    }
+    @objc func importKeyFile(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.keyImportCall == nil, let presenter = self.bridge?.viewController, presenter.presentedViewController == nil else {
+                call.reject(MobileText.get("mobile.native.scanUnavailable"), "IMPORT_BUSY")
+                return
+            }
+            self.keyImportCall = call
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .text, .item], asCopy: true)
+            picker.allowsMultipleSelection = false
+            picker.delegate = self
+            presenter.present(picker, animated: true)
+        }
+    }
+    public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        let call = keyImportCall; keyImportCall = nil
+        call?.resolve(["cancelled": true])
+    }
+    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let call = keyImportCall; keyImportCall = nil
+        guard let url = urls.first else { call?.resolve(["cancelled": true]); return }
+        do {
+            let data = try Data(contentsOf: url)
+            guard data.count <= 65536, let text = String(data: data, encoding: .utf8), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                call?.reject(MobileText.get("mobile.native.privateKeyUnreadable"), "INVALID_KEY")
+                return
+            }
+            call?.resolve(["privateKey": text])
+        } catch {
+            call?.reject(MobileText.get("mobile.native.privateKeyUnreadable"), "INVALID_KEY")
+        }
+    }
+    @objc func confirmOtaBoot(_ call: CAPPluginCall) {
+        OtaBundleManager.shared.confirmBoot()
+        call.resolve()
+    }
+    @objc func getOtaStatus(_ call: CAPPluginCall) {
+        call.resolve(OtaBundleManager.shared.statusPayload())
+    }
+    @objc func syncOtaBundle(_ call: CAPPluginCall) {
+        let customUrl = call.getString("baseUrl")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let urls = (customUrl != nil && !customUrl!.isEmpty) ? [customUrl!] : otaBaseUrls()
+        Task {
+            let result = await OtaBundleManager.shared.syncBundle(baseUrls: urls) { [weak self] progress in
+                self?.notifyListeners("otaProgress", data: progress)
+            }
+            call.resolve(result)
+        }
+    }
+    @MainActor @objc func applyPendingOtaBundle(_ call: CAPPluginCall) {
+        call.resolve(OtaBundleManager.shared.applyPendingBundleOnMain())
+    }
     private func accountRequest(_ path: String, token: String? = nil, body: [String: Any]? = nil) async throws -> Any {
-        var request = URLRequest(url: URL(string: "https://velaterm.com" + path)!)
+        var request = URLRequest(url: URL(string: regionOrigin() + path)!)
         request.timeoutInterval = 40
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let body {
@@ -279,7 +426,9 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
         return try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
     }
     @MainActor private func accountPage(_ address: String) throws {
-        guard let url = URL(string: address), url.scheme == "https", url.host == "velaterm.com", url.user == nil, url.port == nil,
+        guard let url = URL(string: address), url.scheme == "https",
+            let host = url.host, host == "velaterm.com" || host == "velaterm.cn",
+            url.user == nil, url.port == nil,
             let presenter = bridge?.viewController, presenter.presentedViewController == nil else { throw RemoteFailure(MobileText.get("mobile.native.accountWindowBusy")) }
         let view = SFSafariViewController(url: url); view.modalPresentationStyle = .fullScreen; view.delegate = self
         accountBrowser = view; presenter.present(view, animated: true)
@@ -412,13 +561,16 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
                     guard let token else {throw RemoteFailure(MobileText.get("mobile.native.signInFirst"))}
                     call.resolve(["devices":try await accountRequest("/api/device-link/host/remote",token:token)])
                 case "logout":
-                    guard let token else {call.resolve();return}
-                    let push = await PushRegistration.shared.status()
-                    for id in push["connections"] as? [String] ?? [] where id.hasPrefix("account_") { try await PushRegistration.shared.revoke(id) }
-                    if let status = try await accountRequest("/api/device-link/host/status",token:token) as? [String:Any], status["linked"] as? Bool == true {
-                        _ = try await accountRequest("/api/device-link/host/logout",token:token,body:[:])
+                    let accountStoreId = ProjectBrowser.storeIdentifier(for: "account")
+                    if let token {
+                        let push = await PushRegistration.shared.status()
+                        for id in push["connections"] as? [String] ?? [] where id.hasPrefix("account_") { try await PushRegistration.shared.revoke(id) }
+                        if let status = try await accountRequest("/api/device-link/host/status",token:token) as? [String:Any], status["linked"] as? Bool == true {
+                            _ = try await accountRequest("/api/device-link/host/logout",token:token,body:[:])
+                        }
+                        try vault.update {$0.removeValue(forKey:"accountToken"); $0.removeValue(forKey:"accountAttempt")}
                     }
-                    try vault.update {$0.removeValue(forKey:"accountToken"); $0.removeValue(forKey:"accountAttempt")}
+                    try? await WKWebsiteDataStore.remove(forIdentifier: accountStoreId)
                     cancelAccountLogin()
                     await MainActor.run { accountBrowserClosed = false }
                     call.resolve()
@@ -436,7 +588,8 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
                                 existing.openSessionFromNotification(call.getString("sessionId") ?? "")
                                 return
                             }
-                            guard browser == nil, let address = URL(string: url), address.scheme == "https", address.host == "velaterm.com" else { throw RemoteFailure(MobileText.get("mobile.native.remoteWindowFailed")) }
+                            guard browser == nil, let address = URL(string: url), address.scheme == "https",
+                                  let host = address.host, host == "velaterm.com" || host == "velaterm.cn" else { throw RemoteFailure(MobileText.get("mobile.native.remoteWindowFailed")) }
                             activeID = "account"
                             openBrowser(address, "", "VelaTerm", requestedSession: call.getString("sessionId"))
                         }
@@ -503,8 +656,16 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
     @objc func remove(_ call: CAPPluginCall) {
         Task {
             do {
-                try await PushRegistration.shared.revoke(call.getString("id") ?? "")
-                try vault.update { store in store["connections"] = (store["connections"] as? [[String: Any]] ?? []).filter { string($0,"id") != call.getString("id") } }; call.resolve()
+                let id = call.getString("id") ?? ""
+                try await PushRegistration.shared.revoke(id)
+                try vault.update { store in store["connections"] = (store["connections"] as? [[String: Any]] ?? []).filter { string($0,"id") != id } }
+                if !id.isEmpty {
+                    let storeId = ProjectBrowser.storeIdentifier(for: id)
+                    await MainActor.run {
+                        Task { try? await WKWebsiteDataStore.remove(forIdentifier: storeId) }
+                    }
+                }
+                call.resolve()
             } catch { call.reject((error as? PushFailure)?.code ?? error.localizedDescription, "STORAGE_ERROR") }
         }
     }
@@ -564,16 +725,43 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
         }
     }
     private func resource(_ name: String) throws -> String {
-        guard let url = Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Bootstrap") else { throw RemoteFailure(MobileText.get("mobile.native.resourceMissing")) }; return try String(contentsOf: url, encoding: .utf8)
+        if let otaURL = OtaBundleManager.shared.activeBootstrapFileURL(named: name),
+           let content = try? String(contentsOf: otaURL, encoding: .utf8) {
+            return content
+        }
+        guard let url = Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Bootstrap") else { throw RemoteFailure(MobileText.get("mobile.native.resourceMissing")) }
+        return try String(contentsOf: url, encoding: .utf8)
     }
     private func exec(_ command: String, using client: SSHClient) async throws -> String {
         let output = try await client.executeCommand(command, maxResponseSize: 1024*1024)
         return String(buffer: output).trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    private func powershell(_ script: String) -> String { "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + script.data(using: .utf16LittleEndian)!.base64EncodedString() }
+    /// Feed a pure-ASCII PowerShell script over stdin (`-Command -`) so antivirus products such as
+    /// Huorong do not intercept `-EncodedCommand` on Windows hosts.
+    private func execPowerShellStdin(_ script: String, using client: SSHClient) async throws -> String {
+        var collected = Data()
+        try await client.withExec("powershell -NoProfile -NonInteractive -Command -") { inbound, outbound in
+            try await outbound.write(ByteBuffer(string: script + "\n\n"))
+            for try await chunk in inbound {
+                switch chunk {
+                case .stdout(var buffer):
+                    if let bytes = buffer.readBytes(length: buffer.readableBytes) {
+                        collected.append(contentsOf: bytes)
+                        if collected.count > 1024 * 1024 {
+                            throw RemoteFailure(MobileText.get("mobile.native.responseTooLarge"))
+                        }
+                    }
+                case .stderr:
+                    break
+                }
+            }
+        }
+        return (String(data: collected, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     // Detach all old resources before yielding so cleanup cannot close a newer connection.
     private func detachTransport() -> () async -> Void {
         let oldListener = listener; listener = nil; let oldClient = client; client = nil
+        activeLocalPort = 0
         let oldChildren = takeChildren()
         return {
             try? await oldListener?.close().get()
@@ -617,12 +805,18 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
             let uname = (try? await execute("uname -s")) ?? ""
             let windows = !["Linux","Darwin","MINGW","CYGWIN"].contains(where: uname.contains)
             let discovery = try JSONSerialization.jsonObject(with: Data(resource("discover.json").utf8)) as! [String: String]
-            let result = (try? await execute(windows ? powershell(discovery["windows"]!) : discovery["posix"]!)) ?? ""
+            let result: String
+            if windows {
+                result = (try? await self.execPowerShellStdin(discovery["windows"]!, using: ssh)) ?? ""
+            } else {
+                result = (try? await execute(discovery["posix"]!)) ?? ""
+            }
             var record = (try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? [String: Any] ?? [:]
             if record["port"] == nil || row["prepare"] as? Bool == true {
                 let code = try resource("bootstrap-code.txt").trimmingCharacters(in: .whitespacesAndNewlines)
-                let suffix = row["prepare"] as? Bool == true ? " --install" : ""
-                let command = "\(windows ? "python" : "python3") -c \"\(code)\"\(suffix)"
+                let installArg = row["prepare"] as? Bool == true ? " --install" : ""
+                let regionArg = " --region \(currentRegion())"
+                let command = "\(windows ? "python" : "python3") -c \"\(code)\"\(installArg)\(regionArg)"
                 let output = (try? await execute(command)) ?? ""
                 guard let object = (try? JSONSerialization.jsonObject(with: Data(output.utf8))) as? [String: Any] else { throw RemoteFailure(MobileText.get("mobile.native.pythonRequired")) }
                 record = object
@@ -662,6 +856,7 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
             } catch { preferred = 0 }
         }
         guard let localPort = listener?.localAddress?.port else { throw RemoteFailure(MobileText.get("mobile.native.localPortFailed")) }
+        activeLocalPort = localPort
         try vault.update { store in
             var rows = store["connections"] as? [[String: Any]] ?? []
             if let index = rows.firstIndex(where: { string($0,"id") == string(row,"id") }) { rows[index]["localPort"] = localPort }
@@ -675,7 +870,7 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
     }
     @MainActor @objc func connect(_ call: CAPPluginCall) {
         guard let id = call.getString("id") else { call.reject(MobileText.get("mobile.native.connectionIdMissing")); return }
-        generation += 1; browser?.invalidateTrust(); prompts.cancelInvalidRequests(); let epoch = generation; task?.cancel(); activeID = id
+        generation += 1; browser?.invalidateTrust(); prompts.cancelInvalidRequests(); let epoch = generation; task?.cancel(); resumeTask?.cancel(); activeID = id
         let cleanup = detachTransport()
         task = Task { @MainActor in
             await cleanup()
@@ -691,7 +886,7 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
         }
     }
     @MainActor @objc func disconnect(_ call: CAPPluginCall) {
-        generation += 1; browser?.invalidateTrust(); prompts.cancelInvalidRequests(); task?.cancel(); activeID = nil
+        generation += 1; browser?.invalidateTrust(); prompts.cancelInvalidRequests(); task?.cancel(); resumeTask?.cancel(); activeID = nil
         let cleanup = detachTransport()
         let current = browser; browser = nil
         current?.stopLoading()
@@ -702,6 +897,70 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
         Task { await cleanup() }
     }
     @objc func status(_ call: CAPPluginCall) { call.resolve(["connected":client?.isConnected ?? (browser != nil),"id":activeID ?? ""]) }
+    private func probeLocalHealth(port: Int) async -> Bool {
+        guard port > 0, let url = URL(string: "http://127.0.0.1:\(port)/api/mode") else { return false }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 2
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+    @MainActor private func handleForegroundResume(for view: ProjectBrowser) {
+        guard let id = activeID, browser === view else { return }
+        if !view.isLiveForWarmResume { return }
+        if id == "account" {
+            view.notifyAppResumed(forceReconnect: false)
+            return
+        }
+        guard let row = try? record(id) else { return }
+        if string(row, "mode") == "url" {
+            view.notifyAppResumed(forceReconnect: false)
+            return
+        }
+        // SSH mode: probe tunnel first; if dead, rebuild silently in place on the same localPort without destroying WebView.
+        let currentPort = activeLocalPort > 0 ? activeLocalPort : number(row, "localPort")
+        let expectedGen = generation
+        resumeTask?.cancel()
+        resumeTask = Task { @MainActor [weak self, weak view] in
+            guard let self, let view, self.browser === view, self.activeID == id, self.generation == expectedGen else { return }
+            if await self.probeLocalHealth(port: currentPort) {
+                if self.browser === view && self.generation == expectedGen {
+                    view.notifyAppResumed(forceReconnect: false)
+                }
+                return
+            }
+            guard !Task.isCancelled, self.browser === view, self.activeID == id, self.generation == expectedGen else { return }
+            // Rebuild SSH tunnel silently while keeping the WebView DOM and unsent drafts intact.
+            self.generation += 1
+            let epoch = self.generation
+            let cleanup = self.detachTransport()
+            await cleanup()
+            do {
+                guard self.generation == epoch, self.browser === view else { return }
+                var latestRow = try self.record(id)
+                if currentPort > 0 { latestRow["localPort"] = currentPort }
+                let (nextURL, secret) = try await self.establish(latestRow, epoch)
+                guard self.generation == epoch, self.browser === view else { return }
+                if nextURL.port == currentPort || currentPort == 0 {
+                    view.notifyAppResumed(forceReconnect: true)
+                } else {
+                    // Only reload if the OS forced a different localPort.
+                    view.load(nextURL, password: secret, preserveCurrentPath: true)
+                }
+            } catch {
+                // Keep WebView and unsent drafts intact; ConnectionBanner will surface offline state.
+                if self.generation == epoch {
+                    let cleanup = self.detachTransport()
+                    Task { await cleanup() }
+                    view.notifyAppResumed(forceReconnect: false)
+                }
+            }
+        }
+    }
     @MainActor private func openBrowser(_ url: URL, _ password: String, _ title: String, requestedSession: String? = nil) {
         if let existing = browser {
             existing.requestedSession = requestedSession
@@ -718,10 +977,14 @@ public class VelaRemotePlugin: CAPPlugin, CAPBridgedPlugin, SFSafariViewControll
         }
         view.onClose = { [weak self, weak view] in
             guard let self, self.browser === view else { return }
-            self.generation += 1; self.browser?.invalidateTrust(); self.prompts.cancelInvalidRequests(); self.task?.cancel(); self.browser = nil; self.activeID = nil
+            self.generation += 1; self.browser?.invalidateTrust(); self.prompts.cancelInvalidRequests(); self.task?.cancel(); self.resumeTask?.cancel(); self.browser = nil; self.activeID = nil
             let cleanup = self.detachTransport()
             self.state("disconnected")
             Task { await cleanup() }
+        }
+        view.onForegroundResume = { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.handleForegroundResume(for: view)
         }
         view.onReconnect = { [weak self, weak view] in
             guard let self, let id = self.activeID, self.browser === view else { return }
@@ -785,8 +1048,36 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
     var onSavePassword: ((String) throws -> Void)?
     var onClose: (() -> Void)?
     var onReconnect: (() -> Void)?
+    var onForegroundResume: (() -> Void)?
     var onCertificate: (@MainActor (String, String, Int) async -> Bool)?
     var onTrustInvalidated: (() -> Void)?
+    var isLiveForWarmResume: Bool { !closed && !reconnecting && !navigationFailed && recovery.isHidden && web != nil }
+    static func storeIdentifier(for connectionID: String?) -> UUID {
+        let raw = connectionID ?? "default"
+        if raw == "account" {
+            return UUID(uuidString: "A10C0001-7E1A-4000-8000-000000000001")!
+        }
+        if let parsed = UUID(uuidString: raw) {
+            return parsed
+        }
+        let digest = Array(SHA256.hash(data: Data(("velaterm.store." + raw).utf8)))
+        var bytes = Array(digest.prefix(16))
+        bytes[6] = (bytes[6] & 0x0f) | 0x50
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
+    }
+    func notifyAppResumed(forceReconnect: Bool) {
+        guard !closed, let web else { return }
+        let script = forceReconnect
+            ? "window.dispatchEvent(new Event('velaterm:app-resumed')); if (typeof window.__VELATERM_FORCE_RECONNECT__ === 'function') window.__VELATERM_FORCE_RECONNECT__();"
+            : "window.dispatchEvent(new Event('velaterm:app-resumed'));"
+        web.evaluateJavaScript(script, completionHandler: nil)
+    }
     let trustLoad = TrustLoadState()
     private var challenges: [UUID: (Task<Void, Never>, () -> Void)] = [:]
     private var target: URL
@@ -855,26 +1146,20 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
     }
     override func viewDidLoad() {
         super.viewDidLoad(); view.backgroundColor = .systemBackground
-        let configuration=WKWebViewConfiguration();configuration.websiteDataStore = .nonPersistent()
+        let configuration=WKWebViewConfiguration()
+        configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.storeIdentifier(for: connectionID))
         configuration.userContentController.addScriptMessageHandler(PageReadyMessageHandler(self), contentWorld: .page, name: "VelaPageReady")
         configuration.userContentController.addScriptMessageHandler(PasswordMessageHandler(self), contentWorld: .page, name: "VelaPassword")
         configuration.userContentController.addScriptMessageHandler(NotificationMessageHandler(self), contentWorld: .page, name: "VelaNotifications")
         configuration.userContentController.add(HapticsMessageHandler(self), contentWorld: .page, name: "VelaHaptics")
         web=WKWebView(frame:.zero,configuration:configuration);web.navigationDelegate=self;web.uiDelegate=self;web.customUserAgent=nil
         web.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(web)
-        NSLayoutConstraint.activate([web.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor),web.leadingAnchor.constraint(equalTo:view.leadingAnchor),web.trailingAnchor.constraint(equalTo:view.trailingAnchor)])
-        let webBottom = web.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor)
-        webBottom.isActive = true
-        if connectionID == "account" {
-            let back = UIButton(type: .system)
-            back.setTitle(MobileText.get("mobile.backConnections"), for: .normal)
-            back.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
-            back.backgroundColor = .secondarySystemBackground
-            back.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(back)
-            back.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
-            NSLayoutConstraint.activate([back.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor), back.leadingAnchor.constraint(equalTo: view.leadingAnchor), back.trailingAnchor.constraint(equalTo: view.trailingAnchor), back.heightAnchor.constraint(equalToConstant: 48)])
-            webBottom.constant = -48
-        }
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor),
+            web.leadingAnchor.constraint(equalTo:view.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo:view.trailingAnchor),
+            web.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor),
+        ])
         recovery.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(recovery)
         NSLayoutConstraint.activate([recovery.topAnchor.constraint(equalTo: web.topAnchor), recovery.bottomAnchor.constraint(equalTo: web.bottomAnchor), recovery.leadingAnchor.constraint(equalTo: web.leadingAnchor), recovery.trailingAnchor.constraint(equalTo: web.trailingAnchor)])
         recovery.onBack = { [weak self] in self?.close() }
@@ -945,15 +1230,22 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
         let secret=String(data:try! JSONSerialization.data(withJSONObject:["password":password]),encoding:.utf8)!
         let origin="\(url.scheme!)://\(url.host!)\(url.port.flatMap { $0 == (url.scheme == "https" ? 443 : 80) ? nil : ":\($0)" } ?? "")"
         let expected=String(data:try! JSONSerialization.data(withJSONObject:origin,options:.fragmentsAllowed),encoding:.utf8)!
-        let loginURL = Bundle.module.url(forResource: "login", withExtension: "js", subdirectory: "Bootstrap")!
-        let loginScript = (try? String(contentsOf: loginURL, encoding: .utf8)) ?? ""
-        let notificationURL = Bundle.module.url(forResource: "notifications", withExtension: "js", subdirectory: "Bootstrap")!
-        let notificationScript = (try? String(contentsOf: notificationURL, encoding: .utf8)) ?? ""
-        let hapticsURL = Bundle.module.url(forResource: "haptics", withExtension: "js", subdirectory: "Bootstrap")!
-        let hapticsScript = (try? String(contentsOf: hapticsURL, encoding: .utf8)) ?? ""
-        let readinessURL = Bundle.module.url(forResource: "page-readiness", withExtension: "js", subdirectory: "Bootstrap")!
-        let readinessScript = (try? String(contentsOf: readinessURL, encoding: .utf8)) ?? ""
-        let script="if(location.origin===\(expected)){window.__VELATERM_CONNECTION_MENU__=true;window.__VLX_AUTOLOGIN__=\(secret);\(loginScript)\n\(notificationScript)\n\(hapticsScript)\n\(readinessScript)}"
+        func loadBootstrapScript(_ fileName: String) -> String {
+            if let otaURL = OtaBundleManager.shared.activeBootstrapFileURL(named: fileName),
+               let text = try? String(contentsOf: otaURL, encoding: .utf8) {
+                return text
+            }
+            let base = (fileName as NSString).deletingPathExtension
+            let ext = (fileName as NSString).pathExtension
+            guard let bundled = Bundle.module.url(forResource: base, withExtension: ext, subdirectory: "Bootstrap") else { return "" }
+            return (try? String(contentsOf: bundled, encoding: .utf8)) ?? ""
+        }
+        let loginScript = loadBootstrapScript("login.js")
+        let notificationScript = loadBootstrapScript("notifications.js")
+        let hapticsScript = loadBootstrapScript("haptics.js")
+        let readinessScript = loadBootstrapScript("page-readiness.js")
+        let encodedTitle = String(data: try! JSONSerialization.data(withJSONObject: title ?? "", options: .fragmentsAllowed), encoding: .utf8) ?? "\"\""
+        let script="if(location.origin===\(expected)){window.__VELATERM_CONNECTION_MENU__=true;window.__VELATERM_CONNECTION_TITLE__=\(encodedTitle);window.__VLX_AUTOLOGIN__=\(secret);\(loginScript)\n\(notificationScript)\n\(hapticsScript)\n\(readinessScript)}"
         web.configuration.userContentController.addUserScript(WKUserScript(source:script,injectionTime:.atDocumentStart,forMainFrameOnly:true))
         resetTrustLoad(); beginLoading(); message.text=title;web.load(URLRequest(url:target))
     }
@@ -1044,7 +1336,7 @@ private final class ProjectBrowser: UIViewController, WKNavigationDelegate, WKUI
         alert.addAction(UIAlertAction(title: MobileText.get("mobile.native.ok"), style: .cancel))
         if presentedViewController == nil { present(alert, animated: true) }
     }
-    @objc private func resumed() { reconnect() }
+    @objc private func resumed() { onForegroundResume?() }
     @objc private func reconnect() {
         guard !closed, !reconnecting else{return}; reconnecting=true
         web.stopLoading(); beginLoading()

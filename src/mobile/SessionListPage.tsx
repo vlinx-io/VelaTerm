@@ -28,6 +28,7 @@ import { MARK_LABEL_KEYS, NODE_MARKS, normalizeMark, type NodeMark } from "../ma
 import { useTermStore } from "../store/termStore";
 import {
   type AgentState,
+  type DisplayStatus,
   collectionsFirst,
   countByAgentState,
   effectiveStatus,
@@ -38,6 +39,7 @@ import {
 } from "../types";
 import { triggerHaptic } from "./haptics";
 import { MobileArchivedSessionsSheet } from "./MobileArchivedSessionsSheet";
+import { MobileGlobalSearchSheet } from "./MobileGlobalSearchSheet";
 import { MobileSessionActionsSheet } from "./MobileSessionActionsSheet";
 import { usePullToRefresh } from "./usePullToRefresh";
 import { translatePluginKey, usePluginBadgeCount, useRailPlugins } from "../plugins/host";
@@ -167,6 +169,7 @@ interface SessionRowProps {
   hasKids: boolean;
   expanded: boolean;
   filtering: boolean;
+  active?: boolean;
   onOpen: (id: SessionId) => void;
   onToggle: (id: string) => void;
   onActions?: (session: Session) => void;
@@ -198,7 +201,8 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
 
   return (
     <div
-      className="m-row"
+      className={p.active ? "m-row active" : "m-row"}
+      aria-current={p.active ? "page" : undefined}
       style={{ paddingLeft: INDENT_BASE + p.depth * INDENT_STEP }}
       onTouchStart={
         p.onActions
@@ -344,12 +348,80 @@ function MarkChips({ sessions }: { sessions: readonly Session[] }) {
   );
 }
 
-export function SessionListPage({ onOpen, loading=false, error=null, onRefresh }: {
-  onOpen:(id:SessionId)=>void;loading?:boolean;error?:string|null;onRefresh?:()=>Promise<unknown>|void;
+/** Pinned section at the top of the session list surfacing urgent `asking` and `unread` sessions. */
+function AttentionPinnedSection({
+  sessions,
+  activeSessionId,
+  onOpen,
+}: {
+  sessions: readonly Session[];
+  activeSessionId?: string | null;
+  onOpen: (id: SessionId) => void;
+}) {
+  const tr = useT();
+  const runtimes = useTermStore((s) => s.runtimes);
+  const notifications = useTermStore((s) => s.notifications);
+
+  const attentionItems = useMemo(() => {
+    const out: { session: Session; status: DisplayStatus; unread: boolean }[] = [];
+    for (const s of sessions) {
+      const status = effectiveStatus(runtimes[s.id]);
+      const unread = s.id in notifications;
+      if (status === "asking" || unread) {
+        out.push({ session: s, status, unread });
+      }
+    }
+    out.sort((a, b) => {
+      if (a.status === "asking" && b.status !== "asking") return -1;
+      if (b.status === "asking" && a.status !== "asking") return 1;
+      return 0;
+    });
+    return out;
+  }, [sessions, runtimes, notifications]);
+
+  if (attentionItems.length === 0) return null;
+
+  return (
+    <section className="m-attention-section" aria-label={tr("mobile.needsAttention")}>
+      <div className="m-attention-head">
+        <span>{tr("mobile.needsAttention")}</span>
+        <span className="cnt">{attentionItems.length}</span>
+      </div>
+      <div className="m-attention-list">
+        {attentionItems.map(({ session: s, status, unread }) => (
+          <button
+            key={s.id}
+            type="button"
+            className={activeSessionId === s.id ? "m-attention-item active" : "m-attention-item"}
+            onClick={() => {
+              triggerHaptic("light");
+              onOpen(s.id);
+            }}
+          >
+            <span className="m-row-dot">
+              <StatusIndicator status={status} unread={unread} />
+            </span>
+            <span className="m-row-icon" aria-hidden="true">
+              <SessionKindIcon session={s} size={15} />
+            </span>
+            <span className="m-attention-name">{s.name}</span>
+            <span className="m-row-kind">{kindLabel(s)}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function SessionListPage({ onOpen, activeSessionId = null, loading=false, error=null, onRefresh }: {
+  onOpen:(id:SessionId)=>void;activeSessionId?:string|null;loading?:boolean;error?:string|null;onRefresh?:()=>Promise<unknown>|void;
 }) {
   const tr = useT();
   const [actionSessionId, setActionSessionId] = useState<string | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const theme = useTermStore((s) => s.theme);
+  const setTheme = useTermStore((s) => s.setTheme);
   const openRowActions = useCallback(
     (s: Session) => {
       if (!isShareSurface) setActionSessionId(s.id);
@@ -490,6 +562,7 @@ export function SessionListPage({ onOpen, loading=false, error=null, onRefresh }
           hasKids={kids.length > 0}
           expanded={expanded}
           filtering={filtering}
+          active={activeSessionId === s.id}
           onOpen={onOpen}
           onToggle={(id) => toggleCollapsed("session", id)}
           onActions={!isShareSurface ? openRowActions : undefined}
@@ -626,6 +699,7 @@ export function SessionListPage({ onOpen, loading=false, error=null, onRefresh }
     visProjects,
     openRowActions,
     openPickerAt,
+    activeSessionId,
     onOpen,
     toggleCollapsed,
     tr,
@@ -764,10 +838,29 @@ export function SessionListPage({ onOpen, loading=false, error=null, onRefresh }
                   type="button"
                   onClick={(event) => {
                     event.currentTarget.closest("details")?.removeAttribute("open");
+                    setGlobalSearchOpen(true);
+                  }}
+                >
+                  {tr("mobile.searchContent")}
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
                     setArchivedOpen(true);
                   }}
                 >
                   {tr("archive.title")}
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    const next = theme === "dark" ? "light" : theme === "light" ? "system" : "dark";
+                    setTheme(next);
+                  }}
+                >
+                  {tr(theme === "dark" ? "mobile.themeSwitchLight" : theme === "light" ? "mobile.themeSwitchSystem" : "mobile.themeSwitchDark")}
                 </button>
                 <MobilePluginMenuEntries />
               </>
@@ -809,6 +902,20 @@ export function SessionListPage({ onOpen, loading=false, error=null, onRefresh }
                 <Icons.x size={13} />
               </button>
             )}
+            {!isShareSurface && (
+              <button
+                type="button"
+                className="m-search-content-btn"
+                title={tr("mobile.searchContent")}
+                aria-label={tr("mobile.searchContent")}
+                onClick={() => {
+                  triggerHaptic("light");
+                  setGlobalSearchOpen(true);
+                }}
+              >
+                {tr("mobile.searchContentShort")}
+              </button>
+            )}
           </div>
           <StatusChips />
           <MarkChips sessions={sessions} />
@@ -837,6 +944,13 @@ export function SessionListPage({ onOpen, loading=false, error=null, onRefresh }
         </div>
       )}
       <div className="m-list" aria-busy={loading} {...ptr.handlers}>
+        {!filtering && (
+          <AttentionPinnedSection
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            onOpen={onOpen}
+          />
+        )}
         {rows}
         {!loading && !error && sessions.length === 0 && (
           <div className="m-empty">
@@ -885,6 +999,11 @@ export function SessionListPage({ onOpen, loading=false, error=null, onRefresh }
           <MobileArchivedSessionsSheet
             open={archivedOpen}
             onClose={() => setArchivedOpen(false)}
+          />
+          <MobileGlobalSearchSheet
+            open={globalSearchOpen}
+            onClose={() => setGlobalSearchOpen(false)}
+            onOpenSession={onOpen}
           />
         </>
       )}

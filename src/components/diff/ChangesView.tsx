@@ -103,6 +103,8 @@ export function ChangesView({ tab, hidden }: { tab: DocTab; hidden: boolean }) {
         <span className="title">{title}</span>
         <span className="path" title={cwd}>{cwd}</span>
         <span className="changes-comparison docview-diff-comparison">{comparison}</span>
+        <button type="button" className="vlx-btn changes-toggle" aria-pressed={options.unified === true}
+          onClick={() => setOption("unified")}>{t("changes.unifiedDiff")}</button>
         <button type="button" className="vlx-btn changes-toggle" aria-pressed={options.ignoreWhitespace}
           onClick={() => setOption("ignoreWhitespace")}>{t("changes.ignoreWhitespace")}</button>
         <button type="button" className="vlx-btn changes-toggle" aria-pressed={options.collapseUnchanged}

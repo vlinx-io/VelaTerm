@@ -1,4 +1,5 @@
 import { t } from '../../../src/i18n';
+import { createCustomSelect } from './custom-select';
 import { Remote, type Connection, type PushStatus } from './remote';
 
 const errors: Record<string, Parameters<typeof t>[0]> = {
@@ -33,13 +34,18 @@ export function notificationSettings(records: Connection[]): HTMLElement {
       render(await Remote.notifications({action: value.enabled ? 'disable' : 'enable'}));
     }));
     if (value.enabled && value.connections.length) {
-      const label = document.createElement('label'); label.textContent = t('mobile.pushTarget');
-      const target = document.createElement('select');
-      for (const id of value.connections) {
-        const option = document.createElement('option'); option.value = id; option.textContent = records.find(row => row.id === id)?.name ?? 'VelaTerm · ' + id.slice(-8); target.append(option);
-      }
-      label.append(target); controls.append(label, button('mobile.pushTest', async () => {
-        await Remote.notifications({action: 'test', id: target.value}); state.textContent = t('mobile.pushTestSent');
+      const options: [string, string][] = value.connections.map((id) => [
+        id,
+        records.find(row => row.id === id)?.name ?? 'VelaTerm · ' + id.slice(-8),
+      ]);
+      const target = createCustomSelect({
+        label: t('mobile.pushTarget'),
+        name: 'pushTarget',
+        options,
+        value: options[0][0],
+      });
+      controls.append(target.element, button('mobile.pushTest', async () => {
+        await Remote.notifications({action: 'test', id: target.getValue()}); state.textContent = t('mobile.pushTestSent');
       }));
     }
   };

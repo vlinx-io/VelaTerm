@@ -76,6 +76,9 @@ document.addEventListener("focusin", (event) => {
   const editable =
     el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable;
   if (!editable) return;
+  // Preserve mobile natural-language keyboard features (autocorrect, capitalization, QuickPath)
+  // on explicitly opted-in AI prompt composers (ChatPane and TerminalComposer).
+  if (el.dataset.naturalText === "true") return;
   if (!el.hasAttribute("autocapitalize")) el.setAttribute("autocapitalize", "none");
   if (!el.hasAttribute("autocorrect")) el.setAttribute("autocorrect", "off");
   if (!el.hasAttribute("spellcheck")) el.setAttribute("spellcheck", "false");

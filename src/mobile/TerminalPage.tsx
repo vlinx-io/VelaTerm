@@ -48,6 +48,9 @@ export function TerminalPage({
   onBack,
   view = "terminal",
   panel = null,
+  wide = false,
+  sidebarOpen = false,
+  onToggleSidebar,
 }: {
   session: Session;
   project?: Project | null;
@@ -55,6 +58,9 @@ export function TerminalPage({
   onBack: () => void;
   view?: MobileSessionView;
   panel?: MobileInspectorPanel | null;
+  wide?: boolean;
+  sidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
 }) {
   const tr = useT();
   const recordOnly = mobileRecordOnly(session, useShareAccess());
@@ -141,6 +147,11 @@ export function TerminalPage({
   const showMenu = !isShareSurface || hasNativeMenu;
   const [actionsOpen, setActionsOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [termSearchOpen, setTermSearchOpen] = useState(false);
+  const isTerminalMode = session.engine !== "chat" && !historyView && recordOnly === false;
+  useEffect(() => {
+    setTermSearchOpen(false);
+  }, [session.id, view]);
   const attention = useOtherAttentionSummary(session.id);
   const mark = normalizeMark(session.mark);
   const markTitle = mark && mark in MARK_LABEL_KEYS ? tr(MARK_LABEL_KEYS[mark as NodeMark]) : undefined;
@@ -148,9 +159,21 @@ export function TerminalPage({
   return (
     <div className="m-page" style={vvh ? { flex: "none", height: vvh } : undefined}>
       <header className="m-header">
-        <button type="button" className="m-back" onClick={handleBack}>
-          {tr("mobile.back")}
-        </button>
+        {wide && onToggleSidebar ? (
+          <button
+            type="button"
+            className="vlx-btn m-header-icon"
+            aria-label={tr(sidebarOpen ? "mobile.hideSessions" : "mobile.showSessions")}
+            title={tr(sidebarOpen ? "mobile.hideSessions" : "mobile.showSessions")}
+            onClick={onToggleSidebar}
+          >
+            {sidebarOpen ? <Icons.panelLeftFill size={16} /> : <Icons.panelLeft size={16} />}
+          </button>
+        ) : (
+          <button type="button" className="m-back" onClick={handleBack}>
+            {tr("mobile.back")}
+          </button>
+        )}
         <span className="m-row-dot">
           <StatusIndicator status={status} />
         </span>
@@ -264,6 +287,19 @@ export function TerminalPage({
                     <Icons.info size={15} />
                     <span>{tr("mobile.infoTab")}</span>
                   </MobileSessionLink>
+                  {isTerminalMode && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.closest("details")?.removeAttribute("open");
+                        triggerHaptic("light");
+                        setTermSearchOpen((v) => !v);
+                      }}
+                    >
+                      <Icons.search size={15} />
+                      <span>{tr("mobile.findInTerminal")}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -303,6 +339,8 @@ export function TerminalPage({
             imgError={imgError}
             view={view}
             recordOnly={recordOnly}
+            termSearchOpen={termSearchOpen}
+            onCloseTermSearch={() => setTermSearchOpen(false)}
           />
         </ErrorBoundary>
       </div>

@@ -65,7 +65,7 @@ internal object NotificationSessionRouting {
     fun accountNotificationId(webAddress: String?): String? {
         if (webAddress.isNullOrEmpty()) return null
         val uri = try { URI(webAddress) } catch (_: Exception) { return null }
-        if (uri.scheme != "https" || uri.host != "velaterm.com") return null
+        if (uri.scheme != "https" || (uri.host != "velaterm.com" && uri.host != "velaterm.cn")) return null
         val segments = (uri.path ?: "").split('/').filter { it.isNotEmpty() }
         if (segments.size < 2 || segments[0] != "r") return null
         val grant = try { UUID.fromString(segments[1]).toString().lowercase() } catch (_: Exception) { return null }

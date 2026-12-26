@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 const write = vi.hoisted(() => vi.fn());
 vi.mock("../ipc/commands", () => ({ ptyWrite: write }));
-import { SUBMIT_ENTER_DELAY_MS, submitToTerminal, terminalSubmitText } from "./terminalSubmit";
+import { SUBMIT_ENTER_DELAY_MS, computeSubmitEnterDelay, submitToTerminal, terminalSubmitText } from "./terminalSubmit";
 
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
 
@@ -29,5 +29,12 @@ describe("terminal message submission", () => {
     write.mockRejectedValue(new Error("offline"));
     await expect(submitToTerminal("s1", "hello")).rejects.toThrow("offline");
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("computes adaptive enter delay clamped to [80ms, 350ms] when RTT is available", () => {
+    expect(computeSubmitEnterDelay(null)).toBe(SUBMIT_ENTER_DELAY_MS);
+    expect(computeSubmitEnterDelay(20)).toBe(80);
+    expect(computeSubmitEnterDelay(100)).toBe(150);
+    expect(computeSubmitEnterDelay(400)).toBe(350);
   });
 });

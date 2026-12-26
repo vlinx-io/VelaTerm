@@ -1,28 +1,30 @@
-//! Mobile shortcut bar providing terminal control keys absent from soft keyboards, including Esc, Tab, Ctrl,
-//! and arrows. Tapping sends the corresponding control sequence to the PTY through ptyWrite, the same path as
-//! keyboard input.
-//!
-//! - Ctrl is a modifier mode. When active, it reveals a row of common ^A–^W combinations; tapping one sends it
-//!   and turns the modifier off. It does not hook into xterm's input stream, avoiding contention with onData.
-//! - Arrow keys choose sequences according to the terminal's current DECCKM (application cursor-key mode): SS3
-//!   (ESC O x) in application mode and CSI (ESC [ x) otherwise. This serves both full-screen applications such as
-//!   vim/less and shell line editing correctly.
-//! - Every button prevents the default pointerdown action, preserving focus on xterm's hidden textarea or
-//!   the message box and leaving the soft keyboard's current open/closed state unchanged.
-//! - ✎ opens or closes the message box; ⌨ closes it and types straight into the terminal. While the box is
-//!   open the keyboard's Return inserts a newline, so ⏎ sends Enter to the terminal.
-//! - Agent sessions start with a compact bar (✎, ⌨, Esc, ⇧Tab, ↑ ↓, ⏎, ^C, 📷) and expand Tab, Ctrl,
-//!   and ← → whenever direct keystroke mode (`⌨`) is active. Arrow keys support hold-to-repeat.
+//! Mobile shortcut bar providing terminal control keys absent from soft keyboards, including Esc,
+//! Tab, Ctrl, Alt (Meta), arrows, quick Paste, and a collapsible developer symbol strip.
 
 import { useRef, useState } from "react";
 import { ptyWrite } from "../ipc/commands";
 import { useT } from "../i18n";
-import { isAppCursorMode } from "../terminal/registry";
+import { isAppCursorMode, isBracketedPasteMode } from "../terminal/registry";
 import { triggerHaptic, type MobileHapticKind } from "./haptics";
 import { useKeyRepeat } from "./keyRepeat";
+import { terminalSubmitText } from "./terminalSubmit";
 
 /** Common Ctrl combinations: C=interrupt, D=EOF, Z=suspend, L=clear, A/E=line start/end, K/U=delete line, R=search, W=delete word. */
 const CTRL_LETTERS = ["C", "D", "Z", "L", "A", "E", "K", "U", "R", "W"];
+
+/** Common Alt/Meta combinations: readline word navigation/deletion and tmux/vim shortcuts. */
+const ALT_KEYS: readonly { label: string; seq: string }[] = [
+  { label: "M-b", seq: "\x1bb" },
+  { label: "M-f", seq: "\x1bf" },
+  { label: "M-d", seq: "\x1bd" },
+  { label: "M-.", seq: "\x1b." },
+  { label: "M-←", seq: "\x1b[1;3D" },
+  { label: "M-→", seq: "\x1b[1;3C" },
+  { label: "M-⌫", seq: "\x1b\x7f" },
+];
+
+/** Frequently used shell/code punctuation keys that require deep keyboard layer switches on phones. */
+const SYMBOL_KEYS = ["/", "-", "|", "~", "_", ":", "*", ">", "$", "."];
 
 export function KeyBar({
   sessionId,
@@ -49,6 +51,8 @@ export function KeyBar({
 }) {
   const t = useT();
   const [ctrlArmed, setCtrlArmed] = useState(false);
+  const [altArmed, setAltArmed] = useState(false);
+  const [symbolsOpen, setSymbolsOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const repeat = useKeyRepeat();
   const fullKeys = !agent || directInput;
@@ -62,6 +66,18 @@ export function KeyBar({
     // Ctrl+letter equals the letter's ASCII value minus 64 (C→\x03, D→\x04, and so on).
     send(String.fromCharCode(letter.charCodeAt(0) - 64));
     setCtrlArmed(false);
+  };
+  const pasteClipboard = () => {
+    const readText = navigator.clipboard?.readText;
+    if (!readText) return;
+    void readText
+      .call(navigator.clipboard)
+      .then((text) => {
+        if (!text) return;
+        const payload = terminalSubmitText(text, isBracketedPasteMode(sessionId));
+        if (payload) send(payload);
+      })
+      .catch(() => {});
   };
   const noFocusSteal = (e: React.SyntheticEvent) => e.preventDefault();
 
@@ -109,20 +125,38 @@ export function KeyBar({
           {CTRL_LETTERS.map((l) => key(`^${l}`, () => sendCtrl(l)))}
         </div>
       )}
+      {altArmed && fullKeys && (
+        <div className="m-keybar">
+          {ALT_KEYS.map((item) =>
+            key(item.label, () => {
+              send(item.seq);
+              setAltArmed(false);
+            }),
+          )}
+        </div>
+      )}
+      {symbolsOpen && (
+        <div className="m-keybar">
+          {SYMBOL_KEYS.map((sym) => key(sym, () => send(sym)))}
+        </div>
+      )}
       <div className="m-keybar">
         {/* Input switches lead the bar so both shells and agent TUIs can toggle between compose and direct keys. */}
-        {key("✎", () => { setCtrlArmed(false); onCompose(); }, composing ? " on" : "", t("mobile.compose"), false, "selection")}
-        {key("⌨", () => { setCtrlArmed(false); onKeyboard(); }, agent && directInput && !composing ? " on" : "", t("mobile.directInput"), false, "selection")}
+        {key("✎", () => { setCtrlArmed(false); setAltArmed(false); onCompose(); }, composing ? " on" : "", t("mobile.compose"), false, "selection")}
+        {key("⌨", () => { setCtrlArmed(false); setAltArmed(false); onKeyboard(); }, agent && directInput && !composing ? " on" : "", t("mobile.directInput"), false, "selection")}
         {key("Esc", () => send("\x1b"))}
         {fullKeys && key("Tab", () => send("\t"))}
         {key("⇧Tab", () => send("\x1b[Z"))}
-        {fullKeys && key("Ctrl", () => setCtrlArmed((v) => !v), ctrlArmed ? " on" : "", undefined, false, "selection")}
+        {fullKeys && key("Ctrl", () => { setAltArmed(false); setCtrlArmed((v) => !v); }, ctrlArmed ? " on" : "", undefined, false, "selection")}
+        {fullKeys && key("Alt", () => { setCtrlArmed(false); setAltArmed((v) => !v); }, altArmed ? " on" : "", undefined, false, "selection")}
+        {key("/-|", () => setSymbolsOpen((v) => !v), symbolsOpen ? " on" : "", t("mobile.symbolsKey"), false, "selection")}
         {key("↑", () => arrow("A"), "", undefined, true)}
         {key("↓", () => arrow("B"), "", undefined, true)}
         {fullKeys && key("←", () => arrow("D"), "", undefined, true)}
         {fullKeys && key("→", () => arrow("C"), "", undefined, true)}
         {key("⏎", () => send("\r"))}
         {key("^C", () => send("\x03"))}
+        {key("📋", pasteClipboard, "", t("mobile.pasteKey"))}
         {key("📷", () => fileRef.current?.click())}
         <input
           ref={fileRef}
@@ -130,8 +164,6 @@ export function KeyBar({
           accept="image/*"
           hidden
           onChange={(e) => {
-            // Camera/library image → existing upload path: WS invokes save_pasted_image, injects the server path,
-            // and the agent reads the image from that path.
             const files = Array.from(e.target.files ?? []);
             if (files.length) onImages(files);
             e.target.value = "";

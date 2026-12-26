@@ -10,7 +10,7 @@
 //! - Long presses select a word, expose draggable endpoints and copy/cancel controls, and use public
 //!   buffer APIs plus custom highlighting. Selection mode takes precedence over scrolling/focus.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { focusTerminal, getTerminal } from "../terminal/registry";
 import { copyText } from "../ipc/info";
 import {
@@ -40,6 +40,12 @@ export interface SelectionOverlay {
   end: HandleAnchor | null;
 }
 
+export interface MirrorZoomState {
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
 export interface TouchTerminalApi {
   /** Selection overlay, or null outside selection mode. */
   overlay: SelectionOverlay | null;
@@ -47,15 +53,24 @@ export interface TouchTerminalApi {
   copy: () => void;
   /** Exit selection mode without copying. */
   cancel: () => void;
+  /** Mirror-mode pinch-to-zoom viewport transform (`scale` in `[1, 3.5]`). */
+  zoom: MirrorZoomState;
+  /** Reset pinch zoom and pan back to 1x overview. */
+  resetZoom: () => void;
 }
+
+const IDENTITY_ZOOM: MirrorZoomState = { scale: 1, tx: 0, ty: 0 };
 
 export function useTouchTerminal(
   wrapRef: React.RefObject<HTMLDivElement | null>,
   sessionId: string,
   /** Replaces the default tap action of focusing the terminal. */
   onTap?: () => void,
+  /** Enable two-finger pinch-to-zoom and pan (used in Mirror mode). */
+  enablePinchZoom = false,
 ): TouchTerminalApi {
   const [overlay, setOverlay] = useState<SelectionOverlay | null>(null);
+  const [zoom, setZoom] = useState<MirrorZoomState>(IDENTITY_ZOOM);
 
   // Refs provide synchronous gesture and inclusive endpoint state inside listener closures; rendered data uses state.
   const startRef = useRef<Pt | null>(null);
@@ -65,6 +80,14 @@ export function useTouchTerminal(
   sessionRef.current = sessionId;
   const onTapRef = useRef(onTap);
   onTapRef.current = onTap;
+  const pinchEnabledRef = useRef(enablePinchZoom);
+  pinchEnabledRef.current = enablePinchZoom;
+  const zoomRef = useRef<MirrorZoomState>(IDENTITY_ZOOM);
+
+  const resetZoom = useCallback(() => {
+    zoomRef.current = IDENTITY_ZOOM;
+    setZoom(IDENTITY_ZOOM);
+  }, []);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -79,6 +102,14 @@ export function useTouchTerminal(
     let longPressAt: number | null = null;
     let lpTimer: ReturnType<typeof setTimeout> | undefined;
     let dragging: "start" | "end" | null = null;
+    let pinch: {
+      dist: number;
+      midX: number;
+      midY: number;
+      startScale: number;
+      startTx: number;
+      startTy: number;
+    } | null = null;
 
     const wrapRel = (clientX: number, clientY: number) => {
       const r = wrap.getBoundingClientRect();
@@ -146,6 +177,25 @@ export function useTouchTerminal(
     };
 
     const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchEnabledRef.current) {
+        clearLongPress();
+        panning = false;
+        const a = e.touches[0];
+        const b = e.touches[1];
+        const dist = Math.max(1, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
+        const r = wrap.getBoundingClientRect();
+        const midX = (a.clientX + b.clientX) / 2 - r.left;
+        const midY = (a.clientY + b.clientY) / 2 - r.top;
+        pinch = {
+          dist,
+          midX,
+          midY,
+          startScale: zoomRef.current.scale,
+          startTx: zoomRef.current.tx,
+          startTy: zoomRef.current.ty,
+        };
+        return;
+      }
       if (e.touches.length !== 1) {
         clearLongPress();
         return;
@@ -181,6 +231,33 @@ export function useTouchTerminal(
     };
 
     const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinch && pinchEnabledRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        const a = e.touches[0];
+        const b = e.touches[1];
+        const dist = Math.max(1, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
+        const r = wrap.getBoundingClientRect();
+        const midX = (a.clientX + b.clientX) / 2 - r.left;
+        const midY = (a.clientY + b.clientY) / 2 - r.top;
+        const nextScale = Math.max(1, Math.min(3.5, pinch.startScale * (dist / pinch.dist)));
+        const ratio = nextScale / pinch.startScale;
+        let nextTx = midX - (pinch.midX - pinch.startTx) * ratio;
+        let nextTy = midY - (pinch.midY - pinch.startTy) * ratio;
+        if (nextScale <= 1.02) {
+          zoomRef.current = IDENTITY_ZOOM;
+          setZoom(IDENTITY_ZOOM);
+        } else {
+          const minTx = r.width * (1 - nextScale);
+          const minTy = r.height * (1 - nextScale);
+          nextTx = Math.max(minTx, Math.min(0, nextTx));
+          nextTy = Math.max(minTy, Math.min(0, nextTy));
+          const next = { scale: nextScale, tx: nextTx, ty: nextTy };
+          zoomRef.current = next;
+          setZoom(next);
+        }
+        return;
+      }
       if (e.touches.length !== 1) return;
       const { clientX, clientY } = e.touches[0];
 
@@ -249,6 +326,10 @@ export function useTouchTerminal(
 
     const onTouchEnd = (e: TouchEvent) => {
       clearLongPress();
+      if (pinch) {
+        if (e.touches.length < 2) pinch = null;
+        return;
+      }
       if (dragging) {
         dragging = null;
         return;
@@ -321,5 +402,5 @@ export function useTouchTerminal(
     cancel();
   };
 
-  return { overlay, copy, cancel };
+  return { overlay, copy, cancel, zoom, resetZoom };
 }

@@ -39,7 +39,10 @@ enum NotificationSessionRouting {
     }
 
     static func accountNotificationId(for webURL: URL?) -> String? {
-        guard let url = webURL, url.host == "velaterm.com", url.scheme == "https" else { return nil }
+        guard let url = webURL,
+              let host = url.host,
+              host == "velaterm.com" || host == "velaterm.cn",
+              url.scheme == "https" else { return nil }
         let parts = url.pathComponents
         guard parts.count >= 3, parts[1] == "r", UUID(uuidString: parts[2]) != nil else { return nil }
         return "account_" + parts[2].lowercased()

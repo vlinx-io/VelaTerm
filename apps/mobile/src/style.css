@@ -110,3 +110,22 @@ button.danger{background:var(--danger-bg);border-color:var(--danger-border);colo
 .auth-code-section h3 { font-size: 17px; }
 .auth-code-form { display: flex; flex-direction: column; gap: 12px; margin-top: 0; }
 .auth-code-input { margin-top: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* Custom non-native option selector with sharp straight-line active indicator (never curved). */
+.custom-select-field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
+.custom-select-label { font-size: 14px; color: var(--text-label); }
+.custom-select-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.custom-select-option { position: relative; flex: 1 1 120px; min-height: 46px; padding: 10px 14px; border: 1px solid var(--border-input); border-radius: 10px; background: var(--input-bg); color: var(--text-muted); text-align: center; font-weight: 500; }
+.custom-select-option.on { border-color: var(--accent); background: var(--action-bg); color: var(--text-strong); font-weight: 600; }
+.custom-select-option.on::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 0; height: 2px; border-radius: 0; background: var(--accent); }
+
+.region-pill { min-height: 42px; padding: 0 12px; border-radius: 12px; background: var(--surface-alt); border: 1px solid var(--border); color: var(--text-strong); font-size: 13px; font-weight: 600; }
+.pairing-badge { margin: 0 0 20px; padding: 12px 14px; border-radius: 10px; background: var(--action-bg); border: 1px solid var(--accent); color: var(--text-strong); font-size: 14px; font-weight: 500; }
+.key-section { display: flex; flex-direction: column; gap: 12px; }
+.key-tools { display: flex; flex-wrap: wrap; gap: 10px; }
+.key-tools button { flex: 1 1 140px; min-height: 44px; font-size: 14px; }
+.generated-pubkey { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
+.generated-pubkey .hint { margin: 0; }
+.pubkey-code { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--input-bg); border: 1px solid var(--border-input); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+.ota-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding: 12px 14px; border-radius: 12px; background: var(--action-bg); border: 1px solid var(--accent); color: var(--text-strong); font-size: 14px; }
+.ota-banner button { width: auto; min-height: 38px; padding: 8px 14px; flex: none; }

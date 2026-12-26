@@ -1,22 +1,32 @@
-// The isolated project WebView exposes only a user-confirmed file export bridge.
+// The isolated project WebView exposes a user-confirmed native streaming file export bridge.
 (() => {
   // Texts are injected by the Android plugin before this script; the key itself is the last-resort fallback, like MobileText.
   const texts = window.__VELATERM_DOWNLOAD_TEXT__ || {};
   const text = key => texts[key] || key;
   let pending = false;
-  const limit = 64 * 1024 * 1024;
+  const blobLimit = 64 * 1024 * 1024;
+
   const save = async (address, name) => {
     if (pending) return;
     const url = new URL(address, location.href);
-    if (!['blob:', 'data:'].includes(url.protocol) && url.origin !== location.origin) return;
+    const isHttp = ['http:', 'https:'].includes(url.protocol);
+    if (!['blob:', 'data:'].includes(url.protocol) && (!isHttp || url.origin !== location.origin)) return;
+
+    // Prefer native streaming download for same-origin HTTP(S) downloads to remove the 64 MB JS memory cap.
+    if (isHttp && url.origin === location.origin && window.VelaFileExport && typeof window.VelaFileExport.downloadUrl === 'function') {
+      const token = sessionStorage.getItem('vlx-token') || '';
+      window.VelaFileExport.downloadUrl(url.href, name || 'download', token);
+      return;
+    }
+
     pending = true;
     try {
       const headers = {};
       const token = sessionStorage.getItem('vlx-token');
-      if (url.origin === location.origin && ['http:', 'https:'].includes(url.protocol) && token) headers.Authorization = `Bearer ${token}`;
+      if (url.origin === location.origin && isHttp && token) headers.Authorization = `Bearer ${token}`;
       const response = await fetch(url.href, { headers });
       if (!response.ok) throw new Error(text('mobile.native.downloadRetry'));
-      if (Number(response.headers.get('Content-Length')) > limit) throw new Error(text('mobile.native.downloadTooLarge'));
+      if (Number(response.headers.get('Content-Length')) > blobLimit) throw new Error(text('mobile.native.downloadTooLarge'));
       const reader = response.body.getReader();
       const chunks = [];
       let total = 0;
@@ -24,7 +34,7 @@
         const { value, done } = await reader.read();
         if (done) break;
         total += value.byteLength;
-        if (total > limit) { await reader.cancel(); throw new Error(text('mobile.native.downloadTooLarge')); }
+        if (total > blobLimit) { await reader.cancel(); throw new Error(text('mobile.native.downloadTooLarge')); }
         chunks.push(value);
       }
       const blob = new Blob(chunks);

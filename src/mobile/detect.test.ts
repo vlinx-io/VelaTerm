@@ -2,7 +2,7 @@
 //! narrow-touchscreen detection. jsdom has no real device characteristics, so defineProperty stages each one.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isMobileView } from "./detect";
+import { isMobileView, isNativeMobileHost } from "./detect";
 
 /** Stage viewport dimensions; defineProperty can override jsdom's innerWidth/innerHeight. */
 function setViewport(w: number, h: number) {
@@ -37,6 +37,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete tauriWindow.__TAURI_INTERNALS__;
+  delete tauriWindow.__VELATERM_CONNECTION_MENU__;
   localStorage.clear();
   setSearch("");
 });
@@ -106,6 +107,23 @@ describe("isMobileView manual override", () => {
     setCoarsePointer(true);
     setViewport(430, 932);
     expect(isMobileView()).toBe(true);
+  });
+});
+
+describe("isMobileView native Capacitor host detection (foldables and tablets)", () => {
+  it("keeps mobile host active on iPad and unfolded foldables (>= 768px) when __VELATERM_CONNECTION_MENU__ is injected", () => {
+    tauriWindow.__VELATERM_CONNECTION_MENU__ = true;
+    setCoarsePointer(true);
+    setViewport(820, 1180);
+    expect(isNativeMobileHost()).toBe(true);
+    expect(isMobileView()).toBe(true);
+  });
+
+  it("still respects an explicit ?view=desktop override even inside native host", () => {
+    tauriWindow.__VELATERM_CONNECTION_MENU__ = true;
+    setViewport(820, 1180);
+    setSearch("view=desktop");
+    expect(isMobileView()).toBe(false);
   });
 });
 

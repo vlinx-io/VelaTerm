@@ -5,8 +5,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MergeView } from "@codemirror/merge";
+import type { EditorView as CmEditorView } from "@codemirror/view";
 import type { Text } from "@codemirror/state";
 import { useT } from "../../i18n";
+import { isMobileView } from "../../mobile/detect";
 import { Textarea } from "@/components/ui/textarea";
 import { attachChatInputGuard } from "../../layout/CenterPane/session/inputGuard";
 import { diffIgnoringWhitespace } from "./whitespaceDiff";
@@ -32,6 +34,8 @@ export interface DiffOptions {
   ignoreWhitespace: boolean;
   /** Fold long runs of unchanged lines. */
   collapseUnchanged: boolean;
+  /** Single-column inline unified diff (default on mobile viewports). */
+  unified?: boolean;
 }
 
 export interface DiffSelectionRange {
@@ -58,11 +62,16 @@ interface ActiveDraft {
 const OPTIONS_KEY = "vlx.diff.options";
 
 export function readDiffOptions(): DiffOptions {
+  const defaultUnified = isMobileView();
   try {
     const saved = JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "{}") as Partial<DiffOptions>;
-    return { ignoreWhitespace: saved.ignoreWhitespace === true, collapseUnchanged: saved.collapseUnchanged !== false };
+    return {
+      ignoreWhitespace: saved.ignoreWhitespace === true,
+      collapseUnchanged: saved.collapseUnchanged !== false,
+      unified: typeof saved.unified === "boolean" ? saved.unified : defaultUnified,
+    };
   } catch {
-    return { ignoreWhitespace: false, collapseUnchanged: true };
+    return { ignoreWhitespace: false, collapseUnchanged: true, unified: defaultUnified };
   }
 }
 
@@ -327,6 +336,7 @@ export function FileDiffView({
     const el = ref.current;
     if (!el || !diff || diff.binary || diff.tooLarge) return;
     let mv: MergeView | null = null;
+    let unifiedView: CmEditorView | null = null;
     let cancelled = false;
     setWidgetHosts({});
     void (async () => {
@@ -338,7 +348,7 @@ export function FileDiffView({
         import("@codemirror/state"),
         import("./codeMirrorTheme"),
       ]);
-      const { MergeView, diff: charDiff, Change } = merge;
+      const { MergeView, unifiedMergeView, diff: charDiff, Change } = merge;
       const { Decoration, EditorView, GutterMarker, WidgetType, gutter, lineNumbers } = view;
       const { EditorState, RangeSetBuilder, StateEffect, StateField } = state;
       const langExt = await theme.languageExtensionFor(diff.path);
@@ -530,30 +540,56 @@ export function FileDiffView({
         return langExt ? [...core, langExt] : core;
       };
 
-      mv = new MergeView({
-        a: { doc: diff.original, extensions: makeSideExtensions("original") },
-        b: { doc: diff.modified, extensions: makeSideExtensions("modified") },
-        parent: ref.current,
-        collapseUnchanged: options.collapseUnchanged ? { margin: 3, minSize: 4 } : undefined,
-        diffConfig: options.ignoreWhitespace
-          ? { override: (a, b) => diffIgnoringWhitespace(a, b, charDiff, Change) ?? charDiff(a, b) }
-          : undefined,
-        gutter: true,
-        highlightChanges: !options.ignoreWhitespace,
-      });
+      const diffConfig = options.ignoreWhitespace
+        ? { override: (a: string, b: string) => diffIgnoringWhitespace(a, b, charDiff, Change) ?? charDiff(a, b) }
+        : undefined;
 
-      syncDecorationsRef.current = () => {
-        if (!mv) return;
-        mv.a.dispatch({ effects: rebuildEffect.of(null) });
-        mv.b.dispatch({ effects: rebuildEffect.of(null) });
-      };
+      if (options.unified) {
+        unifiedView = new EditorView({
+          parent: ref.current,
+          state: EditorState.create({
+            doc: diff.modified,
+            extensions: [
+              ...makeSideExtensions("modified"),
+              unifiedMergeView({
+                original: diff.original,
+                gutter: true,
+                highlightChanges: !options.ignoreWhitespace,
+                collapseUnchanged: options.collapseUnchanged ? { margin: 3, minSize: 4 } : undefined,
+                mergeControls: false,
+                diffConfig,
+              }),
+            ],
+          }),
+        });
+        syncDecorationsRef.current = () => {
+          unifiedView?.dispatch({ effects: rebuildEffect.of(null) });
+        };
+      } else {
+        mv = new MergeView({
+          a: { doc: diff.original, extensions: makeSideExtensions("original") },
+          b: { doc: diff.modified, extensions: makeSideExtensions("modified") },
+          parent: ref.current,
+          collapseUnchanged: options.collapseUnchanged ? { margin: 3, minSize: 4 } : undefined,
+          diffConfig,
+          gutter: true,
+          highlightChanges: !options.ignoreWhitespace,
+        });
+
+        syncDecorationsRef.current = () => {
+          if (!mv) return;
+          mv.a.dispatch({ effects: rebuildEffect.of(null) });
+          mv.b.dispatch({ effects: rebuildEffect.of(null) });
+        };
+      }
     })();
     return () => {
       cancelled = true;
       syncDecorationsRef.current = null;
       mv?.destroy();
+      unifiedView?.destroy();
     };
-  }, [diff, unchangedLines, options.collapseUnchanged, options.ignoreWhitespace, reviewScope, registerHost]);
+  }, [diff, unchangedLines, options.collapseUnchanged, options.ignoreWhitespace, options.unified, reviewScope, registerHost]);
 
   const handleSaveDraft = (body: string) => {
     if (!draft || !reviewScope || !diff) return;

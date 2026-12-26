@@ -81,8 +81,18 @@ internal class PushRegistration private constructor(private val context: Context
         if (Build.MANUFACTURER.equals("huawei", true) && context.assets.list("")?.contains("agconnect-services.json") != true) return false
         return true
     }
+    private fun relayOrigin(): String {
+        val region = context.getSharedPreferences("vela-remote", Context.MODE_PRIVATE).getString("region", null)
+        if (region == "cn") return "https://velaterm.cn"
+        if (region == "global") return "https://velaterm.com"
+        val tz = java.util.TimeZone.getDefault().id
+        val tag = context.resources.configuration.locales[0].toLanguageTag().lowercase(java.util.Locale.ROOT)
+        val isCn = tz in setOf("Asia/Shanghai", "Asia/Chongqing", "Asia/Harbin", "Asia/Urumqi")
+            || (tag.startsWith("zh") && !tag.contains("hant") && !tag.contains("tw") && !tag.contains("hk"))
+        return if (isCn) "https://velaterm.cn" else "https://velaterm.com"
+    }
     private fun request(path: String, method: String = "POST", body: JSONObject? = null, account: String? = null): JSONObject {
-        val connection = URL("https://velaterm.com/api/mobile-push$path").openConnection() as HttpsURLConnection
+        val connection = URL("${relayOrigin()}/api/mobile-push$path").openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false; connection.connectTimeout = 10000; connection.readTimeout = 20000
             connection.requestMethod = method; connection.setRequestProperty("Authorization", "Bearer ${owner()}")

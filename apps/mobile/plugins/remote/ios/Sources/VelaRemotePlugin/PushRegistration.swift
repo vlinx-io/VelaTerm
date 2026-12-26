@@ -60,8 +60,19 @@ actor PushRegistration {
             store["owner"] = value; return value
         }
     }
+    private func relayOrigin() -> String {
+        let saved = (try? Vault().read()) ?? [:]
+        if let region = saved["region"] as? String {
+            return region == "cn" ? "https://velaterm.cn" : "https://velaterm.com"
+        }
+        let lang = (Locale.preferredLanguages.first ?? "").lowercased()
+        let tz = TimeZone.current.identifier
+        let isCn = tz == "Asia/Shanghai" || tz == "Asia/Chongqing" || tz == "Asia/Harbin" || tz == "Asia/Urumqi"
+            || (lang.hasPrefix("zh") && !lang.contains("hant") && !lang.contains("tw") && !lang.contains("hk"))
+        return isCn ? "https://velaterm.cn" : "https://velaterm.com"
+    }
     private func request(_ path: String, method: String = "POST", body: [String: Any]? = nil, account: String? = nil) async throws -> [String: Any] {
-        var request = URLRequest(url: URL(string: "https://velaterm.com/api/mobile-push" + path)!)
+        var request = URLRequest(url: URL(string: relayOrigin() + "/api/mobile-push" + path)!)
         request.httpMethod = method; request.timeoutInterval = 20
         request.setValue("Bearer \(try owner())", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

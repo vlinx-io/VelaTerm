@@ -12,7 +12,7 @@ import Icons from "../components/Icons";
 import { useT } from "../i18n";
 import { chatStop } from "../ipc/chat";
 import { ptyKill } from "../ipc/commands";
-import { forkSession as forkSessionIpc } from "../ipc/tree";
+import { forkSession as forkSessionIpc, renameSessionWithAgent } from "../ipc/tree";
 import {
   agentPickerUrl,
   navigateAgentPicker,
@@ -68,6 +68,7 @@ export function MobileSessionActionsSheet({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [forkBusy, setForkBusy] = useState(false);
+  const [aiRenameBusy, setAiRenameBusy] = useState(false);
 
   const sheetVisible =
     session !== null &&
@@ -147,6 +148,21 @@ export function MobileSessionActionsSheet({
     void mobileNotifications()?.dismiss?.(session.id).catch(() => {});
     triggerHaptic("success");
     onClose();
+  };
+
+  const handleSmartRename = async () => {
+    if (!session || aiRenameBusy) return;
+    setAiRenameBusy(true);
+    try {
+      await renameSessionWithAgent(session.id);
+      await useTermStore.getState().loadTree();
+      triggerHaptic("success");
+      onClose();
+    } catch {
+      triggerHaptic("error");
+    } finally {
+      setAiRenameBusy(false);
+    }
   };
 
   const handleFork = async () => {
@@ -282,6 +298,16 @@ export function MobileSessionActionsSheet({
               >
                 <Icons.rename size={16} />
                 <span>{t("common.rename")}</span>
+              </button>
+
+              <button
+                type="button"
+                className="m-action-item"
+                disabled={aiRenameBusy}
+                onClick={() => void handleSmartRename()}
+              >
+                <Icons.sparkle size={16} />
+                <span>{aiRenameBusy ? t("common.loading") : t("sessionTitle.rename")}</span>
               </button>
 
               <button
