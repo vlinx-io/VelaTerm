@@ -30,6 +30,7 @@ pub mod hook_bridge;
 pub mod inject;
 pub mod install;
 pub mod managed;
+pub mod native_delete;
 pub mod node_runtime;
 pub mod droid;
 pub mod droid_usage;

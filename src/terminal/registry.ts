@@ -4,7 +4,7 @@
 import type { SearchAddon } from "@xterm/addon-search";
 import type { ITheme, Terminal } from "@xterm/xterm";
 
-import { ptyRedraw } from "../ipc/commands";
+import { ptyRedraw, ptyWrite } from "../ipc/commands";
 
 const registry = new Map<string, Terminal>();
 const terminalWatchers = new Map<string, Set<(term: Terminal | undefined) => void>>();
@@ -12,6 +12,9 @@ const searchAddons = new Map<string, SearchAddon>();
 // Per-session hard-redraw callbacks registered by usePtySession, which alone owns the fit addon,
 // sizing mode, and PTY channel. Refresh prefers this complete manual-resize path.
 const redrawHandlers = new Map<string, () => void>();
+// Per-session input handlers registered by usePtySession so external controls (mobile KeyBar,
+// message submission) share the same activity, interrupt, and scroll-to-bottom semantics as typing.
+const inputHandlers = new Map<string, (data: string) => Promise<void> | void>();
 
 export function registerTerminal(id: string, term: Terminal) {
   registry.set(id, term);
@@ -57,6 +60,32 @@ export function registerRedraw(id: string, fn: () => void) {
 }
 export function unregisterRedraw(id: string, fn: () => void) {
   if (redrawHandlers.get(id) === fn) redrawHandlers.delete(id);
+}
+
+/** Register/unregister a usePtySession input handler so KeyBar and submitted messages share
+ * `noteUserInput`, activity tracking, and agent interrupt reporting with `term.onData`. */
+export function registerInputHandler(
+  id: string,
+  fn: (data: string) => Promise<void> | void,
+) {
+  inputHandlers.set(id, fn);
+}
+
+export function unregisterInputHandler(
+  id: string,
+  fn: (data: string) => Promise<void> | void,
+) {
+  if (inputHandlers.get(id) === fn) inputHandlers.delete(id);
+}
+
+/** Write input through the mounted terminal's registered handler, or fall back to direct `ptyWrite`. */
+export async function sendTerminalInput(id: string, data: string): Promise<void> {
+  const handler = inputHandlers.get(id);
+  if (handler) {
+    await handler(data);
+    return;
+  }
+  await ptyWrite(id, data);
 }
 
 /** Manual full-screen redraw. Prefer usePtySession's hard-redraw callback, which performs the complete

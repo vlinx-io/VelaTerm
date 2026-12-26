@@ -2289,6 +2289,53 @@ pub fn delete_node(conn: &Connection, kind: NodeKind, id: &str) -> Result<Vec<St
     }
 }
 
+/// Snapshot native-session metadata for all sessions with a supported native delete target,
+/// keyed by VelaTerm session ID. Called before `delete_node` so only physically deleted rows
+/// have their native conversations cleaned up.
+pub fn snapshot_native_session_refs(
+    conn: &Connection,
+) -> Result<HashMap<String, (SessionKind, String, Option<String>)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, kind, agent_session_id, agent_path FROM sessions \
+             WHERE kind IN ('codex', 'claude', 'antigravity') \
+               AND agent_session_id IS NOT NULL AND TRIM(agent_session_id) != ''",
+        )
+        .map_err(|e| format!("Failed to prepare native session query: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            let id: String = row.get(0)?;
+            let kind_str: String = row.get(1)?;
+            let native_id: String = row.get(2)?;
+            let agent_path: Option<String> = row.get(3)?;
+            Ok((id, SessionKind::from_db(&kind_str), native_id, agent_path))
+        })
+        .map_err(|e| format!("Failed to query native session references: {e}"))?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let (id, kind, native_id, agent_path) =
+            row.map_err(|e| format!("Failed to read native session reference: {e}"))?;
+        map.insert(id, (kind, native_id, agent_path));
+    }
+    Ok(map)
+}
+
+/// Whether any remaining session (active or archived) still references the given native session ID.
+pub fn has_native_session_ref(
+    conn: &Connection,
+    kind: SessionKind,
+    native_id: &str,
+) -> Result<bool, String> {
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE kind = ?1 AND (agent_session_id = ?2 OR legacy_agent_session_id = ?2))",
+            params![kind.as_str(), native_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("Failed to check remaining native session references: {e}"))?;
+    Ok(exists)
+}
+
 /// Return a project's member projects to their default parent, then delete it per [`delete_node`].
 fn release_and_delete_project(conn: &Connection, id: &str) -> Result<Vec<String>, String> {
     // Members go back to Projects when it exists, so nothing but the fixed collections sits at the top.

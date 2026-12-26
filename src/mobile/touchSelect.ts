@@ -8,7 +8,7 @@
 //! - The top visible absolute buffer row is `term.buffer.active.viewportY`.
 //! - Text comes from `buffer.active.getLine(absRow)?.translateToString(trimRight, startCol, endCol)`.
 
-import type { Terminal } from "@xterm/xterm";
+import type { IBufferLine, Terminal } from "@xterm/xterm";
 
 /** Buffer coordinate `[absolute row, column]`, with inclusive columns from 0 to cols - 1. */
 export type Pt = [number, number];
@@ -28,6 +28,135 @@ export interface HandleAnchor {
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const URL_RE = /https?:\/\/[^\s"'<>]+/g;
+
+function isSpaceChar(ch: string | undefined): boolean {
+  return ch === undefined || ch === " " || ch === "\t" || ch === "\u00a0";
+}
+
+/** Trim trailing sentence punctuation or unmatched closing brackets from a matched URL. */
+function trimUrlTrailing(raw: string): string {
+  let url = raw;
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (".,;:!?".includes(last)) {
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === ")" || last === "]" || last === "}") {
+      const open = last === ")" ? "(" : last === "]" ? "[" : "{";
+      let openCount = 0;
+      let closeCount = 0;
+      for (const ch of url) {
+        if (ch === open) openCount++;
+        else if (ch === last) closeCount++;
+      }
+      if (closeCount > openCount) {
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  return url;
+}
+
+interface MappedLine {
+  text: string;
+  colToStr: number[];
+  strToStartCol: number[];
+  strToEndCol: number[];
+}
+
+/** Build bidirectional mappings between terminal columns and line text, preserving wide CJK cells. */
+function readMappedLine(line: IBufferLine, cols: number): MappedLine {
+  if (typeof line.getCell === "function") {
+    const colToStr = new Array<number>(cols).fill(-1);
+    const strToStartCol: number[] = [];
+    const strToEndCol: number[] = [];
+    let text = "";
+    let prevStartIdx = -1;
+    for (let c = 0; c < cols; c++) {
+      const cell = line.getCell(c);
+      if (!cell) {
+        const idx = text.length;
+        text += " ";
+        colToStr[c] = idx;
+        strToStartCol.push(c);
+        strToEndCol.push(c);
+        prevStartIdx = idx;
+        continue;
+      }
+      const w = cell.getWidth();
+      if (w === 0) {
+        colToStr[c] = prevStartIdx >= 0 ? prevStartIdx : text.length;
+        continue;
+      }
+      const ch = cell.getChars() || " ";
+      const idx = text.length;
+      const endCol = Math.min(cols - 1, c + Math.max(1, w) - 1);
+      text += ch;
+      colToStr[c] = idx;
+      for (let k = 0; k < ch.length; k++) {
+        strToStartCol.push(c);
+        strToEndCol.push(endCol);
+      }
+      prevStartIdx = idx;
+    }
+    return { text, colToStr, strToStartCol, strToEndCol };
+  }
+  const text = line.translateToString(false);
+  const colToStr = new Array<number>(cols);
+  const strToStartCol = new Array<number>(text.length);
+  const strToEndCol = new Array<number>(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const col = Math.min(cols - 1, i);
+    strToStartCol[i] = col;
+    strToEndCol[i] = col;
+  }
+  for (let c = 0; c < cols; c++) {
+    colToStr[c] = c < text.length ? c : -1;
+  }
+  return { text, colToStr, strToStartCol, strToEndCol };
+}
+
+function findUrlRange(
+  mapped: MappedLine,
+  col: number,
+): { url: string; startCol: number; endCol: number } | null {
+  const idx = mapped.colToStr[col];
+  if (idx === undefined || idx < 0) return null;
+  URL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = URL_RE.exec(mapped.text)) !== null) {
+    const url = trimUrlTrailing(match[0]);
+    if (!url) continue;
+    const startIdx = match.index;
+    const endIdx = startIdx + url.length - 1;
+    if (idx >= startIdx && idx <= endIdx) {
+      return {
+        url,
+        startCol: mapped.strToStartCol[startIdx] ?? col,
+        endCol: mapped.strToEndCol[endIdx] ?? col,
+      };
+    }
+  }
+  return null;
+}
+
+let cachedSegmenterCtor: unknown = null;
+let cachedSegmenter: Intl.Segmenter | null = null;
+
+function getWordSegmenter(): Intl.Segmenter | null {
+  if (typeof Intl === "undefined") return null;
+  const Ctor = (Intl as typeof Intl & { Segmenter?: typeof Intl.Segmenter }).Segmenter;
+  if (typeof Ctor !== "function") return null;
+  if (cachedSegmenterCtor !== Ctor) {
+    cachedSegmenterCtor = Ctor;
+    cachedSegmenter = new Ctor(undefined, { granularity: "word" });
+  }
+  return cachedSegmenter;
+}
 
 /** Return the terminal grid DOM element (`.xterm-screen`). */
 export function screenOf(wrap: HTMLElement): HTMLElement | null {
@@ -61,21 +190,50 @@ export function order(a: Pt, b: Pt): { start: Pt; end: Pt } {
   return { start: b, end: a };
 }
 
-/** Select the contiguous non-whitespace word at a cell, or only that cell when it is whitespace. */
+/** Return the URL covering a terminal buffer cell, or null when none is hit. */
+export function linkAt(term: Terminal, pt: Pt): string | null {
+  const [row, col] = pt;
+  const line = term.buffer.active.getLine(row);
+  if (!line) return null;
+  const hit = findUrlRange(readMappedLine(line, term.cols), col);
+  return hit ? hit.url : null;
+}
+
+/** Select the full URL or locale-aware word at a cell, falling back to whitespace boundaries. */
 export function wordAt(term: Terminal, pt: Pt): { start: Pt; end: Pt } {
   const [row, col] = pt;
   const line = term.buffer.active.getLine(row);
-  const str = line ? line.translateToString(false) : "";
-  const isSpace = (i: number) => {
-    const ch = str[i];
-    return ch === undefined || ch === " " || ch === "\t" || ch === " ";
+  if (!line) return { start: [row, col], end: [row, col] };
+  const mapped = readMappedLine(line, term.cols);
+  const idx = mapped.colToStr[col];
+  if (idx === undefined || idx < 0 || isSpaceChar(mapped.text[idx])) {
+    return { start: [row, col], end: [row, col] };
+  }
+  const urlHit = findUrlRange(mapped, col);
+  if (urlHit) {
+    return { start: [row, urlHit.startCol], end: [row, urlHit.endCol] };
+  }
+  const segmenter = getWordSegmenter();
+  if (segmenter) {
+    for (const seg of segmenter.segment(mapped.text)) {
+      const segStart = seg.index;
+      const segEnd = segStart + seg.segment.length - 1;
+      if (idx >= segStart && idx <= segEnd) {
+        return {
+          start: [row, mapped.strToStartCol[segStart] ?? col],
+          end: [row, mapped.strToEndCol[segEnd] ?? col],
+        };
+      }
+    }
+  }
+  let s = idx;
+  let e = idx;
+  while (s > 0 && !isSpaceChar(mapped.text[s - 1])) s--;
+  while (e < mapped.text.length - 1 && !isSpaceChar(mapped.text[e + 1])) e++;
+  return {
+    start: [row, mapped.strToStartCol[s] ?? col],
+    end: [row, mapped.strToEndCol[e] ?? col],
   };
-  if (isSpace(col)) return { start: [row, col], end: [row, col] };
-  let s = col;
-  let e = col;
-  while (s > 0 && !isSpace(s - 1)) s--;
-  while (e < term.cols - 1 && !isSpace(e + 1)) e++;
-  return { start: [row, s], end: [row, e] };
 }
 
 /** Build highlight rectangles for visible rows; inclusive endpoints extend through the final cell. */

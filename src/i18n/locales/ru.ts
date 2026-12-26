@@ -3287,6 +3287,20 @@ const ru: typeof en = {
   "statusbar.ports": (n) => `Перенаправлено портов: ${n}`, // {n} forwarded ports
   "settings.showMobileRail": "Мобильное приложение в боковой панели", // Mobile App in sidebar
   "settings.showMobileRailHint": "Показывать значок мобильного приложения в левой панели действий.", // Show the Mobile App shortcut in the left activity bar.
+  "settings.quietViewedIndicator": "Скрывать индикатор «Просмотрено»", // Hide Viewed indicator
+  "settings.quietViewedIndicatorHint":
+    "Скрывает фиолетовую точку у просмотренных сессий и счётчик «Просмотрено» в строке состояния, сохраняя фильтр «Просмотрено».",
+  "settings.deleteNativeAgentSession": "Удалять беседу агента при удалении сессии", // Remove agent conversation on delete
+  "settings.deleteNativeAgentSessionHint":
+    "По умолчанию включает в диалоге удаления опцию архивирования веток Codex или удаления бесед Claude и Antigravity.",
+  "tree.deleteNativeOption": (agents: string) =>
+    `Также удалить беседу в ${agents}`,
+  "tree.deleteNativeHintCodex":
+    "Архивирует ветку в Codex: она исчезнет из активного списка, но останется доступной для восстановления. Без флажка сессия будет удалена только из VelaTerm.",
+  "tree.deleteNativeHintDelete":
+    "Безвозвратно удаляет беседу в агенте. Без флажка сессия будет удалена только из VelaTerm.",
+  "tree.deleteNativeHintMixed":
+    "Архивирует ветки в Codex и безвозвратно удаляет беседы в Claude и Antigravity. Без флажка сессии будут удалены только из VelaTerm.",
   "mobileApp.railTitle": "Мобильное приложение", // Mobile App
   "mobileApp.eyebrow": "VELATERM MOBILE", // VELATERM MOBILE
   "mobileApp.headline": "Ваши сессии всегда под рукой.", // Your sessions, in your pocket.
@@ -3387,6 +3401,16 @@ const ru: typeof en = {
   "mobile.resetZoom": "Сбросить", // Reset
   "mobile.symbolsKey": "Символы", // Symbols
   "mobile.pasteKey": "Вставить", // Paste
+  "mobile.zoomIn": "Увеличить", // Zoom in
+  "mobile.termFontSize": "Размер шрифта терминала", // Terminal font size
+  "mobile.termFontSmaller": "Уменьшить размер шрифта терминала", // Decrease terminal font size
+  "mobile.termFontLarger": "Увеличить размер шрифта терминала", // Increase terminal font size
+  "mobile.termFontReset": "Сбросить", // Reset
+  "mobile.askingTerminalBanner": "Ожидается ваше подтверждение в терминале.", // Waiting for your confirmation in the terminal.
+  "mobile.askingSwitchTerminal": "Открыть терминал", // Open terminal
+  "mobile.linkActions": "Действия со ссылкой", // Link actions
+  "mobile.linkOpen": "Открыть", // Open
+  "mobile.linkType": "Ввести", // Type
 
   "explorer.view": "Вид",
   "explorer.new": "Создать",

@@ -3276,6 +3276,20 @@ const ptBR: typeof en = {
   "statusbar.ports": (n) => (n === 1 ? "1 porta encaminhada" : `${n} portas encaminhadas`), // {n} forwarded ports
   "settings.showMobileRail": "App móvel na barra lateral", // Mobile App in sidebar
   "settings.showMobileRailHint": "Exibir o atalho do app móvel na barra de atividades à esquerda.", // Show the Mobile App shortcut in the left activity bar.
+  "settings.quietViewedIndicator": "Ocultar indicador \"Visto\"", // Hide Viewed indicator
+  "settings.quietViewedIndicatorHint":
+    "Oculta o ponto roxo nas sessões vistas e a contagem \"Visto\" na barra de status, mantendo o filtro \"Visto\" disponível.",
+  "settings.deleteNativeAgentSession": "Remover conversa nativa do agente ao excluir", // Remove agent conversation on delete
+  "settings.deleteNativeAgentSessionHint":
+    "Deixa marcada por padrão na confirmação de exclusão a opção para arquivar threads do Codex ou excluir conversas do Claude e Antigravity.",
+  "tree.deleteNativeOption": (agents: string) =>
+    `Remover também a conversa em ${agents}`,
+  "tree.deleteNativeHintCodex":
+    "Arquiva a thread no Codex para removê-la da lista ativa mantendo-a recuperável. Desmarque para remover apenas do VelaTerm.",
+  "tree.deleteNativeHintDelete":
+    "Exclui permanentemente a conversa no agente. Desmarque para remover apenas do VelaTerm.",
+  "tree.deleteNativeHintMixed":
+    "Arquiva threads no Codex e exclui permanentemente conversas no Claude e Antigravity. Desmarque para remover apenas do VelaTerm.",
   "mobileApp.railTitle": "App móvel", // Mobile App
   "mobileApp.eyebrow": "VELATERM MOBILE", // VELATERM MOBILE
   "mobileApp.headline": "Suas sessões, no seu bolso.", // Your sessions, in your pocket.
@@ -3376,6 +3390,16 @@ const ptBR: typeof en = {
   "mobile.resetZoom": "Redefinir", // Reset
   "mobile.symbolsKey": "Símbolos", // Symbols
   "mobile.pasteKey": "Colar", // Paste
+  "mobile.zoomIn": "Ampliar", // Zoom in
+  "mobile.termFontSize": "Tamanho da fonte do terminal", // Terminal font size
+  "mobile.termFontSmaller": "Diminuir tamanho da fonte do terminal", // Decrease terminal font size
+  "mobile.termFontLarger": "Aumentar tamanho da fonte do terminal", // Increase terminal font size
+  "mobile.termFontReset": "Redefinir", // Reset
+  "mobile.askingTerminalBanner": "Aguardando sua confirmação no terminal.", // Waiting for your confirmation in the terminal.
+  "mobile.askingSwitchTerminal": "Abrir terminal", // Open terminal
+  "mobile.linkActions": "Ações do link", // Link actions
+  "mobile.linkOpen": "Abrir", // Open
+  "mobile.linkType": "Digitar", // Type
 
   "explorer.view": "Exibição",
   "explorer.new": "Novo",

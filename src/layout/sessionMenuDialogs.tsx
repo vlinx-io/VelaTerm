@@ -67,12 +67,19 @@ import { lockGroupNavigation, navigateGroupProject, readGroupDraft, writeGroupDr
 import { navigateCollectionDialog } from "./LeftSidebar/collectionNavigation";
 import { isSystemCollection } from "./LeftSidebar/systemCollections";
 import { normalizeWorktreePath } from "./LeftSidebar/worktreeNodes";
+import {
+  formatNativeDeleteAgents,
+  nativeDeleteHintKey,
+  type NativeDeleteKind,
+} from "./nativeDeleteTargets";
 
 export function ConfirmDelete({
   name,
   kind,
   collection,
   batchCount,
+  nativeAgents,
+  defaultDeleteNative = false,
   onConfirm,
   onCancel,
 }: {
@@ -81,11 +88,20 @@ export function ConfirmDelete({
   /** Wording only: a collection is a project row with no directory of its own. */
   collection?: boolean;
   batchCount?: number;
-  onConfirm: () => void | Promise<void>;
+  /** Supported agent kinds (Codex/Claude/Antigravity) with native conversations in the deleted target. */
+  nativeAgents?: NativeDeleteKind[];
+  /** Initial checked state for removing native agent conversations (defaults to false). */
+  defaultDeleteNative?: boolean;
+  onConfirm: (options: { deleteNative: boolean }) => void | Promise<void>;
   onCancel: () => void;
 }) {
   const t = useT();
   const isBatch = batchCount != null;
+  const nativeCheckboxId = useId();
+  const hasNativeTargets = Boolean(nativeAgents && nativeAgents.length > 0);
+  const [deleteNative, setDeleteNative] = useState(
+    () => hasNativeTargets && defaultDeleteNative,
+  );
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +111,7 @@ export function ConfirmDelete({
     busyRef.current = true;
     setBusy(true);
     setError(null);
-    try { await onConfirm(); }
+    try { await onConfirm({ deleteNative: hasNativeTargets && deleteNative }); }
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { busyRef.current = false; setBusy(false); }
   };
@@ -137,9 +153,47 @@ export function ConfirmDelete({
         <div style={{ fontSize: "var(--ui-fs-lg)", fontWeight: 600, color: "var(--text-primary)", marginBottom: 10 }}>
           {title}
         </div>
-        <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 18 }}>
+        <div style={{ fontSize: "var(--ui-fs)", color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: hasNativeTargets ? 14 : 18 }}>
           {body}
         </div>
+        {hasNativeTargets && nativeAgents && (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              padding: "10px 12px",
+              marginBottom: 16,
+              borderRadius: 8,
+              border: "1px solid var(--border)",
+              background: "var(--bg-active)",
+            }}
+          >
+            <label
+              htmlFor={nativeCheckboxId}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                fontSize: "var(--ui-fs-sm)",
+                fontWeight: 500,
+                color: "var(--text-primary)",
+                cursor: busy ? "default" : "pointer",
+              }}
+            >
+              <Checkbox
+                id={nativeCheckboxId}
+                checked={deleteNative}
+                disabled={busy}
+                onCheckedChange={(checked) => setDeleteNative(checked === true)}
+              />
+              <span>{t("tree.deleteNativeOption", formatNativeDeleteAgents(nativeAgents))}</span>
+            </label>
+            <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-dim)", lineHeight: 1.5, paddingLeft: 24 }}>
+              {t(nativeDeleteHintKey(nativeAgents))}
+            </div>
+          </div>
+        )}
         {error && <div role="alert" style={{ color: "var(--status-error)", marginBottom: 12 }}>{error}</div>}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button className="vlx-btn" disabled={busy} onClick={cancel}>

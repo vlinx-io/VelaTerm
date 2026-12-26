@@ -27,7 +27,7 @@ export function mobileRecordOnly(session: Session, access: ShareAccess | null): 
 }
 
 /** App and browser show each session the way it runs: conversation view as ChatPane, terminal view as the terminal. */
-export function MobileSessionBody({session,cwd,onBack,onImages,imgError,view="terminal",recordOnly=false,termSearchOpen=false,onCloseTermSearch}:{
+export function MobileSessionBody({session,cwd,onBack,onImages,imgError,view="terminal",recordOnly=false,termSearchOpen=false,onCloseTermSearch,hidden=false}:{
   session:Session;cwd?:string;onBack:()=>void;
   onImages:(files:File[])=>void;imgError:string|null;
   view?:MobileSessionView;
@@ -35,23 +35,25 @@ export function MobileSessionBody({session,cwd,onBack,onImages,imgError,view="te
   recordOnly?:boolean|null;
   termSearchOpen?:boolean;
   onCloseTermSearch?:()=>void;
+  /** True while kept alive in the mobile LRU background pool (`display: none`). */
+  hidden?:boolean;
 }) {
   if(session.engine === "chat") return <ChatPane key={session.id} session={session} cwd={cwd}
       area={{position:"relative",width:"100%",height:"100%"}}
-      hidden={false} focused={true} multi={false} mobile={true}
+      hidden={hidden} focused={!hidden} multi={false} mobile={true}
       onActivate={()=>{}} onSplit={()=>{}} onClose={onBack} />;
   if (recordOnly === null) return null;
   if ((view === "history" && hasMobileHistory(session)) || recordOnly)
     return <MobileRecordedConversation key={session.id} session={session} cwd={cwd} />;
   return <TerminalSession key={session.id} session={session} cwd={cwd} onImages={onImages} imgError={imgError}
-    searchOpen={termSearchOpen} onCloseSearch={onCloseTermSearch} />;
+    searchOpen={termSearchOpen} onCloseSearch={onCloseTermSearch} hidden={hidden} />;
 }
 
 /** Terminal view with the message box. Agent TUIs default to whole-message compose on tap, while `⌨` switches
  * them to direct keystroke mode for single-key TUI prompts and interactive menus; plain shells default to keystrokes. */
-function TerminalSession({session,cwd,onImages,imgError,searchOpen=false,onCloseSearch}:{
+function TerminalSession({session,cwd,onImages,imgError,searchOpen=false,onCloseSearch,hidden=false}:{
   session:Session;cwd?:string;onImages:(files:File[])=>void;imgError:string|null;
-  searchOpen?:boolean;onCloseSearch?:()=>void;
+  searchOpen?:boolean;onCloseSearch?:()=>void;hidden?:boolean;
 }) {
   const [composing, setComposing] = useState(false);
   const [directInput, setDirectInput] = useState(false);
@@ -82,15 +84,15 @@ function TerminalSession({session,cwd,onImages,imgError,searchOpen=false,onClose
     if (composingRef.current || (!isShell && !directInputRef.current)) openComposer();
     else focusTerminal(session.id);
   }, [isShell, openComposer, session.id]);
-  // Close an open message box on system Back before leaving the session.
+  // Close an open message box on system Back before leaving the session (disabled while kept in background).
   useMobileBackClaim(() => {
     closeComposer();
     return true;
-  }, composing);
+  }, composing && !hidden);
   // Agents are known to read bracketed paste even when the replayed screen has lost the mode switch.
   const bracketed = useCallback(() => !isShell || isBracketedPasteMode(session.id), [isShell, session.id]);
   return <>
-    <MobileTerminal session={session} cwd={cwd} onImages={onImages} imgError={imgError} onTap={tap}
+    <MobileTerminal session={session} cwd={cwd} hidden={hidden} onImages={onImages} imgError={imgError} onTap={tap}
       searchOpen={searchOpen} onCloseSearch={onCloseSearch} />
     {composing && <TerminalComposer sessionId={session.id} inputRef={inputRef} bracketed={bracketed}
       onClose={closeComposer} onImages={onImages} />}

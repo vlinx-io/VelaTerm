@@ -266,8 +266,8 @@ export function updateSession(
   });
 }
 
-export function deleteNode(kind: NodeKind, id: string): Promise<void> {
-  return invoke("delete_node", { kind, id });
+export function deleteNode(kind: NodeKind, id: string, deleteNative?: boolean): Promise<void> {
+  return invoke("delete_node", deleteNative ? { kind, id, deleteNative: true } : { kind, id });
 }
 
 /** Generate and save a title from the backend's complete conversation snapshot. */

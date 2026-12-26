@@ -7,6 +7,7 @@ import type { SessionRuntime } from "../types";
 const storeState = vi.hoisted(() => ({
   runtimes: {} as Record<string, SessionRuntime>,
   notifications: {} as Record<string, { title: string; body: string }>,
+  quietViewedIndicator: false,
 }));
 
 vi.mock("../i18n", () => ({
@@ -26,6 +27,7 @@ afterEach(() => {
   cleanup();
   storeState.runtimes = {};
   storeState.notifications = {};
+  storeState.quietViewedIndicator = false;
 });
 
 describe("StatusIndicator workflow glyphs", () => {
@@ -98,6 +100,21 @@ describe("StatusIndicator workflow glyphs", () => {
     const { container } = render(<StatusIndicator status="awaiting_children" unread />);
     expect(container.querySelector(".status-dot.st-unread")).not.toBeNull();
     expect(container.querySelector(".status-glyph")).toBeNull();
+  });
+
+  it("hides only the Viewed dot when quietViewedIndicator is enabled", () => {
+    storeState.quietViewedIndicator = true;
+    const viewed = render(<StatusIndicator status="waiting" />);
+    expect(viewed.container.firstChild).toBeNull();
+    viewed.unmount();
+
+    const unread = render(<StatusIndicator status="waiting" unread />);
+    expect(unread.container.querySelector(".status-dot.st-unread")).not.toBeNull();
+    unread.unmount();
+
+    const working = render(<StatusIndicator status="working" />);
+    expect(working.container.querySelector(".status-dot.st-working")).not.toBeNull();
+    working.unmount();
   });
 });
 

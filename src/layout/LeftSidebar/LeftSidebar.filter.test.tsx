@@ -414,4 +414,22 @@ describe("LeftSidebar filter menu counts", () => {
     expect(screen.queryByLabelText("panel.showHidden")).toBeNull();
     expect(screen.queryByLabelText("panel.hideHidden")).toBeNull();
   });
+
+  it("toggles the Viewed status filter from the sidebar footer button", () => {
+    const { rerender } = render(<LeftSidebar />);
+    const btn = screen.getByRole("button", { name: "tree.filterWaiting" });
+    expect(btn.closest(".sidebar-tree-footer")).not.toBeNull();
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.classList.contains("on")).toBe(false);
+
+    fireEvent.click(btn);
+    expect(storeState.setSidebarTreeViewStatusFilter).toHaveBeenCalledWith("main", "waiting");
+
+    storeState.sidebarTreeViews = [
+      { ...storeState.sidebarTreeViews[0], statusFilter: ["waiting"] },
+    ];
+    rerender(<LeftSidebar />);
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.classList.contains("on")).toBe(true);
+  });
 });

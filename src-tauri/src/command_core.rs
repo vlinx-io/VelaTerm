@@ -527,9 +527,51 @@ pub fn clear_node_worktree(ctx: &AppCtx, kind: NodeKind, id: &str) -> Result<(),
 /// group. `repo::delete_node` returns only physically deleted session IDs, which are used to remove search-index
 /// entries and recordings. Preserved archives and their recordings remain intact. See `repo::delete_node`.
 pub fn delete_node(ctx: &AppCtx, kind: NodeKind, id: &str) -> Result<(), String> {
-    let hard_deleted = {
+    delete_node_with_options(ctx, kind, id, false)
+}
+
+/// Like [`delete_node`], optionally removing or archiving the underlying native agent conversation
+/// (Codex, Claude, or Antigravity) for each physically deleted session when `delete_native` is true.
+pub fn delete_node_with_options(
+    ctx: &AppCtx,
+    kind: NodeKind,
+    id: &str,
+    delete_native: bool,
+) -> Result<(), String> {
+    let (hard_deleted, native_targets) = {
         let conn = ctx.db().conn.lock().unwrap();
-        repo::delete_node(&conn, kind, id)?
+        let before_refs = if delete_native {
+            repo::snapshot_native_session_refs(&conn)?
+        } else {
+            std::collections::HashMap::new()
+        };
+        let hard_deleted = repo::delete_node(&conn, kind, id)?;
+        let mut targets = Vec::new();
+        if delete_native && !hard_deleted.is_empty() {
+            let mut seen = std::collections::HashSet::new();
+            for sid in &hard_deleted {
+                let Some((sess_kind, native_id, agent_path)) = before_refs.get(sid) else {
+                    continue;
+                };
+                if !crate::agent::native_delete::supports_native_delete(*sess_kind) {
+                    continue;
+                }
+                let key = (sess_kind.as_str(), native_id.clone());
+                if !seen.insert(key) {
+                    continue;
+                }
+                // Never remove a native conversation that another surviving session still references.
+                if repo::has_native_session_ref(&conn, *sess_kind, native_id)? {
+                    continue;
+                }
+                targets.push(crate::agent::native_delete::NativeSessionTarget {
+                    kind: *sess_kind,
+                    native_id: native_id.clone(),
+                    agent_path: agent_path.clone(),
+                });
+            }
+        }
+        (hard_deleted, targets)
     };
     if !hard_deleted.is_empty() {
         // Clear the shared full-text index regardless of which client initiated deletion.
@@ -540,6 +582,14 @@ pub fn delete_node(ctx: &AppCtx, kind: NodeKind, id: &str) -> Result<(), String>
         // stops listing sessions nobody can open and a coordinator waiting on one is released rather
         // than waiting out its timeout.
         for sid in &hard_deleted {
+            if delete_native {
+                // Stop live agent processes first so Codex/Antigravity/Claude do not hold locks on
+                // the conversation being archived or removed.
+                let _ = ctx.chat().stop(ctx, sid);
+                let _ = ctx
+                    .pty()
+                    .kill(sid, "desktop", crate::pty::session::KillReason::Close);
+            }
             crate::session_state::forget(sid);
             crate::agent::status_watch::forget(sid);
         }
@@ -552,6 +602,26 @@ pub fn delete_node(ctx: &AppCtx, kind: NodeKind, id: &str) -> Result<(), String>
         }
     }
     ctx.emit(TREE_CHANGED, ());
+    if !native_targets.is_empty() {
+        let mut failures = Vec::new();
+        for target in &native_targets {
+            if let Err(err) = crate::agent::native_delete::delete_native_session(ctx, target) {
+                crate::diagnostic_warn!(
+                    "delete_node: native cleanup failed for {:?} {}: {}",
+                    target.kind,
+                    target.native_id,
+                    err
+                );
+                failures.push(err);
+            }
+        }
+        if !failures.is_empty() {
+            return Err(format!(
+                "Session deleted in VelaTerm, but failed to remove native conversation: {}",
+                failures.join("; ")
+            ));
+        }
+    }
     Ok(())
 }
 

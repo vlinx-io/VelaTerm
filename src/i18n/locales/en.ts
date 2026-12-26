@@ -3283,6 +3283,20 @@ const en = {
   "statusbar.ports": (n: number) => (n === 1 ? "1 forwarded port" : `${n} forwarded ports`),
   "settings.showMobileRail": "Mobile App in sidebar",
   "settings.showMobileRailHint": "Show the Mobile App shortcut in the left activity bar.",
+  "settings.quietViewedIndicator": "Hide Viewed indicator",
+  "settings.quietViewedIndicatorHint":
+    "Hide the purple dot on Viewed sessions and the Viewed count in the status bar while keeping the Viewed filter available.",
+  "settings.deleteNativeAgentSession": "Remove agent conversation on delete",
+  "settings.deleteNativeAgentSessionHint":
+    "Pre-check the option in delete dialogs to also archive Codex threads or delete Claude and Antigravity conversations.",
+  "tree.deleteNativeOption": (agents: string) =>
+    `Also remove native conversation in ${agents}`,
+  "tree.deleteNativeHintCodex":
+    "Archives the thread in Codex so it leaves the active list while remaining recoverable. Leave unchecked to remove it only from VelaTerm.",
+  "tree.deleteNativeHintDelete":
+    "Permanently deletes the conversation from the agent. Leave unchecked to remove it only from VelaTerm.",
+  "tree.deleteNativeHintMixed":
+    "Archives threads in Codex and permanently deletes conversations in Claude and Antigravity. Leave unchecked to remove them only from VelaTerm.",
   "mobileApp.railTitle": "Mobile App",
   "mobileApp.eyebrow": "VELATERM MOBILE",
   "mobileApp.headline": "Your sessions, in your pocket.",
@@ -3383,6 +3397,16 @@ const en = {
   "mobile.resetZoom": "Reset",
   "mobile.symbolsKey": "Symbols",
   "mobile.pasteKey": "Paste",
+  "mobile.zoomIn": "Zoom in",
+  "mobile.termFontSize": "Terminal font size",
+  "mobile.termFontSmaller": "Decrease terminal font size",
+  "mobile.termFontLarger": "Increase terminal font size",
+  "mobile.termFontReset": "Reset",
+  "mobile.askingTerminalBanner": "Waiting for your confirmation in the terminal.",
+  "mobile.askingSwitchTerminal": "Open terminal",
+  "mobile.linkActions": "Link actions",
+  "mobile.linkOpen": "Open",
+  "mobile.linkType": "Type",
 
   "explorer.view": "View",
   "explorer.new": "New",

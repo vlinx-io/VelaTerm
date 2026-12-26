@@ -3260,6 +3260,20 @@ const ja: typeof en = {
   "statusbar.ports": (n) => `${n} 個のポートを転送中`, // {n} forwarded ports
   "settings.showMobileRail": "サイドバーにモバイルアプリを表示", // Mobile App in sidebar
   "settings.showMobileRailHint": "左端のアクティビティバーにモバイルアプリのショートカットを表示します。", // Show the Mobile App shortcut in the left activity bar.
+  "settings.quietViewedIndicator": "「確認済み」インジケーターを非表示", // Hide Viewed indicator
+  "settings.quietViewedIndicatorHint":
+    "確認済みセッションの紫色のドットとステータスバーの「確認済み」件数を非表示にします。確認済みフィルターは引き続き利用できます。",
+  "settings.deleteNativeAgentSession": "削除時にエージェント側の会話も整理する", // Remove agent conversation on delete
+  "settings.deleteNativeAgentSessionHint":
+    "削除確認ダイアログで、Codex スレッドのアーカイブや Claude・Antigravity 会話の削除オプションを既定でオンにします。",
+  "tree.deleteNativeOption": (agents: string) =>
+    `${agents} 側の会話もあわせて削除・アーカイブする`,
+  "tree.deleteNativeHintCodex":
+    "Codex 側でスレッドをアーカイブし、アクティブ一覧から外します（復元可能）。チェックを外すと VelaTerm からのみ削除されます。",
+  "tree.deleteNativeHintDelete":
+    "エージェント側の会話を完全に削除します。チェックを外すと VelaTerm からのみ削除されます。",
+  "tree.deleteNativeHintMixed":
+    "Codex のスレッドをアーカイブし、Claude・Antigravity の会話を完全に削除します。チェックを外すと VelaTerm からのみ削除されます。",
   "mobileApp.railTitle": "モバイルアプリ", // Mobile App
   "mobileApp.eyebrow": "VELATERM モバイル", // VELATERM MOBILE
   "mobileApp.headline": "セッションを、ポケットの中に。", // Your sessions, in your pocket.
@@ -3358,6 +3372,16 @@ const ja: typeof en = {
   "mobile.resetZoom": "リセット", // Reset
   "mobile.symbolsKey": "記号", // Symbols
   "mobile.pasteKey": "貼り付け", // Paste
+  "mobile.zoomIn": "拡大", // Zoom in
+  "mobile.termFontSize": "ターミナルの文字サイズ", // Terminal font size
+  "mobile.termFontSmaller": "ターミナルの文字を小さくする", // Decrease terminal font size
+  "mobile.termFontLarger": "ターミナルの文字を大きくする", // Increase terminal font size
+  "mobile.termFontReset": "リセット", // Reset
+  "mobile.askingTerminalBanner": "ターミナルで確認または権限の承認を待機しています。", // Waiting for your confirmation in the terminal.
+  "mobile.askingSwitchTerminal": "ターミナルを開く", // Open terminal
+  "mobile.linkActions": "リンク操作", // Link actions
+  "mobile.linkOpen": "開く", // Open
+  "mobile.linkType": "入力", // Type
 
   "explorer.view": "表示",
   "explorer.new": "新規作成",

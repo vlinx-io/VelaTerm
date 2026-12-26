@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
+import { useTermStore } from "../store/termStore";
 import type { DisplayStatus } from "../types";
 import { isWorkflowDisplayStatus, WorkflowStatusGlyph } from "./StatusDot";
 
@@ -30,6 +31,7 @@ export function StatusIndicator({
   unread?: boolean;
 }) {
   const t = useT();
+  const quietViewed = useTermStore((s) => s.quietViewedIndicator);
   const [tip, setTip] = useState<StatusTip | null>(null);
   const showTimer = useRef<number | null>(null);
   const triggerEl = useRef<HTMLElement | null>(null);
@@ -39,7 +41,7 @@ export function StatusIndicator({
     : status === "asking"
       ? t("status.asking")
       : status === "waiting"
-        ? t("status.waiting")
+        ? (quietViewed ? null : t("status.waiting"))
         : status === "reported"
           ? t("status.reported")
           : status === "awaiting_parent"

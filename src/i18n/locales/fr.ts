@@ -3282,6 +3282,20 @@ const fr: typeof en = {
   "statusbar.ports": (n) => (n === 1 ? "1 port transféré" : `${n} ports transférés`), // {n} forwarded ports
   "settings.showMobileRail": "Application mobile dans la barre latérale", // Mobile App in sidebar
   "settings.showMobileRailHint": "Afficher le raccourci de l'application mobile dans la barre d'activité à gauche.", // Show the Mobile App shortcut in the left activity bar.
+  "settings.quietViewedIndicator": "Masquer l'indicateur « Consulté »", // Hide Viewed indicator
+  "settings.quietViewedIndicatorHint":
+    "Masque le point violet des sessions consultées et le compteur « Consulté » dans la barre d'état tout en conservant le filtre « Consulté ».",
+  "settings.deleteNativeAgentSession": "Supprimer la conversation native de l'agent", // Remove agent conversation on delete
+  "settings.deleteNativeAgentSessionHint":
+    "Coche par défaut dans la fenêtre de suppression l'option permettant d'archiver les fils Codex ou de supprimer les conversations Claude et Antigravity.",
+  "tree.deleteNativeOption": (agents: string) =>
+    `Supprimer également la conversation dans ${agents}`,
+  "tree.deleteNativeHintCodex":
+    "Archive le fil dans Codex afin qu'il quitte la liste active tout en restant récupérable. Décochez pour le retirer uniquement de VelaTerm.",
+  "tree.deleteNativeHintDelete":
+    "Supprime définitivement la conversation dans l'agent. Décochez pour la retirer uniquement de VelaTerm.",
+  "tree.deleteNativeHintMixed":
+    "Archive les fils dans Codex et supprime définitivement les conversations dans Claude et Antigravity. Décochez pour les retirer uniquement de VelaTerm.",
   "mobileApp.railTitle": "Application mobile", // Mobile App
   "mobileApp.eyebrow": "VELATERM MOBILE", // VELATERM MOBILE
   "mobileApp.headline": "Vos sessions, dans votre poche.", // Your sessions, in your pocket.
@@ -3382,6 +3396,16 @@ const fr: typeof en = {
   "mobile.resetZoom": "Réinitialiser", // Reset
   "mobile.symbolsKey": "Symboles", // Symbols
   "mobile.pasteKey": "Coller", // Paste
+  "mobile.zoomIn": "Zoomer", // Zoom in
+  "mobile.termFontSize": "Taille de police du terminal", // Terminal font size
+  "mobile.termFontSmaller": "Réduire la taille de police du terminal", // Decrease terminal font size
+  "mobile.termFontLarger": "Augmenter la taille de police du terminal", // Increase terminal font size
+  "mobile.termFontReset": "Réinitialiser", // Reset
+  "mobile.askingTerminalBanner": "En attente de votre confirmation dans le terminal.", // Waiting for your confirmation in the terminal.
+  "mobile.askingSwitchTerminal": "Ouvrir le terminal", // Open terminal
+  "mobile.linkActions": "Actions du lien", // Link actions
+  "mobile.linkOpen": "Ouvrir", // Open
+  "mobile.linkType": "Saisir", // Type
 
   "explorer.view": "Affichage",
   "explorer.new": "Nouveau",

@@ -180,7 +180,7 @@ const GROUP: &str = "vlx-term-status";
 const TRANSCRIPT_SCAN_LINES: usize = 32;
 
 /// Whether an id is a native conversation identifier, never a path supplied by a client.
-fn native_id(id: &str) -> bool {
+pub(crate) fn native_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 200 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
@@ -226,10 +226,34 @@ pub fn prepare_command_env(cmd: &mut std::process::Command) {
     }
 }
 
+#[cfg(test)]
+fn test_system_dir_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, PathBuf>> {
+    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, PathBuf>>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_system_dir(id: &str, dir: Option<PathBuf>) {
+    let mut map = test_system_dir_map().lock().unwrap();
+    match dir {
+        Some(path) => {
+            map.insert(id.to_string(), path);
+        }
+        None => {
+            map.remove(id);
+        }
+    }
+}
+
 /// Resolve an Antigravity conversation's `.system_generated` directory from a native id.
 pub fn system_dir(id: &str) -> Option<PathBuf> {
     if !native_id(id) {
         return None;
+    }
+    #[cfg(test)]
+    if let Some(dir) = test_system_dir_map().lock().unwrap().get(id).cloned() {
+        return Some(dir);
     }
     Some(crate::host::home_dir()?.join(".gemini/antigravity-cli/brain").join(id).join(".system_generated"))
 }

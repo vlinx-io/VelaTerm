@@ -799,10 +799,15 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             Ok(Value::Null)
         }
         "delete_node" => {
-            core::delete_node(
+            let delete_native = args
+                .get("deleteNative")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            core::delete_node_with_options(
                 app,
                 req_kind::<NodeKind>(args, "kind")?,
                 &req_str(args, "id")?,
+                delete_native,
             )?;
             Ok(Value::Null)
         }

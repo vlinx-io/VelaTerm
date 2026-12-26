@@ -3223,6 +3223,20 @@ const vi: typeof en = {
   "statusbar.ports": (n) => `${n} cổng đã chuyển tiếp`, // {n} forwarded ports
   "settings.showMobileRail": "Hiển thị ứng dụng di động ở thanh bên", // Mobile App in sidebar
   "settings.showMobileRailHint": "Hiển thị lối tắt ứng dụng di động trên thanh hoạt động bên trái.", // Show the Mobile App shortcut in the left activity bar.
+  "settings.quietViewedIndicator": "Ẩn dấu báo «Đã xem»", // Hide Viewed indicator
+  "settings.quietViewedIndicatorHint":
+    "Ẩn chấm tím trên các phiên đã xem và bộ đếm «Đã xem» trên thanh trạng thái, vẫn giữ nguyên bộ lọc «Đã xem».",
+  "settings.deleteNativeAgentSession": "Xóa cuộc trò chuyện gốc của tác nhân khi xóa phiên", // Remove agent conversation on delete
+  "settings.deleteNativeAgentSessionHint":
+    "Tự động chọn sẵn tùy chọn lưu trữ luồng Codex hoặc xóa cuộc trò chuyện Claude và Antigravity trong hộp thoại xác nhận xóa.",
+  "tree.deleteNativeOption": (agents: string) =>
+    `Đồng thời dọn cuộc trò chuyện gốc trong ${agents}`,
+  "tree.deleteNativeHintCodex":
+    "Lưu trữ luồng trong Codex để bỏ khỏi danh sách đang hoạt động nhưng vẫn có thể khôi phục. Bỏ chọn để chỉ xóa khỏi VelaTerm.",
+  "tree.deleteNativeHintDelete":
+    "Xóa vĩnh viễn cuộc trò chuyện trong tác nhân. Bỏ chọn để chỉ xóa khỏi VelaTerm.",
+  "tree.deleteNativeHintMixed":
+    "Lưu trữ luồng trong Codex và xóa vĩnh viễn cuộc trò chuyện trong Claude và Antigravity. Bỏ chọn để chỉ xóa khỏi VelaTerm.",
   "mobileApp.railTitle": "Ứng dụng di động", // Mobile App
   "mobileApp.eyebrow": "VELATERM DI ĐỘNG", // VELATERM MOBILE
   "mobileApp.headline": "Các phiên làm việc, ngay trong túi bạn.", // Your sessions, in your pocket.
@@ -3323,6 +3337,16 @@ const vi: typeof en = {
   "mobile.resetZoom": "Đặt lại", // Reset
   "mobile.symbolsKey": "Ký hiệu", // Symbols
   "mobile.pasteKey": "Dán", // Paste
+  "mobile.zoomIn": "Phóng to", // Zoom in
+  "mobile.termFontSize": "Cỡ chữ terminal", // Terminal font size
+  "mobile.termFontSmaller": "Giảm cỡ chữ terminal", // Decrease terminal font size
+  "mobile.termFontLarger": "Tăng cỡ chữ terminal", // Increase terminal font size
+  "mobile.termFontReset": "Đặt lại", // Reset
+  "mobile.askingTerminalBanner": "Đang chờ bạn xác nhận trong terminal.", // Waiting for your confirmation in the terminal.
+  "mobile.askingSwitchTerminal": "Mở terminal", // Open terminal
+  "mobile.linkActions": "Thao tác liên kết", // Link actions
+  "mobile.linkOpen": "Mở", // Open
+  "mobile.linkType": "Nhập", // Type
 
   "explorer.view": "Chế độ xem",
   "explorer.new": "Tạo mới",

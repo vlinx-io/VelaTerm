@@ -2,9 +2,8 @@
 //! Tab, Ctrl, Alt (Meta), arrows, quick Paste, and a collapsible developer symbol strip.
 
 import { useRef, useState } from "react";
-import { ptyWrite } from "../ipc/commands";
 import { useT } from "../i18n";
-import { isAppCursorMode, isBracketedPasteMode } from "../terminal/registry";
+import { isAppCursorMode, isBracketedPasteMode, sendTerminalInput } from "../terminal/registry";
 import { triggerHaptic, type MobileHapticKind } from "./haptics";
 import { useKeyRepeat } from "./keyRepeat";
 import { terminalSubmitText } from "./terminalSubmit";
@@ -58,7 +57,7 @@ export function KeyBar({
   const fullKeys = !agent || directInput;
 
   const send = (seq: string) => {
-    void ptyWrite(sessionId, seq).catch(() => {});
+    void sendTerminalInput(sessionId, seq).catch(() => {});
   };
   const arrow = (ch: "A" | "B" | "C" | "D") =>
     send(isAppCursorMode(sessionId) ? `\x1bO${ch}` : `\x1b[${ch}`);
@@ -145,15 +144,15 @@ export function KeyBar({
         {key("✎", () => { setCtrlArmed(false); setAltArmed(false); onCompose(); }, composing ? " on" : "", t("mobile.compose"), false, "selection")}
         {key("⌨", () => { setCtrlArmed(false); setAltArmed(false); onKeyboard(); }, agent && directInput && !composing ? " on" : "", t("mobile.directInput"), false, "selection")}
         {key("Esc", () => send("\x1b"))}
-        {fullKeys && key("Tab", () => send("\t"))}
+        {key("Tab", () => send("\t"))}
         {key("⇧Tab", () => send("\x1b[Z"))}
         {fullKeys && key("Ctrl", () => { setAltArmed(false); setCtrlArmed((v) => !v); }, ctrlArmed ? " on" : "", undefined, false, "selection")}
         {fullKeys && key("Alt", () => { setCtrlArmed(false); setAltArmed((v) => !v); }, altArmed ? " on" : "", undefined, false, "selection")}
         {key("/-|", () => setSymbolsOpen((v) => !v), symbolsOpen ? " on" : "", t("mobile.symbolsKey"), false, "selection")}
         {key("↑", () => arrow("A"), "", undefined, true)}
         {key("↓", () => arrow("B"), "", undefined, true)}
-        {fullKeys && key("←", () => arrow("D"), "", undefined, true)}
-        {fullKeys && key("→", () => arrow("C"), "", undefined, true)}
+        {key("←", () => arrow("D"), "", undefined, true)}
+        {key("→", () => arrow("C"), "", undefined, true)}
         {key("⏎", () => send("\r"))}
         {key("^C", () => send("\x03"))}
         {key("📋", pasteClipboard, "", t("mobile.pasteKey"))}

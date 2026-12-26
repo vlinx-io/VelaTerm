@@ -1204,6 +1204,10 @@ interface TermStore {
   setSidebarRailLayout: (layout: RailLayoutEntry[] | null) => void;
   /** Shows or hides the Mobile App entry in the left activity bar. */
   setShowMobileRail: (show: boolean) => void;
+  /** Hides or shows the Viewed indicator dot and inactive status-bar Viewed count. */
+  setQuietViewedIndicator: (quiet: boolean) => void;
+  /** Sets the default checked state for deleting native agent conversations in delete dialogs. */
+  setDeleteNativeAgentSession: (enabled: boolean) => void;
   /**
    * Show the section a session belongs to (Projects, Tasks or Chat) without hiding the sidebar, then scroll the
    * section's active pane to the session, expanding its collapsed ancestors there.
@@ -1416,6 +1420,10 @@ interface TermStore {
   limitSidebarSessions: boolean;
   /** Whether hidden files and directories are shown when the project tree displays files. */
   showHiddenProjectFiles: boolean;
+  /** Whether Viewed sessions omit the purple status dot and hide the inactive status-bar Viewed count. */
+  quietViewedIndicator: boolean;
+  /** Whether the delete confirmation dialog defaults to also removing native Codex/Claude/Antigravity conversations. */
+  deleteNativeAgentSession: boolean;
   /**
    * Live copy of each persistent session's last activity in milliseconds, keyed by session id. Seeded from the
    * tree snapshot's `lastActiveAt` and advanced immediately by `noteSessionActivity`, so the sidebar reorders
@@ -1530,8 +1538,8 @@ interface TermStore {
   ) => Promise<void>;
   /** Binds a group to the directory project its later sessions start in, or clears it with null. */
   setGroupProject: (id: string, projectId: string | null) => Promise<void>;
-  deleteNode: (kind: NodeKind, id: string) => Promise<void>;
-  deleteMany: (nodes: SelNode[]) => Promise<void>;
+  deleteNode: (kind: NodeKind, id: string, options?: { deleteNative?: boolean }) => Promise<void>;
+  deleteMany: (nodes: SelNode[], options?: { deleteNative?: boolean }) => Promise<void>;
   /** Archives a session without deleting data, closing any visible/background tab first. */
   archiveSession: (id: SessionId) => Promise<void>;
   /** Archives many sessions, then reloads and reconciles once to avoid concurrent tree-refresh races. */
@@ -2148,6 +2156,8 @@ function persistAndApplyVisual(getState: () => TermStore) {
     newSessionsAtTop: s.newSessionsAtTop,
     limitSidebarSessions: s.limitSidebarSessions,
     showHiddenProjectFiles: s.showHiddenProjectFiles,
+    quietViewedIndicator: s.quietViewedIndicator,
+    deleteNativeAgentSession: s.deleteNativeAgentSession,
   };
   saveSettings(ps);
   applyVisual(visualOf(ps));
@@ -3133,19 +3143,29 @@ export const useTermStore = create<TermStore>((set, get) => ({
     await get().loadTree();
   },
 
-  deleteNode: async (kind, id) => {
-    await tree.deleteNode(kind, id);
-    await get().loadTree();
-    set((state) => reconcileTabs(state));
-    saveLayoutTick();
+  deleteNode: async (kind, id, options) => {
+    try {
+      await tree.deleteNode(kind, id, options?.deleteNative);
+    } finally {
+      await get().loadTree();
+      set((state) => reconcileTabs(state));
+      saveLayoutTick();
+    }
   },
 
-  deleteMany: async (nodes) => {
+  deleteMany: async (nodes, options) => {
     // Delete sessions before groups and projects so parent removal cannot invalidate child IDs.
     const order = { session: 0, group: 1, project: 2 } as const;
     const sorted = [...nodes].sort((a, b) => order[a.kind] - order[b.kind]);
+    const failures: string[] = [];
     for (const n of sorted) {
-      await tree.deleteNode(n.kind, n.id).catch(() => {});
+      try {
+        await tree.deleteNode(n.kind, n.id, options?.deleteNative);
+      } catch (err) {
+        if (options?.deleteNative) {
+          failures.push(err instanceof Error ? err.message : String(err));
+        }
+      }
     }
     await get().loadTree();
     set((state) => ({
@@ -3154,6 +3174,9 @@ export const useTermStore = create<TermStore>((set, get) => ({
       selectionAnchor: null,
     }));
     saveLayoutTick();
+    if (failures.length > 0) {
+      throw new Error(failures.join("; "));
+    }
   },
 
   archiveSession: async (id) => {
@@ -4940,6 +4963,14 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
   setShowMobileRail: (show) => {
     set({ showMobileRail: show });
+    persistAndApplyVisual(get);
+  },
+  setQuietViewedIndicator: (quiet) => {
+    set({ quietViewedIndicator: quiet });
+    persistAndApplyVisual(get);
+  },
+  setDeleteNativeAgentSession: (enabled) => {
+    set({ deleteNativeAgentSession: enabled });
     persistAndApplyVisual(get);
   },
   revealSession: (id) => {

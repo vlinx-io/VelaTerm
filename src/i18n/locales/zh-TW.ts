@@ -3200,6 +3200,20 @@ const zhTW: typeof en = {
   "statusbar.ports": (n) => `已轉送 ${n} 個連接埠`, // {n} forwarded ports
   "settings.showMobileRail": "側邊欄顯示手機 App", // Mobile App in sidebar
   "settings.showMobileRailHint": "在最左側活動列顯示手機 App 入口。", // Show the Mobile App shortcut in the left activity bar.
+  "settings.quietViewedIndicator": "隱藏「已查看」狀態標記", // Hide Viewed indicator
+  "settings.quietViewedIndicatorHint":
+    "隱藏已查看會話旁的紫色圓點以及底部狀態列中的「已查看」計數，保留側邊欄的已查看篩選功能。",
+  "settings.deleteNativeAgentSession": "刪除時預設清理對應的原生會話", // Remove agent conversation on delete
+  "settings.deleteNativeAgentSessionHint":
+    "在刪除確認對話方塊中預設勾選同步清理對應的原生會話（歸檔 Codex 對話，或刪除 Claude、Antigravity 對話）。",
+  "tree.deleteNativeOption": (agents: string) =>
+    `同時清理 ${agents} 中的對應會話`,
+  "tree.deleteNativeHintCodex":
+    "會在 Codex 中歸檔該對話（從使用中清單移除但仍可復原）；不勾選則僅從 VelaTerm 中刪除。",
+  "tree.deleteNativeHintDelete":
+    "會同時永久刪除該工具中的對應會話；不勾選則僅從 VelaTerm 中刪除。",
+  "tree.deleteNativeHintMixed":
+    "會在 Codex 中歸檔對話，並永久刪除 Claude、Antigravity 中的對應會話；不勾選則僅從 VelaTerm 中刪除。",
   "mobileApp.railTitle": "手機 App", // Mobile App
   "mobileApp.eyebrow": "VELATERM 行動版", // VELATERM MOBILE
   "mobileApp.headline": "把你的工作區裝進口袋。", // Your sessions, in your pocket.
@@ -3298,6 +3312,16 @@ const zhTW: typeof en = {
   "mobile.resetZoom": "重設縮放", // Reset
   "mobile.symbolsKey": "常用符號", // Symbols
   "mobile.pasteKey": "貼上", // Paste
+  "mobile.zoomIn": "放大檢視", // Zoom in
+  "mobile.termFontSize": "終端機字體大小", // Terminal font size
+  "mobile.termFontSmaller": "縮小終端機字體", // Decrease terminal font size
+  "mobile.termFontLarger": "放大終端機字體", // Increase terminal font size
+  "mobile.termFontReset": "重設", // Reset
+  "mobile.askingTerminalBanner": "終端機正等待您確認操作或授予權限。", // Waiting for your confirmation in the terminal.
+  "mobile.askingSwitchTerminal": "切換至終端機", // Open terminal
+  "mobile.linkActions": "連結操作", // Link actions
+  "mobile.linkOpen": "開啟", // Open
+  "mobile.linkType": "輸入", // Type
 
   "explorer.view": "檢視",
   "explorer.new": "新增",

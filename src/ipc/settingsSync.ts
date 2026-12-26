@@ -76,6 +76,7 @@ export const CLIENT_LOCAL_SETTINGS_FIELDS = new Set<string>([
   "chatLineHeight",
   "chatLetterSpacing",
   "shortcutOverrides",
+  "quietViewedIndicator",
 ]);
 
 /** localStorage keys synchronized across local shells, each matching its module constant. */

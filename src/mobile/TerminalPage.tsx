@@ -20,6 +20,11 @@ import { useTermStore } from "../store/termStore";
 import { injectImageFiles } from "../terminal/imageInput";
 import { effectiveStatus, type Project, type Session } from "../types";
 import { triggerHaptic } from "./haptics";
+import {
+  MOBILE_TERM_FONT_MAX,
+  MOBILE_TERM_FONT_MIN,
+  useMobileTermFontSize,
+} from "./mobileTermPrefs";
 import { hasMobileHistory, mobileRecordOnly, MobileSessionBody } from "./MobileSessionBody";
 import { MobileSessionActionsSheet } from "./MobileSessionActionsSheet";
 import {
@@ -51,6 +56,8 @@ export function TerminalPage({
   wide = false,
   sidebarOpen = false,
   onToggleSidebar,
+  hidden = false,
+  onProcessExit,
 }: {
   session: Session;
   project?: Project | null;
@@ -61,15 +68,29 @@ export function TerminalPage({
   wide?: boolean;
   sidebarOpen?: boolean;
   onToggleSidebar?: () => void;
+  /** True while kept alive in the mobile LRU background pool (`display: none`). */
+  hidden?: boolean;
+  /** Called when the backing PTY exits or is killed so the LRU pool can evict this session. */
+  onProcessExit?: () => void;
 }) {
   const tr = useT();
   const recordOnly = mobileRecordOnly(session, useShareAccess());
   const viewLink = hasMobileHistory(session) && recordOnly === false;
   const historyView = (viewLink && view === "history") || recordOnly === true;
-  const status = effectiveStatus(useTermStore((s) => s.runtimes[session.id]));
+  const status = effectiveStatus(useTermStore((s) => s.runtimes?.[session.id]));
+  const {
+    fontSize: mobileFontSize,
+    custom: customMobileFontSize,
+    stepFontSize,
+    resetFontSize,
+  } = useMobileTermFontSize();
   const [vvh, setVvh] = useState<number | null>(
     () => window.visualViewport?.height ?? null,
   );
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  const onProcessExitRef = useRef(onProcessExit);
+  onProcessExitRef.current = onProcessExit;
   const handleBack = useCallback(() => {
     if (!stepBackMobileSession({ recordOnly: recordOnly === true })) {
       onBack();
@@ -83,30 +104,34 @@ export function TerminalPage({
     }
   }, [panel, recordOnly, session.id, view]);
 
-  // Repin the height for keyboard, rotation, and browser-toolbar changes. scrollTo(0, 0) prevents
-  // page displacement when iOS focuses the input field.
+  // Repin the height for keyboard, rotation, and browser-toolbar changes only while visible.
+  // Background LRU-kept sessions skip visualViewport listeners so they do not scroll or rerender.
   useEffect(() => {
+    if (hidden) return;
     const vv = window.visualViewport;
     if (!vv) return;
     const update = () => {
       setVvh(vv.height);
       window.scrollTo(0, 0);
     };
+    setVvh(vv.height);
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);
     return () => {
       vv.removeEventListener("resize", update);
       vv.removeEventListener("scroll", update);
     };
-  }, []);
+  }, [hidden]);
 
-  // Return to the session list when the process exits or another client terminates it. usePtySession
-  // also invokes closeSession, but mobile has no tab or split state to close, so navigation is handled here.
+  // Return to the session list when the foreground process exits or another client terminates it.
+  // When kept alive in the background (`hidden`), only evict from the LRU pool without disturbing foreground navigation.
   useEffect(() => {
     if (session.engine === "chat" || historyView || recordOnly === null) return;
     let disposed = false;
     const leaveSession = () => {
       if (disposed) return;
+      onProcessExitRef.current?.();
+      if (hiddenRef.current) return;
       if (panel !== null) navigateMobileSession(null, "terminal", true, null);
       else onBack();
     };
@@ -152,12 +177,22 @@ export function TerminalPage({
   useEffect(() => {
     setTermSearchOpen(false);
   }, [session.id, view]);
+  useEffect(() => {
+    if (hidden) {
+      setActionsOpen(false);
+      setSwitcherOpen(false);
+    }
+  }, [hidden]);
   const attention = useOtherAttentionSummary(session.id);
   const mark = normalizeMark(session.mark);
   const markTitle = mark && mark in MARK_LABEL_KEYS ? tr(MARK_LABEL_KEYS[mark as NodeMark]) : undefined;
 
   return (
-    <div className="m-page" style={vvh ? { flex: "none", height: vvh } : undefined}>
+    <div
+      className="m-page"
+      aria-hidden={hidden || undefined}
+      style={hidden ? { display: "none" } : vvh ? { flex: "none", height: vvh } : undefined}
+    >
       <header className="m-header">
         {wide && onToggleSidebar ? (
           <button
@@ -188,7 +223,7 @@ export function TerminalPage({
         {session.engine === "chat" ? (
           <div className="m-session-heading">
             <span className="m-title">{session.name}</span>
-            <AgentVersionBadge session={session} hidden={false} />
+            <AgentVersionBadge session={session} hidden={hidden} />
           </div>
         ) : (
           <span className="m-title">{session.name}</span>
@@ -197,7 +232,11 @@ export function TerminalPage({
           <MobileSessionLink
             sessionId={session.id}
             view={historyView ? "terminal" : "history"}
-            className="vlx-btn m-session-view-link"
+            className={
+              historyView && status === "asking"
+                ? "vlx-btn m-session-view-link asking"
+                : "vlx-btn m-session-view-link"
+            }
           >
             {tr(historyView ? "mobile.showTerminal" : "mobile.showTranscript")}
           </MobileSessionLink>
@@ -300,6 +339,54 @@ export function TerminalPage({
                       <span>{tr("mobile.findInTerminal")}</span>
                     </button>
                   )}
+                  {isTerminalMode && (
+                    <div
+                      className="m-menu-font-row"
+                      role="group"
+                      aria-label={tr("mobile.termFontSize")}
+                    >
+                      <span className="m-menu-font-label">{tr("mobile.termFontSize")}</span>
+                      <div className="m-menu-font-controls">
+                        <button
+                          type="button"
+                          className="vlx-btn m-menu-font-btn"
+                          disabled={mobileFontSize <= MOBILE_TERM_FONT_MIN}
+                          aria-label={tr("mobile.termFontSmaller")}
+                          onClick={() => {
+                            triggerHaptic("selection");
+                            stepFontSize(-1);
+                          }}
+                        >
+                          A-
+                        </button>
+                        <span className="m-menu-font-val">{mobileFontSize}px</span>
+                        <button
+                          type="button"
+                          className="vlx-btn m-menu-font-btn"
+                          disabled={mobileFontSize >= MOBILE_TERM_FONT_MAX}
+                          aria-label={tr("mobile.termFontLarger")}
+                          onClick={() => {
+                            triggerHaptic("selection");
+                            stepFontSize(1);
+                          }}
+                        >
+                          A+
+                        </button>
+                        <button
+                          type="button"
+                          className="vlx-btn m-menu-font-reset"
+                          disabled={!customMobileFontSize}
+                          aria-label={tr("mobile.termFontReset")}
+                          onClick={() => {
+                            triggerHaptic("selection");
+                            resetFontSize();
+                          }}
+                        >
+                          {tr("mobile.termFontReset")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -341,10 +428,11 @@ export function TerminalPage({
             recordOnly={recordOnly}
             termSearchOpen={termSearchOpen}
             onCloseTermSearch={() => setTermSearchOpen(false)}
+            hidden={hidden}
           />
         </ErrorBoundary>
       </div>
-      {!isShareSurface && (
+      {!isShareSurface && !hidden && (
         <>
           <Suspense fallback={null}>
             <MobileInspectorSheet

@@ -76,6 +76,7 @@ import { rebasedPluginUrl, REBASED_PLUGIN_ID } from "../plugins/rebasedLink";
 import type { GitMenuSyncState } from "./sessionMenuDialogs";
 import { kindLabel, supportsAgentArgs } from "./sessionMenuShared";
 import { allowsDirectSessions, projectDisplayName } from "./LeftSidebar/systemCollections";
+import { nativeDeleteKindsForNodes } from "./nativeDeleteTargets";
 import {
   bindPlanExecuteUrl,
   navigateBindPlanExecute,
@@ -1977,33 +1978,53 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       {dialog?.type === "projectInfo" && (
         <ProjectInfo id={dialog.id} onClose={() => setDialog(null)} />
       )}
-      {dialog?.type === "confirmDelete" && (
-        <ConfirmDelete
-          name={dialog.node.name}
-          kind={dialog.node.kind}
-          collection={isVirtualProject(
-            useTermStore.getState().projects.find((p) => p.id === dialog.node.id),
-          )}
-          onCancel={() => setDialog(null)}
-          onConfirm={async () => {
-            const { kind, id } = dialog.node;
-            await deleteNode(kind, id);
-            setDialog(null);
-          }}
-        />
-      )}
-      {dialog?.type === "confirmDeleteMany" && (
-        <ConfirmDelete
-          name=""
-          kind="session"
-          batchCount={dialog.nodes.length}
-          onCancel={() => setDialog(null)}
-          onConfirm={() => {
-            void deleteMany(dialog.nodes);
-            setDialog(null);
-          }}
-        />
-      )}
+      {dialog?.type === "confirmDelete" && (() => {
+        const state = useTermStore.getState();
+        const nativeAgents = nativeDeleteKindsForNodes([dialog.node], state.sessions, state.groups);
+        return (
+          <ConfirmDelete
+            name={dialog.node.name}
+            kind={dialog.node.kind}
+            collection={isVirtualProject(
+              state.projects.find((p) => p.id === dialog.node.id),
+            )}
+            nativeAgents={nativeAgents}
+            defaultDeleteNative={state.deleteNativeAgentSession}
+            onCancel={() => setDialog(null)}
+            onConfirm={async ({ deleteNative }) => {
+              const { kind, id } = dialog.node;
+              if (deleteNative) {
+                await deleteNode(kind, id, { deleteNative: true });
+              } else {
+                await deleteNode(kind, id);
+              }
+              setDialog(null);
+            }}
+          />
+        );
+      })()}
+      {dialog?.type === "confirmDeleteMany" && (() => {
+        const state = useTermStore.getState();
+        const nativeAgents = nativeDeleteKindsForNodes(dialog.nodes, state.sessions, state.groups);
+        return (
+          <ConfirmDelete
+            name=""
+            kind="session"
+            batchCount={dialog.nodes.length}
+            nativeAgents={nativeAgents}
+            defaultDeleteNative={state.deleteNativeAgentSession}
+            onCancel={() => setDialog(null)}
+            onConfirm={async ({ deleteNative }) => {
+              if (deleteNative) {
+                await deleteMany(dialog.nodes, { deleteNative: true });
+              } else {
+                await deleteMany(dialog.nodes);
+              }
+              setDialog(null);
+            }}
+          />
+        );
+      })()}
       {dialog?.type === "deleteWorktree" && (
         <DeleteWorktree
           repoRoot={dialog.repoRoot}

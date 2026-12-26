@@ -3272,6 +3272,20 @@ const de: typeof en = {
   "statusbar.ports": (n) => (n === 1 ? "1 weitergeleiteter Port" : `${n} weitergeleitete Ports`), // {n} forwarded ports
   "settings.showMobileRail": "Mobile App in der Seitenleiste", // Mobile App in sidebar
   "settings.showMobileRailHint": "Verknüpfung zur Mobile App in der linken Aktivitätsleiste anzeigen.", // Show the Mobile App shortcut in the left activity bar.
+  "settings.quietViewedIndicator": "„Gesehen“-Anzeige ausblenden", // Hide Viewed indicator
+  "settings.quietViewedIndicatorHint":
+    "Blendet den lila Punkt bei gesehenen Sitzungen und den „Gesehen“-Zähler in der Statusleiste aus; der Filter „Gesehen“ bleibt verfügbar.",
+  "settings.deleteNativeAgentSession": "Agenten-Konversation beim Löschen entfernen", // Remove agent conversation on delete
+  "settings.deleteNativeAgentSessionHint":
+    "Aktiviert im Löschdialog standardmäßig die Option, Codex-Threads zu archivieren bzw. Claude- und Antigravity-Konversationen zu löschen.",
+  "tree.deleteNativeOption": (agents: string) =>
+    `Konversation auch in ${agents} entfernen`,
+  "tree.deleteNativeHintCodex":
+    "Archiviert den Thread in Codex, sodass er aus der aktiven Liste verschwindet, aber wiederherstellbar bleibt. Ohne Haken wird er nur aus VelaTerm entfernt.",
+  "tree.deleteNativeHintDelete":
+    "Löscht die Konversation dauerhaft im Agenten. Ohne Haken wird sie nur aus VelaTerm entfernt.",
+  "tree.deleteNativeHintMixed":
+    "Archiviert Threads in Codex und löscht Konversationen in Claude und Antigravity dauerhaft. Ohne Haken werden sie nur aus VelaTerm entfernt.",
   "mobileApp.railTitle": "Mobile App", // Mobile App
   "mobileApp.eyebrow": "VELATERM MOBILE", // VELATERM MOBILE
   "mobileApp.headline": "Ihre Sitzungen immer dabei.", // Your sessions, in your pocket.
@@ -3372,6 +3386,16 @@ const de: typeof en = {
   "mobile.resetZoom": "Zurücksetzen", // Reset
   "mobile.symbolsKey": "Symbole", // Symbols
   "mobile.pasteKey": "Einfügen", // Paste
+  "mobile.zoomIn": "Vergrößern", // Zoom in
+  "mobile.termFontSize": "Terminal-Schriftgröße", // Terminal font size
+  "mobile.termFontSmaller": "Terminal-Schriftgröße verkleinern", // Decrease terminal font size
+  "mobile.termFontLarger": "Terminal-Schriftgröße vergrößern", // Increase terminal font size
+  "mobile.termFontReset": "Zurücksetzen", // Reset
+  "mobile.askingTerminalBanner": "Wartet im Terminal auf Ihre Bestätigung.", // Waiting for your confirmation in the terminal.
+  "mobile.askingSwitchTerminal": "Terminal öffnen", // Open terminal
+  "mobile.linkActions": "Link-Aktionen", // Link actions
+  "mobile.linkOpen": "Öffnen", // Open
+  "mobile.linkType": "Eingeben", // Type
 
   "explorer.view": "Ansicht",
   "explorer.new": "Neu",

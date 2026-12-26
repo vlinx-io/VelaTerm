@@ -4,10 +4,12 @@ import { useT } from "../i18n";
 import { readAgentChat, type ChatEvent } from "../ipc/commands";
 import { MessageBubble, ReasoningRow, ShellRow, ToolCard, WakeRow } from "../layout/CenterPane/session/rows";
 import { assistantLabel } from "../layout/sessionViewers/TranscriptViewer";
-import type { Session } from "../types";
+import { useTermStore } from "../store/termStore";
+import { effectiveStatus, type Session } from "../types";
 import { hasPagedHistory } from "../layout/sessionViewers/pagedHistory";
 import { PagedConversation } from "../layout/sessionViewers/PagedConversation";
 import "../layout/CenterPane/session/session-view.css";
+import { navigateMobileSession } from "./sessionNavigation";
 import { submitToTerminal } from "./terminalSubmit";
 import { useShareAccess } from "./shareAccess";
 
@@ -18,6 +20,7 @@ export function MobileRecordedConversation({ session, cwd }: { session: Session;
   // Null access means a share connection is still asking.
   const access = useShareAccess();
   const readOnly = session.kind === "kiro" || !(access?.canUseTerminal ?? false);
+  const status = effectiveStatus(useTermStore((s) => s.runtimes?.[session.id]));
   const paged=hasPagedHistory(session);
   const [rows, setRows] = useState<ChatEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,6 +75,21 @@ export function MobileRecordedConversation({ session, cwd }: { session: Session;
         : row.kind === "wake" ? <WakeRow key={row.index} summary={row.text ?? ""} at={row.timestamp ?? undefined} />
         : <MessageBubble key={row.index} who={row.kind === "user" ? t("archive.you") : assistantLabel(session.kind)} isUser={row.kind === "user"} text={row.text ?? ""} at={row.timestamp ?? undefined} />)}
     </div>}
+    {status === "asking" && !readOnly && (
+      <div className="m-recorded-asking" role="status">
+        <div className="m-recorded-asking-text">
+          <span className="m-recorded-asking-dot" aria-hidden="true" />
+          <span>{t("mobile.askingTerminalBanner")}</span>
+        </div>
+        <button
+          type="button"
+          className="vlx-btn vlx-btn-primary m-recorded-asking-btn"
+          onClick={() => navigateMobileSession(session.id, "terminal")}
+        >
+          {t("mobile.askingSwitchTerminal")}
+        </button>
+      </div>
+    )}
     {!readOnly && <form className="m-recorded-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
       {sendError && <p role="alert">{t("chat.submission.failed")}: {sendError}</p>}
       <div className="m-recorded-input">

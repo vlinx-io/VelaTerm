@@ -306,6 +306,10 @@ export interface PersistedSettings {
   limitSidebarSessions: boolean;
   /** Whether hidden files and directories (dotfiles and OS-hidden entries) are shown in the project tree's file mode. Off by default. */
   showHiddenProjectFiles: boolean;
+  /** Hide the purple Viewed indicator dot and the bottom status bar Viewed count when inactive. Off by default. */
+  quietViewedIndicator: boolean;
+  /** Default checked state of the delete dialog option that also removes native Codex/Claude/Antigravity conversations. Off by default. */
+  deleteNativeAgentSession: boolean;
 }
 
 /** Every composer chip the toolbar can show, in the order the toolbar used before the list became
@@ -423,6 +427,8 @@ export const SETTINGS_DEFAULTS: PersistedSettings = {
   newSessionsAtTop: false,
   limitSidebarSessions: false,
   showHiddenProjectFiles: false,
+  quietViewedIndicator: false,
+  deleteNativeAgentSession: false,
 };
 
 /** Keeps only known chip ids, once each and in the saved order. A missing or malformed value falls back
@@ -572,6 +578,8 @@ export function loadSettings(): PersistedSettings {
     merged.newSessionsAtTop = parsed.newSessionsAtTop === true;
     merged.limitSidebarSessions = parsed.limitSidebarSessions === true;
     merged.showHiddenProjectFiles = parsed.showHiddenProjectFiles === true;
+    merged.quietViewedIndicator = parsed.quietViewedIndicator === true;
+    merged.deleteNativeAgentSession = parsed.deleteNativeAgentSession === true;
     merged.prConfirmBeforeCreate = parsed.prConfirmBeforeCreate !== false;
     // Migrate boolean gpuRender to termRenderer only when the new key is absent, preserving WebGL for
     // existing users. Future saves write only the new structure and naturally discard the old field.

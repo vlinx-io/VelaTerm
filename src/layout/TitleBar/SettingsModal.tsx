@@ -535,11 +535,15 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const setLightStyle = useTermStore((s) => s.setLightStyle);
   const navLayout = useTermStore((s) => s.navLayout);
   const showMobileRail = useTermStore((s) => s.showMobileRail);
+  const quietViewedIndicator = useTermStore((s) => s.quietViewedIndicator);
+  const deleteNativeAgentSession = useTermStore((s) => s.deleteNativeAgentSession);
   const setDensity = useTermStore((s) => s.setDensity);
   const setPaneStyle = useTermStore((s) => s.setPaneStyle);
   const setDividerStyle = useTermStore((s) => s.setDividerStyle);
   const setNavLayout = useTermStore((s) => s.setNavLayout);
   const setShowMobileRail = useTermStore((s) => s.setShowMobileRail);
+  const setQuietViewedIndicator = useTermStore((s) => s.setQuietViewedIndicator);
+  const setDeleteNativeAgentSession = useTermStore((s) => s.setDeleteNativeAgentSession);
   const singleTabMode = useTermStore((s) => s.singleTabMode);
   const setSingleTabMode = useTermStore((s) => s.setSingleTabMode);
   const spawnConfirm = useTermStore((s) => s.spawnConfirm);
@@ -777,6 +781,16 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                       ["off", t("common.off")],
                     ]}
                     onChange={(v) => setShowMobileRail(v === "on")}
+                  />
+                </Field>
+                <Field label={t("settings.quietViewedIndicator")} hint={t("settings.quietViewedIndicatorHint")}>
+                  <Seg<"on" | "off">
+                    value={quietViewedIndicator ? "on" : "off"}
+                    options={[
+                      ["on", t("common.on")],
+                      ["off", t("common.off")],
+                    ]}
+                    onChange={(v) => setQuietViewedIndicator(v === "on")}
                   />
                 </Field>
                 <div style={{ marginTop: 20 }}>
@@ -1090,6 +1104,16 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                         ["off", t("common.off")],
                       ]}
                       onChange={(v) => setPrConfirmBeforeCreate(v === "on")}
+                    />
+                  </Field>
+                  <Field label={t("settings.deleteNativeAgentSession")} hint={t("settings.deleteNativeAgentSessionHint")}>
+                    <Seg<"on" | "off">
+                      value={deleteNativeAgentSession ? "on" : "off"}
+                      options={[
+                        ["on", t("common.on")],
+                        ["off", t("common.off")],
+                      ]}
+                      onChange={(v) => setDeleteNativeAgentSession(v === "on")}
                     />
                   </Field>
                   <Field label={t("settings.usageAuto")}>

@@ -3243,6 +3243,20 @@ const ko: typeof en = {
   "statusbar.ports": (n) => `전달된 포트 ${n}개`, // {n} forwarded ports
   "settings.showMobileRail": "사이드바에 모바일 앱 표시", // Mobile App in sidebar
   "settings.showMobileRailHint": "왼쪽 활동 바에 모바일 앱 바로 가기를 표시합니다.", // Show the Mobile App shortcut in the left activity bar.
+  "settings.quietViewedIndicator": "「확인함」 표시 숨기기", // Hide Viewed indicator
+  "settings.quietViewedIndicatorHint":
+    "확인함 세션의 보라색 점과 상태 표시줄의 「확인함」 개수를 숨깁니다. 사이드바의 확인함 필터는 그대로 유지됩니다.",
+  "settings.deleteNativeAgentSession": "삭제 시 에이전트 원본 대화 함께 정리", // Remove agent conversation on delete
+  "settings.deleteNativeAgentSessionHint":
+    "삭제 확인 대화상자에서 Codex 스레드 보관 또는 Claude·Antigravity 대화 삭제 옵션을 기본적으로 선택합니다.",
+  "tree.deleteNativeOption": (agents: string) =>
+    `${agents}의 원본 대화도 함께 정리`,
+  "tree.deleteNativeHintCodex":
+    "Codex에서 스레드를 보관하여 활성 목록에서 제외합니다(복구 가능). 선택하지 않으면 VelaTerm에서만 삭제됩니다.",
+  "tree.deleteNativeHintDelete":
+    "에이전트에서 해당 대화를 영구적으로 삭제합니다. 선택하지 않으면 VelaTerm에서만 삭제됩니다.",
+  "tree.deleteNativeHintMixed":
+    "Codex 스레드는 보관하고 Claude·Antigravity 대화는 영구적으로 삭제합니다. 선택하지 않으면 VelaTerm에서만 삭제됩니다.",
   "mobileApp.railTitle": "모바일 앱", // Mobile App
   "mobileApp.eyebrow": "VELATERM 모바일", // VELATERM MOBILE
   "mobileApp.headline": "내 세션을 주머니 속에.", // Your sessions, in your pocket.
@@ -3341,6 +3355,16 @@ const ko: typeof en = {
   "mobile.resetZoom": "초기화", // Reset
   "mobile.symbolsKey": "기호", // Symbols
   "mobile.pasteKey": "붙여넣기", // Paste
+  "mobile.zoomIn": "확대", // Zoom in
+  "mobile.termFontSize": "터미널 글꼴 크기", // Terminal font size
+  "mobile.termFontSmaller": "터미널 글꼴 축소", // Decrease terminal font size
+  "mobile.termFontLarger": "터미널 글꼴 확대", // Increase terminal font size
+  "mobile.termFontReset": "초기화", // Reset
+  "mobile.askingTerminalBanner": "터미널에서 확인 또는 권한 승인을 기다리고 있습니다.", // Waiting for your confirmation in the terminal.
+  "mobile.askingSwitchTerminal": "터미널 열기", // Open terminal
+  "mobile.linkActions": "링크 작업", // Link actions
+  "mobile.linkOpen": "열기", // Open
+  "mobile.linkType": "입력", // Type
 
   "explorer.view": "보기",
   "explorer.new": "새로 만들기",

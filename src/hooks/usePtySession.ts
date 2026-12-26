@@ -58,9 +58,11 @@ import { t } from "../i18n";
 import { useTermStore } from "../store/termStore";
 import {
   noteOsc52Copy,
+  registerInputHandler,
   registerRedraw,
   registerSearch,
   registerTerminal,
+  unregisterInputHandler,
   unregisterRedraw,
   unregisterSearch,
   unregisterTerminal,
@@ -151,7 +153,17 @@ function makeOsc52Provider(sessionId: string): IClipboardProvider {
   };
 }
 
-export function usePtySession(session: Session, cwd?: string, hidden?: boolean) {
+export interface UsePtySessionOptions {
+  /** Override the global terminal font size locally without modifying desktop preferences. */
+  fontSizeOverride?: number;
+}
+
+export function usePtySession(
+  session: Session,
+  cwd?: string,
+  hidden?: boolean,
+  options?: UsePtySessionOptions,
+) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   // Expose the terminal so reveal logic can recalculate the viewport scroll area.
   const termRef = useRef<Terminal | null>(null);
@@ -167,12 +179,20 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
   const setRuntime = useTermStore((s) => s.setRuntime);
   // Subscribe to terminal font family/size for live application to this xterm.
   const termFontFamily = useTermStore((s) => s.termFontFamily);
-  const termFontSize = useTermStore((s) => s.termFontSize);
+  const storeFontSize = useTermStore((s) => s.termFontSize);
+  const termFontSize =
+    typeof options?.fontSizeOverride === "number" && Number.isFinite(options.fontSizeOverride)
+      ? options.fontSizeOverride
+      : storeFontSize;
+  const termFontSizeRef = useRef(termFontSize);
+  termFontSizeRef.current = termFontSize;
   const termLineHeight = useTermStore((s) => s.termLineHeight);
   // Window focus plus active-session state drives terminal FocusIn/FocusOut forwarding.
   const windowFocused = useTermStore((s) => s.windowFocused);
-  // Subscribe only to whether this session is active, avoiding rerenders of every terminal on switches.
-  const isActiveSession = useTermStore((s) => s.activeSessionId === session.id);
+  // Subscribe only to whether this session is active (desktop or mobile), avoiding rerenders on switches.
+  const isActiveSession = useTermStore(
+    (s) => s.activeSessionId === session.id || s.mobileActiveSessionId === session.id,
+  );
   /** Last forwarded focus state, used to deduplicate PTY writes. */
   const lastFocusSentRef = useRef<boolean | null>(null);
 
@@ -237,7 +257,7 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
 
     const term = new Terminal({
       fontFamily: fontStack(fontState.termFontFamily),
-      fontSize: fontState.termFontSize,
+      fontSize: termFontSizeRef.current,
       lineHeight: fontState.termLineHeight,
       cursorBlink: true,
       scrollback: 5000,
@@ -745,8 +765,9 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
     const writeLive = (bytes: Uint8Array) => {
       const painted = paintBytes(bytes);
       noteChunk(painted);
+      const st = useTermStore.getState();
       const foreground =
-        useTermStore.getState().activeSessionId === session.id &&
+        (st.activeSessionId === session.id || st.mobileActiveSessionId === session.id) &&
         !hiddenRef.current;
       writeTerminalOutput(session.id, term, painted, {
         foreground,
@@ -930,22 +951,12 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
       if (buffer.viewportY !== buffer.baseY) term.scrollToBottom();
     });
 
-    const dataSub = term.onData((data) => {
-      // onData is the authoritative input moment, covering context-menu paste and other no-keydown paths.
-      noteUserInput();
-      // User input is sidebar activity; the store counts a typing burst once per second, not per key.
-      useTermStore.getState().noteSessionActivity?.(session.id);
-      // xterm returns the viewport to the bottom on user input, so a previous scroll away no longer
-      // holds; read the settled position once xterm has applied it.
-      setTimeout(syncViewportIntent, 0);
-      // Run on every native input: record symbols already sent before keyup as well as swallowing late
-      // duplicates of punctuation sent by the WebKit fallback.
-      if (imeFix?.shouldSwallow(data)) return;
-      completion?.input(data);
-      ptyWrite(session.id, data).catch(() => {});
-      // Ctrl+C or standalone Esc immediately ends working status because Claude emits no completion hook
-      // after interruption. Ctrl+C may use includes; Esc must equal exactly `\x1b`, since arrows/Alt/function
-      // keys all begin with Esc and must not falsely clear status.
+    // Shared post-write interrupt and Codex bottom-following semantics for both direct keyboard input
+    // (`term.onData`) and external controls dispatched via `sendTerminalInput` (such as mobile KeyBar).
+    const applyInterruptEffects = (data: string) => {
+      // Ctrl+C or standalone Esc immediately ends working status because agents such as Claude and
+      // Antigravity emit no completion hook after interruption. Ctrl+C may use includes; Esc must equal
+      // exactly `\x1b`, since arrows/Alt/function keys all begin with Esc and must not falsely clear status.
       const isInterrupt = data.includes("\x03") || data === "\x1b";
       const cur = agentKind
         ? useTermStore.getState().runtimes[session.id]?.agentState
@@ -965,6 +976,33 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
       if (agentKind && agentKind !== "codex" && isInterrupt && cur === "working") {
         void reportInterrupt(session.id).catch(() => {});
       }
+    };
+
+    const handleExternalInput = (data: string): Promise<void> => {
+      noteUserInput();
+      useTermStore.getState().noteSessionActivity?.(session.id);
+      setTimeout(syncViewportIntent, 0);
+      completion?.input(data);
+      const writePromise = ptyWrite(session.id, data);
+      applyInterruptEffects(data);
+      return writePromise;
+    };
+    registerInputHandler(session.id, handleExternalInput);
+
+    const dataSub = term.onData((data) => {
+      // onData is the authoritative input moment, covering context-menu paste and other no-keydown paths.
+      noteUserInput();
+      // User input is sidebar activity; the store counts a typing burst once per second, not per key.
+      useTermStore.getState().noteSessionActivity?.(session.id);
+      // xterm returns the viewport to the bottom on user input, so a previous scroll away no longer
+      // holds; read the settled position once xterm has applied it.
+      setTimeout(syncViewportIntent, 0);
+      // Run on every native input: record symbols already sent before keyup as well as swallowing late
+      // duplicates of punctuation sent by the WebKit fallback.
+      if (imeFix?.shouldSwallow(data)) return;
+      completion?.input(data);
+      ptyWrite(session.id, data).catch(() => {});
+      applyInterruptEffects(data);
     });
 
     const resizeObserver = new ResizeObserver(() => {
@@ -1051,6 +1089,7 @@ export function usePtySession(session: Session, cwd?: string, hidden?: boolean) 
       disposeReplyGuard();
       unregisterSearch(session.id, searchAddon);
       unregisterRedraw(session.id, hardRedraw);
+      unregisterInputHandler(session.id, handleExternalInput);
       unregisterTerminal(session.id, term);
       if (termRef.current === term) termRef.current = null;
       if (fitRef.current === fitAddon) fitRef.current = null;

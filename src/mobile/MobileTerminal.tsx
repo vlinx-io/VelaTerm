@@ -1,17 +1,22 @@
 //! Lightweight mobile replacement for TerminalView. Retains `usePtySession` integration
 //! (spawn/attach, scrollback replay, reconnect recovery, size mirroring), pasted/dropped image
-//! injection, `RunStrip` (`vrun` background tasks), in-terminal search, and Mirror-mode pinch zoom.
+//! injection, `RunStrip` (`vrun` background tasks), in-terminal search, mobile-only font size,
+//! decoupled Mirror-mode pinch/quick zoom, and safe tap-to-open terminal link actions.
 
 import { useEffect, useRef, useState } from "react";
 import Icons from "../components/Icons";
 import { useT } from "../i18n";
+import { copyText } from "../ipc/info";
 import { usePtySession } from "../hooks/usePtySession";
 import { RunStrip } from "../layout/CenterPane/RunStrip";
 import { imagesFromClipboard, imagesFromDrop } from "../terminal/imageInput";
-import { clearSearch, findNext, findPrevious } from "../terminal/registry";
+import { clearSearch, findNext, findPrevious, focusTerminal } from "../terminal/registry";
 import type { Session, SessionKind } from "../types";
 import { useTouchTerminal } from "./useTouchTerminal";
 import { useMobileBackClaim } from "./backStack";
+import { useMobileTermFontSize } from "./mobileTermPrefs";
+
+const QUICK_ZOOM_SCALE = 2.2;
 
 const AGENT_DISPLAY_NAMES: Record<SessionKind, string> = {
   terminal: "Terminal",
@@ -39,6 +44,7 @@ const AGENT_DISPLAY_NAMES: Record<SessionKind, string> = {
 export function MobileTerminal({
   session,
   cwd,
+  hidden = false,
   onImages,
   imgError,
   onTap,
@@ -47,6 +53,8 @@ export function MobileTerminal({
 }: {
   session: Session;
   cwd?: string;
+  /** True while kept alive in the mobile LRU background pool (`display: none`). */
+  hidden?: boolean;
   /** Send pasted or dropped images upward for upload, path injection, and shared error handling. */
   onImages: (files: File[]) => void;
   /** Image-upload error managed by the parent and cleared after five seconds; empty means hidden. */
@@ -58,34 +66,37 @@ export function MobileTerminal({
   onCloseSearch?: () => void;
 }) {
   const t = useT();
+  const { fontSize } = useMobileTermFontSize();
   const { containerRef, starting, sizeMode, ptyDims, takeoverSize } = usePtySession(
     session,
     cwd,
-    false,
+    hidden,
+    { fontSizeOverride: fontSize },
   );
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Touch layer: swipe to scroll, tap for keyboard, long-press to select, and pinch-zoom in mirror mode.
+  // Touch layer: swipe to scroll with momentum, tap for links/keyboard, long-press to select,
+  // and Mirror-mode pinch zoom + zoomed 2D viewport pan.
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const { overlay, copy, cancel, zoom, resetZoom } = useTouchTerminal(
-    wrapRef,
-    session.id,
-    onTap,
-    sizeMode === "mirror",
-  );
+  const { overlay, copy, cancel, zoom, zoomTo, resetZoom, activeLink, dismissLink } =
+    useTouchTerminal(wrapRef, session.id, onTap, sizeMode === "mirror");
 
   useEffect(() => {
     if (sizeMode !== "mirror") resetZoom();
   }, [sizeMode, resetZoom]);
 
   useEffect(() => {
-    if (searchOpen) {
+    if (hidden) dismissLink();
+  }, [hidden, dismissLink]);
+
+  useEffect(() => {
+    if (searchOpen && !hidden) {
       searchInputRef.current?.focus();
-    } else if (searchQuery) {
+    } else if (!searchOpen && searchQuery) {
       clearSearch(session.id);
     }
-  }, [searchOpen, searchQuery, session.id]);
+  }, [searchOpen, hidden, searchQuery, session.id]);
 
   useMobileBackClaim(() => {
     if (searchOpen) {
@@ -94,12 +105,17 @@ export function MobileTerminal({
       return true;
     }
     return false;
-  }, searchOpen);
+  }, searchOpen && !hidden);
 
   useMobileBackClaim(() => {
     cancel();
     return true;
-  }, overlay !== null);
+  }, overlay !== null && !hidden);
+
+  useMobileBackClaim(() => {
+    dismissLink();
+    return true;
+  }, activeLink !== null && !hidden);
 
   const closeSearchBar = () => {
     clearSearch(session.id);
@@ -187,9 +203,10 @@ export function MobileTerminal({
           }
         }}
       >
+        {/* Decoupled transform layers: `.m-term-zoom` owns user pinch/pan zoom while inner
+            `.m-term-host` stays free of React inline transform so `applyMirrorScale` writes `scale(k)` cleanly. */}
         <div
-          ref={containerRef}
-          className="m-term-host"
+          className="m-term-zoom"
           style={
             zoomed
               ? {
@@ -198,7 +215,9 @@ export function MobileTerminal({
                 }
               : undefined
           }
-        />
+        >
+          <div ref={containerRef} className="m-term-host" />
+        </div>
 
         {overlay && (
           <>
@@ -231,16 +250,74 @@ export function MobileTerminal({
             </div>
           </>
         )}
-        {zoomed && (
-          <button
-            type="button"
-            className="m-zoom-reset"
-            data-ctl
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={resetZoom}
-          >
-            {Math.round(zoom.scale * 100)}% · {t("mobile.resetZoom")}
-          </button>
+        {activeLink && !overlay && (
+          <div className="m-link-bar" data-ctl role="region" aria-label={t("mobile.linkActions")}>
+            <span className="m-link-url" title={activeLink}>{activeLink}</span>
+            <div className="m-link-actions">
+              <button
+                type="button"
+                className="m-sel-btn"
+                data-ctl
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  window.open(activeLink, "_blank", "noopener,noreferrer");
+                  dismissLink();
+                }}
+              >
+                {t("mobile.linkOpen")}
+              </button>
+              <button
+                type="button"
+                className="m-sel-btn"
+                data-ctl
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  void copyText(activeLink);
+                  dismissLink();
+                }}
+              >
+                {t("mobile.selCopy")}
+              </button>
+              <button
+                type="button"
+                className="m-sel-btn"
+                data-ctl
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  dismissLink();
+                  if (onTap) onTap();
+                  else focusTerminal(session.id);
+                }}
+              >
+                {t("mobile.linkType")}
+              </button>
+            </div>
+          </div>
+        )}
+        {sizeMode === "mirror" && (
+          zoomed ? (
+            <button
+              type="button"
+              className="m-zoom-reset"
+              data-ctl
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={resetZoom}
+            >
+              {Math.round(zoom.scale * 100)}% · {t("mobile.resetZoom")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="m-zoom-reset m-zoom-quick"
+              data-ctl
+              aria-label={t("mobile.zoomIn")}
+              title={t("mobile.zoomIn")}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => zoomTo(QUICK_ZOOM_SCALE)}
+            >
+              2×
+            </button>
+          )
         )}
         {sizeMode === "mirror" && (
           <button

@@ -6,7 +6,7 @@
 //! plus `MobileTaskSheet` (Antigravity/Claude/OpenCode subagents), `AssistRequestListener` (`vapp`),
 //! and `onViewRequest` (`vopen` / `vartifact` -> `MobileFileSheet`).
 
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isShareSurface } from "../ipc/shareBase";
 import { isTauri } from "../ipc/transport";
 import { wsClient } from "../ipc/wsClient";
@@ -38,7 +38,7 @@ import {
 } from "../store/settingsWatch";
 import { useTermStore } from "../store/termStore";
 import { watchSystemTheme } from "../theme";
-import { projectRoot, type SessionId } from "../types";
+import { projectRoot, type Session, type SessionId } from "../types";
 import { SessionListPage } from "./SessionListPage";
 import { TerminalPage } from "./TerminalPage";
 import { PluginCenterRoute } from "../plugins/PluginViews";
@@ -66,6 +66,27 @@ const MobileTaskSheet = lazy(() =>
 );
 
 const WIDE_BREAKPOINT_PX = 768;
+export const MAX_KEPT_TERMINAL_SESSIONS = 2;
+
+/** Move a terminal session ID to the front of the bounded LRU keep-alive list. */
+export function touchTerminalLru(
+  prev: readonly SessionId[],
+  id: SessionId,
+  max = MAX_KEPT_TERMINAL_SESSIONS,
+): SessionId[] {
+  return [id, ...prev.filter((x) => x !== id)].slice(0, max);
+}
+
+/** Drop deleted, archived, or chat-engine sessions from the terminal keep-alive pool. */
+export function pruneTerminalLru(
+  prev: readonly SessionId[],
+  sessions: readonly Session[],
+): SessionId[] {
+  if (prev.length === 0) return [];
+  const valid = new Set(sessions.filter((s) => s.engine !== "chat").map((s) => s.id));
+  const next = prev.filter((id) => valid.has(id));
+  return next.length === prev.length ? (prev as SessionId[]) : next;
+}
 
 function useWideMobileViewport(): boolean {
   const [wide, setWide] = useState(() =>
@@ -237,6 +258,80 @@ function MobileApp() {
   const project = session ? (projects.find((p) => p.id === session.projectId) ?? null) : null;
   const cwd = session ? (session.cwd ?? projectRoot(project) ?? undefined) : undefined;
 
+  // Bounded LRU keep-alive pool (up to 2 active terminal sessions) so returning to the list or
+  // switching between recent terminal sessions preserves scroll position and avoids buffer replay.
+  const [keptIds, setKeptIds] = useState<SessionId[]>([]);
+  const exitedIdsRef = useRef<Set<SessionId>>(new Set());
+  const prevOpenIdRef = useRef<SessionId | null>(openId);
+  if (openId !== prevOpenIdRef.current) {
+    prevOpenIdRef.current = openId;
+    if (openId) exitedIdsRef.current.delete(openId);
+  }
+  const prunedKeptIds = useMemo(
+    () => pruneTerminalLru(keptIds, sessions),
+    [keptIds, sessions],
+  );
+  const effectiveKeptIds = useMemo(() => {
+    if (
+      session &&
+      session.engine !== "chat" &&
+      view === "terminal" &&
+      !exitedIdsRef.current.has(session.id)
+    ) {
+      return touchTerminalLru(prunedKeptIds, session.id);
+    }
+    return prunedKeptIds;
+  }, [prunedKeptIds, session, view]);
+
+  useEffect(() => {
+    if (
+      effectiveKeptIds.length !== keptIds.length ||
+      effectiveKeptIds.some((id, idx) => id !== keptIds[idx])
+    ) {
+      setKeptIds(effectiveKeptIds);
+    }
+  }, [effectiveKeptIds, keptIds]);
+
+  const evictKeptSession = useCallback((id: SessionId) => {
+    exitedIdsRef.current.add(id);
+    setKeptIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : prev));
+  }, []);
+
+  // Sort rendered slots by session ID so LRU recency updates never reorder xterm DOM nodes.
+  const keptSessions = useMemo(() => {
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    return effectiveKeptIds
+      .map((id) => byId.get(id))
+      .filter((s): s is Session => s !== undefined)
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }, [effectiveKeptIds, sessions]);
+
+  const activeNonKeptSession =
+    session && !effectiveKeptIds.includes(session.id) ? session : null;
+
+  const renderKeptPages = (isWide: boolean) =>
+    keptSessions.map((ks) => {
+      const isCurrent = session?.id === ks.id;
+      const kProj = projects.find((p) => p.id === ks.projectId) ?? null;
+      const kCwd = ks.cwd ?? projectRoot(kProj) ?? undefined;
+      return (
+        <TerminalPage
+          key={ks.id}
+          session={ks}
+          project={kProj}
+          cwd={kCwd}
+          onBack={back}
+          view={isCurrent ? view : "terminal"}
+          panel={isCurrent ? panel : null}
+          wide={isWide}
+          sidebarOpen={isWide ? !masterCollapsed : false}
+          onToggleSidebar={isWide ? () => setMasterCollapsed((v) => !v) : undefined}
+          hidden={!isCurrent}
+          onProcessExit={() => evictKeptSession(ks.id)}
+        />
+      );
+    });
+
   return (
     <div className={wide ? "m-app m-wide" : "m-app"}>
       {activePluginRoute ? (
@@ -270,9 +365,11 @@ function MobileApp() {
             </aside>
           )}
           <main className="m-detail">
-            {session ? (
+            {renderKeptPages(true)}
+            {activeNonKeptSession && (
               <TerminalPage
-                session={session}
+                key={activeNonKeptSession.id}
+                session={activeNonKeptSession}
                 project={project}
                 cwd={cwd}
                 onBack={back}
@@ -282,7 +379,8 @@ function MobileApp() {
                 sidebarOpen={!masterCollapsed}
                 onToggleSidebar={() => setMasterCollapsed((v) => !v)}
               />
-            ) : (
+            )}
+            {!session && (
               <div className="m-detail-empty">
                 {masterCollapsed && (
                   <button
@@ -298,22 +396,29 @@ function MobileApp() {
             )}
           </main>
         </div>
-      ) : session ? (
-        <TerminalPage
-          session={session}
-          project={project}
-          cwd={cwd}
-          onBack={back}
-          view={view}
-          panel={panel}
-        />
       ) : (
-        <SessionListPage
-          onOpen={open}
-          loading={treeRequest.loading}
-          error={treeRequest.error}
-          onRefresh={refreshAll}
-        />
+        <>
+          {!session && (
+            <SessionListPage
+              onOpen={open}
+              loading={treeRequest.loading}
+              error={treeRequest.error}
+              onRefresh={refreshAll}
+            />
+          )}
+          {renderKeptPages(false)}
+          {activeNonKeptSession && (
+            <TerminalPage
+              key={activeNonKeptSession.id}
+              session={activeNonKeptSession}
+              project={project}
+              cwd={cwd}
+              onBack={back}
+              view={view}
+              panel={panel}
+            />
+          )}
+        </>
       )}
       <SpawnConfirmModal />
       {!isShareSurface && <AssistRequestListener />}

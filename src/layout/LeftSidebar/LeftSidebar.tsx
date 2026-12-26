@@ -344,6 +344,7 @@ function SidebarTreePane({
   const t = useT();
   const toggleChronological = useTermStore((s) => s.toggleSidebarChronological);
   const setTreeFilter = useTermStore((s) => s.setSidebarTreeViewFilter);
+  const setStatusFilter = useTermStore((s) => s.setSidebarTreeViewStatusFilter);
   const refreshStatusMatches = useTermStore((s) => s.refreshSidebarTreeViewStatusMatches);
   const showHiddenProjectFiles = useTermStore((s) => s.showHiddenProjectFiles);
   const setShowHiddenProjectFiles = useTermStore((s) => s.setShowHiddenProjectFiles);
@@ -517,6 +518,24 @@ function SidebarTreePane({
             </button>
           )}
         </div>
+        {!projectsOnlyPlugin && (
+          <button
+            type="button"
+            className={
+              "icon-btn sm sidebar-tree-viewed-filter" +
+              (view.statusFilter?.includes("waiting") ? " on" : "")
+            }
+            title={t("tree.filterWaiting")}
+            aria-label={t("tree.filterWaiting")}
+            aria-pressed={view.statusFilter?.includes("waiting") ?? false}
+            onClick={(event) => {
+              event.stopPropagation();
+              setStatusFilter(view.id, "waiting");
+            }}
+          >
+            <Icons.check size={15} />
+          </button>
+        )}
         {!projectsOnlyPlugin && (
           <button
             type="button"

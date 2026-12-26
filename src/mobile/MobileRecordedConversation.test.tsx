@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { Session } from "../types";
+import { useTermStore } from "../store/termStore";
+import type { Session, SessionKind } from "../types";
 import type { ChatRow } from "../ipc/chat";
 const rpc = vi.hoisted(() => ({readAgentChat:vi.fn(),ptyWrite:vi.fn(),shellRow:vi.fn()}));
 vi.mock("../ipc/commands", () => rpc);
-vi.mock("../i18n", () => ({useT:()=>(key:string)=>key}));
-const share = vi.hoisted(() => ({isShareSurface:false}));
+vi.mock("../i18n", () => ({ t: (key: string) => key, useT: () => (key: string) => key }));
+const share = vi.hoisted(() => ({ isShareSurface: false, shareBasePath: "" }));
 vi.mock("../ipc/shareBase", () => share);
 const chat = vi.hoisted(() => ({shareAccess:vi.fn()}));
 vi.mock("../ipc/chat", () => chat);
@@ -15,8 +16,16 @@ vi.mock("../layout/CenterPane/session/rows",()=>({MessageBubble:({text}:{text:st
 }));
 import {MobileRecordedConversation} from "./MobileRecordedConversation";
 const session={id:"remote",kind:"codex",engine:"tui"} as Session;
-afterEach(()=>{cleanup();vi.resetAllMocks();vi.useRealTimers();share.isShareSurface=false});
-describe("手机读取终端会话",()=>{
+const origHref = window.location.href;
+afterEach(()=>{
+  cleanup();
+  vi.resetAllMocks();
+  vi.useRealTimers();
+  share.isShareSurface=false;
+  useTermStore.setState({ runtimes: {} });
+  window.history.replaceState(null, "", origHref);
+});
+describe("MobileRecordedConversation",()=>{
  it("uses a read-only empty state for Kiro without prompting for input",async()=>{
   rpc.readAgentChat.mockResolvedValue([]);
   render(<MobileRecordedConversation session={{...session,kind:"kiro"}}/>);
@@ -50,23 +59,23 @@ describe("手机读取终端会话",()=>{
   expect(screen.queryByRole("button",{name:"session.send"})).toBeNull();
   expect(rpc.ptyWrite).not.toHaveBeenCalled();
  });
- it("加载完成后显示记录，发送到原 PTY",async()=>{
-  rpc.readAgentChat.mockResolvedValue([{index:0,kind:"assistant",text:"远端继续运行"}]);rpc.ptyWrite.mockResolvedValue(undefined);
+ it("renders recorded transcript and submits replies to the backing PTY",async()=>{
+  rpc.readAgentChat.mockResolvedValue([{index:0,kind:"assistant",text:"Remote output"}]);rpc.ptyWrite.mockResolvedValue(undefined);
   render(<MobileRecordedConversation session={session}/>);
-  expect(await screen.findByText("远端继续运行")).toBeTruthy();
+  expect(await screen.findByText("Remote output")).toBeTruthy();
   expect(screen.queryByRole("button",{name:"mobile.inputOptions"})).toBeNull();
-  fireEvent.change(screen.getByRole("textbox"),{target:{value:"第一行\n第二行"}});
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"line 1\nline 2"}});
   fireEvent.click(screen.getByRole("button",{name:"session.send"}));
   await waitFor(()=>expect(rpc.ptyWrite).toHaveBeenCalledTimes(2),{timeout:3000});
-  expect(rpc.ptyWrite.mock.calls).toEqual([["remote","\x1b[200~第一行\n第二行\x1b[201~"],["remote","\r"]]);
+  expect(rpc.ptyWrite.mock.calls).toEqual([["remote","\x1b[200~line 1\nline 2\x1b[201~"],["remote","\r"]]);
   await waitFor(()=>expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(""));
  });
- it("发送失败保留输入，不自动重发",async()=>{
+ it("retains draft input on send failure without retrying automatically",async()=>{
   rpc.readAgentChat.mockResolvedValue([]);rpc.ptyWrite.mockRejectedValue(new Error("offline"));
   render(<MobileRecordedConversation session={session}/>);await screen.findByText("chat.empty");
-  fireEvent.change(screen.getByRole("textbox"),{target:{value:"保留输入"}});
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"keep draft"}});
   fireEvent.click(screen.getByRole("button",{name:"session.send"}));
-  expect(await screen.findByRole("alert")).toBeTruthy();expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("保留输入");
+  expect(await screen.findByRole("alert")).toBeTruthy();expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("keep draft");
   expect(rpc.ptyWrite).toHaveBeenCalledTimes(1);
  });
  it("shows no view-switch prompt and asks nothing on a direct connection",async()=>{
@@ -76,6 +85,37 @@ describe("手机读取终端会话",()=>{
   expect(screen.getByRole("textbox")).toBeTruthy();
   expect(screen.queryByRole("note")).toBeNull();
   expect(chat.shareAccess).not.toHaveBeenCalled();
+ });
+ it.each<SessionKind>(["antigravity", "claude", "codex"])(
+  "shows an asking-state terminal switch card for %s and navigates cleanly to terminal view",
+  async (kind) => {
+    rpc.readAgentChat.mockResolvedValue([]);
+    useTermStore.setState({
+      runtimes: {
+        remote: { status: "running", agent: kind as "antigravity" | "claude" | "codex", agentState: "asking" },
+      },
+    });
+    window.history.replaceState(null, "", "/?session=remote&sessionView=history");
+    render(<MobileRecordedConversation session={{ ...session, kind }} />);
+    expect(await screen.findByText("mobile.askingTerminalBanner")).toBeTruthy();
+    const btn = screen.getByRole("button", { name: "mobile.askingSwitchTerminal" });
+    fireEvent.click(btn);
+    expect(new URLSearchParams(window.location.search).get("session")).toBe("remote");
+    expect(new URLSearchParams(window.location.search).get("sessionView")).toBeNull();
+  },
+ );
+ it("hides the asking-state terminal switch card for read-only visitors and Kiro", async () => {
+  rpc.readAgentChat.mockResolvedValue([]);
+  useTermStore.setState({
+    runtimes: {
+      remote: { status: "running", agent: "antigravity", agentState: "asking" },
+    },
+  });
+  share.isShareSurface = true;
+  chat.shareAccess.mockResolvedValue({ canSwitchEngine: false, canUseTerminal: false });
+  render(<MobileRecordedConversation session={{ ...session, kind: "antigravity" }} />);
+  await screen.findByText("archive.emptyTranscript");
+  expect(screen.queryByText("mobile.askingTerminalBanner")).toBeNull();
  });
  it("keeps an invited share visitor read-only without any prompt",async()=>{
   share.isShareSurface=true;rpc.readAgentChat.mockResolvedValue([]);chat.shareAccess.mockResolvedValue({canSwitchEngine:false,canUseTerminal:false});
@@ -96,7 +136,7 @@ describe("手机读取终端会话",()=>{
   await screen.findByText("archive.emptyTranscript");
   expect(screen.queryByRole("textbox")).toBeNull();
  });
- it("卸载后不再安排刷新",async()=>{
+ it("stops polling after unmount",async()=>{
   vi.useFakeTimers();let resolve!:(value:[])=>void;rpc.readAgentChat.mockReturnValue(new Promise(r=>{resolve=r}));
   const view=render(<MobileRecordedConversation session={session}/>);view.unmount();resolve([]);
   await vi.advanceTimersByTimeAsync(5000);expect(rpc.readAgentChat).toHaveBeenCalledTimes(1);

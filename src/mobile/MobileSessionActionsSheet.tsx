@@ -5,8 +5,9 @@
 //! Supports all first-class agents (Antigravity, Claude, Codex, etc.) and terminals uniformly,
 //! routing process termination through `chatStop` for chat-engine sessions and `ptyKill` for PTYs.
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Backdrop } from "../components/Backdrop";
+import { Checkbox } from "@/components/ui/checkbox";
 import { FormModal } from "../components/FormModal";
 import Icons from "../components/Icons";
 import { useT } from "../i18n";
@@ -18,6 +19,11 @@ import {
   navigateAgentPicker,
   newAgentPickerRoute,
 } from "../layout/NewAgentSession/navigation";
+import {
+  formatNativeDeleteAgents,
+  nativeDeleteHintKey,
+  nativeDeleteKindsForNodes,
+} from "../layout/nativeDeleteTargets";
 import { canKillSessionProcess } from "../layout/sessionMenu";
 import { SessionKindIcon } from "../layout/sessionViewers/sessionMeta";
 import { MARK_LABEL_KEYS, NODE_MARKS, normalizeMark } from "../marks";
@@ -59,12 +65,15 @@ export function MobileSessionActionsSheet({
   const archiveSession = useTermStore((s) => s.archiveSession);
   const deleteNode = useTermStore((s) => s.deleteNode);
   const clearNotification = useTermStore((s) => s.clearNotification);
+  const deleteNativeDefault = useTermStore((s) => s.deleteNativeAgentSession);
+  const nativeCheckboxId = useId();
 
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [confirmingKill, setConfirmingKill] = useState<Session | null>(null);
   const [killBusy, setKillBusy] = useState(false);
   const [killError, setKillError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<Session | null>(null);
+  const [deleteNative, setDeleteNative] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [forkBusy, setForkBusy] = useState(false);
@@ -194,10 +203,21 @@ export function MobileSessionActionsSheet({
   const executeDelete = async () => {
     if (!confirmingDelete || deleteBusy) return;
     const targetId = confirmingDelete.id;
+    const state = useTermStore.getState();
+    const nativeAgents = nativeDeleteKindsForNodes(
+      [{ kind: "session", id: targetId }],
+      state.sessions,
+      state.groups,
+    );
     setDeleteBusy(true);
     setDeleteError(null);
     try {
-      await deleteNode("session", targetId);
+      const removeNative = nativeAgents.length > 0 && deleteNative;
+      if (removeNative) {
+        await deleteNode("session", targetId, { deleteNative: true });
+      } else {
+        await deleteNode("session", targetId);
+      }
       triggerHaptic("success");
       setConfirmingDelete(null);
       onClose();
@@ -370,6 +390,7 @@ export function MobileSessionActionsSheet({
                 className="m-action-item danger"
                 onClick={() => {
                   setDeleteError(null);
+                  setDeleteNative(deleteNativeDefault);
                   setConfirmingDelete(session);
                 }}
               >
@@ -475,6 +496,52 @@ export function MobileSessionActionsSheet({
           >
             <h3 className="m-confirm-title">{t("tree.deleteSessionTitle")}</h3>
             <p className="m-confirm-body">{t("tree.deleteSessionBody", confirmingDelete.name)}</p>
+            {(() => {
+              const state = useTermStore.getState();
+              const nativeAgents = nativeDeleteKindsForNodes(
+                [{ kind: "session", id: confirmingDelete.id }],
+                state.sessions,
+                state.groups,
+              );
+              if (nativeAgents.length === 0) return null;
+              return (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                    padding: "10px 12px",
+                    marginBottom: 14,
+                    borderRadius: 8,
+                    border: "1px solid var(--border)",
+                    background: "var(--bg-active)",
+                  }}
+                >
+                  <label
+                    htmlFor={nativeCheckboxId}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: "var(--ui-fs-sm)",
+                      fontWeight: 500,
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <Checkbox
+                      id={nativeCheckboxId}
+                      checked={deleteNative}
+                      disabled={deleteBusy}
+                      onCheckedChange={(checked) => setDeleteNative(checked === true)}
+                    />
+                    <span>{t("tree.deleteNativeOption", formatNativeDeleteAgents(nativeAgents))}</span>
+                  </label>
+                  <div style={{ fontSize: "var(--ui-fs-xs)", color: "var(--text-dim)", lineHeight: 1.5, paddingLeft: 24 }}>
+                    {t(nativeDeleteHintKey(nativeAgents))}
+                  </div>
+                </div>
+              );
+            })()}
             {deleteError && <p className="m-confirm-error">{deleteError}</p>}
             <div className="m-confirm-actions">
               <button

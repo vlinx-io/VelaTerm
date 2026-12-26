@@ -4,7 +4,7 @@
 //! arrive together, so Enter waits until the TUI has taken the paste. Bracketed paste keeps a
 //! multiline message as text instead of submitting each line.
 
-import { ptyWrite } from "../ipc/commands";
+import { sendTerminalInput } from "../terminal/registry";
 
 /** Default fallback delay between the text and Enter when no WebSocket RTT sample is available yet. */
 export const SUBMIT_ENTER_DELAY_MS = 500;
@@ -23,12 +23,12 @@ export function terminalSubmitText(text: string, bracketed: boolean): string {
 }
 
 export async function submitToTerminal(sessionId: string, text: string, bracketed = true) {
-  await ptyWrite(sessionId, terminalSubmitText(text, bracketed));
+  await sendTerminalInput(sessionId, terminalSubmitText(text, bracketed));
   const rtt =
     typeof window !== "undefined"
       ? (window as Window & { __VELATERM_WS_RTT__?: () => number | null }).__VELATERM_WS_RTT__?.() ?? null
       : null;
   const delay = computeSubmitEnterDelay(rtt);
   await new Promise((resolve) => setTimeout(resolve, delay));
-  await ptyWrite(sessionId, "\r");
+  await sendTerminalInput(sessionId, "\r");
 }

@@ -110,14 +110,15 @@ function StatusSegs() {
   const notifications = useTermStore((s) => s.notifications);
   const statusFilter = useTermStore((s) => s.statusFilter);
   const setStatusFilter = useTermStore((s) => s.setStatusFilter);
+  const quietViewed = useTermStore((s) => s.quietViewedIndicator);
   const counts = countByAgentState(sessions, runtimes, notifications);
   return (
     <>
       {STATUS_SEGS.map(({ st, icon: Icon, pulse, color, labelKey }) => {
         const n = counts[st];
         const on = statusFilter?.includes(st) ?? false;
-        // Hide zero counts unless that filter is active, in which case keep an entry for clearing it.
-        if (n === 0 && !on) return null;
+        // Hide zero counts and, when Quiet Viewed is enabled, the inactive Viewed count; keep an active filter clickable.
+        if ((n === 0 || (st === "waiting" && quietViewed)) && !on) return null;
         return (
           <span
             key={st}

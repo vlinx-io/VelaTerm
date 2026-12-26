@@ -180,11 +180,16 @@
   flex: 1;
   min-height: 0;
   position: relative;
+  overflow: hidden;
   background: var(--bg-term);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+.m-term-zoom {
+  position: absolute;
+  inset: 0;
 }
 .m-term-host { position: absolute; inset: 4px 2px 2px 8px; }
 
@@ -490,7 +495,7 @@
 .m-session-content .sv-scroll pre{font-size:var(--ui-fs-xs);line-height:1.65}
 
 /* Recorded conversations share message cards with chat sessions, without a terminal mount. */
-.m-recorded { flex: 1; min-height: 0; display: flex; flex-direction: column; --sv-col: 100%; }
+.m-recorded { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; --sv-col: 100%; }
 /* Shared desktop .sv fills a pane absolutely; the mobile record must stay below its page header. */
 .m-session-content > .m-recorded.sv { position: relative; inset: auto; min-width: 0; }
 .m-session-content > .m-load-error { overflow: auto; }
@@ -521,7 +526,7 @@
 .m-session-content .sv-quick-actions { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; }
 .m-session-content .sv-options-toggle { display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 10px; color: var(--text-secondary); background: var(--bg-2); border: 1px solid var(--border); }
 .m-session-content .sv-options-toggle[aria-expanded="true"] { color: var(--accent); background: var(--bg-active); }
-.m-recorded-composer { position: relative; margin: 8px 12px max(8px, env(safe-area-inset-bottom)); padding: 10px 12px; gap: 8px; }
+.m-recorded-composer { position: relative; margin: 0 12px max(8px, env(safe-area-inset-bottom)); padding: 10px 12px; gap: 8px; }
 .m-recorded-composer textarea:not(:focus) { min-height: 44px; height: 44px; white-space: nowrap; overflow: hidden; }
 .m-recorded-composer textarea { outline: none; }
 .m-recorded-composer:focus-within { border-color: var(--accent-line); }
@@ -1241,6 +1246,128 @@
   font-weight: 600;
   box-shadow: var(--shadow);
   touch-action: manipulation;
+}
+.m-zoom-quick {
+  min-width: 40px;
+  border-color: var(--border);
+  color: var(--text-mid);
+  opacity: 0.92;
+}
+.m-zoom-quick:active {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+/* Tap-to-open terminal link action bar. */
+.m-link-bar {
+  position: absolute;
+  z-index: 7;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+.m-link-url {
+  font-family: var(--font-mono);
+  font-size: var(--ui-fs-2xs);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-link-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Mobile-only terminal font size stepper inside the top-bar More menu. */
+.m-menu-font-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.m-menu-font-label {
+  font-size: var(--ui-fs-xs);
+  color: var(--text-dim);
+}
+.m-menu-font-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.m-menu-items .m-menu-font-btn,
+.m-menu-items .m-menu-font-reset {
+  min-height: 34px;
+  padding: 4px 10px;
+  justify-content: center;
+  font-size: var(--ui-fs-xs);
+}
+.m-menu-items .m-menu-font-btn:disabled,
+.m-menu-items .m-menu-font-reset:disabled {
+  opacity: 0.45;
+}
+.m-menu-font-val {
+  min-width: 38px;
+  text-align: center;
+  font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* Asking-state prompt card in recorded conversation view and emphasized header toggle. */
+.m-recorded-asking {
+  flex: none;
+  margin: 0 12px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid color-mix(in srgb, var(--status-asking) 45%, var(--border));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--status-asking) 12%, var(--bg-2));
+  color: var(--text);
+}
+.m-recorded-asking-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ui-fs-xs);
+  line-height: 1.45;
+}
+.m-recorded-asking-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status-asking);
+}
+.m-recorded-asking-btn {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: var(--ui-fs-xs);
+  white-space: nowrap;
+}
+.m-session-view-link.asking {
+  color: var(--status-asking);
+  background: color-mix(in srgb, var(--status-asking) 14%, transparent);
+  border-color: color-mix(in srgb, var(--status-asking) 45%, var(--border));
+  font-weight: 600;
 }
 .m-inspector-body .file-row-more {
   flex: none;
