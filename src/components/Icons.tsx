@@ -50,7 +50,6 @@ const projectMarker = r("rect", {
 });
 
 const Icons = {
-  gamepad: I([r("path", { key: 1, d: "M5 4.5h6a2.5 2.5 0 012.4 1.9l1 4.4a1.5 1.5 0 01-2.5 1.4L9.8 10H6.2l-2.1 2.2a1.5 1.5 0 01-2.5-1.4l1-4.4A2.5 2.5 0 015 4.5z" }), r("path", { key: 2, d: "M5 6v3M3.5 7.5h3M10 7h.01M12 8.5h.01" })]),
   chevL: I(r("path", { key: 1, d: "M10 4L6 8l4 4" })),
   chevR: I(r("path", { key: 1, d: "M6 4l4 4-4 4" })),
   chevD: I(r("path", { key: 1, d: "M4 6l4 4 4-4" })),

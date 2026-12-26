@@ -114,12 +114,6 @@ Claude、Codex、OpenCode、Pi 等不同智能体的会话之间，可以互相�
 
 <img src="docs/assets/readme/editor-markdown.webp" alt="带文件树的 Markdown 所见即所得编辑器" width="100%">
 
-### 任务之间，轻松片刻
-
-从工作空间进入游戏中心，打开 Pixel Wing，用键盘、触控或手柄游玩。
-
-<p align="center"><img src="docs/assets/readme/game.webp" alt="游戏中心里的 Pixel Wing" width="520"></p>
-
 ### 其他功能
 
 - **代码审计。** 内置 Codex Security 工作流，使用本机已登录的 Codex 或 Claude Code 运行，报告附带源码证据与覆盖范围说明，可导出 Markdown 或 JSON。详见[代码审计指南](docs/manuals/code-audits_20260908.md)（英文）。

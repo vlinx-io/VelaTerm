@@ -2,7 +2,7 @@
 
 Created: 2026-07-09 20:41
 
-Updated: 2026-11-30 13:35
+Updated: 2026-12-25 15:25
 
 > This chapter covers VelaTerm's organizational model: the window layout, managing the tree, how tabs and split panes behave, status dots and filtering, archiving, global search, and saving the workspace on quit. The other chapters build on these.
 
@@ -76,7 +76,7 @@ Background tabs appear in the status bar as "Background N/M"; click it to bring 
 Tab bar details:
 
 - ⌘1–9 (Ctrl+1–9 on Windows and Linux) switches to a tab by position. A middle click closes a tab.
-- The ＋ after the tabs opens a scratch terminal. The buttons on the right open a new terminal, a new document, a built-in browser tab (desktop app), and the Game Center.
+- The ＋ after the tabs opens a scratch terminal. The buttons on the right open a new terminal, a new document, and a built-in browser tab (desktop app).
 - A tab's context menu has "Close Tab", "Close Other Tabs", "Close Tabs to the Right", "Close All Tabs", "Send to Background" (keeps the tab's processes running), and the same session items as the tree.
 
 Document and browser tabs are covered in [Document & Browser Tabs](document-and-browser-tabs_20260709_2041.md).

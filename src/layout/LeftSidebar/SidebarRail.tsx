@@ -1,11 +1,10 @@
 //! Activity bar: a narrow column with one button per workspace view. Every section owns a pane group (its
 //! splits and each pane's conditions); picking a section swaps the whole group in, and picking the section already
 //! shown hides or shows the sidebar. Views can be set as the launch default, reordered via context menu or
-//! drag-and-drop, and grouped with custom dividers. Settings, account, feedback, share, and game center sit at the bottom.
+//! drag-and-drop, and grouped with custom dividers. Settings, account, feedback, and share sit at the bottom.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
-import { GameCenterLink } from "../../components/GameCenterLink";
 import Icons from "../../components/Icons";
 import { getLocale, useT } from "../../i18n";
 import { siteUrl } from "../../ipc/serverRegion";
@@ -528,7 +527,7 @@ function PluginRailBadge({ pluginId }: { pluginId: string }) {
   );
 }
 
-/** Settings, account, feedback, share, and game center entries pinned to the bottom of the activity bar. */
+/** Settings, account, feedback, and share entries pinned to the bottom of the activity bar. */
 function RailFooter() {
   const t = useT();
   // Store-level settings visibility is shared with the macOS native Settings menu; the modal itself is
@@ -600,8 +599,6 @@ function RailFooter() {
           <Icons.share size={18} />
         </button>
       )}
-
-      {!isShareSurface && <GameCenterLink className="sidebar-rail-btn sidebar-rail-tool" iconSize={18} />}
     </>
   );
 }

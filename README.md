@@ -128,13 +128,6 @@ of them work on remote machines too.
 
 <img src="docs/assets/readme/editor-markdown.webp" alt="The WYSIWYG Markdown editor with a file tree" width="100%">
 
-### A little break between tasks
-
-Open Game Center from your workspace and play Pixel Wing with a keyboard, touch controls or a
-controller.
-
-<p align="center"><img src="docs/assets/readme/game.webp" alt="Pixel Wing in Game Center" width="520"></p>
-
 ### Also included
 
 - **Code audits.** Bundled Codex Security workflows using your logged-in local Codex or Claude Code,

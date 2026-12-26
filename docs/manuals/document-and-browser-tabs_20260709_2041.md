@@ -2,7 +2,7 @@
 
 Created: 2026-07-09 20:41
 
-Updated: 2026-09-25 10:21
+Updated: 2026-12-25 15:25
 
 > Center-pane tabs are not only terminals. This chapter covers two other kinds: document tabs (the built-in Markdown and code editor) and browser tabs (embedded web pages). They share the tab bar with session tabs, and opening a session never replaces them.
 
@@ -69,8 +69,6 @@ Browser tabs show real web pages inside VelaTerm, which is useful for keeping do
 - **Browser page node**: created with "New Browser Page". It is a node in the project tree that remembers its address and is still there after a restart.
 
 **Links that open new windows:** when a page opens a link in a new window (for example a `target="_blank"` link), VelaTerm opens it in a new browser tab.
-
-**Standalone pages:** the "Game Center" button at the right end of the tab bar opens the VelaTerm game center as a standalone page. A standalone page has no address bar or quick access row, only "Back", "Forward" and "Reload"; links it opens stay in the same tab.
 
 **Security boundary:** an embedded page is treated as an ordinary external website. It receives no VelaTerm permissions or credentials, and only `http` and `https` addresses can be opened.
 
