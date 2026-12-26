@@ -1,9 +1,11 @@
 //! Vlinx-style sidebar tree for projects, nested groups, sessions, and child sessions. Supports search filtering,
 //! drag-and-drop, additive/range selection, context menus, inline rename, and hover-to-create controls.
 
+import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Icons, { lookupIcon } from "../../components/Icons";
+import { SessionActions } from "./SessionActions";
 import { StatusIndicator } from "../../components/StatusIndicator";
 import { useT } from "../../i18n";
 import { isShareSurface } from "../../ipc/shareBase";
@@ -17,6 +19,7 @@ import {
 import {
   collectionsFirst,
   effectiveStatus,
+  matchesAgentState,
   isVirtualProject,
   projectRoot,
   resolveCollectionPath,
@@ -39,7 +42,7 @@ import { focusComposer } from "../CenterPane/session/composerFocus";
 import { useGitBranch, useLinkedWorktrees } from "../../hooks/useGitBranch";
 import { isImeComposing, stripControlChars, useCtrlCharGuard } from "../../hooks/textInputGuards";
 import { setProjectCollection } from "../../store/projectCollections";
-import { arrangeProjectsInCollections, sectionEntries } from "./projectCollectionLayout";
+import { arrangeProjectsInCollections, sectionEntries, sectionNodes } from "./projectCollectionLayout";
 import { compareByActivity, isDropZoneAllowed, orderTreeByActivity } from "./activityOrder";
 import {
   allowsDirectSessions,
@@ -49,6 +52,7 @@ import {
   liveTerminalIds,
   type LiveSection,
   pluginIdFromSection,
+  supportsTimeline,
   projectDisplayName,
   sectionCollection,
   sectionStartsExpanded,
@@ -329,6 +333,7 @@ function GroupProjectBadge({ project }: { project: Project }) {
 }
 
 interface SessionRowProps {
+  projectLabel?: string;
   session: Session;
   /** Owning project root, used to detect worktrees when a session has no cwd. */
   rootPath?: string | null;
@@ -412,12 +417,12 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
     <div
       className={sessionRowClassName(selected, active, p.context, unread, inView)}
       style={{ paddingLeft: 6 + p.depth * 13, ...p.dragHighlight }}
-      {...dndProps}
+      {...(p.projectLabel === undefined ? dndProps : {})}
       onMouseDown={p.onMouseDownRow}
       onClick={(e) => p.onRowClick({ id: s.id, kind: "session" }, e, true)}
       onContextMenu={(e) => {if(!isShareSurface)p.onRowContext(ref, e)}}
     >
-      {p.hasKids ? (
+      {p.projectLabel !== undefined ? null : p.hasKids ? (
         <span
           className="tw"
           onClick={(e) => {
@@ -461,9 +466,15 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
           {isShareSurface ? <a className="nm" href={sharedSessionUrl(s.id)} style={{color:"inherit",textDecoration:"none"}} onClick={e=>{
             e.stopPropagation();if(e.button!==0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)return;
             e.preventDefault();navigateSharedSession(s.id);
-          }}>{s.name}</a> : <span className="nm">{s.name}</span>}
+          }}>{s.name}</a> : p.projectLabel !== undefined ? (
+            <span className="session-caption" title={p.projectLabel ? p.projectLabel + " · " + s.name : s.name}>
+              <span className="nm">{s.name}</span>
+              {p.projectLabel && <small>{p.projectLabel}</small>}
+            </span>
+          ) : <span className="nm">{s.name}</span>}
         </>
       )}
+      {p.projectLabel !== undefined && !p.renaming && !isShareSurface && <SessionActions id={s.id} />}
       {!isShareSurface && !p.hideAdd && <span className="meta">
         <span
           className="add"
@@ -503,10 +514,11 @@ export function ProjectTree(h: TreeHandlers) {
     section = "projects",
   } = h;
 
+  const chronological = !!view.chronological && supportsTimeline(section, isShareSurface, h.childMode);
   const rawProjects = useTermStore((s) => s.projects);
   const rawGroups = useTermStore((s) => s.groups);
   const rawSessions = useTermStore((s) => s.sessions);
-  const sortByActivity = useTermStore((s) => s.sortByActivity);
+  const sortByActivity = useTermStore((s) => !chronological && s.sortByActivity);
   const newSessionsAtTop = useTermStore((s) => s.newSessionsAtTop);
   const limitSidebarSessions = useTermStore((s) => s.limitSidebarSessions);
   const storeShowHiddenProjectFiles = useTermStore((s) => s.showHiddenProjectFiles ?? false);
@@ -515,7 +527,7 @@ export function ProjectTree(h: TreeHandlers) {
   const [sessionLimits, setSessionLimits] = useState<Record<string, number>>({});
   // Subscribe to the live activity map only while the mode is on, so recording activity costs no rerender
   // in the manual order.
-  const sessionActivity = useTermStore((s) => (s.sortByActivity ? s.sessionActivity : null));
+  const sessionActivity = useTermStore((s) => (chronological || s.sortByActivity ? s.sessionActivity : null));
   // With the mode off the store arrays keep their manual order exactly as delivered. In either order collections
   // stay above folder-backed projects, each kind keeping the order computed here.
   const { projects, groups, sessions } = useMemo(() => {
@@ -1096,8 +1108,46 @@ export function ProjectTree(h: TreeHandlers) {
     };
   };
 
+  // Subscribe to membership only. Streaming output must not reorder or rerender the list.
+  const pendingIds = useTermStore(useShallow((state) => {
+    if (!chronological) return [];
+    return state.sessions.filter(({ id }) => {
+      const rt = state.runtimes[id];
+      return matchesAgentState("asking", effectiveStatus(rt), id in state.notifications, rt?.workflowWait);
+    }).map((s) => s.id);
+  }));
+  const timeline = useMemo(() => {
+    if (!chronological) return null;
+    const pending = new Set(pendingIds);
+    const scoped = sectionNodes(section, projects, groups, sessions);
+    const visible = scoped.sessions.filter((session) => {
+      if (!filtering || sessionMatch(session)) return true;
+      // Match container searches and markers without including a parent just because its child matched.
+      let root = session;
+      while (root.parentSessionId) {
+        const parent = sessionsById.get(root.parentSessionId);
+        if (!parent) break;
+        if (nameHit(parent.id)) return true;
+        root = parent;
+      }
+      let group = root.groupId ? groupsById.get(root.groupId) : undefined;
+      while (group) {
+        if (containerHit(group.id, group.mark)) return true;
+        group = group.parentGroupId ? groupsById.get(group.parentGroupId) : undefined;
+      }
+      const project = projects.find((p) => p.id === root.projectId);
+      return !!project && projectContainerHit(project);
+    });
+    const rank = (s: Session) => sessionActivity?.[s.id] ?? s.lastActiveAt ?? undefined;
+    return visible.sort((a, b) => Number(pending.has(b.id)) - Number(pending.has(a.id))
+      || compareByActivity(a, b, rank(a), rank(b)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chronological, pendingIds, section, projects, groups, sessions, sessionActivity,
+    filter, nameHitIds, statusFiltering, statusFilterIds, markFilter, sessionsById, groupsById]);
+
   // Flattened visible order for Shift-range selection.
   const flat = useMemo(() => {
+    if (timeline) return timeline.map<SelNode>(({ id }) => ({ kind: "session", id }));
     const out: SelNode[] = [];
     // Worktree nodes are not selectable, but a collapsed one hides its items from range selection.
     const levelWalk = (
@@ -1165,12 +1215,15 @@ export function ProjectTree(h: TreeHandlers) {
   }, [
     projectsOnly, projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
     visGroups, visProjects, collapsedOverrides, projectEntries, worktreeCollapsed, otherProjects,
-    limitSidebarSessions, showFromTop, sessionLimits, activeRootSessionId,
+    timeline, limitSidebarSessions, showFromTop, sessionLimits, activeRootSessionId,
   ]);
 
   // Flatten the visible tree, including pinned temporary draft types, into virtualized render rows matching the old
   // recursive order/depth. Keep this separate from persistent-only `flat`; temporary rows cannot enter range selection.
   const rows = useMemo(() => {
+    if (timeline) return timeline.map<TreeRow>((session) => ({
+      kind: "session", id: session.id, session, depth: 0, hasKids: false, expanded: false,
+    }));
     const out: TreeRow[] = [];
     // Sibling items sharing a worktree go one level deeper, under a worktree row placed where the first sat. Inside
     // an item belonging to a worktree no further worktree rows are shown.
@@ -1351,7 +1404,7 @@ export function ProjectTree(h: TreeHandlers) {
   }, [
     projectsOnly, filesMode, showHiddenFiles, fileExpanded, dirCache, dirLoading, dirError, projects, groups, sessions, filter, nameHitIds, statusFiltering, statusFilterIds, markFilter,
     visGroups, visProjects, filtering, collapsedOverrides, projectEntries, worktreeCollapsed, liveLists, liveSection, otherProjects,
-    limitSidebarSessions, showFromTop, sessionLimits, activeRootSessionId,
+    timeline, limitSidebarSessions, showFromTop, sessionLimits, activeRootSessionId,
   ]);
 
   // Match vlinx.css --row-h = max(--row-h-base, calc(--ui-fs + 13px)), reduced by 3 in compact navigation.
@@ -1360,7 +1413,10 @@ export function ProjectTree(h: TreeHandlers) {
     density === "compact" ? 24 : density === "comfy" ? 32 : 28,
     Math.ceil(effectiveUiFs + 13),
   );
-  const rowH = baseRowH - (navLayout === "compact" ? 3 : 0);
+  const compact = navLayout === "compact";
+  const rowH = chronological
+    ? baseRowH + (compact ? 15 : 18)
+    : baseRowH - (compact ? 3 : 0);
 
   // Render only visible rows. Stable ID keys preserve the correct DOM through drag reordering or draft conversion;
   // measureElement covers any difference between estimated and actual heights.
@@ -1377,9 +1433,16 @@ export function ProjectTree(h: TreeHandlers) {
     virtualizer.measure();
   }, [rowH, virtualizer]);
 
+  const previousMode = useRef(chronological);
+  useEffect(() => {
+    if (previousMode.current === chronological) return;
+    previousMode.current = chronological;
+    if (parentRef.current) parentRef.current.scrollTop = 0;
+  }, [chronological]);
+
   // After `vela <path>` imports or reuses a project, reveal its row and consume the one-shot marker.
   useEffect(() => {
-    if (!isPrimary || !revealProjectId) return;
+    if (!isPrimary || !revealProjectId || chronological) return;
     const index = rows.findIndex((row) => row.kind === "project" && row.id === revealProjectId);
     if (index < 0) {
       let parentId = projects.find(p => p.id === revealProjectId)?.collectionId;
@@ -2887,11 +2950,17 @@ export function ProjectTree(h: TreeHandlers) {
         // high-frequency subscriptions and stable callbacks.
         const s = row.session;
         const renaming = renamingId === s.id;
+        const project = projects.find((pr) => pr.id === s.projectId);
+        const subtitle = section === "tasks" || section === "chat"
+          ? (s.groupId && groupsById.get(s.groupId)?.name) || ""
+          : project ? projectDisplayName(t, project) : "";
         return (
           <SessionRow
             session={s}
-            rootPath={projects.find((pr) => pr.id === s.projectId)?.rootPath ?? null}
+            rootPath={project?.rootPath ?? null}
             depth={row.depth}
+            projectLabel={chronological ? subtitle : undefined}
+            hideAdd={chronological}
             hasKids={row.hasKids}
             expanded={row.expanded}
             context={contextId === s.id}
@@ -2971,6 +3040,10 @@ export function ProjectTree(h: TreeHandlers) {
         </a>
       </div>
     );
+  }
+
+  if (chronological && !filtering && !rows.length && projects.length) {
+    return <div className="sidebar-section-empty">{t("bottombar.noSessions")}</div>;
   }
 
   // Show the three project entry points plus collection creation when there are no projects; draft terminals

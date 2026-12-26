@@ -1406,6 +1406,11 @@ const de: typeof en = {
   "tree.killProcessSelected": (n: number) => `${n} Prozesse beenden`, // Kill {n} Processes
   "tree.killProcessConfirm": (name: string) => `Den Prozess für „${name}“ beenden? Die aktuelle Aufgabe wird unterbrochen. Gespeicherte Gesprächsverläufe und Dateien bleiben erhalten.`,
   "tree.killProcessConfirmMany": (n: number) => `Die Prozesse für ${n} laufende Sitzungen beenden? Die aktuellen Aufgaben werden unterbrochen. Gespeicherte Gesprächsverläufe und Dateien bleiben erhalten.`,
+  "tree.confirmArchive": (count: number) => `Archivieren${count ? " " + count : ""}?`,
+  "tree.confirmDelete": (count: number) => `Löschen${count ? " " + count : ""}?`,
+  "tree.archiveFailed": "Sitzung konnte nicht archiviert werden.",
+  "tree.deleteFailed": "Sitzung konnte nicht gelöscht werden.",
+  "tree.chronological": "Sitzungen nach letzter Aktivität (ausstehende zuerst)",
   "tree.archiveSession": "Sitzung archivieren", // Archive Session
   "tree.archiveGroup": "Gruppe archivieren", // Archive Group
   "tree.archiveCollection": "Sammlung archivieren", // Archive Collection

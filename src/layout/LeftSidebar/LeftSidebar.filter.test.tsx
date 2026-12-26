@@ -38,6 +38,7 @@ const storeState = vi.hoisted(() => ({
   dynamicStatusFilter: true,
   sortByActivity: false,
   setSortByActivity: vi.fn(),
+  toggleSidebarChronological: vi.fn(),
   newSessionsAtTop: false,
   setNewSessionsAtTop: vi.fn(),
   limitSidebarSessions: false,
@@ -354,6 +355,21 @@ describe("LeftSidebar filter menu counts", () => {
     } finally {
       if (innerHeightDesc) Object.defineProperty(window, "innerHeight", innerHeightDesc);
     }
+  });
+
+  it("toggles the timeline from the current pane footer", () => {
+    const { rerender } = render(<LeftSidebar />);
+    const button = screen.getByLabelText("tree.chronological");
+    expect(button.closest(".sidebar-tree-footer-left")).not.toBeNull();
+    fireEvent.click(button);
+    expect(storeState.toggleSidebarChronological).toHaveBeenCalledWith("main");
+    storeState.sidebarTreeViews = storeState.sidebarTreeViews.map((v) =>
+      v.id === "main" ? { ...v, chronological: true } : v);
+    rerender(<LeftSidebar />);
+    expect(screen.getByLabelText("tree.chronological").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByLabelText("tree.sortSection")).toBeNull();
+    fireEvent.click(screen.getByTitle("tree.filterStatus"));
+    expect(screen.queryByText("tree.sortByActivity")).toBeNull();
   });
 
   it("places the sort menu trigger on the left of the sidebar footer with the same order options", () => {

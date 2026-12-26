@@ -66,7 +66,7 @@ vi.mock("../../store/termStore", () => {
 vi.mock("../../store/projectCollections", () => ({ setProjectCollection: vi.fn() }));
 vi.mock("../../i18n", () => ({ useT: () => (key: string) => key }));
 vi.mock("../../components/Icons", () => ({ default: new Proxy({}, { get: () => () => null }) }));
-vi.mock("../../components/StatusIndicator", () => ({ StatusIndicator: () => null }));
+vi.mock("../../components/StatusIndicator", () => ({ StatusIndicator: () => <span className="status-dot" /> }));
 vi.mock("../sessionViewers/sessionMeta", () => ({ SessionKindIcon: () => null }));
 vi.mock("../../hooks/useGitBranch", () => ({ useGitBranch: () => null, useLinkedWorktrees: () => new Map() }));
 vi.mock("../../ipc/shareBase", () => ({ isShareSurface: false, shareBasePath: "", apiUrl: (p: string) => p }));
@@ -75,10 +75,10 @@ vi.mock("../CenterPane/session/composerFocus", () => ({ focusComposer: vi.fn() }
 vi.mock("../../sharing/sessionNavigation", () => ({ navigateSharedSession: vi.fn(), sharedSessionUrl: () => "" }));
 // jsdom has no layout, so the real virtualizer would render nothing; this stand-in renders every row.
 vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey?: (i: number) => string | number }) => ({
+  useVirtualizer: ({ count, getItemKey, estimateSize }: { count: number; estimateSize: () => number; getItemKey?: (i: number) => string | number }) => ({
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({ index, key: getItemKey?.(index) ?? index, start: index * 28, size: 28 })),
-    getTotalSize: () => count * 28,
+    getTotalSize: () => count * estimateSize(),
     measureElement: () => {},
     measure: () => {},
     scrollToIndex: () => {},
@@ -97,10 +97,11 @@ const view = {
   collapsedOverrides: null,
 };
 
-function renderTree() {
+function renderTree(chronological = false, section: "projects" | "tasks" | "chat" = "projects") {
   return render(
     <ProjectTree
-      view={view}
+      view={{ ...view, chronological }}
+      section={section}
       isPrimary
       onContext={vi.fn()}
       contextId={null}
@@ -136,8 +137,34 @@ describe("ProjectTree activity order", () => {
       session("s4", "p2", 1),
       session("s5", "p1", 5, "g2"),
     ];
+    storeState.navLayout = "tree";
+    storeState.notifications = {};
     storeState.sortByActivity = false;
     storeState.sessionActivity = {};
+  });
+
+  it("keeps an independent timeline across collapsed containers, ranking children by their own activity", () => {
+    storeState.projects[0].collapsed = true;
+    storeState.sessions[2].parentSessionId = "s1";
+    storeState.sessionActivity = { s1: 1, s3: 500, s4: 300, s5: 250, s2: 100 };
+    storeState.notifications = { s2: 1, s5: 1 };
+    const tree = renderTree();
+    const timeline = renderTree(true);
+    expect(renderedNames(tree.container)).toEqual(["p1", "p2", "s4"]);
+    expect(renderedNames(timeline.container)).toEqual(["s5", "s2", "s3", "s4", "s1"]);
+    expect(timeline.container.querySelector("small")?.textContent).toBe("p1");
+    expect(timeline.container.querySelectorAll(".session-caption + .timeline-actions + .status-dot")).toHaveLength(5);
+  });
+
+  it.each(["tasks", "chat"] as const)("shows group names instead of repeating the %s label", (section) => {
+    const { container } = renderTree(true, section);
+    expect(Array.from(container.querySelectorAll("small"), (el) => el.textContent)).toEqual(["g1", "g2"]);
+  });
+
+  it.each([["compact", 43], ["tree", 46]] as const)("estimates %s timeline row heights", (layout, height) => {
+    storeState.navLayout = layout;
+    const { container } = renderTree(true);
+    expect(container.querySelector<HTMLElement>(".tree > div")?.style.height).toBe(height * 5 + "px");
   });
 
   // Groups render before root sessions inside a project, as the flattening always did.

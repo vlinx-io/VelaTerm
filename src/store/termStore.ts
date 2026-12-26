@@ -245,6 +245,7 @@ const SIDEBAR_VIEWS_KEY = "vlx-sidebar-tree-views";
 
 /** One saved projection of the shared project tree. Node data is shared; only view conditions are isolated. */
 export interface SidebarTreeView {
+  chronological?: boolean;
   id: string;
   name: string;
   treeFilter: string;
@@ -458,6 +459,7 @@ function loadSidebarViews() {
             ? candidate.treeFilter.slice(0, 500)
             : "",
         statusFilter,
+        chronological: candidate.chronological === true,
         statusFilterIds: statusFilter ? statusFilterIds : null,
         markFilter:
           typeof candidate.markFilter === "string" &&
@@ -951,7 +953,7 @@ function reconcileTabs(state: {
 }
 
 /** Every persisted row hidden when a session root is archived, including nested child sessions. */
-function sessionSubtreeIds(sessions: Session[], rootId: SessionId): Set<SessionId> {
+export function sessionSubtreeIds(sessions: Session[], rootId: SessionId): Set<SessionId> {
   const children = new Map<SessionId, SessionId[]>();
   for (const session of sessions) {
     if (!session.parentSessionId) continue;
@@ -1793,6 +1795,7 @@ interface TermStore {
    * when it still matches and dropping it when it no longer does.
    */
   refreshSidebarTreeViewStatusMatch: (id: string, sessionId: string) => void;
+  toggleSidebarChronological: (id: string) => void;
   setSidebarTreeViewMarkFilter: (id: string, mark: string | null) => void;
   /**
    * Records one node's collapse state inside a split-off projection. The primary view keeps using
@@ -2165,6 +2168,7 @@ function saveSidebarViewsTick(getState: () => TermStore) {
           id,
           name,
           treeFilter,
+          chronological,
           statusFilter,
           statusFilterIds,
           markFilter,
@@ -2175,6 +2179,7 @@ function saveSidebarViewsTick(getState: () => TermStore) {
                 id,
                 name,
                 treeFilter,
+                chronological,
                 statusFilter: null,
                 statusFilterIds: null,
                 markFilter: null,
@@ -2184,6 +2189,7 @@ function saveSidebarViewsTick(getState: () => TermStore) {
                 id,
                 name,
                 treeFilter,
+                chronological,
                 statusFilter,
                 statusFilterIds,
                 markFilter,
@@ -5330,6 +5336,14 @@ export const useTermStore = create<TermStore>((set, get) => ({
         ...(id === state.primarySidebarTreeViewId ? { statusFilterIds } : {}),
       };
     });
+    saveSidebarViewsTick(get);
+  },
+  toggleSidebarChronological: (id) => {
+    set((state) => ({
+      sidebarTreeViews: state.sidebarTreeViews.map((view) =>
+        view.id === id ? { ...view, chronological: !view.chronological } : view,
+      ),
+    }));
     saveSidebarViewsTick(get);
   },
   setSidebarTreeViewMarkFilter: (id, mark) => {

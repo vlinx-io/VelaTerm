@@ -5,7 +5,7 @@ import { resolveProjectDrop } from "./projectCollectionDrop";
 import { moveToCollectionItem } from "./projectCollectionMenu";
 import { t } from "../../i18n";
 import {
-  liveAgentIds, liveTerminalIds, parseRailSection, pendingCountsBySection, RAIL_SECTIONS, sectionCollection, sessionTypeOf, SYSTEM_CHAT, SYSTEM_PROJECTS,
+  supportsTimeline, liveAgentIds, liveTerminalIds, parseRailSection, pendingCountsBySection, RAIL_SECTIONS, sectionCollection, sessionTypeOf, SYSTEM_CHAT, SYSTEM_PROJECTS,
   SYSTEM_TASKS,
 } from "./systemCollections";
 
@@ -217,4 +217,14 @@ describe("fixed collections", () => {
       chat: 0,
     });
   });
+});
+
+it("limits the timeline to unshared session panes", () => {
+  expect(supportsTimeline("projects", false)).toBe(true);
+  expect(supportsTimeline("tasks", false)).toBe(true);
+  expect(supportsTimeline("chat", false)).toBe(true);
+  expect(supportsTimeline("plugin:git", false)).toBe(false);
+  expect(supportsTimeline("terminals", false)).toBe(false);
+  expect(supportsTimeline("projects", true)).toBe(false);
+  expect(supportsTimeline("projects", false, "files")).toBe(false);
 });
