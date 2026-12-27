@@ -3245,6 +3245,7 @@ const en = {
   "plugins.devPathPrompt": "Enter the full path to a local plugin directory containing manifest.json:",
   "plugins.empty": "No plugins installed yet. Install a .vlxplugin archive or link a local plugin directory to get started.",
   "plugins.sourceInstalled": "Installed",
+  "plugins.sourceBuiltin": "Built-in",
   "plugins.sourceDev": "Local Dev",
   "plugins.statusRunning": "Running",
   "plugins.statusStarting": "Starting…",

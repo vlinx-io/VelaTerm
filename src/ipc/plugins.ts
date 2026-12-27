@@ -2,7 +2,7 @@
 
 import { invoke, listen, type UnlistenFn } from "./transport";
 
-export type PluginSource = "installed" | "dev";
+export type PluginSource = "installed" | "dev" | "bundled";
 export type PluginRuntimeStatus = "disabled" | "starting" | "running" | "stopped" | "error";
 
 export type PluginSidebarMode = "custom" | "projects" | "project-files";
@@ -37,6 +37,7 @@ export interface PluginSummary {
   version: string;
   description: string;
   source: PluginSource;
+  builtin?: boolean;
   path: string;
   enabled: boolean;
   status: PluginRuntimeStatus;

@@ -3245,6 +3245,7 @@ const fr: typeof en = {
   "plugins.devPathPrompt": "Saisissez le chemin complet d’un dossier d’extension local contenant manifest.json :",
   "plugins.empty": "Aucune extension installée. Installez une archive .vlxplugin ou liez un dossier d’extension local pour commencer.",
   "plugins.sourceInstalled": "Installée",
+  "plugins.sourceBuiltin": "Intégré",
   "plugins.sourceDev": "Dév. local",
   "plugins.statusRunning": "En cours",
   "plugins.statusStarting": "Démarrage…",

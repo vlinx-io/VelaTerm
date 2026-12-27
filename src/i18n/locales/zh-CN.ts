@@ -3160,6 +3160,7 @@ const zhCN: typeof en = {
   "plugins.devPathPrompt": "请输入包含 manifest.json 的本地插件目录路径：",
   "plugins.empty": "尚未安装任何插件。请安装 .vlxplugin 插件包或链接本地插件目录。",
   "plugins.sourceInstalled": "已安装",
+  "plugins.sourceBuiltin": "内置插件",
   "plugins.sourceDev": "本地开发",
   "plugins.statusRunning": "运行中",
   "plugins.statusStarting": "启动中…",

@@ -279,6 +279,7 @@ export function PluginsPanel() {
         <div className="flex flex-col gap-2.5">
           {plugins.map((p) => {
             const busy = busyId === p.id;
+            const isBuiltin = p.source === "bundled" || Boolean(p.builtin);
             return (
               <Card key={p.id} className="gap-2 p-3">
                 <div className="flex items-center gap-2">
@@ -289,8 +290,12 @@ export function PluginsPanel() {
                   <span className="font-[family-name:var(--font-mono)] text-ui-xs text-muted-foreground">
                     v{p.version}
                   </span>
-                  <Badge variant="outline" className="text-ui-xs">
-                    {p.source === "dev" ? t("plugins.sourceDev") : t("plugins.sourceInstalled")}
+                  <Badge variant={isBuiltin ? "secondary" : "outline"} className="text-ui-xs">
+                    {isBuiltin
+                      ? t("plugins.sourceBuiltin")
+                      : p.source === "dev"
+                        ? t("plugins.sourceDev")
+                        : t("plugins.sourceInstalled")}
                   </Badge>
                   <Badge variant={statusBadgeVariant(p)} className="ml-auto text-ui-xs">
                     {statusLabel(p)}
@@ -335,17 +340,19 @@ export function PluginsPanel() {
 
                 {canManage && (
                   <div className="mt-0.5 flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      variant={p.enabled ? "outline" : "default"}
-                      size="xs"
-                      disabled={busy}
-                      onClick={() =>
-                        void runAction(p.id, () => pluginSetEnabled(p.id, !p.enabled))
-                      }
-                    >
-                      {p.enabled ? t("plugins.disable") : t("plugins.enable")}
-                    </Button>
+                    {!isBuiltin && (
+                      <Button
+                        type="button"
+                        variant={p.enabled ? "outline" : "default"}
+                        size="xs"
+                        disabled={busy}
+                        onClick={() =>
+                          void runAction(p.id, () => pluginSetEnabled(p.id, !p.enabled))
+                        }
+                      >
+                        {p.enabled ? t("plugins.disable") : t("plugins.enable")}
+                      </Button>
+                    )}
                     {p.enabled && (
                       <Button
                         type="button"
@@ -357,18 +364,20 @@ export function PluginsPanel() {
                         <Icons.restart size={12} /> {t("plugins.reload")}
                       </Button>
                     )}
-                    <Button
-                      type="button"
-                      variant="destructive-outline"
-                      size="xs"
-                      disabled={busy}
-                      onClick={() => {
-                        setConfirmUninstall(p);
-                        setRemoveData(false);
-                      }}
-                    >
-                      {t("plugins.uninstall")}
-                    </Button>
+                    {!isBuiltin && (
+                      <Button
+                        type="button"
+                        variant="destructive-outline"
+                        size="xs"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmUninstall(p);
+                          setRemoveData(false);
+                        }}
+                      >
+                        {t("plugins.uninstall")}
+                      </Button>
+                    )}
                   </div>
                 )}
               </Card>

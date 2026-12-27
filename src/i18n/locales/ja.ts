@@ -3223,6 +3223,7 @@ const ja: typeof en = {
   "plugins.devPathPrompt": "manifest.json を含むローカルプラグインディレクトリのフルパスを入力してください:",
   "plugins.empty": "インストールされているプラグインはまだありません。.vlxplugin アーカイブをインストールするか、ローカルプラグインディレクトリをリンクしてください。",
   "plugins.sourceInstalled": "インストール済み",
+  "plugins.sourceBuiltin": "組み込み",
   "plugins.sourceDev": "ローカル開発",
   "plugins.statusRunning": "実行中",
   "plugins.statusStarting": "起動中…",

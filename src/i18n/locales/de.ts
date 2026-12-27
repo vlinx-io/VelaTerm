@@ -3235,6 +3235,7 @@ const de: typeof en = {
   "plugins.devPathPrompt": "Vollständigen Pfad zu einem lokalen Plugin-Verzeichnis mit manifest.json eingeben:",
   "plugins.empty": "Noch keine Plugins installiert. Installieren Sie ein .vlxplugin-Archiv oder verknüpfen Sie ein lokales Plugin-Verzeichnis.",
   "plugins.sourceInstalled": "Installiert",
+  "plugins.sourceBuiltin": "Integriert",
   "plugins.sourceDev": "Lokal (Entw.)",
   "plugins.statusRunning": "Läuft",
   "plugins.statusStarting": "Wird gestartet…",

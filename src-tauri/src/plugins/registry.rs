@@ -12,10 +12,12 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PluginSource {
-    /// Copied into `<data_dir>/plugins/installed/<id>/` from an archive.
+    /// Copied into `<data_dir>/plugins/installed/<id>/` from a user-supplied archive.
     Installed,
     /// Linked directly to a local developer directory (never deleted on uninstall).
     Dev,
+    /// Built-in plugin shipped with VelaTerm (always enabled, updated with the app, cannot be disabled or uninstalled).
+    Bundled,
 }
 
 /// One persisted entry in `<data_dir>/plugins/registry.json`.
@@ -38,9 +40,6 @@ pub struct PluginRecord {
 pub struct PluginRegistryFile {
     pub schema_version: u32,
     pub plugins: BTreeMap<String, PluginRecord>,
-    /// Bundled plugin IDs explicitly uninstalled by the user so startup does not reinstall them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dismissed_bundled: Vec<String>,
 }
 
 pub fn plugins_root_dir(data_dir: &Path) -> PathBuf {
@@ -72,7 +71,6 @@ pub fn load_registry(data_dir: &Path) -> Result<PluginRegistryFile, String> {
         return Ok(PluginRegistryFile {
             schema_version: 1,
             plugins: BTreeMap::new(),
-            dismissed_bundled: Vec::new(),
         });
     }
     let raw = fs::read_to_string(&path)
@@ -164,7 +162,6 @@ pub fn install_archive(
         bundled_sha256: None,
     };
     reg.schema_version = 1;
-    reg.dismissed_bundled.retain(|id| id != &manifest.id);
     reg.plugins.insert(manifest.id.clone(), record.clone());
     save_registry(data_dir, &reg)?;
     Ok((record, manifest))
@@ -187,7 +184,6 @@ pub fn link_dev_dir(data_dir: &Path, dir_path: &Path) -> Result<(PluginRecord, P
         bundled_sha256: None,
     };
     reg.schema_version = 1;
-    reg.dismissed_bundled.retain(|id| id != &manifest.id);
     reg.plugins.insert(manifest.id.clone(), record.clone());
     save_registry(data_dir, &reg)?;
     Ok((record, manifest))
@@ -203,6 +199,9 @@ pub fn set_enabled(data_dir: &Path, plugin_id: &str, enabled: bool) -> Result<Pl
         .plugins
         .get_mut(plugin_id)
         .ok_or_else(|| format!("Plugin '{plugin_id}' is not installed."))?;
+    if rec.source == PluginSource::Bundled && !enabled {
+        return Err(format!("Built-in plugin '{plugin_id}' cannot be disabled."));
+    }
     rec.enabled = enabled;
     let updated = rec.clone();
     save_registry(data_dir, &reg)?;
@@ -215,13 +214,17 @@ pub fn uninstall(data_dir: &Path, plugin_id: &str, remove_data: bool) -> Result<
         return Err(format!("Invalid plugin id: '{plugin_id}'"));
     }
     let mut reg = load_registry(data_dir)?;
+    if reg
+        .plugins
+        .get(plugin_id)
+        .is_some_and(|r| r.source == PluginSource::Bundled)
+    {
+        return Err(format!("Built-in plugin '{plugin_id}' cannot be uninstalled."));
+    }
     let removed = reg
         .plugins
         .remove(plugin_id)
         .ok_or_else(|| format!("Plugin '{plugin_id}' is not installed."))?;
-    if !reg.dismissed_bundled.iter().any(|id| id == plugin_id) {
-        reg.dismissed_bundled.push(plugin_id.to_string());
-    }
     save_registry(data_dir, &reg)?;
 
     if removed.source == PluginSource::Installed {
@@ -239,13 +242,11 @@ pub fn uninstall(data_dir: &Path, plugin_id: &str, remove_data: bool) -> Result<
     Ok(removed)
 }
 
-/// Synchronize bundled default `.vlxplugin` archives (e.g. slim `vlx-audit`) into the user's
-/// installed plugins directory on startup:
-/// - Fresh install: extracts and enables the plugin by default so it appears on the left rail.
-/// - Upgraded app bundle: refreshes the installed copy when the bundled archive SHA-256 changes,
-///   preserving the user's existing `enabled` preference.
-/// - Developer link (`PluginSource::Dev`): never overwritten.
-/// - Explicitly uninstalled plugin (`dismissed_bundled`): never forced back.
+/// Synchronize built-in `.vlxplugin` archives shipped with VelaTerm (e.g. slim `vlx-audit`)
+/// into the user's installed plugins directory on startup:
+/// - Fresh install or upgrade: extracts and keeps the plugin enabled as `PluginSource::Bundled`
+///   whenever the bundled archive SHA-256 changes or the installed copy is missing.
+/// - Developer link (`PluginSource::Dev`): never overwritten so local development works seamlessly.
 pub fn sync_bundled_plugins(
     data_dir: &Path,
     bundled_dir: &Path,
@@ -274,14 +275,13 @@ pub fn sync_bundled_plugins(
         let plugin_id = peek_archive_plugin_id(&archive_path)?;
 
         let reg = load_registry(data_dir)?;
-        if reg.dismissed_bundled.iter().any(|id| id == &plugin_id) {
-            continue;
-        }
         if let Some(existing) = reg.plugins.get(&plugin_id) {
             if existing.source == PluginSource::Dev {
                 continue;
             }
-            if existing.bundled_sha256.as_deref() == Some(archive_sha.as_str())
+            if existing.source == PluginSource::Bundled
+                && existing.enabled
+                && existing.bundled_sha256.as_deref() == Some(archive_sha.as_str())
                 && Path::new(&existing.path).join("manifest.json").is_file()
             {
                 continue;
@@ -290,6 +290,8 @@ pub fn sync_bundled_plugins(
 
         let (mut record, _manifest) = install_archive(data_dir, &archive_path, |id| before_replace(id))?;
         let mut updated_reg = load_registry(data_dir)?;
+        record.source = PluginSource::Bundled;
+        record.enabled = true;
         record.bundled_sha256 = Some(archive_sha);
         updated_reg.plugins.insert(record.id.clone(), record.clone());
         save_registry(data_dir, &updated_reg)?;

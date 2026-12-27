@@ -104,6 +104,7 @@ pub struct PluginSummary {
     pub version: String,
     pub description: String,
     pub source: PluginSource,
+    pub builtin: bool,
     pub path: String,
     pub enabled: bool,
     pub status: PluginRuntimeStatus,
@@ -408,6 +409,16 @@ impl PluginManager {
 
     /// Stop and remove an installed plugin (and optionally delete its isolated data directory).
     pub fn uninstall(&self, app: &AppCtx, plugin_id: &str, remove_data: bool) -> Result<(), String> {
+        let data_dir = app.data_dir()?;
+        if let Ok(reg) = registry::load_registry(&data_dir) {
+            if reg
+                .plugins
+                .get(plugin_id)
+                .is_some_and(|r| r.source == PluginSource::Bundled)
+            {
+                return Err(format!("Built-in plugin '{plugin_id}' cannot be uninstalled."));
+            }
+        }
         let prev_proc = {
             let mut inner = self.inner.lock().unwrap();
             inner
@@ -418,7 +429,6 @@ impl PluginManager {
         if let Some(proc_ref) = prev_proc {
             proc_ref.shutdown();
         }
-        let data_dir = app.data_dir()?;
         registry::uninstall(&data_dir, plugin_id, remove_data)?;
         self.sync_cli_and_skills(&data_dir);
         app.emit(PLUGINS_CHANGED, ());
@@ -927,6 +937,7 @@ fn summarize(entry: &LoadedPlugin) -> PluginSummary {
         version: m.map(|x| x.version.clone()).unwrap_or_default(),
         description: m.map(|x| x.description.clone()).unwrap_or_default(),
         source: entry.record.source,
+        builtin: entry.record.source == PluginSource::Bundled,
         path: entry.record.path.clone(),
         enabled: entry.record.enabled,
         status: entry.status,
@@ -1304,7 +1315,7 @@ done
     }
 
     #[test]
-    fn sync_bundled_plugins_seeds_upgrades_respects_dev_and_uninstall() {
+    fn sync_bundled_plugins_seeds_upgrades_respects_dev_and_blocks_disable_uninstall() {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
 
@@ -1341,10 +1352,11 @@ done
         let archive = bundled_dir.join("vlx-audit.vlxplugin");
         write_bundled_zip(&archive, "1.0.12");
 
-        // 1. Fresh install auto-seeds and enables bundled vlx-audit by default.
+        // 1. Fresh install auto-seeds built-in vlx-audit as Bundled and enabled by default.
         let synced1 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
         assert_eq!(synced1, vec!["vlx-audit".to_string()]);
         let reg1 = registry::load_registry(&dir).unwrap();
+        assert_eq!(reg1.plugins["vlx-audit"].source, PluginSource::Bundled);
         assert!(reg1.plugins["vlx-audit"].enabled);
         assert!(reg1.plugins["vlx-audit"].bundled_sha256.is_some());
 
@@ -1352,26 +1364,25 @@ done
         let synced2 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
         assert!(synced2.is_empty());
 
-        // 3. Disabling and upgrading bundled archive preserves disabled state and refreshes files.
-        registry::set_enabled(&dir, "vlx-audit", false).unwrap();
+        // 3. Built-in plugin cannot be disabled or uninstalled.
+        assert!(registry::set_enabled(&dir, "vlx-audit", false).is_err());
+        assert!(registry::uninstall(&dir, "vlx-audit", true).is_err());
+        assert!(ctx.plugins().uninstall(&ctx, "vlx-audit", true).is_err());
+
+        // 4. Upgraded bundled archive refreshes files and stays Bundled + enabled.
         write_bundled_zip(&archive, "1.0.13");
         let synced3 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
         assert_eq!(synced3, vec!["vlx-audit".to_string()]);
         let reg3 = registry::load_registry(&dir).unwrap();
-        assert!(!reg3.plugins["vlx-audit"].enabled);
+        assert_eq!(reg3.plugins["vlx-audit"].source, PluginSource::Bundled);
+        assert!(reg3.plugins["vlx-audit"].enabled);
         let entry_js = std::fs::read_to_string(
             PathBuf::from(&reg3.plugins["vlx-audit"].path).join("ui/entry.js"),
         )
         .unwrap();
         assert!(entry_js.contains("1.0.13"));
 
-        // 4. Explicit uninstall records dismissal so future startups do not reinstall it.
-        registry::uninstall(&dir, "vlx-audit", true).unwrap();
-        let synced4 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
-        assert!(synced4.is_empty());
-        assert!(!registry::load_registry(&dir).unwrap().plugins.contains_key("vlx-audit"));
-
-        // 5. Dev link clears dismissal and is never overwritten by bundled sync.
+        // 5. Dev link overrides bundled sync and is never overwritten.
         let dev_dir = dir.join("dev-audit");
         std::fs::create_dir_all(dev_dir.join("ui")).unwrap();
         std::fs::write(
@@ -1389,14 +1400,13 @@ done
         std::fs::write(dev_dir.join("ui/entry.js"), "export const DEV = true;").unwrap();
         registry::link_dev_dir(&dir, &dev_dir).unwrap();
         write_bundled_zip(&archive, "1.0.14");
-        let synced5 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
-        assert!(synced5.is_empty());
+        let synced4 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
+        assert!(synced4.is_empty());
         assert_eq!(
             registry::load_registry(&dir).unwrap().plugins["vlx-audit"].source,
             PluginSource::Dev
         );
 
-        let _ = ctx;
         let _ = std::fs::remove_dir_all(dir);
     }
 }

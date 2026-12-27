@@ -42,6 +42,7 @@ pub fn run(
                 let source = match p.source {
                     crate::plugins::registry::PluginSource::Installed => "installed",
                     crate::plugins::registry::PluginSource::Dev => "dev",
+                    crate::plugins::registry::PluginSource::Bundled => "builtin",
                 };
                 out.say(&format!(
                     "{}\t{}\t{}\t{}\t{}",

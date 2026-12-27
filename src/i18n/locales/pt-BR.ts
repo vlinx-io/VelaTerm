@@ -3239,6 +3239,7 @@ const ptBR: typeof en = {
   "plugins.devPathPrompt": "Informe o caminho completo de um diretório de plugin local contendo manifest.json:",
   "plugins.empty": "Nenhum plugin instalado ainda. Instale um pacote .vlxplugin ou vincule um diretório local para começar.",
   "plugins.sourceInstalled": "Instalado",
+  "plugins.sourceBuiltin": "Integrado",
   "plugins.sourceDev": "Dev local",
   "plugins.statusRunning": "Em execução",
   "plugins.statusStarting": "Iniciando…",

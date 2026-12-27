@@ -3243,6 +3243,7 @@ const es: typeof en = {
   "plugins.devPathPrompt": "Introduce la ruta completa a una carpeta de complemento local que contenga manifest.json:",
   "plugins.empty": "Aún no hay complementos instalados. Instala un paquete .vlxplugin o vincula una carpeta local para empezar.",
   "plugins.sourceInstalled": "Instalado",
+  "plugins.sourceBuiltin": "Integrado",
   "plugins.sourceDev": "Desarrollo local",
   "plugins.statusRunning": "En ejecución",
   "plugins.statusStarting": "Iniciando…",

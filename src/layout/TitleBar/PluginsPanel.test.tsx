@@ -125,3 +125,21 @@ it("uses shadcn Button variants for plugin card and uninstall confirmation butto
   expect(cancelBtn.getAttribute("data-slot")).toBe("button");
   expect(cancelBtn.getAttribute("data-variant")).toBe("outline");
 });
+
+it("displays bundled built-in plugins with a Built-in badge and hides disable/uninstall controls", async () => {
+  state.plugins = [
+    {
+      ...samplePlugin,
+      id: "vlx-audit",
+      name: "vlx-audit",
+      source: "bundled",
+      builtin: true,
+    },
+  ];
+  render(<PluginsPanel />);
+
+  expect(await screen.findByText("Built-in")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Uninstall" })).toBeNull();
+});

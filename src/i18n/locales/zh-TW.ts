@@ -3163,6 +3163,7 @@ const zhTW: typeof en = {
   "plugins.devPathPrompt": "請輸入包含 manifest.json 的本機外掛目錄完整路徑：",
   "plugins.empty": "尚未安裝任何外掛。請安裝 .vlxplugin 封裝檔或連結本機外掛目錄以開始使用。",
   "plugins.sourceInstalled": "已安裝",
+  "plugins.sourceBuiltin": "內建外掛",
   "plugins.sourceDev": "本機開發",
   "plugins.statusRunning": "執行中",
   "plugins.statusStarting": "啟動中…",

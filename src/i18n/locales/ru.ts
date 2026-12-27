@@ -3250,6 +3250,7 @@ const ru: typeof en = {
   "plugins.devPathPrompt": "Введите полный путь к локальной папке плагина с файлом manifest.json:",
   "plugins.empty": "Плагины ещё не установлены. Установите архив .vlxplugin или подключите локальный каталог плагина.",
   "plugins.sourceInstalled": "Установлен",
+  "plugins.sourceBuiltin": "Встроенный",
   "plugins.sourceDev": "Локальная разработка",
   "plugins.statusRunning": "Работает",
   "plugins.statusStarting": "Запуск…",

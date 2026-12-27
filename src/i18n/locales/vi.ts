@@ -3186,6 +3186,7 @@ const vi: typeof en = {
   "plugins.devPathPrompt": "Nhập đường dẫn đầy đủ đến thư mục plugin cục bộ chứa manifest.json:",
   "plugins.empty": "Chưa có plugin nào được cài đặt. Hãy cài gói .vlxplugin hoặc liên kết thư mục plugin cục bộ để bắt đầu.",
   "plugins.sourceInstalled": "Đã cài đặt",
+  "plugins.sourceBuiltin": "Tích hợp sẵn",
   "plugins.sourceDev": "Phát triển cục bộ",
   "plugins.statusRunning": "Đang chạy",
   "plugins.statusStarting": "Đang khởi động…",

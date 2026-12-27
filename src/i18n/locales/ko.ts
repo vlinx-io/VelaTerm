@@ -3206,6 +3206,7 @@ const ko: typeof en = {
   "plugins.devPathPrompt": "manifest.json이 포함된 로컬 플러그인 디렉터리의 전체 경로를 입력하세요:",
   "plugins.empty": "설치된 플러그인이 없습니다. .vlxplugin 아카이브를 설치하거나 로컬 플러그인 디렉터리를 연결해 시작하세요.",
   "plugins.sourceInstalled": "설치됨",
+  "plugins.sourceBuiltin": "내장 플러그인",
   "plugins.sourceDev": "로컬 개발",
   "plugins.statusRunning": "실행 중",
   "plugins.statusStarting": "시작 중…",
