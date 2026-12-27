@@ -9,7 +9,7 @@ and brings them to your browser and your phone.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Website](https://img.shields.io/badge/Website-velaterm.com-0b7285.svg)](https://velaterm.com)
-[![X](https://img.shields.io/badge/X-@vlinx__soft-000000.svg)](https://x.com/vlinx_soft)
+[![X](https://img.shields.io/badge/X-@velaterm-000000.svg)](https://x.com/velaterm)
 [![YouTube](https://img.shields.io/badge/YouTube-@vlinx__soft-FF0000.svg)](https://www.youtube.com/@vlinx_soft)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2.svg)](https://discord.gg/gaD4NBzggU)
 
@@ -198,7 +198,7 @@ Then start with the [getting started guide](docs/manuals/getting-started_2026070
 
 ## Community
 
-- **[X](https://x.com/vlinx_soft)** — release announcements and short demos.
+- **[X](https://x.com/velaterm)** — release announcements and short demos.
 - **[YouTube](https://www.youtube.com/@vlinx_soft)** — demos and guided tours of the application.
 - **[Discord](https://discord.gg/gaD4NBzggU)** — questions, bug reports and everyday discussion.
 - **[velaterm.com](https://velaterm.com)** — downloads, manuals and the changelog.

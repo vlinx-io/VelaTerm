@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Website](https://img.shields.io/badge/Website-velaterm.com-0b7285.svg)](https://velaterm.com/zh-CN)
 [![Bilibili](https://img.shields.io/badge/Bilibili-VelaTerm-00A1D6.svg)](https://www.bilibili.com/video/BV11oag6dEyt/)
-[![X](https://img.shields.io/badge/X-@vlinx__soft-000000.svg)](https://x.com/vlinx_soft)
+[![X](https://img.shields.io/badge/X-@velaterm-000000.svg)](https://x.com/velaterm)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2.svg)](https://discord.gg/gaD4NBzggU)
 
 <a href="https://www.bilibili.com/video/BV11oag6dEyt/"><img src="docs/assets/velaterm-intro-cover-3a-equation-zh.jpg" alt="Codex 会话管理加 iTerm2 终端分屏，等于智能体开发环境 VelaTerm。点击观看介绍视频。" width="100%"></a>
@@ -177,7 +177,7 @@ brew install --cask velaterm
 ## 社区
 
 - **[哔哩哔哩](https://www.bilibili.com/video/BV11oag6dEyt/)**：产品介绍与演示视频。
-- **[X](https://x.com/vlinx_soft)**：版本发布公告与简短演示。
+- **[X](https://x.com/velaterm)**：版本发布公告与简短演示。
 - **[YouTube](https://www.youtube.com/@vlinx_soft)**：演示视频与功能导览。
 - **[Discord](https://discord.gg/gaD4NBzggU)**：提问、反馈问题与日常交流。
 - **[velaterm.com](https://velaterm.com/zh-CN)**：下载、用户手册与更新日志。
