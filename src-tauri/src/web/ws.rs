@@ -116,8 +116,12 @@ const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3
 /// this 2.5-interval timeout reclaims half-open connections caused by NAT or sleep.
 const LIVENESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(75);
 
-/// Requests one connection may have outstanding. Further frames are not read until a reply is queued, so a
-/// client that floods requests is slowed by TCP backpressure instead of holding unbounded replies in memory.
+/// Maximum unanswered RPC/spawn frames one connection may buffer across both lanes before the socket
+/// read loop applies TCP backpressure. Kept well above normal workspace reconnect bursts so background
+/// traffic never head-of-line blocks later priority frames in `ws_rx`.
+const MAX_INFLIGHT_REQUESTS: usize = 256;
+
+/// Concurrent blocking-pool executions one connection may run for ordinary background RPCs.
 const MAX_PENDING_REPLIES: usize = 32;
 
 /// Dedicated permits for interactive conversation and workspace sync commands so bursts of background
@@ -135,7 +139,6 @@ fn is_priority_invoke(cmd: &str) -> bool {
             | "chat_start"
             | "chat_stop"
             | "chat_stop_previous"
-            | "chat_attach"
             | "chat_row"
             | "chat_detail_read"
             | "list_tree"
@@ -143,6 +146,29 @@ fn is_priority_invoke(cmd: &str) -> bool {
             | "mirror_push"
             | "session_states"
     )
+}
+
+enum FramePermit {
+    #[cfg(test)]
+    Ready(OwnedSemaphorePermit),
+    Queued {
+        inflight: OwnedSemaphorePermit,
+        lane: Arc<Semaphore>,
+    },
+}
+
+async fn acquire_frame_permit(
+    permit: Option<FramePermit>,
+) -> Result<Option<(OwnedSemaphorePermit, Option<OwnedSemaphorePermit>)>, ()> {
+    match permit {
+        None => Ok(None),
+        #[cfg(test)]
+        Some(FramePermit::Ready(ready)) => Ok(Some((ready, None))),
+        Some(FramePermit::Queued { inflight, lane }) => {
+            let exec = lane.acquire_owned().await.map_err(|_| ())?;
+            Ok(Some((exec, Some(inflight))))
+        }
+    }
 }
 
 /// Frames handled synchronously in the read loop (heartbeats, typing, detach) never spawn a blocking
@@ -396,18 +422,18 @@ async fn handle_socket(
         event_ids.push(listen_forward(&ctx.app, name, out_tx.clone()));
     }
 
+    let inflight_requests = Arc::new(Semaphore::new(MAX_INFLIGHT_REQUESTS));
     let pending_replies = Arc::new(Semaphore::new(MAX_PENDING_REPLIES));
     let priority_replies = Arc::new(Semaphore::new(MAX_PRIORITY_REPLIES));
     // Process the plaintext application frame retained during first-frame inspection.
     if let Some(first) = pending_first.take() {
         if let Ok(msg) = serde_json::from_str::<Value>(&first) {
             let permit = match frame_permit_lane(&msg) {
-                Some(true) => match priority_replies.clone().acquire_owned().await {
-                    Ok(p) => Some(p),
-                    Err(_) => return,
-                },
-                Some(false) => match pending_replies.clone().acquire_owned().await {
-                    Ok(p) => Some(p),
+                Some(is_priority) => match inflight_requests.clone().acquire_owned().await {
+                    Ok(inflight) => Some(FramePermit::Queued {
+                        inflight,
+                        lane: if is_priority { priority_replies.clone() } else { pending_replies.clone() },
+                    }),
                     Err(_) => return,
                 },
                 None => None,
@@ -454,12 +480,11 @@ async fn handle_socket(
                         };
                         let Ok(parsed) = serde_json::from_str::<Value>(&plain) else { continue };
                         let permit = match frame_permit_lane(&parsed) {
-                            Some(true) => match priority_replies.clone().acquire_owned().await {
-                                Ok(p) => Some(p),
-                                Err(_) => break,
-                            },
-                            Some(false) => match pending_replies.clone().acquire_owned().await {
-                                Ok(p) => Some(p),
+                            Some(is_priority) => match inflight_requests.clone().acquire_owned().await {
+                                Ok(inflight) => Some(FramePermit::Queued {
+                                    inflight,
+                                    lane: if is_priority { priority_replies.clone() } else { pending_replies.clone() },
+                                }),
                                 Err(_) => break,
                             },
                             None => None,
@@ -503,6 +528,11 @@ async fn handle_socket(
             }
         }
     }
+
+    // Cancel queued tasks still awaiting a lane permit so an abandoned burst never drains into SQLite.
+    pending_replies.close();
+    priority_replies.close();
+    inflight_requests.close();
 
     // Cleanup unregisters listeners and detaches this connection's PTY subscriptions without killing sessions.
     // Detach includes the source ID so a connection that owns terminal sizing releases it and broadcasts
@@ -650,7 +680,7 @@ fn handle_text(
     conn_source: &str,
     out_tx: &outbound::Sender,
     // Held until this frame's reply is queued; see MAX_PENDING_REPLIES / MAX_PRIORITY_REPLIES.
-    permit: Option<OwnedSemaphorePermit>,
+    permit: Option<FramePermit>,
     pty_state: &SharedPtyState,
     listened: &mut HashSet<String>,
     // Per-event dynamic listeners (`chat://event/<sid>`, `translation://session/<sid>`) registered on demand
@@ -726,41 +756,41 @@ fn handle_text(
                     };
                 let _ = out_tx.send(Message::Text(reply.to_string()));
             } else {
-                // Other commands commonly block on SQLite's global lock, subprocesses, or file reads. Move them
-                // to spawn_blocking so one slow request cannot head-of-line block later messages or occupy a Tokio
-                // worker and affect other connections. Replies return asynchronously and match by ID, not order.
+                // Other commands commonly block on SQLite's global lock, subprocesses, or file reads. Acquire
+                // the lane execution permit inside a spawned task so a saturated background lane never parks
+                // `ws_rx` ahead of priority sync frames, then run on `spawn_blocking`.
                 let ctx = ctx.clone();
                 let out_tx = out_tx.clone();
                 let conn_source = conn_source.to_string();
                 let share = share.clone();
                 let queued = std::time::Instant::now();
-                let reply = tokio::task::spawn_blocking(move || {
-                    let _context=crate::diagnostics::Context::enter(trace_request.as_deref());
-                    let _operation=crate::diagnostics::Operation::enter(trace_operation.as_deref());
-                    crate::diagnostics::record("DEBUG", "rpc_queue", serde_json::json!({"command":cmd,"requestId":trace_request,"queueMs":queued.elapsed().as_millis() as u64}));
-                    let started = std::time::Instant::now();
-                    let reply = match dispatch_scoped(&ctx.app, share.as_ref(), &cmd, &args, &conn_source, origin) {
-                        Ok(result) => json!({"t":"reply","id":id,"ok":true,"result":result}),
-                        Err(e) => json!({"t":"reply","id":id,"ok":false,"error":e}),
-                    };
-                    let prepare_ms = started.elapsed().as_millis();
-                    let encoding = std::time::Instant::now();
-                    let mut encoded = reply.to_string();
-                    encoded.shrink_to_fit();
-                    if cmd == "chat_snapshot" {
-                        crate::diagnostics::record("INFO","chat_sync",serde_json::json!({"requestId":trace_request,"prepareMs":prepare_ms as u64,"encodeMs":encoding.elapsed().as_millis() as u64,"bytes":encoded.len(),"success":reply["ok"]}));
-                    }
-                    // Original image reads have their existing explicit five-MiB limit. They use
-                    // a single separately charged slot rather than consuming the control reserve.
-                    let image=cmd=="chat_attachment" && args["purpose"]!="preview";
-                    (Message::Text(encoded),image)
-                });
-                // Replies wait for room rather than failing: the client asked for them, and the burst a
-                // reconnect sends to resynchronize would otherwise close every new connection again.
                 tokio::spawn(async move {
-                    let Ok((message,image))=reply.await else {return};
+                    let Ok(held) = acquire_frame_permit(permit).await else { return };
+                    let Ok((message, image)) = tokio::task::spawn_blocking(move || {
+                        let _context=crate::diagnostics::Context::enter(trace_request.as_deref());
+                        let _operation=crate::diagnostics::Operation::enter(trace_operation.as_deref());
+                        crate::diagnostics::record("DEBUG", "rpc_queue", serde_json::json!({"command":cmd,"requestId":trace_request,"queueMs":queued.elapsed().as_millis() as u64}));
+                        let started = std::time::Instant::now();
+                        let reply = match dispatch_scoped(&ctx.app, share.as_ref(), &cmd, &args, &conn_source, origin) {
+                            Ok(result) => json!({"t":"reply","id":id,"ok":true,"result":result}),
+                            Err(e) => json!({"t":"reply","id":id,"ok":false,"error":e}),
+                        };
+                        let prepare_ms = started.elapsed().as_millis();
+                        let encoding = std::time::Instant::now();
+                        let mut encoded = reply.to_string();
+                        encoded.shrink_to_fit();
+                        if cmd == "chat_snapshot" {
+                            crate::diagnostics::record("INFO","chat_sync",serde_json::json!({"requestId":trace_request,"prepareMs":prepare_ms as u64,"encodeMs":encoding.elapsed().as_millis() as u64,"bytes":encoded.len(),"success":reply["ok"]}));
+                        }
+                        // Original image reads have their existing explicit five-MiB limit. They use
+                        // a single separately charged slot rather than consuming the control reserve.
+                        let image=cmd=="chat_attachment" && args["purpose"]!="preview";
+                        (Message::Text(encoded),image)
+                    }).await else { return };
+                    // Replies wait for room rather than failing: the client asked for them, and the burst a
+                    // reconnect sends to resynchronize would otherwise close every new connection again.
                     let _=if image {out_tx.attachment(message)} else {out_tx.reply(message,REPLY_PATIENCE).await};
-                    drop(permit);
+                    drop(held);
                 });
             }
         }
@@ -827,11 +857,15 @@ fn handle_text(
             let is_headless_server = matches!(ctx.app, crate::host::AppCtx::Headless(_));
             let origin = CallOrigin::for_ws_connection(ctx.mode, full_access_approved, is_headless_server);
             tokio::spawn(async move {
+                let Ok(held) = acquire_frame_permit(permit).await else {
+                    pty_state.lock().unwrap().spawning.remove(&sid);
+                    return;
+                };
                 // An attach replays the session's whole scrollback. Reserve room for it before attaching, so a
                 // reconnect reattaching many busy terminals queues their replays instead of exceeding the budget.
                 let Ok(ticket) = out_tx.replay_ticket(REPLY_PATIENCE).await else {
                     pty_state.lock().unwrap().spawning.remove(&sid);
-                    drop(permit);
+                    drop(held);
                     return;
                 };
                 let _ = tokio::task::spawn_blocking(move || {
@@ -849,7 +883,7 @@ fn handle_text(
                     if state.closed {
                         drop(state);
                         if let Ok(res) = spawned { ctx.app.pty().detach(&ctx.app, &sid, res.sub_id, &conn_source); }
-                        drop(permit);
+                        drop(held);
                         return;
                     }
                     if let Ok(res) = &spawned { state.subs.insert(sid.clone(), res.sub_id); }
@@ -862,7 +896,7 @@ fn handle_text(
                         };
                         let _ = out_tx.send(Message::Text(reply.to_string()));
                     }
-                    drop(permit);
+                    drop(held);
                 }).await;
             });
         }
@@ -1176,7 +1210,7 @@ mod tests {
             frame,
             "ws-test",
             &out_tx,
-            Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),
+            Some(FramePermit::Ready(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap())),
             &pty_state,
             &mut listened,
             &mut chat_listeners,
@@ -1227,7 +1261,7 @@ mod tests {
             crate::db::repo::set_session_engine(&conn,&session.id,"chat").unwrap();session.id};
         for id in [1,2] {
             let frame=json!({"t":"invoke","id":id,"cmd":"translation_session","args":{"sessionId":sid}});
-            handle_text(&ctx,frame,"translation-test",&out_tx,Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),&pty_state,&mut listened,&mut chat_listeners,&mut event_ids,None,false);
+            handle_text(&ctx,frame,"translation-test",&out_tx,Some(FramePermit::Ready(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap())),&pty_state,&mut listened,&mut chat_listeners,&mut event_ids,None,false);
             let message=tokio::time::timeout(std::time::Duration::from_secs(5),out_rx.recv()).await.unwrap().unwrap().message;
             let Message::Text(text)=message else {panic!("expected snapshot reply")};
             let value:Value=serde_json::from_str(&text).unwrap();assert_eq!(value["ok"],true);
@@ -1311,7 +1345,7 @@ mod tests {
             json!({"t":"invoke","id":2,"cmd":"pty_write","args":{"sessionId":"deleted-session","data":"x"}}),
         ];
         for frame in frames {
-            handle_text(&ctx,frame,"ws-test",&out_tx,Some(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),&pty_state,&mut listened,&mut chat_listeners,&mut event_ids,None,false);
+            handle_text(&ctx,frame,"ws-test",&out_tx,Some(FramePermit::Ready(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap())),&pty_state,&mut listened,&mut chat_listeners,&mut event_ids,None,false);
         }
         let spawn=next_reply(&mut out_rx).await;
         assert_eq!(spawn["id"],1);
@@ -1330,8 +1364,68 @@ mod tests {
         assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"pty_resize"})), None);
         assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"chat_snapshot"})), Some(true));
         assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"mirror_get"})), Some(true));
+        assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"chat_attach"})), Some(false));
+        assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"assist_pending"})), Some(false));
         assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"process_stats"})), Some(false));
         assert_eq!(frame_permit_lane(&json!({"t":"invoke","cmd":"agent_turn_stats"})), Some(false));
+    }
+
+    #[tokio::test]
+    async fn saturated_background_lane_does_not_block_priority_chat_snapshot() {
+        let ctx = test_ctx(ServeMode::LoopbackHttp);
+        let sid = {
+            let conn = ctx.app.db().conn.lock().unwrap();
+            let project = crate::db::repo::create_virtual_project(&conn, "Priority lane").unwrap();
+            let group = crate::db::repo::create_group(&conn, &project.id, None, "Default").unwrap();
+            let session = crate::db::repo::create_session(
+                &conn, &project.id, Some(&group.id), "Antigravity chat", SessionKind::Antigravity, None, None, None, None, None,
+            ).unwrap();
+            crate::db::repo::set_session_engine(&conn, &session.id, "chat").unwrap();
+            session.id
+        };
+        let (out_tx, mut out_rx) = outbound::channel();
+        let pty_state = SharedPtyState::default();
+        let mut listened = HashSet::new();
+        let mut chat_listeners = HashMap::new();
+        let mut event_ids = Vec::new();
+        let inflight = Arc::new(Semaphore::new(MAX_INFLIGHT_REQUESTS));
+        let background = Arc::new(Semaphore::new(0));
+        let priority = Arc::new(Semaphore::new(MAX_PRIORITY_REPLIES));
+
+        // Queue several background RPCs behind a completely saturated background semaphore.
+        for id in 1..=5 {
+            let frame = json!({"t": "invoke", "id": id, "cmd": "assist_pending", "args": {"sessionId": sid}});
+            let permit = FramePermit::Queued {
+                inflight: inflight.clone().try_acquire_owned().unwrap(),
+                lane: background.clone(),
+            };
+            handle_text(&ctx, frame, "ws-test", &out_tx, Some(permit), &pty_state, &mut listened, &mut chat_listeners, &mut event_ids, None, false);
+        }
+
+        // A priority `chat_snapshot` arriving right after them must still overtake and answer immediately.
+        let snap_frame = json!({"t": "invoke", "id": 99, "cmd": "chat_snapshot", "args": {"sessionId": sid, "preferBounded": true}});
+        let snap_permit = FramePermit::Queued {
+            inflight: inflight.clone().try_acquire_owned().unwrap(),
+            lane: priority.clone(),
+        };
+        handle_text(&ctx, snap_frame, "ws-test", &out_tx, Some(snap_permit), &pty_state, &mut listened, &mut chat_listeners, &mut event_ids, None, false);
+
+        let first = next_reply(&mut out_rx).await;
+        assert_eq!(first["id"], json!(99));
+        assert_eq!(first["ok"], json!(true));
+
+        // Releasing background permits then lets the queued background RPCs finish cleanly.
+        background.add_permits(5);
+        let mut completed = Vec::new();
+        for _ in 0..5 {
+            let reply = next_reply(&mut out_rx).await;
+            assert_eq!(reply["ok"], json!(true));
+            completed.push(reply["id"].as_i64().unwrap());
+        }
+        completed.sort();
+        assert_eq!(completed, vec![1, 2, 3, 4, 5]);
+        for id in event_ids { ctx.app.unlisten(id); }
+        for (_, id) in chat_listeners { ctx.app.unlisten(id); }
     }
 
     /// Token-authenticated plaintext connections (Electron sidecar, SSH tunnel, WSL, dev:web) must emit

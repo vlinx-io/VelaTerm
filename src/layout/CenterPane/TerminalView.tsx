@@ -108,7 +108,7 @@ export const TerminalView = memo(function TerminalView({
   // terminal being left and the terminal being entered; other mounted background terminals remain untouched.
   const isActive = useTermStore((s) => s.activeSessionId === session.id);
   const isAgent = session.kind !== "terminal";
-  const branch = useGitBranch(cwd ?? null);
+  const branch = useGitBranch(hidden ? null : (cwd ?? null));
   // Poll for the installation path during one-click install. Keep this on TerminalView because the card unmounts when hidden.
   useAgentInstallLocator(session);
 

@@ -858,3 +858,62 @@ fn new_session_creates_ai_and_terminal_sessions_directly_on_host() {
     assert_eq!(term.group_id.as_deref(), applied["actions"][0]["createdId"].as_str());
     crate::agent::chat::engine::stop_all_test_peers(&fixture.app);
 }
+
+#[test]
+fn legacy_assist_plans_migrate_open_session_index_and_skip_settled_rows() {
+    let dir = std::env::temp_dir().join(format!("vlx-assist-migrate-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("legacy.db");
+    {
+        let raw = rusqlite::Connection::open(&db_path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE assist_plans (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, value TEXT NOT NULL);",
+        ).unwrap();
+        let open_plan = json!({
+            "id": "plan-open",
+            "createdAt": 10,
+            "summary": "Waiting request",
+            "source": {"sessionId": "s-target", "sessionName": "Target", "agent": "antigravity"},
+            "actions": [{"domain": "settings", "kind": "openSettings", "page": "terminal", "status": "pending", "backend": false}],
+        });
+        let settled_plan = json!({
+            "id": "plan-done",
+            "createdAt": 9,
+            "summary": "Completed request",
+            "source": {"sessionId": "s-target", "sessionName": "Target", "agent": "antigravity"},
+            "actions": [{"domain": "settings", "kind": "openSettings", "page": "terminal", "status": "done", "backend": false}],
+        });
+        raw.execute("INSERT INTO assist_plans(id, created_at, value) VALUES(?1, ?2, ?3)", rusqlite::params!["plan-open", 10, open_plan.to_string()]).unwrap();
+        raw.execute("INSERT INTO assist_plans(id, created_at, value) VALUES(?1, ?2, ?3)", rusqlite::params!["plan-done", 9, settled_plan.to_string()]).unwrap();
+    }
+
+    let db = crate::db::Db::open(&db_path).unwrap();
+    let host = Arc::new(HeadlessHost::new(dir.clone(), db));
+    let app = AppCtx::Headless(host);
+    {
+        let conn = app.db().conn.lock().unwrap();
+        let explain: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT value FROM assist_plans WHERE has_open = 1 AND session_id = ?1 ORDER BY created_at, rowid",
+                ["s-target"],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(explain.contains("idx_assist_plans_open_session"), "expected index scan, got: {explain}");
+    }
+
+    let waiting = dispatch(&app, "assist_pending", &json!({"sessionId": "s-target"}), CallOrigin::Local).unwrap();
+    assert_eq!(waiting.as_array().unwrap().len(), 1);
+    assert_eq!(waiting[0]["id"], "plan-open");
+    assert_eq!(dispatch(&app, "assist_pending", &json!({"sessionId": "s-other"}), CallOrigin::Local).unwrap(), json!([]));
+
+    dispatch(&app, "assist_mark", &json!({"id": "plan-open", "index": 0, "status": "dismissed"}), CallOrigin::Local).unwrap();
+    assert_eq!(dispatch(&app, "assist_pending", &json!({"sessionId": "s-target"}), CallOrigin::Local).unwrap(), json!([]));
+    let has_open: i64 = app.db().conn.lock().unwrap()
+        .query_row("SELECT has_open FROM assist_plans WHERE id = 'plan-open'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(has_open, 0);
+
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}

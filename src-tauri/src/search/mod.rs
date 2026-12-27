@@ -113,21 +113,77 @@ fn limit_chars(s: &str) -> String {
     }
 }
 
-/// Bring one session's search rows up to date after a turn or process stops, in the background.
+struct QuietReindexQueue {
+    items: std::collections::VecDeque<(AppCtx, std::path::PathBuf, String)>,
+    pending: std::collections::HashSet<(std::path::PathBuf, String)>,
+}
+
+fn quiet_reindex_queue() -> &'static (std::sync::Mutex<QuietReindexQueue>, std::sync::Condvar) {
+    static WORKER: std::sync::OnceLock<(std::sync::Mutex<QuietReindexQueue>, std::sync::Condvar)> =
+        std::sync::OnceLock::new();
+    WORKER.get_or_init(|| {
+        let pair = (
+            std::sync::Mutex::new(QuietReindexQueue {
+                items: std::collections::VecDeque::new(),
+                pending: std::collections::HashSet::new(),
+            }),
+            std::sync::Condvar::new(),
+        );
+        std::thread::spawn(|| {
+            let (lock, cvar) = quiet_reindex_queue();
+            loop {
+                let (app, id) = {
+                    let mut guard = lock.lock().unwrap();
+                    while guard.items.is_empty() {
+                        guard = cvar.wait(guard).unwrap();
+                    }
+                    let (app, dir, id) = guard.items.pop_front().unwrap();
+                    // Remove before indexing so another turn ending mid-refresh schedules one follow-up pass.
+                    guard.pending.remove(&(dir, id.clone()));
+                    (app, id)
+                };
+                reindex_one_quiet(&app, &id);
+            }
+        });
+        pair
+    })
+}
+
+fn reindex_one_quiet(app: &AppCtx, id: &str) {
+    let session = {
+        let conn = app.db().conn.lock().unwrap();
+        let has_file_db = conn.path().is_some_and(|path| !path.is_empty());
+        if !has_file_db {
+            return;
+        }
+        repo::get_session(&conn, id).ok().flatten().map(|session| corpus::Session {
+            id: session.id,
+            project_id: session.project_id,
+            name: session.name,
+            kind: session.kind,
+            native: session.agent_session_id.or(session.legacy_agent_session_id),
+            archived: session.archived_at.is_some(),
+        })
+    };
+    let Some(session) = session else { return };
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Ok(conn) = corpus::open_unattached(app) {
+        let _ = corpus::refresh_session(app, &conn, &session, &cancel);
+    }
+}
+
+/// Bring one session's search rows up to date after a turn or process stops, serialized and deduplicated
+/// on a single background worker so bursts of finishing agents never spawn unbounded threads or hold
+/// attached read handles against `vlx-term.db`.
 pub fn reindex_session_quiet(app: &AppCtx, session_id: &str) {
-    let has_file_db=app.db().conn.lock().unwrap().path().is_some_and(|path|!path.is_empty());
-    if !has_file_db {return;}
-    let app=app.clone();let id=session_id.to_owned();
-    std::thread::spawn(move || {
-        let session={
-            let conn=app.db().conn.lock().unwrap();
-            repo::get_session(&conn,&id).ok().flatten().map(|session|corpus::Session {id:session.id,project_id:session.project_id,name:session.name,kind:session.kind,
-                native:session.agent_session_id.or(session.legacy_agent_session_id),archived:session.archived_at.is_some()})
-        };
-        let Some(session)=session else {return;};
-        let cancel=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        if let Ok(conn)=corpus::open(&app) {let _=corpus::refresh_session(&app,&conn,&session,&cancel);}
-    });
+    let Ok(dir) = app.data_dir() else { return };
+    let key = (dir.clone(), session_id.to_owned());
+    let (lock, cvar) = quiet_reindex_queue();
+    let mut guard = lock.lock().unwrap();
+    if guard.pending.insert(key) {
+        guard.items.push_back((app.clone(), dir, session_id.to_owned()));
+        cvar.notify_one();
+    }
 }
 
 /// After startup: remove the business database's old search tables once, remove earlier index files the
@@ -150,7 +206,7 @@ pub fn warm_index(app: AppCtx) {
 fn catch_up(app: &AppCtx,background: &corpus::Background) {
     let cancel=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let started=std::time::Instant::now();let (mut indexed,mut skipped,mut pressure)=(0u64,0u64,0u32);
-    let Ok(conn)=corpus::open(app) else {return;};
+    let Ok(conn)=corpus::open_unattached(app) else {return;};
     let mut after:Option<String>=None;let mut complete=true;
     'sessions: loop {
         let Ok(sessions)=corpus::sessions(app,after.as_deref()) else {complete=false;break;};
@@ -180,7 +236,9 @@ fn catch_up(app: &AppCtx,background: &corpus::Background) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
-    let _=corpus::prune(&conn);
+    if corpus::attach_app(app,&conn).is_ok() {
+        let _=corpus::prune(&conn);
+    }
     if indexed>0 {let _=corpus::optimize(&conn);}
     // Only a pass that reached every session retires the earlier index files.
     if complete {let _=corpus::mark_built(app,&conn);}
@@ -642,5 +700,34 @@ mod tests {
         let underscore = search(&db, "ssr_rnd@ssrinc.co.kr", SearchScope::Live);
         assert_eq!(underscore.len(), 1);
         assert_eq!(underscore[0].matches[0].matched, vec!["ssr_rnd@ssrinc.co.kr".to_string()]);
+    }
+
+    #[test]
+    fn reindex_session_quiet_coalesces_bursts_and_indexes_without_app_attach() {
+        let db = Fixture::new();
+        std::fs::create_dir_all(db.path.join("recordings")).unwrap();
+        insert_session(&db, "agy-quiet", "Quiet reindex", "antigravity");
+        std::fs::write(db.path.join("recordings/agy-quiet.log"), "antigravity_quiet_burst_token\n").unwrap();
+
+        let conn_unattached = corpus::open_unattached(&db.app).unwrap();
+        let has_app: bool = conn_unattached
+            .query_row("SELECT EXISTS(SELECT 1 FROM pragma_database_list WHERE name = 'app')", [], |r| r.get(0))
+            .unwrap();
+        assert!(!has_app, "writer connections must not hold the business database attached");
+        drop(conn_unattached);
+
+        for _ in 0..16 {
+            reindex_session_quiet(&db.app, "agy-quiet");
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let hits = search(&db, "antigravity_quiet_burst_token", SearchScope::Live);
+            if !hits.is_empty() {
+                assert_eq!(hits[0].session_id, "agy-quiet");
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for background quiet reindex");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }

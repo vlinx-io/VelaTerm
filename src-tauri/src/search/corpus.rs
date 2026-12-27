@@ -86,8 +86,10 @@ fn read_only_uri(path:&str) -> String {
     uri.push_str("?mode=ro");uri
 }
 
-/// Open the index with the business database attached as `app`, rebuilding it when its version changed.
-pub(super) fn open(app:&AppCtx) -> Result<Connection,String> {
+/// Open the index without attaching the business database. Writers that only touch `corpus_state`,
+/// `session_fts`, and `session_words` use this so background indexing never holds read handles on
+/// `vlx-term.db` or contends on its mutex.
+pub(super) fn open_unattached(app:&AppCtx) -> Result<Connection,String> {
     let file=path(&app.data_dir()?);
     std::fs::create_dir_all(file.parent().unwrap()).map_err(|_|"storage_pressure: the search index directory is unavailable")?;
     let conn=Connection::open(&file).map_err(sql)?;
@@ -104,9 +106,21 @@ pub(super) fn open(app:&AppCtx) -> Result<Connection,String> {
     }
     // Files from before the completion marker gain it here.
     conn.execute_batch("CREATE TABLE IF NOT EXISTS corpus_built(at INTEGER NOT NULL);").map_err(sql)?;
+    Ok(conn)
+}
+
+/// Attach the business database read-only as `app` for ranking queries and deleted-session pruning.
+pub(super) fn attach_app(app:&AppCtx,conn:&Connection) -> Result<(),String> {
     let main=app.db().conn.lock().unwrap().path().map(str::to_owned).filter(|path|!path.is_empty())
         .ok_or("Search requires a file-backed application database")?;
     conn.execute("ATTACH DATABASE ?1 AS app",[read_only_uri(&main)]).map_err(sql)?;
+    Ok(())
+}
+
+/// Open the index with the business database attached as `app`, rebuilding it when its version changed.
+pub(super) fn open(app:&AppCtx) -> Result<Connection,String> {
+    let conn=open_unattached(app)?;
+    attach_app(app,&conn)?;
     Ok(conn)
 }
 
@@ -521,7 +535,7 @@ pub(super) fn prune(conn:&Connection) -> Result<(),String> {
 /// Delete removed sessions' rows right away rather than at the next prune.
 pub fn drop_sessions(app:&AppCtx,ids:&[String]) -> Result<(),String> {
     if ids.is_empty() || !path(&app.data_dir()?).is_file() {return Ok(());}
-    let conn=open(app)?;conn.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
+    let conn=open_unattached(app)?;conn.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
     let result=ids.iter().try_for_each(|id| {
         delete_rows(&conn,id,None)?;conn.execute("DELETE FROM corpus_state WHERE session_id=?1",[id]).map(|_|()).map_err(sql)
     });

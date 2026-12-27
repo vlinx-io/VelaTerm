@@ -27,7 +27,17 @@ use crate::web::dispatch::CallOrigin;
 
 type Result<T> = std::result::Result<T, String>;
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS assist_plans (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, value TEXT NOT NULL);";
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS assist_plans (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    value TEXT NOT NULL,
+    session_id TEXT NOT NULL DEFAULT '',
+    has_open INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_assist_plans_open_session
+    ON assist_plans(has_open, session_id, created_at);
+";
 const RETAINED: usize = 200;
 /// One request may reorganize a large project, e.g. renaming and moving every session in it.
 const MAX_ACTIONS: usize = 500;
@@ -138,18 +148,89 @@ static PLANS: Mutex<()> = Mutex::new(());
 
 fn plans_lock() -> Result<std::sync::MutexGuard<'static, ()>> { PLANS.lock().map_err(|_| "App requests are unavailable".to_string()) }
 
+fn plan_session_id(plan: &Value) -> &str {
+    plan["source"]["sessionId"].as_str().unwrap_or_default()
+}
+
+fn plan_has_open(plan: &Value) -> i64 {
+    i64::from(plan["actions"].as_array().is_some_and(|actions| actions.iter().any(open)))
+}
+
+/// Initializes `assist_plans` and migrates older three-column tables so `assist_pending` can answer
+/// via `(has_open, session_id)` without scanning or parsing settled historical payloads.
+pub fn init(conn: &rusqlite::Connection) -> Result<()> {
+    if !crate::db::table_exists(conn, "assist_plans") {
+        conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let mut needs_backfill = false;
+    if !crate::db::column_exists(conn, "assist_plans", "session_id") {
+        conn.execute("ALTER TABLE assist_plans ADD COLUMN session_id TEXT NOT NULL DEFAULT ''", [])
+            .map_err(|e| e.to_string())?;
+        needs_backfill = true;
+    }
+    if !crate::db::column_exists(conn, "assist_plans", "has_open") {
+        conn.execute("ALTER TABLE assist_plans ADD COLUMN has_open INTEGER NOT NULL DEFAULT 0", [])
+            .map_err(|e| e.to_string())?;
+        needs_backfill = true;
+    }
+    if needs_backfill {
+        let existing = {
+            let mut stmt = conn.prepare("SELECT id, value FROM assist_plans").map_err(|e| e.to_string())?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|e| e.to_string())?;
+            rows.filter_map(std::result::Result::ok).collect::<Vec<_>>()
+        };
+        conn.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+        let backfill = (|| -> Result<()> {
+            let mut update = conn
+                .prepare("UPDATE assist_plans SET session_id = ?1, has_open = ?2 WHERE id = ?3")
+                .map_err(|e| e.to_string())?;
+            for (id, raw) in existing {
+                if let Ok(plan) = serde_json::from_str::<Value>(&raw) {
+                    update
+                        .execute(rusqlite::params![plan_session_id(&plan), plan_has_open(&plan), id])
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(())
+        })();
+        match backfill {
+            Ok(()) => conn.execute_batch("COMMIT").map_err(|e| e.to_string())?,
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(err);
+            }
+        }
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_assist_plans_open_session
+             ON assist_plans(has_open, session_id, created_at);",
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn load(app: &AppCtx, id: &str) -> Result<Value> {
     let conn = app.db().conn.lock().map_err(|e| e.to_string())?;
-    conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
     let value: Option<String> = conn.query_row("SELECT value FROM assist_plans WHERE id=?1", [id], |r| r.get(0)).ok();
     serde_json::from_str(&value.ok_or("This request is no longer available. Ask the agent to submit it again.")?).map_err(|e| e.to_string())
 }
 
 fn store(app: &AppCtx, plan: &Value) -> Result<()> {
     let conn = app.db().conn.lock().map_err(|e| e.to_string())?;
-    conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
-    conn.execute("INSERT INTO assist_plans(id,created_at,value) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
-        rusqlite::params![required(plan, "id")?, plan["createdAt"].as_u64().unwrap_or_else(now) as i64, plan.to_string()]).map_err(|e| e.to_string())?;
+    let session_id = plan_session_id(plan);
+    let has_open = plan_has_open(plan);
+    conn.execute(
+        "INSERT INTO assist_plans(id,created_at,value,session_id,has_open) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(id) DO UPDATE SET value=excluded.value, session_id=excluded.session_id, has_open=excluded.has_open",
+        rusqlite::params![
+            required(plan, "id")?,
+            plan["createdAt"].as_u64().unwrap_or_else(now) as i64,
+            plan.to_string(),
+            session_id,
+            has_open,
+        ],
+    ).map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM assist_plans WHERE id NOT IN (SELECT id FROM assist_plans ORDER BY created_at DESC, rowid DESC LIMIT ?1)", [RETAINED as i64]).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -359,10 +440,14 @@ fn open(action: &Value) -> bool { matches!(action["status"].as_str(), Some("pend
 fn pending(app: &AppCtx, session_id: &str) -> Result<Value> {
     let rows = {
         let conn = app.db().conn.lock().map_err(|e| e.to_string())?;
-        conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
-        let mut statement = conn.prepare("SELECT value FROM assist_plans ORDER BY created_at, rowid").map_err(|e| e.to_string())?;
-        let rows = statement.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?
-            .filter_map(std::result::Result::ok).collect::<Vec<_>>();
+        let mut statement = conn
+            .prepare("SELECT value FROM assist_plans WHERE has_open = 1 AND session_id = ?1 ORDER BY created_at, rowid")
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map([session_id], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .filter_map(std::result::Result::ok)
+            .collect::<Vec<_>>();
         rows
     };
     Ok(Value::Array(rows.iter().filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
@@ -392,7 +477,7 @@ fn outcome_of(plan: &Value) -> Value {
 
 /// For `vapp status`: each action's state, settled once none is waiting for the user.
 pub(crate) fn outcome(app: &AppCtx, id: &str) -> Result<Value> {
-    let plan = { let _guard = plans_lock()?; load(app, id)? };
+    let plan = load(app, id)?;
     Ok(outcome_of(&plan))
 }
 
@@ -553,8 +638,8 @@ fn mark(app: &AppCtx, args: &Value) -> Result<Value> {
 
 pub fn dispatch(app: &AppCtx, cmd: &str, args: &Value, origin: CallOrigin) -> Result<Value> {
     match cmd {
-        "assist_get" => { let _guard = plans_lock()?; load(app, required(args, "id")?) }
-        "assist_pending" => { let _guard = plans_lock()?; pending(app, required(args, "sessionId")?) }
+        "assist_get" => load(app, required(args, "id")?),
+        "assist_pending" => pending(app, required(args, "sessionId")?),
         "assist_run" => run(app, args, origin),
         "assist_claim" => claim(app, args),
         "assist_mark" => mark(app, args),

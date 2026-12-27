@@ -59,6 +59,7 @@ impl Db {
         crate::knowledge::init(&conn)?;
         crate::security::init(&conn)?;
         crate::scheduler::init(&conn)?;
+        crate::assist::init(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             memory_worker: std::sync::atomic::AtomicBool::new(false),
@@ -358,7 +359,7 @@ fn migrate_project_folders(conn: &Connection) -> Result<(), String> {
 }
 
 /// Whether a table already has a column, based on PRAGMA table_info.
-fn column_exists(conn: &Connection, table: &str, column: &str) -> bool {
+pub(crate) fn column_exists(conn: &Connection, table: &str, column: &str) -> bool {
     let sql = format!("PRAGMA table_info({table})");
     let Ok(mut stmt) = conn.prepare(&sql) else {
         return false;

@@ -96,7 +96,7 @@ pub fn page_window(app:&AppCtx,id:&str,after:Option<u64>,before:Option<u64>,limi
     } else {let from=after.unwrap_or(0);visible.iter().filter(|(position,_)|*position>from).take(limit).collect()};
     let mut hits=Vec::new();let mut bytes=2048;let mut last=None;
     if let Some(query)=&ready.query {
-        let conn=corpus::open(app)?;corpus::attach_earlier(app,&conn)?;
+        let conn=corpus::open_unattached(app)?;corpus::attach_earlier(app,&conn)?;
         for (position,ranked) in &selected {
             let Some(hit)=corpus::hit(&conn,query,ranked,&ready.names)? else {continue;};
             let value=serde_json::to_value(&hit).map_err(|e|e.to_string())?;let size=value.to_string().len();

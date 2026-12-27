@@ -3257,7 +3257,14 @@ it("defers chat_snapshot, chat_models, translation_session, and agent_permission
   const view = render(<ChatPane {...props} hidden={true} />);
   await Promise.resolve();
   await Promise.resolve();
-  const deferredCommands = ["chat_snapshot", "chat_models", "translation_session", "agent_permission_catalog"];
+  const deferredCommands = [
+    "chat_snapshot",
+    "chat_models",
+    "translation_session",
+    "agent_permission_catalog",
+    "assist_pending",
+    "chat_attach",
+  ];
   expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => deferredCommands.includes(cmd))).toEqual([]);
 
   view.rerender(<ChatPane {...props} hidden={false} focused={true} />);

@@ -327,6 +327,7 @@ export function ChatPane({
       setPlannerTargetId(null);
       return;
     }
+    if (hidden) return;
     let cancelled = false;
     planExecuteInfo(session.id)
       .then((res) => {
@@ -340,7 +341,7 @@ export function ChatPane({
     return () => {
       cancelled = true;
     };
-  }, [session.id, isOrchestratedExecutor]);
+  }, [session.id, isOrchestratedExecutor, hidden]);
   const resolvedPlannerId = plannerTargetId ?? session.parentSessionId ?? null;
   const searchOpen = useTermStore((s) => s.searchOpen);
   const closeSearch = useTermStore((s) => s.closeSearch);
@@ -1877,13 +1878,27 @@ export function ChatPane({
   // Tell the backend when a view holds this conversation and when it lets go. A pane is unmounted only
   // when its session leaves every tab's layout — a background tab keeps it mounted — so letting go
   // means the view was closed. The agent process then ends once it is idle; the conversation stays, and
-  // the next message sent starts the agent again where it left off. A pane mounted while a turn still
-  // runs cancels the release that a closed one asked for.
+  // the next message sent starts the agent again where it left off. Idle background tabs defer their
+  // initial attach until shown (or while actively running) so mirroring dozens of tabs never floods the
+  // socket on connect; once attached, switching away keeps the hold until unmount.
+  const attachedSessionRef = useRef<string | null>(null);
+  const runtimeRunning = useTermStore((s) => s.runtimes[session.id]?.status === "running");
   useEffect(() => {
     if (historyOnly) return;
-    void chatAttach(session.id).catch(() => {});
+    if (hidden && !runtimeRunning && attachedSessionRef.current !== session.id) return;
+    if (attachedSessionRef.current !== session.id) {
+      attachedSessionRef.current = session.id;
+      void chatAttach(session.id).catch(() => {});
+    }
+  }, [session.id, historyOnly, hidden, runtimeRunning]);
+  useEffect(() => {
+    if (historyOnly) return;
+    const sid = session.id;
     return () => {
-      void chatDetach(session.id).catch(() => {});
+      if (attachedSessionRef.current === sid) {
+        attachedSessionRef.current = null;
+      }
+      void chatDetach(sid).catch(() => {});
     };
   }, [session.id, historyOnly]);
 
@@ -3988,7 +4003,7 @@ export function ChatPane({
             </div>
           )}
           {/* App actions the agent asked for with vapp wait here for the user, like permission requests. */}
-          {!readOnly && !isShareSurface && <AssistRequests sessionId={session.id} className="sv-permissions" />}
+          {!hidden && !readOnly && !isShareSurface && <AssistRequests sessionId={session.id} className="sv-permissions" />}
 
           {pendingRewind ? (
             <div className="sv-rewind-confirm-wrap">
