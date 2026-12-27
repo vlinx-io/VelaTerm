@@ -44,8 +44,6 @@ import { ExportProgressDialog } from "./ExportProgressDialog";
 import { wsClient } from "./ipc/wsClient";
 import { startUpdateSchedule, useUpdateState } from "./ipc/updater";
 import { env, platform } from "./platform";
-import { ConnectionBanner } from "./remote/ConnectionBanner";
-import { RemoteCloseModal } from "./remote/RemoteCloseModal";
 import { portsSupported, resolveRemoteUrlWithAutoForward } from "./remote/ports/portsClient";
 import { ProjectDialogRoutes } from "./remote/ProjectDialogRoutes";
 import { AssistRequestListener } from "./layout/Assist/AssistRequests";
@@ -393,7 +391,6 @@ function App() {
         {!isShareSurface && <OrchestrationInfoModal />}
       </Suspense>
       <QuitConfirmModal />
-      <RemoteCloseModal />
       <Suspense fallback={null}>
         <MergeModal />
       </Suspense>
@@ -401,7 +398,6 @@ function App() {
       <NotifyGuideModal />
       <UpdateModalGate />
       {!isShareSurface && <VelaSkillsModal />}
-      <ConnectionBanner />
       <ErrorLogModal />
       <NotificationsManager />
       {!isShareSurface && <GlobalSearchGate />}

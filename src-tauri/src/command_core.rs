@@ -1300,11 +1300,12 @@ pub fn ssh_connect_prepare(
         res.session.clone(),
         identifier,
         res.local_port,
-        move |state| {
-            watch_ctx.emit(
-                "ssh://tunnel-state",
-                serde_json::json!({ "session": session_tun, "state": state }),
-            );
+        move |state, password| {
+            let mut payload = serde_json::json!({ "session": session_tun, "state": state });
+            if let Some(pw) = password {
+                payload["password"] = serde_json::Value::String(pw.to_string());
+            }
+            watch_ctx.emit("ssh://tunnel-state", payload);
         },
         move |snapshot| {
             ports_ctx.emit(

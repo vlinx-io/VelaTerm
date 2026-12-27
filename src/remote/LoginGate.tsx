@@ -16,7 +16,14 @@ import { useT } from "../i18n";
 import { recordRequestError } from "../ipc/reqLog";
 import { apiUrl, isShareSurface } from "../ipc/shareBase";
 import { remoteText } from "../sharing/remoteApi";
-import { isTauri } from "../ipc/transport";
+import {
+  emitNative,
+  isRemoteWindow,
+  isTauri,
+  listenNative,
+  remoteConnectionKind,
+  remoteSshSession,
+} from "../ipc/transport";
 import { wsClient } from "../ipc/wsClient";
 import { isMobileView } from "../mobile/detect";
 import { Alert } from "../components/ui/alert";
@@ -109,15 +116,84 @@ export function LoginGate({ children }: { children: ReactNode }) {
       void persistPassword(value);
     });
   }, []);
-  // Refs expose current relogin state to the mount-time onAuthLost callback: passwordRef tracks the
-  // injected or submitted password, reloginBusy prevents concurrent attempts, and reloginRejected
-  // suppresses retries after explicit rejection until a manual login succeeds.
+  // Refs expose current relogin state to mount-time listeners: passwordRef tracks the injected or
+  // submitted password, phaseRef lets tunnel credential updates avoid duplicate logins when App is
+  // already mounted, reloginBusy prevents concurrent attempts, reloginRejected suppresses retries
+  // after explicit rejection until new credentials arrive, and sshReconnectRequested prevents
+  // looping host tunnel-refresh kicks when credentials are rejected.
   const passwordRef = useRef("");
+  const phaseRef = useRef<Phase>(phase);
   const reloginBusy = useRef(false);
   const reloginRejected = useRef(false);
+  const sshReconnectRequested = useRef(false);
   useEffect(() => {
     passwordRef.current = password;
   }, [password]);
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+
+  // Ask the desktop host to re-read remote credentials (run.json / vlx-local-link.json) and rebuild
+  // the SSH tunnel when a previously injected password is rejected after a remote server restart.
+  const requestSshCredentialRefresh = (force = false) => {
+    if (!isRemoteWindow || !remoteSshSession || remoteConnectionKind !== "ssh") return;
+    if (!force && sshReconnectRequested.current) return;
+    sshReconnectRequested.current = true;
+    void emitNative("vlx://ssh-reconnect", { session: remoteSshSession }).catch(() => {});
+  };
+
+  // Receive fresh SSH service passwords delivered after tunnel rebuilds or in-place server restarts.
+  // When stuck on the login screen (where ConnectionBanner's socket reauth is not active), exchange
+  // the fresh password for a session token and return straight to the application.
+  useEffect(() => {
+    if (isTauri || !isRemoteWindow || !remoteSshSession || remoteConnectionKind !== "ssh") return;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void listenNative<{ session: string; state: string; password?: string }>(
+      "ssh://tunnel-state",
+      (payload) => {
+        if (payload.session !== remoteSshSession || payload.state !== "up" || !payload.password) return;
+        const freshPw = payload.password;
+        (window as unknown as { __VLX_AUTOLOGIN__?: { password?: string } }).__VLX_AUTOLOGIN__ = {
+          password: freshPw,
+        };
+        passwordRef.current = freshPw;
+        setPassword(freshPw);
+        setError("");
+        reloginRejected.current = false;
+        sshReconnectRequested.current = false;
+        // When already mounted, ConnectionBanner performs wsClient.reauthenticateWithPassword.
+        if (phaseRef.current === "ready" || reloginBusy.current) return;
+        reloginBusy.current = true;
+        void (async () => {
+          try {
+            const r = await fetch(apiUrl("/api/login"), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ password: freshPw }),
+            });
+            if (r.ok && (await captureSessionToken(r))) {
+              wsClient.forceReconnect();
+              setPhase("ready");
+            }
+          } catch {
+            /* Stay on the login screen; reconnect backoff or manual retry can recover. */
+          } finally {
+            reloginBusy.current = false;
+          }
+        })();
+      },
+    )
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Handle lost credentials or E2EE authentication failure in three ways. E2EE `e2ee_error` cannot
   // distinguish a bad password, expired pairing token, or disabled device, so show a terminal message
@@ -154,6 +230,7 @@ export function LoginGate({ children }: { children: ReactNode }) {
               body: JSON.stringify({ password: pw }),
             });
             if (r.ok && (await captureSessionToken(r))) {
+              sshReconnectRequested.current = false;
               wsClient.reconnectNow();
               setPhase("ready");
               return;
@@ -163,8 +240,10 @@ export function LoginGate({ children }: { children: ReactNode }) {
               // and do NOT latch reloginRejected, so a later attempt can succeed after it expires.
               setError(t("login.rateLimited"));
             } else {
-              // Explicit rejection usually means the server restarted with another password; stop retrying.
+              // Explicit rejection usually means the server restarted with another password; stop
+              // retrying the stale credential and ask the SSH host once for fresh credentials.
               reloginRejected.current = true;
+              requestSshCredentialRefresh();
             }
           } catch {
             /* Let reconnect backoff handle network failure; recovery will invoke onAuthLost again. */
@@ -251,7 +330,10 @@ export function LoginGate({ children }: { children: ReactNode }) {
         });
         if (r.ok && (await captureSessionToken(r))) {
           reloginRejected.current = false;
+          sshReconnectRequested.current = false;
           setPhase("ready");
+        } else if (r.status !== 429) {
+          requestSshCredentialRefresh();
         }
       } catch {
         /* Stay on the password page for manual recovery when automatic login fails. */
@@ -283,13 +365,17 @@ export function LoginGate({ children }: { children: ReactNode }) {
       if (r.ok) {
         if (await captureSessionToken(r)) {
           reloginRejected.current = false;
+          sshReconnectRequested.current = false;
           if (native) await persistPassword(remember ? password : "");
           setPhase("ready");
         } else setError(t("login.failed"));
       } else if (r.status === 429) {
         // Rate-limited by the backend after repeated failures; "wrong password" would mislead here.
         setError(t("login.rateLimited"));
-      } else setError(t("login.wrongPassword"));
+      } else {
+        setError(t("login.wrongPassword"));
+        requestSshCredentialRefresh(true);
+      }
     } catch {
       setError(t("login.failed"));
     } finally {

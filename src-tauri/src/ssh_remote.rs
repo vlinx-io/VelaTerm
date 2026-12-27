@@ -2239,6 +2239,14 @@ enum RebuildErr {
     Fatal(String),
 }
 
+/// Result of a successful tunnel rebuild: the current remote service password (so the window can
+/// silently re-authenticate if the server or remote desktop rotated credentials) and any restored
+/// user port-forwarding snapshot.
+struct RebuildOutcome {
+    password: Option<String>,
+    ports: Option<crate::ssh_ports::PortsSnapshot>,
+}
+
 /// Rebuild a `russh` transport, re-verify the remote service, rebind the exact original local port,
 /// and restore user port forwards.
 fn rebuild_russh_tunnel(
@@ -2246,7 +2254,7 @@ fn rebuild_russh_tunnel(
     session: &str,
     identifier: &str,
     want_port: u16,
-) -> Result<Option<crate::ssh_ports::PortsSnapshot>, RebuildErr> {
+) -> Result<RebuildOutcome, RebuildErr> {
     let desired_forwards = crate::ssh_ports::snapshot_forwards(session);
     // Drop old transport first so its local accept tasks release `want_port` and user ports.
     if let Some(old) = transports().lock().unwrap_or_else(|e| e.into_inner()).remove(session) {
@@ -2265,15 +2273,15 @@ fn rebuild_russh_tunnel(
         Err(e) => return Err(RebuildErr::Retryable(e)),
     };
     let sys = session_sys(session);
-    let (rport, service_pid) = match session_target(session) {
+    let (rport, service_pid, password) = match session_target(session) {
         ServiceTarget::Headless => detect_running(&new_t, &sys)
-            .map(|rs| (rs.port, Some(rs.pid)))
+            .map(|rs| (rs.port, Some(rs.pid), Some(rs.password)))
             .ok_or_else(|| {
                 new_t.close();
                 RebuildErr::ServerStopped("remote server is no longer running".to_string())
             })?,
         ServiceTarget::DesktopLink => read_local_link(&new_t, &sys)
-            .map(|l| (l.port, None))
+            .map(|l| (l.port, None, Some(l.password)))
             .ok_or_else(|| {
                 new_t.close();
                 RebuildErr::Fatal("remote desktop app is no longer running".to_string())
@@ -2297,7 +2305,10 @@ fn rebuild_russh_tunnel(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(session.to_string(), Arc::new(new_t));
-    Ok(restored)
+    Ok(RebuildOutcome {
+        password,
+        ports: restored,
+    })
 }
 
 /// Restart a stopped remote headless `vela-server` in place for an already-open SSH window,
@@ -2386,14 +2397,14 @@ pub fn restart_remote_server(
 
 /// Rebuild master, verify the service, and reopen forwarding on the original port.
 ///
-/// Unrecoverable when password input is required without a remembered password, the remote service died
-/// (new credentials/sessions prevent transparent recovery), or another process occupies the original port.
+/// Returns the current service password from `run.json` or `vlx-local-link.json` so the window can
+/// silently re-authenticate if the remote server or desktop app restarted with fresh credentials.
 fn rebuild_tunnel(
     host: &str,
     session: &str,
     identifier: &str,
     want_port: u16,
-) -> Result<Option<crate::ssh_ports::PortsSnapshot>, RebuildErr> {
+) -> Result<RebuildOutcome, RebuildErr> {
     // 1. Clear stale master sockets before rebuilding. Otherwise OpenSSH disables multiplexing and falls
     // back to a bare connection that cannot support later password-authenticated forwarding.
     close_master(host, session);
@@ -2417,15 +2428,17 @@ fn rebuild_tunnel(
         session: session.to_string(),
     };
     let sys = session_sys(session);
-    let (rport, service_pid) = match session_target(session) {
-        ServiceTarget::Headless => detect_running(&t, &sys).map(|rs| (rs.port, Some(rs.pid))).ok_or_else(|| {
-            RebuildErr::ServerStopped("remote server is no longer running".to_string())
-        })?,
-        // The desktop may have restarted on a new port with a new password, which the window's stored
-        // credentials cannot follow; only the same record is transparently recoverable.
-        ServiceTarget::DesktopLink => read_local_link(&t, &sys).map(|l| (l.port, None)).ok_or_else(|| {
-            RebuildErr::Fatal("remote desktop app is no longer running".to_string())
-        })?,
+    let (rport, service_pid, password) = match session_target(session) {
+        ServiceTarget::Headless => detect_running(&t, &sys)
+            .map(|rs| (rs.port, Some(rs.pid), Some(rs.password)))
+            .ok_or_else(|| {
+                RebuildErr::ServerStopped("remote server is no longer running".to_string())
+            })?,
+        ServiceTarget::DesktopLink => read_local_link(&t, &sys)
+            .map(|l| (l.port, None, Some(l.password)))
+            .ok_or_else(|| {
+                RebuildErr::Fatal("remote desktop app is no longer running".to_string())
+            })?,
     };
     // 3. Reap the dead tunnel child and rebuild on the original port, preserving user forwards so
     // retries keep the desired list and recovery restores each forward on its original local port.
@@ -2441,13 +2454,14 @@ fn rebuild_tunnel(
             "stable local port {want_port} is taken (forward landed on {lport})"
         )));
     }
-    if !desired_forwards.is_empty() {
-        let snap = crate::ssh_ports::restore_forwards(session, &desired_forwards, |rp, pref| {
+    let ports = if !desired_forwards.is_empty() {
+        Some(crate::ssh_ports::restore_forwards(session, &desired_forwards, |rp, pref| {
             openssh_open_user_forward(host, session, rp, pref)
-        });
-        return Ok(Some(snap));
-    }
-    Ok(None)
+        }))
+    } else {
+        None
+    };
+    Ok(RebuildOutcome { password, ports })
 }
 
 /// Probe whether the local forwarding port still has a listener. ControlMaster owns the listener, so an
@@ -2508,15 +2522,42 @@ fn sleep_until_kick(ctl: &TunnelCtl, total: Duration) -> bool {
     }
 }
 
+/// Outcome of one healthy-phase wait interval: stop requested, a manual reconnect kick arrived, or
+/// the polling interval elapsed normally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HealthyWait {
+    Stopped,
+    Kicked,
+    Timeout,
+}
+
+/// Wait up to `total` during the healthy phase, waking immediately on disconnect or a manual kick.
+fn wait_healthy_tick(ctl: &TunnelCtl, total: Duration) -> HealthyWait {
+    let deadline = Instant::now() + total;
+    loop {
+        if !ctl.wanted.load(Ordering::SeqCst) {
+            return HealthyWait::Stopped;
+        }
+        if ctl.kick.swap(false, Ordering::SeqCst) {
+            return HealthyWait::Kicked;
+        }
+        if Instant::now() >= deadline {
+            return HealthyWait::Timeout;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// Start a monitor for the original local port. Notify reconnecting after each failed attempt (never
-/// before the first one), up on recovery, and down after automatic retries give up. When user port
-/// forwards are restored after a rebuild, `notify_ports` broadcasts the refreshed snapshot.
+/// before the first one), up (with the current service password when available) on recovery, and down
+/// or server-stopped after automatic retries give up. When user port forwards are restored after a
+/// rebuild, `notify_ports` broadcasts the refreshed snapshot.
 pub fn watch_tunnel(
     host: String,
     session: String,
     identifier: String,
     local_port: u16,
-    notify: impl Fn(&str) + Send + 'static,
+    notify: impl Fn(&str, Option<&str>) + Send + 'static,
     notify_ports: impl Fn(&crate::ssh_ports::PortsSnapshot) + Send + 'static,
 ) {
     let ctl = Arc::new(TunnelCtl {
@@ -2533,17 +2574,24 @@ pub fn watch_tunnel(
         const BACKOFF_SECS: [u64; 5] = [0, 2, 4, 8, 16];
         loop {
             // ── Healthy phase: check OpenSSH child or russh transport every three seconds ──
-            if !sleep_wanted(&ctl, Duration::from_secs(3)) {
-                return;
-            }
+            let kicked = match wait_healthy_tick(&ctl, Duration::from_secs(3)) {
+                HealthyWait::Stopped => return,
+                HealthyWait::Kicked => true,
+                HealthyWait::Timeout => false,
+            };
             let is_russh = get_session_launch_meta(&session).is_some_and(|m| m.use_russh);
-            let needs_rebuild = if is_russh {
+            let needs_rebuild = if kicked {
+                // Honor explicit reconnect kicks even when the local forward still looks alive: the
+                // remote server may have been replaced with a fresh password or port while the old
+                // forward process remained open.
+                true
+            } else if is_russh {
                 match transport(&session) {
                     None => return,
                     // Avoid dialing `local_port` every 3s: a TCP probe into `spawn_forward` opens and closes a
                     // `direct-tcpip` SSH channel over the network on every tick. `is_alive()` checks both the
                     // keepalive-monitored SSH handle and the in-process local listener tasks directly.
-                    Some(t) => !t.is_alive() || ctl.kick.swap(false, Ordering::SeqCst),
+                    Some(t) => !t.is_alive(),
                 }
             } else {
                 let child_exited = {
@@ -2555,21 +2603,19 @@ pub fn watch_tunnel(
                     }
                 };
                 if !child_exited {
-                    ctl.kick.store(false, Ordering::SeqCst);
                     false
                 } else {
-                    !(tunnel_port_alive(local_port) && !ctl.kick.swap(false, Ordering::SeqCst))
+                    !tunnel_port_alive(local_port)
                 }
             };
             if !needs_rebuild {
                 continue;
             }
 
-            // ── Dead transport/port: bounded automatic rebuild with backoff ──
+            // ── Dead transport/port (or explicit kick): bounded automatic rebuild with backoff ──
             crate::diagnostic_warn!("[ssh] tunnel for {host} ({session}) died; rebuilding…");
-            let mut recovered = false;
+            let mut recovered: Option<RebuildOutcome> = None;
             let mut server_stopped = false;
-            let mut restored_ports: Option<crate::ssh_ports::PortsSnapshot> = None;
             let run_rebuild = || {
                 if is_russh {
                     rebuild_russh_tunnel(&host, &session, &identifier, local_port)
@@ -2583,10 +2629,9 @@ pub fn watch_tunnel(
                     return;
                 }
                 match run_rebuild() {
-                    Ok(ports_snap) => {
+                    Ok(outcome) => {
                         crate::diagnostic_warn!("[ssh] tunnel for {host} rebuilt on port {local_port}");
-                        restored_ports = ports_snap;
-                        recovered = true;
+                        recovered = Some(outcome);
                         break;
                     }
                     Err(RebuildErr::ServerStopped(e)) => {
@@ -2600,21 +2645,21 @@ pub fn watch_tunnel(
                     }
                     Err(RebuildErr::Retryable(e)) => {
                         crate::diagnostic_warn!("[ssh] tunnel rebuild attempt {} failed: {e}", i + 1);
-                        notify("reconnecting");
+                        notify("reconnecting", None);
                     }
                 }
             }
-            if recovered {
+            if let Some(outcome) = recovered {
                 ctl.kick.store(false, Ordering::SeqCst);
-                if let Some(ref snap) = restored_ports {
+                if let Some(ref snap) = outcome.ports {
                     notify_ports(snap);
                 }
-                notify("up");
+                notify("up", outcome.password.as_deref());
                 continue;
             }
 
             // ── Automatic recovery exhausted: enter down or server-stopped state and await user action ──
-            notify(if server_stopped { "server-stopped" } else { "down" });
+            notify(if server_stopped { "server-stopped" } else { "down" }, None);
             loop {
                 if !sleep_wanted(&ctl, Duration::from_millis(500)) {
                     return;
@@ -2622,23 +2667,23 @@ pub fn watch_tunnel(
                 if !ctl.kick.swap(false, Ordering::SeqCst) {
                     continue;
                 }
-                notify("reconnecting");
+                notify("reconnecting", None);
                 match run_rebuild() {
-                    Ok(ports_snap) => {
+                    Ok(outcome) => {
                         crate::diagnostic_warn!("[ssh] tunnel for {host} rebuilt on port {local_port} (manual)");
-                        if let Some(ref snap) = ports_snap {
+                        if let Some(ref snap) = outcome.ports {
                             notify_ports(snap);
                         }
-                        notify("up");
+                        notify("up", outcome.password.as_deref());
                         break;
                     }
                     Err(RebuildErr::ServerStopped(e)) => {
                         crate::diagnostic_warn!("[ssh] manual rebuild found remote server stopped: {e}");
-                        notify("server-stopped");
+                        notify("server-stopped", None);
                     }
                     Err(RebuildErr::Fatal(e)) | Err(RebuildErr::Retryable(e)) => {
                         crate::diagnostic_warn!("[ssh] manual tunnel rebuild failed: {e}");
-                        notify("down");
+                        notify("down", None);
                     }
                 }
             }
@@ -2908,6 +2953,22 @@ mod tests {
         // A monitor that is no longer wanted stops waiting.
         ctl.wanted.store(false, Ordering::SeqCst);
         assert!(!sleep_until_kick(&ctl, Duration::from_secs(16)));
+    }
+
+    #[test]
+    fn healthy_tick_wakes_immediately_on_kick_and_stop() {
+        let ctl = TunnelCtl { wanted: AtomicBool::new(true), kick: AtomicBool::new(true) };
+        let start = Instant::now();
+        assert_eq!(wait_healthy_tick(&ctl, Duration::from_secs(16)), HealthyWait::Kicked);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(!ctl.kick.load(Ordering::SeqCst));
+
+        assert_eq!(wait_healthy_tick(&ctl, Duration::from_millis(250)), HealthyWait::Timeout);
+
+        ctl.wanted.store(false, Ordering::SeqCst);
+        let start = Instant::now();
+        assert_eq!(wait_healthy_tick(&ctl, Duration::from_secs(16)), HealthyWait::Stopped);
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

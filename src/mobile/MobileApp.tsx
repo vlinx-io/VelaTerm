@@ -31,7 +31,6 @@ import {
   onViewRequest,
 } from "../ipc/events";
 import { startSpawnRecovery } from "../ipc/spawnRecovery";
-import { ConnectionBanner } from "../remote/ConnectionBanner";
 import {
   refreshSettingsFromBackend,
   startSettingsWatch,
@@ -433,7 +432,6 @@ function MobileApp() {
           <MobileTaskSheet sessionId={session?.id ?? null} />
         </Suspense>
       )}
-      <ConnectionBanner />
     </div>
   );
 }

@@ -11,7 +11,7 @@
 //! 4. Otherwise shows a localized dialog displaying active agent/session counts with Stop, Keep
 //!    running, and Cancel choices.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Backdrop } from "../components/Backdrop";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
@@ -108,18 +108,23 @@ export function RemoteCloseModal() {
   });
   const [rememberKeep, setRememberKeep] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const pendingRequestRef = useRef<RemoteCloseRequest | null>(null);
 
   useEffect(() => {
     if (!transport.isRemoteWindow) return;
     let unlisten: (() => void) | null = null;
     let disposed = false;
-    void transport.listenNative<RemoteCloseRequest>("vlx://remote-close-requested", (req) => {
+    // Scope to this window's own label so a close request targeting one remote window is never
+    // intercepted and acknowledged by another open remote window.
+    void transport.listenOwnWindow<RemoteCloseRequest>("vlx://remote-close-requested", (req) => {
       void emitHostEvent("vlx://remote-close-ack", { windowLabel: req.windowLabel });
       const activity = summarizeRemoteActivity();
       if (activity.totalRunning === 0 || loadRememberKeepRunning(req.transport, req.host)) {
+        pendingRequestRef.current = null;
         void emitHostEvent("vlx://remote-close-reply", { windowLabel: req.windowLabel, action: "keep" });
         return;
       }
+      pendingRequestRef.current = req;
       setSummary(activity);
       setRememberKeep(false);
       setSubmitting(false);
@@ -131,6 +136,15 @@ export function RemoteCloseModal() {
     return () => {
       disposed = true;
       unlisten?.();
+      // Release any pending host close lock if the modal unmounts before the user replies.
+      const pending = pendingRequestRef.current;
+      if (pending) {
+        pendingRequestRef.current = null;
+        void emitHostEvent("vlx://remote-close-reply", {
+          windowLabel: pending.windowLabel,
+          action: "cancel",
+        });
+      }
     };
   }, []);
 
@@ -141,6 +155,7 @@ export function RemoteCloseModal() {
     if (action === "keep" && rememberKeep) {
       saveRememberKeepRunning(request.transport, request.host, true);
     }
+    pendingRequestRef.current = null;
     setSubmitting(action !== "cancel");
     setRequest(null);
     void emitHostEvent("vlx://remote-close-reply", { windowLabel: request.windowLabel, action });

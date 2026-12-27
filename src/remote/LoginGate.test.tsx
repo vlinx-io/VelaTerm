@@ -10,9 +10,19 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { authLostCbs, connCbs, pairingMode, passwordlessPairing, session, wsClientMock } = vi.hoisted(() => {
+const {
+  authLostCbs,
+  connCbs,
+  pairingMode,
+  passwordlessPairing,
+  session,
+  wsClientMock,
+  transportMock,
+  tunnelCbs,
+} = vi.hoisted(() => {
   const authLostCbs = new Set<(reason?: "rate_limited" | "unauthorized") => void>();
   const connCbs = new Set<(state: string) => void>();
+  const tunnelCbs = new Set<(payload: { session: string; state: string; password?: string }) => void>();
   const pairingMode = { value: true };
   const passwordlessPairing = { value: false };
   // Stateful token so the mode-check effect's getSessionToken sees the token the autologin stored,
@@ -21,6 +31,7 @@ const { authLostCbs, connCbs, pairingMode, passwordlessPairing, session, wsClien
   return {
     authLostCbs,
     connCbs,
+    tunnelCbs,
     pairingMode,
     passwordlessPairing,
     session,
@@ -42,6 +53,20 @@ const { authLostCbs, connCbs, pairingMode, passwordlessPairing, session, wsClien
       }),
       setPairingPassword: vi.fn(),
       reconnectNow: vi.fn(),
+      forceReconnect: vi.fn(),
+    },
+    transportMock: {
+      isTauri: false,
+      isRemoteWindow: false,
+      remoteSshSession: null as string | null,
+      remoteConnectionKind: "ssh" as "ssh" | "wsl",
+      emitNative: vi.fn().mockResolvedValue(undefined),
+      listenNative: vi.fn(async (_event: string, cb: (payload: { session: string; state: string; password?: string }) => void) => {
+        tunnelCbs.add(cb);
+        return () => {
+          tunnelCbs.delete(cb);
+        };
+      }),
     },
   };
 });
@@ -50,7 +75,7 @@ vi.mock("../i18n", () => ({
   // Echo keys so assertions are locale-independent.
   useT: () => (key: string) => key,
 }));
-vi.mock("../ipc/transport", () => ({ isTauri: false }));
+vi.mock("../ipc/transport", () => transportMock);
 vi.mock("../ipc/reqLog", () => ({ recordRequestError: vi.fn() }));
 vi.mock("../ipc/wsClient", () => ({ wsClient: wsClientMock }));
 
@@ -60,10 +85,14 @@ afterEach(() => {
   cleanup();
   authLostCbs.clear();
   connCbs.clear();
+  tunnelCbs.clear();
   delete (window as { __VELATERM_LOGIN__?: unknown }).__VELATERM_LOGIN__;
   pairingMode.value = true;
   passwordlessPairing.value = false;
   session.token = null;
+  transportMock.isRemoteWindow = false;
+  transportMock.remoteSshSession = null;
+  transportMock.remoteConnectionKind = "ssh";
   delete (window as { __VLX_AUTOLOGIN__?: unknown }).__VLX_AUTOLOGIN__;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -299,5 +328,61 @@ describe("mobile login password storage and navigation", () => {
     render(<LoginGate>APP</LoginGate>);
     expect(screen.queryByLabelText("connect.rememberPassword")).toBeNull();
     expect(screen.getByPlaceholderText("login.passwordPlaceholder").getAttribute("autocomplete")).toBe("current-password");
+  });
+});
+
+describe("LoginGate SSH tunnel password refresh", () => {
+  it("requests host credential refresh on stale password rejection and auto-logs in with fresh tunnel password", async () => {
+    pairingMode.value = false;
+    transportMock.isRemoteWindow = true;
+    transportMock.remoteSshSession = "ssh-sess-1";
+    transportMock.remoteConnectionKind = "ssh";
+    (window as { __VLX_AUTOLOGIN__?: { password: string } }).__VLX_AUTOLOGIN__ = {
+      password: "stale-password",
+    };
+
+    const loginPasswords: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === "/api/mode") return Promise.resolve(resp(200, { requirePairing: false }));
+        if (url === "/api/me") return Promise.resolve(resp(200));
+        if (url === "/api/login") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { password?: string };
+          loginPasswords.push(body.password ?? "");
+          if (body.password === "fresh-password") {
+            return Promise.resolve(resp(200, { token: "tok-fresh" }));
+          }
+          return Promise.resolve(resp(401));
+        }
+        return Promise.resolve(resp(404));
+      }),
+    );
+
+    render(<LoginGate>APP-CONTENT</LoginGate>);
+
+    // Initial auto-login rejects stale-password and triggers a one-shot host refresh kick.
+    await waitFor(() => expect(loginPasswords).toEqual(["stale-password"]));
+    await waitFor(() =>
+      expect(transportMock.emitNative).toHaveBeenCalledWith("vlx://ssh-reconnect", {
+        session: "ssh-sess-1",
+      }),
+    );
+    expect(screen.queryByText("APP-CONTENT")).toBeNull();
+
+    // Host rebuilds tunnel and delivers the rotated password via ssh://tunnel-state.
+    act(() => {
+      for (const cb of tunnelCbs) {
+        cb({ session: "ssh-sess-1", state: "up", password: "fresh-password" });
+      }
+    });
+
+    await waitFor(() => expect(screen.getByText("APP-CONTENT")).toBeTruthy());
+    expect(loginPasswords).toEqual(["stale-password", "fresh-password"]);
+    expect(wsClientMock.setSessionToken).toHaveBeenCalledWith("tok-fresh");
+    expect(wsClientMock.forceReconnect).toHaveBeenCalledOnce();
+    expect(
+      (window as { __VLX_AUTOLOGIN__?: { password?: string } }).__VLX_AUTOLOGIN__?.password,
+    ).toBe("fresh-password");
   });
 });

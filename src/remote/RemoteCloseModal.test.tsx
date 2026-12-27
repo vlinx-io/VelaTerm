@@ -4,8 +4,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { listenNative, emit, mockState } = vi.hoisted(() => ({
-  listenNative: vi.fn(),
+const { listenOwnWindow, emit, mockState } = vi.hoisted(() => ({
+  listenOwnWindow: vi.fn(),
   emit: vi.fn(),
   mockState: {
     sessions: [] as Array<{ id: string; kind: string }>,
@@ -15,7 +15,7 @@ const { listenNative, emit, mockState } = vi.hoisted(() => ({
 
 vi.mock("../ipc/transport", () => ({
   isRemoteWindow: true,
-  listenNative,
+  listenOwnWindow,
   emitNative: emit,
 }));
 vi.mock("../store/termStore", () => ({
@@ -35,7 +35,7 @@ beforeEach(() => {
   localStorage.clear();
   emit.mockReset().mockResolvedValue(undefined);
   triggerClose = null;
-  listenNative.mockReset().mockImplementation(async (_name: string, cb: (req: RemoteCloseRequest) => void) => {
+  listenOwnWindow.mockReset().mockImplementation(async (_name: string, cb: (req: RemoteCloseRequest) => void) => {
     triggerClose = cb;
     return () => {};
   });
@@ -140,5 +140,29 @@ describe("RemoteCloseModal", () => {
 
     saveRememberKeepRunning("ssh", "prod@host", false);
     expect(loadRememberKeepRunning("ssh", "prod@host")).toBe(false);
+  });
+
+  it("listens strictly on its own window and cancels any pending close request on unmount", async () => {
+    mockState.sessions = [{ id: "a1", kind: "claude" }];
+    mockState.runtimes = { a1: { status: "running", agentStatus: "working" } };
+
+    const view = render(<RemoteCloseModal />);
+    await waitFor(() => expect(triggerClose).not.toBeNull());
+    expect(listenOwnWindow).toHaveBeenCalledWith("vlx://remote-close-requested", expect.any(Function));
+
+    act(() => {
+      triggerClose?.({ windowLabel: "ssh-win-2", host: "dev@box", session: "s3", transport: "ssh" });
+    });
+    await screen.findByRole("alertdialog");
+
+    emit.mockClear();
+    view.unmount();
+
+    await waitFor(() =>
+      expect(emit).toHaveBeenCalledWith("vlx://remote-close-reply", {
+        windowLabel: "ssh-win-2",
+        action: "cancel",
+      }),
+    );
   });
 });

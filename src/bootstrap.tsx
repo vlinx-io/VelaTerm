@@ -17,7 +17,9 @@ import "./styles/index.css";
 import App from "./App";
 import { initI18n, t } from "./i18n";
 import { isMobileView } from "./mobile/detect";
+import { ConnectionBanner } from "./remote/ConnectionBanner";
 import { LoginGate } from "./remote/LoginGate";
+import { RemoteCloseModal } from "./remote/RemoteCloseModal";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { isDeferredResizeNotification } from "./platform/resizeObserverError";
 import { installTauriLinkHandler } from "./platform/tauriLinkHandler";
@@ -107,6 +109,8 @@ void initI18n().finally(() => {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <ErrorBoundary>
       <LoginGate>{isMobileView() ? <Suspense fallback={null}><MobileApp /></Suspense> : <App />}</LoginGate>
+      <RemoteCloseModal />
+      <ConnectionBanner />
     </ErrorBoundary>,
   );
 });

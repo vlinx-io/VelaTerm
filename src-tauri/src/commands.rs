@@ -1408,11 +1408,12 @@ pub async fn ssh_connect(
             session.clone(),
             identifier_watch,
             r.local_port,
-            move |state| {
-                let _ = app_tun.emit(
-                    "ssh://tunnel-state",
-                    serde_json::json!({ "session": session_tun, "state": state }),
-                );
+            move |state, password| {
+                let mut payload = serde_json::json!({ "session": session_tun, "state": state });
+                if let Some(pw) = password {
+                    payload["password"] = serde_json::Value::String(pw.to_string());
+                }
+                let _ = app_tun.emit("ssh://tunnel-state", payload);
             },
             move |snapshot| {
                 let _ = app_ports.emit("ssh://ports-state", snapshot);
@@ -1546,19 +1547,30 @@ fn grant_remote_window_capability<R: tauri::Runtime>(
 }
 
 struct PendingRemoteClose {
+    epoch: u64,
     acked: std::sync::Arc<std::sync::atomic::AtomicBool>,
     host: String,
     session: String,
     kind: RemoteWindowKind,
     app: AppHandle,
     label: String,
-    closing: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    disconnecting: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 fn remote_close_registry() -> &'static std::sync::Mutex<std::collections::HashMap<String, PendingRemoteClose>> {
     static REG: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, PendingRemoteClose>>> =
         std::sync::OnceLock::new();
     REG.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Remove and return a pending close entry only if it still matches the watchdog's `epoch` and has
+/// not been acknowledged by the frontend, ensuring stale timers never supersede a newer close request.
+fn take_pending_remote_close(label: &str, epoch: u64) -> Option<PendingRemoteClose> {
+    let mut map = remote_close_registry().lock().ok()?;
+    let should_take = map.get(label).is_some_and(|e| {
+        e.epoch == epoch && !e.acked.load(std::sync::atomic::Ordering::SeqCst)
+    });
+    if should_take { map.remove(label) } else { None }
 }
 
 /// Stand down the native fallback watchdog once the remote window's frontend confirms it took over
@@ -1576,17 +1588,21 @@ pub(crate) fn remote_close_reply(label: &str, action: &str) {
     let entry = remote_close_registry().lock().ok().and_then(|mut m| m.remove(label));
     let Some(entry) = entry else { return };
     match action {
-        "stop" => finish_remote_close(entry, true),
-        "keep" => finish_remote_close(entry, false),
-        _ => entry.closing.store(false, std::sync::atomic::Ordering::SeqCst),
+        "stop" => begin_remote_close(entry, true),
+        "keep" => begin_remote_close(entry, false),
+        _ => {}
     }
 }
 
-fn finish_remote_close(entry: PendingRemoteClose, close_service: bool) {
+/// Claim the per-window disconnect lock once and tear down the connection before destroying the window.
+fn begin_remote_close(entry: PendingRemoteClose, close_service: bool) {
+    if entry.disconnecting.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     std::thread::spawn(move || {
         use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
         if let Err(error) = entry.kind.disconnect(&entry.host, &entry.session, close_service) {
-            entry.closing.store(false, std::sync::atomic::Ordering::SeqCst);
+            entry.disconnecting.store(false, std::sync::atomic::Ordering::SeqCst);
             entry
                 .app
                 .dialog()
@@ -1603,7 +1619,7 @@ fn finish_remote_close(entry: PendingRemoteClose, close_service: bool) {
 }
 
 /// Native fallback dialog used only when the remote window's frontend fails to acknowledge a close
-/// request within the watchdog timeout (for example, a frozen or unloaded page).
+/// request within the watchdog timeout (for example, a frozen, older, or unauthenticated page).
 fn show_native_remote_close_dialog(entry: PendingRemoteClose) {
     use tauri_plugin_dialog::{
         DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
@@ -1631,12 +1647,9 @@ fn show_native_remote_close_dialog(entry: PendingRemoteClose) {
             let close_service = match result {
                 MessageDialogResult::Custom(s) if s == BTN_STOP => true,
                 MessageDialogResult::Custom(s) if s == BTN_KEEP => false,
-                _ => {
-                    entry.closing.store(false, std::sync::atomic::Ordering::SeqCst);
-                    return;
-                }
+                _ => return,
             };
-            finish_remote_close(entry, close_service);
+            begin_remote_close(entry, close_service);
         });
 }
 
@@ -1710,7 +1723,8 @@ fn open_login_window(
     let session_owned = session.to_string();
     let app_for_close = app.clone();
     let label_for_close = label.clone();
-    let closing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let disconnecting = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let close_epoch = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     win.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             if let Ok(mut map) = remote_close_registry().lock() {
@@ -1724,13 +1738,14 @@ fn open_login_window(
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             // Prevent closing until the user's choice has been handled.
             api.prevent_close();
-            if closing.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
+            if disconnecting.load(std::sync::atomic::Ordering::SeqCst) { return; }
             let host = host_owned.clone();
             let session = session_owned.clone();
             let app2 = app_for_close.clone();
             let label2 = label_for_close.clone();
-            let closing = closing.clone();
+            let disconnecting = disconnecting.clone();
             if desktop_link {
+                if disconnecting.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
                 std::thread::spawn(move || {
                     let _ = kind.disconnect(&host, &session, false);
                     if let Some(w) = app2.get_webview_window(&label2) {
@@ -1739,21 +1754,27 @@ fn open_login_window(
                 });
                 return;
             }
-            // Hand close confirmation to the localized, status-aware modal inside the remote window,
-            // armed with a 5-second watchdog that falls back to a native dialog if the page never acks.
+            // Hand close confirmation to the localized, status-aware modal inside the remote window.
+            // A repeat click while a previous request is still pending must not be dropped (the first
+            // modal could have been lost to a reload, unmount, or older remote frontend); reissue with
+            // a bumped epoch and a short grace period before falling back to the native dialog.
+            let epoch = close_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             let acked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let entry = PendingRemoteClose {
+                epoch,
                 acked: acked.clone(),
                 host: host.clone(),
                 session: session.clone(),
                 kind,
                 app: app2.clone(),
                 label: label2.clone(),
-                closing: closing.clone(),
+                disconnecting: disconnecting.clone(),
             };
-            if let Ok(mut map) = remote_close_registry().lock() {
-                map.insert(label2.clone(), entry);
-            }
+            let repeat = if let Ok(mut map) = remote_close_registry().lock() {
+                map.insert(label2.clone(), entry).is_some()
+            } else {
+                false
+            };
             let payload = serde_json::json!({
                 "windowLabel": label2,
                 "host": host,
@@ -1762,18 +1783,23 @@ fn open_login_window(
             });
             let emitted = app2.emit_to(&label2, "vlx://remote-close-requested", payload).is_ok();
             if !emitted {
-                if let Some(fallback) = remote_close_registry().lock().ok().and_then(|mut m| m.remove(&label2)) {
+                if let Some(fallback) = take_pending_remote_close(&label2, epoch) {
                     show_native_remote_close_dialog(fallback);
                 }
                 return;
             }
+            let grace = if repeat {
+                std::time::Duration::from_millis(1200)
+            } else {
+                std::time::Duration::from_secs(5)
+            };
             let label_watch = label2.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(5));
+                std::thread::sleep(grace);
                 if acked.load(std::sync::atomic::Ordering::SeqCst) {
                     return;
                 }
-                if let Some(fallback) = remote_close_registry().lock().ok().and_then(|mut m| m.remove(&label_watch)) {
+                if let Some(fallback) = take_pending_remote_close(&label_watch, epoch) {
                     show_native_remote_close_dialog(fallback);
                 }
             });
