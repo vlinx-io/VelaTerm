@@ -24,6 +24,8 @@ src-tauri/resources/gitbash/
 src-tauri/resources/gitbash-cache/
 # Bundled ConPTY (conpty.dll + OpenConsole.exe) staged by release.sh from the pinned NuGet package
 src-tauri/resources/conpty/
+# Bundled slim default plugins (e.g. vlx-audit.vlxplugin) staged by release.sh
+src-tauri/resources/bundled-plugins/
 
 # ─── Logs ───
 *.log

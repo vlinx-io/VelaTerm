@@ -1230,6 +1230,16 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
                 });
             }
 
+            // Register bundled default plugins (e.g. slim vlx-audit) when packaged in Resources.
+            if let Ok(dir) = app
+                .path()
+                .resolve("resources/bundled-plugins", tauri::path::BaseDirectory::Resource)
+            {
+                if dir.is_dir() {
+                    plugins::set_bundled_plugins_dir(dir);
+                }
+            }
+
             // One background poller keeps the account-usage snapshot fresh for every session, window,
             // and browser client. It only touches providers whose account material exists on this
             // machine, and honours the usage settings live.

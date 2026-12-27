@@ -2,9 +2,10 @@
 
 use super::manifest::{is_valid_plugin_id, PluginManifest};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 /// Origin of a registered plugin on disk.
@@ -26,6 +27,9 @@ pub struct PluginRecord {
     pub path: String,
     pub enabled: bool,
     pub installed_at: i64,
+    /// SHA-256 of the bundled `.vlxplugin` archive that last installed/upgraded this record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundled_sha256: Option<String>,
 }
 
 /// Persisted registry file stored under `<data_dir>/plugins/registry.json`.
@@ -34,6 +38,9 @@ pub struct PluginRecord {
 pub struct PluginRegistryFile {
     pub schema_version: u32,
     pub plugins: BTreeMap<String, PluginRecord>,
+    /// Bundled plugin IDs explicitly uninstalled by the user so startup does not reinstall them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_bundled: Vec<String>,
 }
 
 pub fn plugins_root_dir(data_dir: &Path) -> PathBuf {
@@ -65,6 +72,7 @@ pub fn load_registry(data_dir: &Path) -> Result<PluginRegistryFile, String> {
         return Ok(PluginRegistryFile {
             schema_version: 1,
             plugins: BTreeMap::new(),
+            dismissed_bundled: Vec::new(),
         });
     }
     let raw = fs::read_to_string(&path)
@@ -153,8 +161,10 @@ pub fn install_archive(
         path: dest.to_string_lossy().into_owned(),
         enabled: prev_enabled,
         installed_at: now_unix(),
+        bundled_sha256: None,
     };
     reg.schema_version = 1;
+    reg.dismissed_bundled.retain(|id| id != &manifest.id);
     reg.plugins.insert(manifest.id.clone(), record.clone());
     save_registry(data_dir, &reg)?;
     Ok((record, manifest))
@@ -174,8 +184,10 @@ pub fn link_dev_dir(data_dir: &Path, dir_path: &Path) -> Result<(PluginRecord, P
         path: canonical.to_string_lossy().into_owned(),
         enabled: true,
         installed_at: now_unix(),
+        bundled_sha256: None,
     };
     reg.schema_version = 1;
+    reg.dismissed_bundled.retain(|id| id != &manifest.id);
     reg.plugins.insert(manifest.id.clone(), record.clone());
     save_registry(data_dir, &reg)?;
     Ok((record, manifest))
@@ -207,6 +219,9 @@ pub fn uninstall(data_dir: &Path, plugin_id: &str, remove_data: bool) -> Result<
         .plugins
         .remove(plugin_id)
         .ok_or_else(|| format!("Plugin '{plugin_id}' is not installed."))?;
+    if !reg.dismissed_bundled.iter().any(|id| id == plugin_id) {
+        reg.dismissed_bundled.push(plugin_id.to_string());
+    }
     save_registry(data_dir, &reg)?;
 
     if removed.source == PluginSource::Installed {
@@ -222,6 +237,118 @@ pub fn uninstall(data_dir: &Path, plugin_id: &str, remove_data: bool) -> Result<
         }
     }
     Ok(removed)
+}
+
+/// Synchronize bundled default `.vlxplugin` archives (e.g. slim `vlx-audit`) into the user's
+/// installed plugins directory on startup:
+/// - Fresh install: extracts and enables the plugin by default so it appears on the left rail.
+/// - Upgraded app bundle: refreshes the installed copy when the bundled archive SHA-256 changes,
+///   preserving the user's existing `enabled` preference.
+/// - Developer link (`PluginSource::Dev`): never overwritten.
+/// - Explicitly uninstalled plugin (`dismissed_bundled`): never forced back.
+pub fn sync_bundled_plugins(
+    data_dir: &Path,
+    bundled_dir: &Path,
+    before_replace: impl Fn(&str),
+) -> Result<Vec<String>, String> {
+    if !bundled_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut archives: Vec<PathBuf> = fs::read_dir(bundled_dir)
+        .map_err(|e| format!("Failed reading bundled plugins dir {}: {e}", bundled_dir.display()))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("vlxplugin"))
+        })
+        .collect();
+    archives.sort();
+
+    let mut synced = Vec::new();
+    for archive_path in archives {
+        let archive_sha = compute_file_sha256(&archive_path)?;
+        let plugin_id = peek_archive_plugin_id(&archive_path)?;
+
+        let reg = load_registry(data_dir)?;
+        if reg.dismissed_bundled.iter().any(|id| id == &plugin_id) {
+            continue;
+        }
+        if let Some(existing) = reg.plugins.get(&plugin_id) {
+            if existing.source == PluginSource::Dev {
+                continue;
+            }
+            if existing.bundled_sha256.as_deref() == Some(archive_sha.as_str())
+                && Path::new(&existing.path).join("manifest.json").is_file()
+            {
+                continue;
+            }
+        }
+
+        let (mut record, _manifest) = install_archive(data_dir, &archive_path, |id| before_replace(id))?;
+        let mut updated_reg = load_registry(data_dir)?;
+        record.bundled_sha256 = Some(archive_sha);
+        updated_reg.plugins.insert(record.id.clone(), record.clone());
+        save_registry(data_dir, &updated_reg)?;
+        synced.push(record.id);
+    }
+    Ok(synced)
+}
+
+fn compute_file_sha256(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path)
+        .map_err(|e| format!("Failed opening bundled plugin {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn peek_archive_plugin_id(archive_path: &Path) -> Result<String, String> {
+    let file = File::open(archive_path)
+        .map_err(|e| format!("Failed opening archive {}: {e}", archive_path.display()))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("Invalid zip plugin archive {}: {e}", archive_path.display()))?;
+    for idx in 0..archive.len() {
+        let entry = archive.by_index(idx).map_err(|e| e.to_string())?;
+        let Some(enclosed) = entry.enclosed_name().map(PathBuf::from) else {
+            continue;
+        };
+        let depth = enclosed.components().count();
+        let is_manifest = enclosed
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "manifest.json");
+        if is_manifest && depth <= 2 {
+            let mut raw = String::new();
+            entry
+                .take(128 * 1024)
+                .read_to_string(&mut raw)
+                .map_err(|e| format!("Failed reading manifest.json from archive: {e}"))?;
+            let parsed: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("Invalid manifest.json in archive: {e}"))?;
+            let id = parsed
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| is_valid_plugin_id(s))
+                .ok_or_else(|| "Missing or invalid plugin id in bundled manifest.json".to_string())?;
+            return Ok(id.to_string());
+        }
+    }
+    Err(format!(
+        "Bundled plugin archive missing manifest.json: {}",
+        archive_path.display()
+    ))
 }
 
 fn locate_plugin_root(staging: &Path) -> Result<PathBuf, String> {

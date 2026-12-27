@@ -17,8 +17,50 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+
+static BUNDLED_PLUGINS_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Register the absolute bundled-plugins resource directory once during GUI startup.
+pub fn set_bundled_plugins_dir(dir: PathBuf) {
+    let _ = BUNDLED_PLUGINS_DIR.set(dir);
+}
+
+/// Resolve the bundled default plugins directory (explicit env override, Tauri resource dir, or
+/// adjacent to the running binary for Electron / standalone builds).
+pub fn bundled_plugins_dir() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("VLX_BUNDLED_PLUGINS_DIR") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    if let Some(dir) = BUNDLED_PLUGINS_DIR.get() {
+        if dir.is_dir() {
+            return Some(dir.clone());
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            for rel in [
+                "resources/bundled-plugins",
+                "bundled-plugins",
+                "../Resources/resources/bundled-plugins",
+                "../Resources/bundled-plugins",
+            ] {
+                let candidate = parent.join(rel);
+                if candidate.is_dir() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
 
 /// Unified event channel carrying all plugin-emitted events across Tauri IPC and remote WebSocket.
 pub const PLUGIN_EVENT: &str = "plugin://event";
@@ -178,7 +220,8 @@ impl PluginManager {
         }
     }
 
-    /// Load `registry.json`, synchronize shims/skills, and spawn enabled plugin sidecars asynchronously.
+    /// Load `registry.json`, synchronize bundled default plugins & shims/skills,
+    /// and spawn enabled plugin sidecars asynchronously.
     pub fn start(&self, app: AppCtx) {
         if !host_enabled() {
             return;
@@ -186,6 +229,25 @@ impl PluginManager {
         let Ok(data_dir) = app.data_dir() else {
             return;
         };
+        if let Some(bundled_dir) = bundled_plugins_dir() {
+            match registry::sync_bundled_plugins(&data_dir, &bundled_dir, |_| {}) {
+                Ok(synced) if !synced.is_empty() => {
+                    crate::diagnostics::record(
+                        "INFO",
+                        "plugins_bundled_synced",
+                        json!({ "plugins": synced }),
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    crate::diagnostics::record(
+                        "WARN",
+                        "plugins_bundled_sync_failed",
+                        json!({ "error": err }),
+                    );
+                }
+            }
+        }
         let reg = match registry::load_registry(&data_dir) {
             Ok(r) => r,
             Err(err) => {
@@ -1239,5 +1301,102 @@ done
         assert!(!host_enabled_from_value(Some("false")));
         assert!(!host_enabled_from_value(Some("OFF")));
         assert!(!host_enabled_from_value(Some(" no ")));
+    }
+
+    #[test]
+    fn sync_bundled_plugins_seeds_upgrades_respects_dev_and_uninstall() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        fn write_bundled_zip(zip_path: &Path, version: &str) {
+            let file = std::fs::File::create(zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = SimpleFileOptions::default();
+            let manifest = serde_json::to_string_pretty(&json!({
+                "schemaVersion": 1,
+                "id": "vlx-audit",
+                "name": "vlx-audit",
+                "version": version,
+                "ui": {
+                    "entry": "ui/entry.js",
+                    "rail": {
+                        "labelKey": "systemCollection.vlxAudit",
+                        "defaultRoute": "projects",
+                        "sidebarMode": "custom"
+                    }
+                }
+            }))
+            .unwrap();
+            zip.start_file("manifest.json", opts).unwrap();
+            zip.write_all(manifest.as_bytes()).unwrap();
+            zip.start_file("ui/entry.js", opts).unwrap();
+            zip.write_all(format!("export const VER = '{version}';").as_bytes())
+                .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let (ctx, dir) = test_ctx();
+        let bundled_dir = dir.join("bundled-plugins");
+        std::fs::create_dir_all(&bundled_dir).unwrap();
+        let archive = bundled_dir.join("vlx-audit.vlxplugin");
+        write_bundled_zip(&archive, "1.0.12");
+
+        // 1. Fresh install auto-seeds and enables bundled vlx-audit by default.
+        let synced1 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
+        assert_eq!(synced1, vec!["vlx-audit".to_string()]);
+        let reg1 = registry::load_registry(&dir).unwrap();
+        assert!(reg1.plugins["vlx-audit"].enabled);
+        assert!(reg1.plugins["vlx-audit"].bundled_sha256.is_some());
+
+        // 2. Subsequent startup with identical archive is a no-op.
+        let synced2 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
+        assert!(synced2.is_empty());
+
+        // 3. Disabling and upgrading bundled archive preserves disabled state and refreshes files.
+        registry::set_enabled(&dir, "vlx-audit", false).unwrap();
+        write_bundled_zip(&archive, "1.0.13");
+        let synced3 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
+        assert_eq!(synced3, vec!["vlx-audit".to_string()]);
+        let reg3 = registry::load_registry(&dir).unwrap();
+        assert!(!reg3.plugins["vlx-audit"].enabled);
+        let entry_js = std::fs::read_to_string(
+            PathBuf::from(&reg3.plugins["vlx-audit"].path).join("ui/entry.js"),
+        )
+        .unwrap();
+        assert!(entry_js.contains("1.0.13"));
+
+        // 4. Explicit uninstall records dismissal so future startups do not reinstall it.
+        registry::uninstall(&dir, "vlx-audit", true).unwrap();
+        let synced4 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
+        assert!(synced4.is_empty());
+        assert!(!registry::load_registry(&dir).unwrap().plugins.contains_key("vlx-audit"));
+
+        // 5. Dev link clears dismissal and is never overwritten by bundled sync.
+        let dev_dir = dir.join("dev-audit");
+        std::fs::create_dir_all(dev_dir.join("ui")).unwrap();
+        std::fs::write(
+            dev_dir.join("manifest.json"),
+            serde_json::to_string_pretty(&json!({
+                "schemaVersion": 1,
+                "id": "vlx-audit",
+                "name": "vlx-audit",
+                "version": "1.0.99-dev",
+                "ui": { "entry": "ui/entry.js" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dev_dir.join("ui/entry.js"), "export const DEV = true;").unwrap();
+        registry::link_dev_dir(&dir, &dev_dir).unwrap();
+        write_bundled_zip(&archive, "1.0.14");
+        let synced5 = registry::sync_bundled_plugins(&dir, &bundled_dir, |_| {}).unwrap();
+        assert!(synced5.is_empty());
+        assert_eq!(
+            registry::load_registry(&dir).unwrap().plugins["vlx-audit"].source,
+            PluginSource::Dev
+        );
+
+        let _ = ctx;
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
