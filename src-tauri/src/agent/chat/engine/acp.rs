@@ -205,6 +205,12 @@ pub(super) struct AcpState {
     load_session: bool,
     /// Whether the agent can reopen a conversation without replaying it (`session/resume`).
     resume_session: bool,
+    /// Whether the server supports per-turn `session/fork` (`_meta.jetbrains.air.fork.messageId`).
+    pub(in crate::agent::chat::engine) per_turn_fork: bool,
+    /// Whether the server advertises `sessionCapabilities.close`.
+    close_session: bool,
+    /// The live user row id currently active in an Antigravity turn, for binding chunk `messageId`s.
+    active_user_row: Option<String>,
     /// The conversation to continue, set before the handshake.
     resume: Option<String>,
     /// The working directory the session was opened in; ACP requires an absolute one.
@@ -364,6 +370,10 @@ struct Replay {
     updates: Vec<(Value, Option<String>)>,
     /// The rows shown before the replay, from the recording; their times and durations carry over.
     previous: Vec<ChatRow>,
+    /// The latest replayed user row id, used to attach Antigravity chunk `messageId`s during `session/load`.
+    current_user_row: Option<String>,
+    /// Replayed user row id to provider-native `step-<N>` fork identity.
+    turn_targets: HashMap<String, super::super::history::RewindTarget>,
 }
 
 impl Replay {
@@ -473,6 +483,33 @@ fn journal_path(app: &AppCtx, kind: SessionKind, native: &str) -> Option<PathBuf
 /// When the native recording exceeds the single-read budget and a launch cut is available, switch
 /// the process to paged history instead of leaving an empty timeline.
 pub(super) fn prefill(app: &AppCtx, proc: &Arc<ChatProcess>, native: &str) {
+    if proc.kind == SessionKind::Antigravity {
+        let content = match crate::agent::antigravity::read_transcript(native) {
+            Ok(content) => content,
+            Err(err) => {
+                if err.starts_with("detail_requires_paging:") && proc.history_cut.is_some() {
+                    proc.history_paged.store(true, Ordering::Relaxed);
+                }
+                return;
+            }
+        };
+        let mut rows = crate::agent::chat::antigravity_protocol::history_rows(&content);
+        for row in &mut rows {
+            match row {
+                ChatRow::Assistant { streaming, .. } | ChatRow::Reasoning { streaming, .. } => { *streaming = false; }
+                ChatRow::Tool { status, .. } if *status == "running" => { *status = "canceled"; }
+                _ => {}
+            }
+        }
+        super::super::shell::map_replayed_rows(&mut rows);
+        let targets = crate::agent::chat::antigravity_protocol::history_user_targets(&content);
+        proc.timeline.lock().unwrap().replace_all(rows);
+        let mut map = proc.user_targets.lock().unwrap();
+        for (row_id, target) in targets {
+            map.insert(row_id, target);
+        }
+        return;
+    }
     let rows = match wire::replay(app.data_dir().ok().as_deref(), proc.kind, native) {
         Ok(rows) => rows,
         Err(err) => {
@@ -654,6 +691,12 @@ fn on_initialize(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, result
         state.auth_logout_supported = capabilities.pointer("/auth/logout").is_some_and(|v| !v.is_null());
         state.load_session = capabilities.get("loadSession").and_then(Value::as_bool).unwrap_or(false);
         state.resume_session = capabilities.pointer("/sessionCapabilities/resume").is_some_and(|resume| !resume.is_null());
+        state.close_session = capabilities
+            .pointer("/sessionCapabilities/close")
+            .or_else(|| capabilities.pointer("/session_capabilities/close"))
+            .is_some_and(|value| !value.is_null());
+        state.per_turn_fork = proc.kind == SessionKind::Antigravity
+            && wire::antigravity_supports_per_turn_fork(result);
         let images = if proc.kind == SessionKind::Cline {
             // Cline 3.x drops image blocks in ACP prompts regardless of capability advertisement.
             false
@@ -664,11 +707,23 @@ fn on_initialize(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, result
         state.images_known = true;
         (state.resume.clone(), state.cwd.clone(), images, state.load_session, state.resume_session)
     };
-    emit(app, session_id, json!({"type":"capabilities","images":images}));
+    emit(app, session_id, json!({
+        "type":"capabilities",
+        "images":images,
+        "rewindScopes":super::rewind_scopes_for_process(proc),
+    }));
     // Antigravity advertises both `loadSession` and `sessionCapabilities.resume`; prefer `session/resume`
-    // because VelaTerm already restores the conversation from Antigravity's native SQLite history and
-    // `session/load` replays every historical chunk over stdout with a post-replay idle wait.
-    let prefer_resume = proc.kind == SessionKind::Antigravity && resume_session;
+    // unless the conversation has a local `.db` recording without `transcript_full.jsonl` yet (the state
+    // of a freshly forked conversation before its next turn) and nothing was prefilled onto the timeline.
+    let needs_db_replay = proc.kind == SessionKind::Antigravity
+        && load_session
+        && !proc.history_paged.load(Ordering::Relaxed)
+        && proc.timeline.lock().unwrap().rows.is_empty()
+        && resume.as_deref().is_some_and(|native| {
+            !crate::agent::chat::antigravity_outcome::has_native_transcript(native, &proc.auth_settings_args)
+                && crate::agent::chat::antigravity_outcome::has_native_recording(native, &proc.auth_settings_args)
+        });
+    let prefer_resume = proc.kind == SessionKind::Antigravity && resume_session && !needs_db_replay;
     let mcp = app.chat().plugin_extra_mcp_servers(session_id);
     match resume {
         // Resuming replays nothing: the rows on screen came from the agent's own recording and stay.
@@ -827,6 +882,7 @@ pub(super) fn finish_startup(app: &AppCtx, session_id: &str, proc: &Arc<ChatProc
     };
     emit(app, session_id, json!({"type":"session","agentSessionId":native,"model":proc.model.lock().unwrap().clone()}));
     if let Some(prompt) = startup_prompt {
+        track_user_row(proc, &prompt.id);
         let outcome = validate(proc, "queue", prompt.images.len())
             .and_then(|()| super::claim_native_writer(app, proc))
             .and_then(|()| dispatch(proc, &prompt.text, &prompt.images));
@@ -863,7 +919,7 @@ pub(super) fn finish_startup(app: &AppCtx, session_id: &str, proc: &Arc<ChatProc
 
 /// The replay is complete: its rows replace the recording's, and the journal is rewritten from it.
 fn finish_replay(proc: &Arc<ChatProcess>) {
-    let (rows, lines, journal, startup_prompt) = {
+    let (rows, lines, journal, startup_prompt, turn_targets) = {
         let mut state = proc.acp.lock().unwrap();
         let Some(mut replay) = state.loading.take() else { return };
         let tail: Vec<ChatRow> = state.mapper.finish().into_iter().chain(state.mapper.settle_running(true)).collect();
@@ -878,8 +934,16 @@ fn finish_replay(proc: &Arc<ChatProcess>) {
             (line, row.clone())
         }).collect();
         let lines = journal_with_turn_ends(&lines, &durations);
-        (replay.rows, lines, state.journal.clone(), state.startup_prompt.clone())
+        (replay.rows, lines, state.journal.clone(), state.startup_prompt.clone(), replay.turn_targets)
     };
+    if proc.kind == SessionKind::Antigravity && !turn_targets.is_empty() {
+        let mut targets = proc.user_targets.lock().unwrap();
+        for (row_id, target) in turn_targets {
+            if !target.message_id.is_empty() {
+                targets.insert(row_id, target);
+            }
+        }
+    }
     if proc.history_paged.load(Ordering::Relaxed) {
         // Earlier rows are already served from `history_store` up to the pre-launch cut; only keep
         // a prompt accepted during startup on the live timeline so the replay cannot duplicate them.
@@ -1632,9 +1696,47 @@ fn handle_update_with_meta(
     let rows = state.mapper.update(update);
     if let Some(replay) = state.loading.as_mut() {
         replay.updates.push((update.clone(), rows.first().map(|row| row.id().to_string())));
+        if proc.kind == SessionKind::Antigravity {
+            for row in &rows {
+                if let ChatRow::User { id, text, .. } = row {
+                    replay.current_user_row = Some(id.clone());
+                    let entry = replay.turn_targets.entry(id.clone()).or_insert_with(|| {
+                        super::super::history::RewindTarget {
+                            message_id: String::new(),
+                            last_message_id: None,
+                            turn_id: None,
+                            text: String::new(),
+                        }
+                    });
+                    entry.text = text.clone();
+                }
+            }
+            if matches!(kind, "agent_message_chunk" | "agent_thought_chunk") {
+                if let (Some(msg_id), Some(user_row)) = (wire::update_message_id(update), replay.current_user_row.as_ref()) {
+                    let entry = replay.turn_targets.entry(user_row.clone()).or_insert_with(|| {
+                        super::super::history::RewindTarget {
+                            message_id: String::new(),
+                            last_message_id: None,
+                            turn_id: None,
+                            text: String::new(),
+                        }
+                    });
+                    entry.message_id = msg_id.clone();
+                    entry.turn_id = Some(msg_id);
+                }
+            }
+        }
         for row in rows { replay.place(row); }
         return;
     }
+    let live_message_target = if proc.kind == SessionKind::Antigravity
+        && matches!(kind, "agent_message_chunk" | "agent_thought_chunk")
+    {
+        wire::update_message_id(update)
+            .and_then(|msg_id| state.active_user_row.clone().map(|row_id| (row_id, msg_id)))
+    } else {
+        None
+    };
     let mut suppress_rows = false;
     let mut retract_row_id = None;
     if !rows.is_empty() {
@@ -1720,6 +1822,17 @@ fn handle_update_with_meta(
         if state.pending_journal.len() >= JOURNAL_BATCH { flush_journal_locked(&mut state); }
     }
     drop(state);
+    if !suppress_rows {
+        if let Some((user_row_id, msg_id)) = live_message_target {
+            let mut targets = proc.user_targets.lock().unwrap();
+            targets.insert(user_row_id, super::super::history::RewindTarget {
+                message_id: msg_id.clone(),
+                last_message_id: None,
+                turn_id: Some(msg_id),
+                text: String::new(),
+            });
+        }
+    }
     if let Some(wait) = drain_guard_to_wake {
         wait.wake();
     }
@@ -2613,6 +2726,7 @@ fn on_prompt_end(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, id: &s
             inact.wake();
         }
         let finished_prompt = state.active_prompt.take();
+        state.active_user_row = None;
         let saved_prompt_for_401 = finished_prompt.as_ref().map(|p| (p.text.clone(), p.images.clone()));
         let streamed_auth_error = state.turn_auth_error.take();
         let split_auth_row_id = state.split_auth_row_id.take();
@@ -4411,6 +4525,224 @@ pub(super) fn dispatch(proc: &Arc<ChatProcess>, text: &str, images: &[ChatImage]
         state.outcome_watch = None;
     }
     result
+}
+
+/// Record which live user row owns incoming Antigravity chunk `messageId`s for per-turn rewind.
+pub(super) fn track_user_row(proc: &ChatProcess, row_id: &str) {
+    if proc.kind == SessionKind::Antigravity {
+        proc.acp.lock().unwrap().active_user_row = Some(row_id.to_string());
+    }
+}
+
+/// Synchronously restore the saved permission mode, model, and effort on a newly forked or fresh
+/// Antigravity session before `rewind` returns, so an immediate `Edit & Resend` prompt cannot race
+/// ahead of an asynchronous mode/model config write.
+fn sync_rewound_antigravity_selection(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>) {
+    let mut selection = crate::agent::session_settings::Selection {
+        model: proc.model.lock().unwrap().clone().filter(|m| !m.trim().is_empty()),
+        effort: proc.effort.lock().unwrap().clone().filter(|e| !e.trim().is_empty()),
+    };
+    crate::agent::antigravity_models::normalize_selection(app, &mut selection);
+    let desired_model = selection.model.clone();
+    let desired_effort = selection.effort.clone();
+    *proc.model.lock().unwrap() = selection.model;
+    *proc.effort.lock().unwrap() = selection.effort;
+
+    let (modes, current_mode) = {
+        let state = proc.acp.lock().unwrap();
+        (state.catalog.modes.clone(), state.catalog.mode.clone())
+    };
+    let raw_perm = proc.mode.lock().unwrap().clone();
+    let mut desired_acp_mode = acp_mode_for_permission(&raw_perm).to_string();
+    if raw_perm == "bypassPermissions" && !modes.iter().any(|m| m.id == desired_acp_mode) {
+        desired_acp_mode = antigravity_bypass_acp_mode(&modes).to_string();
+    }
+    if modes.iter().any(|m| m.id == desired_acp_mode) && current_mode.as_deref() != Some(desired_acp_mode.as_str()) {
+        let _ = set_mode_request(proc, &desired_acp_mode, true);
+    }
+    *proc.collaboration_mode.lock().unwrap() = proc.acp.lock().unwrap().catalog.mode.clone();
+
+    let catalog = proc.acp.lock().unwrap().catalog.clone();
+    if catalog.model_switchable() {
+        let target_model = desired_model
+            .filter(|model| {
+                catalog.model.as_deref() != Some(model.as_str())
+                    && catalog.models.iter().any(|choice| &choice.id == model)
+            })
+            .or_else(|| {
+                catalog
+                    .model
+                    .is_none()
+                    .then(|| catalog.models.first().map(|choice| choice.id.clone()))
+                    .flatten()
+            });
+        match target_model {
+            Some(model) => {
+                if set_model_request(proc, &model, true).is_err() {
+                    *proc.model.lock().unwrap() = proc.acp.lock().unwrap().catalog.model.clone();
+                }
+            }
+            None => *proc.model.lock().unwrap() = catalog.model.clone(),
+        }
+    }
+
+    let catalog = proc.acp.lock().unwrap().catalog.clone();
+    if catalog.effort_switchable() {
+        match desired_effort.filter(|eff| catalog.efforts.iter().any(|c| &c.id == eff)) {
+            Some(eff) if catalog.effort.as_deref() != Some(eff.as_str()) => {
+                if set_effort_request(proc, &eff, true).is_err() {
+                    *proc.effort.lock().unwrap() = proc.acp.lock().unwrap().catalog.effort.clone();
+                }
+            }
+            Some(eff) => *proc.effort.lock().unwrap() = Some(eff),
+            None => *proc.effort.lock().unwrap() = catalog.effort.clone(),
+        }
+    } else if catalog.model_switchable() {
+        *proc.effort.lock().unwrap() = None;
+    }
+
+    let final_catalog = proc.acp.lock().unwrap().catalog.clone();
+    crate::agent::antigravity_models::remember_acp(app, &final_catalog);
+    emit(app, session_id, json!({
+        "type":"settingsChanged",
+        "model":proc.model.lock().unwrap().clone(),
+        "effort":proc.effort.lock().unwrap().clone(),
+    }));
+}
+
+/// Rewind an Antigravity ACP conversation by forking right after `fork_message_id` (or opening a
+/// fresh session when rewinding the first user turn) and switching the active conversation binding.
+pub(super) fn rewind(
+    app: &AppCtx,
+    session_id: &str,
+    proc: &Arc<ChatProcess>,
+    fork_message_id: Option<&str>,
+    reload_timeline: bool,
+) -> Result<(), String> {
+    if proc.kind != SessionKind::Antigravity {
+        return Err(format!("Conversation rewind is not supported for {} sessions", proc.kind.as_str()));
+    }
+    let (per_turn_fork, close_session, cwd) = {
+        let state = proc.acp.lock().unwrap();
+        (state.per_turn_fork, state.close_session, state.cwd.clone())
+    };
+    if !per_turn_fork {
+        return Err("Antigravity CLI 1.5.28 or newer is required to rewind conversations here".into());
+    }
+    // Release any parked Stop hook first so the previous `session/prompt` finishes cleanly.
+    retire_parked_stop_before_send(proc);
+    let old_native = session(proc)?;
+    let mcp = app.chat().plugin_extra_mcp_servers(session_id);
+    let result = match fork_message_id {
+        Some(message_id) => proc.request_and_wait("acp_session_fork", |id| {
+            wire::session_fork_with_mcp(id, &old_native, &cwd, &mcp, Some(message_id))
+        })?,
+        None => proc.request_and_wait("acp_session_new", |id| {
+            wire::session_new_with_mcp(id, &cwd, &mcp)
+        })?,
+    };
+    let new_native = result
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or("Antigravity did not return a conversation id for the rewound session")?
+        .to_string();
+
+    // Switching to a forked or fresh conversation deliberately replaces the prior native id.
+    *proc.expected_native.lock().unwrap() = None;
+    *proc.agent_session_id.lock().unwrap() = Some(new_native.clone());
+    let _ = super::claim_native_writer(app, proc);
+    let stored = crate::db::repo::set_agent_session_id(
+        &app.db().conn.lock().unwrap(),
+        session_id,
+        &new_native,
+        proc.kind,
+    )
+    .unwrap_or(false);
+    if stored {
+        app.emit(crate::host::TREE_CHANGED, ());
+    }
+
+    let (drain_wait, retry_wait, transient_wait, inactivity_wait) = {
+        let mut state = proc.acp.lock().unwrap();
+        state.resume = Some(new_native.clone());
+        state.catalog.absorb_session(&result);
+        state.mapper = Mapper::for_kind(proc.kind);
+        state.active_user_row = None;
+        state.outcome_watch = None;
+        state.turn_auth_error = None;
+        state.split_auth_row_id = None;
+        state.turn_transient_error = None;
+        state.split_transient_row_id = None;
+        state.transient_retry_attempts = 0;
+        state.needs_error_rotate = false;
+        state.pending_context_carryover = None;
+        state.usage_limit_reset = None;
+        state.surfaced_unread.clear();
+        state.woken_schedules.clear();
+        (
+            state.post_allow_drain_wait.take(),
+            state.model_retry_wait.take(),
+            state.transient_retry_wait.take(),
+            state.inactivity_wait.take(),
+        )
+    };
+    for wait in [drain_wait, retry_wait, transient_wait, inactivity_wait].into_iter().flatten() {
+        wait.wake();
+    }
+    super::antigravity_tasks::on_open(app, session_id, proc, &new_native);
+    sync_rewound_antigravity_selection(app, session_id, proc);
+    emit(app, session_id, json!({
+        "type":"session",
+        "agentSessionId":new_native,
+        "model":proc.model.lock().unwrap().clone(),
+        "effort":proc.effort.lock().unwrap().clone(),
+    }));
+    if close_session && old_native != new_native {
+        let id = proc.request_id("acp_session_close");
+        let _ = proc.write(&wire::session_close(&id, &old_native));
+    }
+
+    if reload_timeline {
+        // Freshly forked or newly created Antigravity conversations have no `transcript_full.jsonl`
+        // on disk until a new turn runs, so drop paged v2 mode and hydrate the live timeline directly.
+        proc.history_paged.store(false, Ordering::Relaxed);
+        proc.user_targets.lock().unwrap().clear();
+        if fork_message_id.is_none() {
+            proc.timeline.lock().unwrap().replace_all(Vec::new());
+            super::flush_timeline_now(app, session_id, proc);
+        } else {
+            let load_supported = proc.acp.lock().unwrap().load_session;
+            if load_supported {
+                {
+                    let mut state = proc.acp.lock().unwrap();
+                    state.mapper = Mapper::replay_for(proc.kind);
+                    state.loading = Some(Replay::default());
+                }
+                match proc.request_and_wait("acp_session_load_rewind", |id| {
+                    wire::session_load_with_mcp(id, &new_native, &cwd, &mcp)
+                }) {
+                    Ok(_) => {
+                        finish_replay(proc);
+                        super::flush_timeline_now(app, session_id, proc);
+                    }
+                    Err(error) => {
+                        crate::diagnostic_warn!("chat: Antigravity post-rewind session/load failed: {error}");
+                        let mut state = proc.acp.lock().unwrap();
+                        state.loading = None;
+                        state.mapper = Mapper::for_kind(proc.kind);
+                        drop(state);
+                        proc.timeline.lock().unwrap().replace_all(Vec::new());
+                        super::flush_timeline_now(app, session_id, proc);
+                    }
+                }
+            } else {
+                proc.timeline.lock().unwrap().replace_all(Vec::new());
+                super::flush_timeline_now(app, session_id, proc);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Send a prompt into the running turn.
@@ -8330,5 +8662,169 @@ for line in sys.stdin:
         assert!(proc2.acp.lock().unwrap().steers.is_empty());
         assert!(proc2.acp.lock().unwrap().retiring_prompts.contains(&second2_id));
         app2.chat().sessions.lock().unwrap().remove("s-drain");
+    }
+
+    #[test]
+    fn antigravity_per_turn_fork_capability_and_conversation_rewind() {
+        // 1) Version + capability gating: only `>= 1.5.28` with `sessionCapabilities.fork` enables rewind.
+        assert!(!wire::antigravity_supports_per_turn_fork(&json!({
+            "agentCapabilities": {"sessionCapabilities": {"fork": {}}},
+            "agentInfo": {"version": "1.5.27"}
+        })));
+        assert!(!wire::antigravity_supports_per_turn_fork(&json!({
+            "agentCapabilities": {"sessionCapabilities": {"resume": {}}},
+            "agentInfo": {"version": "1.6.4"}
+        })));
+        assert!(wire::antigravity_supports_per_turn_fork(&json!({
+            "agentCapabilities": {"sessionCapabilities": {"fork": {}}},
+            "agentInfo": {"version": "1.5.28"}
+        })));
+        assert!(wire::antigravity_supports_per_turn_fork(&json!({
+            "agentCapabilities": {"sessionCapabilities": {"fork": {}}},
+            "agentInfo": {"version": "1.6.4"}
+        })));
+
+        // 2) Full live rewind flow: Turn 2 -> session/fork with `_meta.jetbrains.air.fork.messageId`,
+        //    then consecutive Turn 1 rewind -> session/new, and file scope rejected.
+        let app = ctx("acp-agy-rewind");
+        let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let sink = events.clone();
+        app.listen(&super::super::event_name("s"), move |payload| {
+            sink.lock().unwrap().push(serde_json::from_str(payload).unwrap());
+        });
+
+        let (proc, mut agent) = wired(SessionKind::Antigravity);
+        app.chat().sessions.lock().unwrap().insert("s".into(), proc.clone());
+        bootstrap(&app, &proc, None, Some("/w"), None);
+        let init = written(&mut agent);
+        reply(&app, &proc, &init, json!({
+            "agentCapabilities": {
+                "loadSession": true,
+                "promptCapabilities": {"image": true},
+                "sessionCapabilities": {"resume": {}, "fork": {}, "close": {}}
+            },
+            "agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.4"}
+        }));
+        let open = written(&mut agent);
+        assert_eq!(open["method"], "session/new");
+        reply(&app, &proc, &open, json!({"sessionId": "conv-orig"}));
+        assert!(proc.acp.lock().unwrap().per_turn_fork);
+        assert!(events.lock().unwrap().iter().any(|e| {
+            e["type"] == "capabilities" && e["rewindScopes"] == json!(["conversation"])
+        }));
+        assert_eq!(app.chat().snapshot("s").rewind_scopes, vec!["conversation"]);
+
+        // Turn 1: bind live `messageId: "step-1"`.
+        proc.timeline.lock().unwrap().upsert(super::super::user_row("u-1".into(), "First prompt", Vec::new(), Some(10)));
+        track_user_row(&proc, "u-1");
+        proc.turn.lock().unwrap().running = true;
+        dispatch(&proc, "First prompt", &[]).unwrap();
+        let p1 = written(&mut agent);
+        notify(&app, &proc, json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "step-1",
+            "content": {"type": "text", "text": "First answer"}
+        }));
+        reply(&app, &proc, &p1, json!({"stopReason": "end_turn"}));
+        assert_eq!(proc.user_targets.lock().unwrap().get("u-1").unwrap().message_id, "step-1");
+
+        // Turn 2: bind live `messageId: "step-5"`.
+        proc.timeline.lock().unwrap().upsert(super::super::user_row("u-2".into(), "Second prompt", Vec::new(), Some(20)));
+        track_user_row(&proc, "u-2");
+        proc.turn.lock().unwrap().running = true;
+        dispatch(&proc, "Second prompt", &[]).unwrap();
+        let p2 = written(&mut agent);
+        notify(&app, &proc, json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "step-5",
+            "content": {"type": "text", "text": "Second answer"}
+        }));
+        reply(&app, &proc, &p2, json!({"stopReason": "end_turn"}));
+        assert_eq!(proc.user_targets.lock().unwrap().get("u-2").unwrap().message_id, "step-5");
+
+        // File rewind scopes must fail clearly.
+        assert!(app.chat().rewind_preview("s", "u-2").unwrap_err().contains("native file restore"));
+        assert!(app.chat().rewind(&app, "s", "u-2", "files").unwrap_err().contains("native file restore"));
+
+        // Rewind Turn 2 on a worker thread while the test answers `session/fork`.
+        let app_for_fork = app.clone();
+        let handle = std::thread::spawn(move || app_for_fork.chat().rewind(&app_for_fork, "s", "u-2", "conversation"));
+        let fork_req = written(&mut agent);
+        assert_eq!(fork_req["method"], "session/fork");
+        assert_eq!(fork_req["params"]["sessionId"], "conv-orig");
+        assert_eq!(fork_req["params"]["_meta"]["jetbrains"]["air"]["fork"]["messageId"], "step-1");
+        reply(&app, &proc, &fork_req, json!({"sessionId": "conv-fork-1"}));
+        let close_req = written(&mut agent);
+        assert_eq!(close_req["method"], "session/close");
+        assert_eq!(close_req["params"]["sessionId"], "conv-orig");
+
+        let rewound = handle.join().unwrap().unwrap();
+        assert_eq!(rewound["prefillText"], "Second prompt");
+        assert_eq!(proc.agent_session_id.lock().unwrap().as_deref(), Some("conv-fork-1"));
+        let remaining_users = proc.timeline.lock().unwrap().user_messages();
+        assert_eq!(remaining_users, vec![("u-1".to_string(), "First prompt".to_string())]);
+        assert!(proc.user_targets.lock().unwrap().contains_key("u-1"));
+        assert!(!proc.user_targets.lock().unwrap().contains_key("u-2"));
+
+        // Consecutive rewind to Turn 1 opens a fresh `session/new` conversation.
+        let app_for_new = app.clone();
+        let handle2 = std::thread::spawn(move || app_for_new.chat().rewind(&app_for_new, "s", "u-1", "conversation"));
+        let new_req = written(&mut agent);
+        assert_eq!(new_req["method"], "session/new");
+        reply(&app, &proc, &new_req, json!({"sessionId": "conv-fresh-2"}));
+        let close_req2 = written(&mut agent);
+        assert_eq!(close_req2["method"], "session/close");
+        assert_eq!(close_req2["params"]["sessionId"], "conv-fork-1");
+
+        let rewound2 = handle2.join().unwrap().unwrap();
+        assert_eq!(rewound2["prefillText"], "First prompt");
+        assert_eq!(proc.agent_session_id.lock().unwrap().as_deref(), Some("conv-fresh-2"));
+        assert!(proc.timeline.lock().unwrap().rows.is_empty());
+        assert!(proc.user_targets.lock().unwrap().is_empty());
+
+        app.chat().sessions.lock().unwrap().remove("s");
+    }
+
+    #[test]
+    fn antigravity_reopen_without_transcript_falls_back_to_session_load_and_binds_targets() {
+        let app = ctx("acp-agy-fork-reopen");
+        let dir = std::env::temp_dir().join(format!("vlx-agy-fork-reopen-{}", uuid::Uuid::new_v4()));
+        let conv_dir = dir.join("antigravity-cli/conversations");
+        std::fs::create_dir_all(&conv_dir).unwrap();
+        std::fs::write(conv_dir.join("conv-fork-db.db"), b"sqlite").unwrap();
+
+        let (mut proc, mut agent) = wired(SessionKind::Antigravity);
+        Arc::get_mut(&mut proc).unwrap().auth_settings_args = vec![format!("--gemini-dir={}", dir.display())];
+        bootstrap(&app, &proc, Some("conv-fork-db"), Some("/w"), None);
+        let init = written(&mut agent);
+        reply(&app, &proc, &init, json!({
+            "agentCapabilities": {
+                "loadSession": true,
+                "sessionCapabilities": {"resume": {}, "fork": {}}
+            },
+            "agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.4"}
+        }));
+
+        // Local `.db` exists without `transcript_full.jsonl`: must choose `session/load` so history replays.
+        let load_req = written(&mut agent);
+        assert_eq!(load_req["method"], "session/load");
+        assert_eq!(load_req["params"]["sessionId"], "conv-fork-db");
+        notify(&app, &proc, json!({
+            "sessionUpdate": "user_message_chunk",
+            "content": {"type": "text", "text": "Kept prompt"}
+        }));
+        notify(&app, &proc, json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "step-7",
+            "content": {"type": "text", "text": "Kept reply"}
+        }));
+        reply(&app, &proc, &load_req, json!({"sessionId": "conv-fork-db"}));
+
+        let users = proc.timeline.lock().unwrap().user_messages();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].1, "Kept prompt");
+        assert_eq!(proc.user_targets.lock().unwrap().get(&users[0].0).unwrap().message_id, "step-7");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

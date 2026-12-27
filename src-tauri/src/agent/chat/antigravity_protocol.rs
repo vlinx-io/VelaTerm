@@ -913,6 +913,58 @@ pub fn history_rows(content: &str) -> Vec<ChatRow> {
     rows
 }
 
+/// Map replayed Antigravity user row ids on the latest step segment to their `step-<N>` fork identities.
+///
+/// Only steps from the final `step_index` segment are addressable in the live conversation database;
+/// earlier segments from a pre-crash reset would collide with post-reset step numbers and are skipped.
+pub(crate) fn history_user_targets(content: &str) -> Vec<(String, super::history::RewindTarget)> {
+    let mut last_step: Option<u64> = None;
+    let mut segment: u64 = 0;
+    let mut targets: Vec<(u64, String, super::history::RewindTarget)> = Vec::new();
+    for line in content.lines() {
+        let Ok(step) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(index) = step.get("step_index").and_then(Value::as_u64) else { continue };
+        if last_step.is_some_and(|prev| index < prev) {
+            segment += 1;
+        }
+        last_step = Some(index);
+        if step.get("type").and_then(Value::as_str) != Some("USER_INPUT") {
+            continue;
+        }
+        let text = step.get("content").and_then(Value::as_str).unwrap_or("");
+        if raw_user_request(text)
+            .as_deref()
+            .is_some_and(is_internal_recovery_prompt)
+        {
+            continue;
+        }
+        let Some(visible) = user_request(text) else { continue };
+        let step_id = format!("step-{index}");
+        targets.push((
+            segment,
+            segmented_step_id(segment, index),
+            super::history::RewindTarget {
+                message_id: step_id.clone(),
+                last_message_id: None,
+                turn_id: Some(step_id),
+                text: visible,
+            },
+        ));
+    }
+    targets
+        .into_iter()
+        .filter(|(seg, _, _)| *seg == segment)
+        .map(|(_, row_id, target)| (row_id, target))
+        .collect()
+}
+
+pub(crate) fn rewind_targets(content: &str) -> Vec<super::history::RewindTarget> {
+    history_user_targets(content)
+        .into_iter()
+        .map(|(_, target)| target)
+        .collect()
+}
+
 /// The same parsed context feeds archive viewing, search and Markdown export.
 pub(crate) fn events(content: &str) -> Vec<crate::agent::export::Event> {
     use crate::agent::export::Event;

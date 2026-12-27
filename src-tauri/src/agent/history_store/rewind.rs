@@ -94,11 +94,38 @@ impl Selection {
         if turns.contains(&None) {return Err("index_incomplete: a removed user message has no confirmed native turn".into());}
         if turns.is_empty() {return Err("index_incomplete: native rewind turn range is empty".into());}Ok(turns.len())
     }
+
+    /// The `step-<N>` fork point of the user turn immediately before this selection, or `None` when
+    /// rewinding the very first user turn (which opens a fresh conversation instead of forking).
+    pub fn antigravity_fork_point(&self) -> Result<Option<String>,String> {
+        ready(&self.branch)?;
+        let mut previous:Option<String>=None;
+        for (sequence,source) in self.branch.sources.iter().enumerate() {
+            let rows={
+                let state=source.current()?;
+                native_rows(&self.branch,&state,source).into_iter()
+                    .filter(|(order,_)|api::order_key(sequence,*order)<self.position)
+                    .map(|(_,id)|{
+                        let row=&state.rows[&*id];
+                        (id.to_string(),row.record_start,row.record_end)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for (id,start,end) in rows {
+                match target(&self.branch,source,&id,start,end,true) {
+                    Ok(found)=>{previous=Some(found.message_id);},
+                    Err(error) if error.starts_with("rewind_not_candidate:")=>{},
+                    Err(error)=>return Err(error),
+                }
+            }
+        }
+        Ok(previous)
+    }
 }
 
 fn ready(branch:&Branch) -> Result<(),String> {
     if let Some(error)=&branch.error {return Err(error.clone());}
-    if !(matches!(branch.kind,SessionKind::Claude|SessionKind::Codex) || branch.kind.uses_opencode()) {
+    if !(matches!(branch.kind,SessionKind::Claude|SessionKind::Codex|SessionKind::Antigravity) || branch.kind.uses_opencode()) {
         return Err("detail_unavailable: this provider does not support conversation rewind".into());
     }
     for source in &branch.sources {
@@ -178,12 +205,37 @@ fn claude_target(source:&RegisteredSource,start:u64,end:u64,validate:bool) -> Re
     if long {selected.text.clear();}
     if validate {verify(source,start,end)?;}Ok(selected)
 }
-fn target(branch:&Branch,source:&RegisteredSource,start:u64,end:u64,validate:bool) -> Result<RewindTarget,String> {
+fn target(branch:&Branch,source:&RegisteredSource,row_id:&str,start:u64,end:u64,validate:bool) -> Result<RewindTarget,String> {
     if branch.kind==SessionKind::Claude {return claude_target(source,start,end,validate);}
     if validate {verify(source,start,end)?;}
     let value=super::store::reproject(source,start,&mut |_|Ok(()))?.value;
     let (message,turn)=match branch.kind {
         SessionKind::Opencode|SessionKind::Deepseek=>(identity(value.pointer(if value.pointer("/info/role").and_then(Value::as_str)==Some("assistant") {"/info/parentID"} else {"/info/id"}).and_then(Value::as_str))?,None),
+        SessionKind::Antigravity=>{
+            let step=value["step_index"].as_u64().ok_or("index_incomplete: Antigravity user record has no step index")?;
+            let expected_id={
+                let state=source.current()?;
+                if state.agy_segment==0 {
+                    format!("native:{}",super::store::digest(format!("antigravity:{}:{step}",source.segment.native_id).as_bytes()))
+                } else {
+                    format!("native:{}",super::store::digest(format!("antigravity:{}:s{}:{step}",source.segment.native_id,state.agy_segment).as_bytes()))
+                }
+            };
+            if row_id!=expected_id {
+                return Err("rewind_not_candidate: Antigravity user message belongs to an earlier reset segment".into());
+            }
+            if value["content"].as_str().is_some_and(|raw| {
+                let inner=raw.find("<USER_REQUEST>").and_then(|open| {
+                    let from=open+"<USER_REQUEST>".len();
+                    raw[from..].find("</USER_REQUEST>").map(|rel|raw[from..from+rel].trim())
+                }).unwrap_or_else(||raw.trim());
+                crate::agent::chat::antigravity_protocol::is_internal_recovery_prompt(inner)
+            }) {
+                return Err("rewind_not_candidate: internal recovery prompt is not a user rewind target".into());
+            }
+            let step_id=format!("step-{step}");
+            (step_id.clone(),Some(step_id))
+        },
         SessionKind::Codex=>{
             let turn={
                 let state=source.current()?;
@@ -215,7 +267,7 @@ pub fn candidates(branch:&Branch,cursor:Option<&str>) -> Result<Value,String> {
         for (id,start,end,summary) in listed.into_iter().skip(skip as usize) {
             if examined==60 {more=true;break;}
             examined+=1;
-            match target(branch,source,start,end,false) {
+            match target(branch,source,&id,start,end,false) {
                 Ok(_)=>{
                     let row:Value=serde_json::from_str(&summary).map_err(|e|e.to_string())?;
                     let value=super::store::reproject(source,start,&mut |_|Ok(()))?.value;
@@ -246,7 +298,7 @@ pub fn select(branch:Branch,row:&str,expected:Option<&str>) -> Result<Selection,
                 .map(|(order,id)|{let record=&state.rows[&*id];(order,record.record_start,record.record_end)})
         };
         if let Some((order,start,end))=found {
-            let target=target(&branch,source,start,end,true)?;
+            let target=target(&branch,source,&row,start,end,true)?;
             return Ok(Selection {branch,row,target,position:api::order_key(sequence,order)});
         }
     }
@@ -315,5 +367,42 @@ mod tests {
             if !ambiguous {assert_eq!(selected.prefill().unwrap(),format!("<bash-input>printf text</bash-input>\n<bash-stdout>{long}</bash-stdout>"));}
             assert_eq!(std::fs::read_to_string(&path).unwrap(),raw);
         }
+    }
+
+    #[test]
+    fn antigravity_indexed_rewind_resolves_previous_turn_step_and_skips_reset_segments() {
+        let temp=super::super::tests::Temp::new();
+        let path=temp.0.join("antigravity.jsonl");
+        let records=[
+            json!({"type":"USER_INPUT","step_index":0,"content":"<USER_REQUEST>Before reset</USER_REQUEST>"}),
+            json!({"type":"PLANNER_RESPONSE","step_index":1,"status":"DONE","content":"old reply"}),
+            json!({"type":"USER_INPUT","step_index":0,"content":"<USER_REQUEST>\nFirst real turn\n</USER_REQUEST><ADDITIONAL_METADATA>hidden</ADDITIONAL_METADATA>"}),
+            json!({"type":"PLANNER_RESPONSE","step_index":1,"status":"DONE","content":"first reply"}),
+            json!({"type":"USER_INPUT","step_index":2,"content":format!("<USER_REQUEST>{}</USER_REQUEST>",crate::agent::chat::antigravity_protocol::TRANSIENT_RECOVERY_PROMPT)}),
+            json!({"type":"USER_INPUT","step_index":3,"content":"<USER_REQUEST>\nSecond real turn\n</USER_REQUEST>"}),
+            json!({"type":"PLANNER_RESPONSE","step_index":4,"status":"DONE","content":"second reply"}),
+        ];
+        let raw=records.iter().map(|r|r.to_string()+"\n").collect::<String>();
+        std::fs::write(&path,&raw).unwrap();
+        let store=super::super::store::Store::at(&temp.0).unwrap();
+        let source=store.register(SessionKind::Antigravity,super::super::source::Segment {path,native_id:"agy-conv".into(),end_byte:None,end_ordinal:None}).unwrap();
+        store.scan(SessionKind::Antigravity,&source,&std::sync::atomic::AtomicBool::new(false),false).unwrap();
+        let branch=api::bind(store,vec![source],SessionKind::Antigravity,"agy-conv".into(),None,"scope").unwrap();
+
+        let page=candidates(&branch,None).unwrap();
+        let rows=page["rows"].as_array().unwrap();
+        assert_eq!(rows.len(),2,"pre-reset segment and internal recovery prompt must be excluded: {rows:?}");
+        assert_eq!(rows[0]["text"],"First real turn");
+        assert_eq!(rows[1]["text"],"Second real turn");
+
+        let first=select(branch.clone(),rows[0]["rowId"].as_str().unwrap(),Some(&branch.generation)).unwrap();
+        assert_eq!(first.target.message_id,"step-0");
+        assert_eq!(first.prefill().unwrap(),"First real turn");
+        assert_eq!(first.antigravity_fork_point().unwrap(),None);
+
+        let second=select(branch.clone(),rows[1]["rowId"].as_str().unwrap(),Some(&branch.generation)).unwrap();
+        assert_eq!(second.target.message_id,"step-3");
+        assert_eq!(second.prefill().unwrap(),"Second real turn");
+        assert_eq!(second.antigravity_fork_point().unwrap().as_deref(),Some("step-0"));
     }
 }

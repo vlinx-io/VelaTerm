@@ -231,6 +231,32 @@ pub fn has_native_recording(native_id: &str, settings_args: &[String]) -> bool {
     false
 }
 
+/// Whether Antigravity's local `transcript_full.jsonl` exists on disk for `native_id`, honoring
+/// `--gemini-dir` / `--app-data-dir` overrides.
+pub fn has_native_transcript(native_id: &str, settings_args: &[String]) -> bool {
+    if !crate::agent::antigravity::is_native_id(native_id) {
+        return false;
+    }
+    let Some(dirs) = resolve_data_dirs(settings_args) else {
+        return false;
+    };
+    for (root, data_dir) in &dirs {
+        let transcript = data_dir
+            .join("brain")
+            .join(native_id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript_full.jsonl");
+        if transcript.exists()
+            && unlinked_ancestors(root, &transcript)
+            && unlinked_file_identity(&transcript).is_some()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Snapshot of a session's `steps` cursor taken right before `session/prompt` goes out.
 #[derive(Clone, Debug)]
 pub struct PromptOutcomeWatch {

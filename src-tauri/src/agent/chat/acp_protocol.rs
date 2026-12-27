@@ -194,6 +194,26 @@ pub fn session_resume_with_mcp(id: &str, session: &str, cwd: &str, mcp_servers: 
     request(id, "session/resume", json!({"sessionId": session, "cwd": cwd, "mcpServers": mcp_servers}))
 }
 
+/// Branch an existing ACP session into a new active session, optionally after the turn containing `message_id`.
+pub fn session_fork_with_mcp(
+    id: &str,
+    session: &str,
+    cwd: &str,
+    mcp_servers: &[Value],
+    message_id: Option<&str>,
+) -> Value {
+    let mut params = json!({"sessionId": session, "cwd": cwd, "mcpServers": mcp_servers});
+    if let Some(message_id) = message_id.filter(|value| !value.is_empty()) {
+        params["_meta"] = json!({"jetbrains": {"air": {"fork": {"messageId": message_id}}}});
+    }
+    request(id, "session/fork", params)
+}
+
+/// Close an inactive ACP session on the server after switching to a replacement conversation.
+pub fn session_close(id: &str, session: &str) -> Value {
+    request(id, "session/close", json!({"sessionId": session}))
+}
+
 /// List conversations to probe whether the server is authenticated without creating a session.
 pub fn session_list(id: &str) -> Value {
     request(id, "session/list", json!({}))
@@ -335,6 +355,51 @@ pub fn antigravity_transient_error(error: &Value) -> bool {
 /// Plain text carried by a `session/update` chunk notification, if any.
 pub fn update_text(update: &Value) -> Option<String> {
     content_text(update.get("content"))
+}
+
+/// Provider-native message identifier attached to a `session/update` chunk (such as Antigravity's `step-<N>`).
+pub fn update_message_id(update: &Value) -> Option<String> {
+    update
+        .get("messageId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+fn semver_at_least(raw: &str, min: (u64, u64, u64)) -> bool {
+    let core = raw
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("");
+    let mut parts = core.split('.');
+    let Some(major) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
+        return false;
+    };
+    let minor = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    (major, minor, patch) >= min
+}
+
+/// Whether an Antigravity ACP `initialize` response supports per-turn `session/fork` (`>= 1.5.28`
+/// with `sessionCapabilities.fork`). Versions 1.5.23..1.5.27 advertise `fork` without honoring
+/// `_meta.jetbrains.air.fork.messageId` and would silently duplicate the entire conversation.
+pub fn antigravity_supports_per_turn_fork(init_result: &Value) -> bool {
+    let caps = init_result.get("agentCapabilities").unwrap_or(&Value::Null);
+    let has_fork = caps
+        .pointer("/sessionCapabilities/fork")
+        .or_else(|| caps.pointer("/session_capabilities/fork"))
+        .is_some_and(|value| !value.is_null());
+    if !has_fork {
+        return false;
+    }
+    let version = init_result
+        .pointer("/agentInfo/version")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    semver_at_least(version, (1, 5, 28))
 }
 
 /// Extract the underlying error message when `agy acp` delivers a cold-start executor error as a
@@ -3187,21 +3252,20 @@ pub fn read_recording(path: &Path) -> Result<String, String> {
 
 /// History rows of an ACP conversation that has no running process.
 pub fn replay(data_dir: Option<&Path>, kind: SessionKind, native_id: &str) -> Result<Vec<ChatRow>, String> {
+    if kind == SessionKind::Antigravity {
+        let content = crate::agent::antigravity::read_transcript(native_id)?;
+        let mut rows = super::antigravity_protocol::history_rows(&content);
+        super::shell::map_replayed_rows(&mut rows);
+        return Ok(rows);
+    }
     let path = if kind == SessionKind::Grok {
         crate::agent::resume::find_grok_updates(native_id)
-    } else if kind == SessionKind::Antigravity {
-        crate::agent::antigravity::transcript_path(native_id)
     } else {
         data_dir.and_then(|dir| journal_path(dir, kind, native_id)).filter(|path| path.is_file())
     };
     let path = path.ok_or("source_missing: The conversation recording could not be found")?;
     let content = read_recording(&path)?;
-    // Antigravity's transcript is its own step format, not ACP notifications.
-    let mut rows = if kind == SessionKind::Antigravity {
-        super::antigravity_protocol::history_rows(&content)
-    } else {
-        history_rows_for(kind, &content)
-    };
+    let mut rows = history_rows_for(kind, &content);
     super::shell::map_replayed_rows(&mut rows);
     Ok(rows)
 }

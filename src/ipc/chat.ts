@@ -689,7 +689,7 @@ export type ChatEvent =
   | { type: "chromeChanged"; enabled: boolean }
   /** What the agent's handshake says about image prompts; sent once it starts, and again when its model
    * changes to one the current connection did not advertise. */
-  | { type: "capabilities"; images: boolean }
+  | { type: "capabilities"; images: boolean; rewindScopes?: ChatRewindScope[] }
   | { type: "settingsChanged"; model?: string | null; effort?: string | null; images?: boolean | null; mode?: string; pendingPermissionMode?: PendingPermissionMode | null }
   /**
    * Which process is behind this conversation, announced as soon as it exists.

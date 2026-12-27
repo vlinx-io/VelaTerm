@@ -161,6 +161,11 @@ pub fn rewind_targets(
     agent_session_id: &str,
 ) -> Result<Vec<RewindTarget>, String> {
     let content = match kind {
+        SessionKind::Antigravity => {
+            return Ok(super::antigravity_protocol::rewind_targets(
+                &crate::agent::antigravity::read_transcript(agent_session_id)?,
+            ));
+        }
         SessionKind::Claude => resume::read_claude_transcript(agent_session_id)?,
         SessionKind::Codex => resume::read_codex_rollout_chain(agent_session_id)?.1,
         kind if kind.uses_opencode() => {

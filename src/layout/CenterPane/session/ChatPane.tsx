@@ -720,6 +720,7 @@ export function ChatPane({
   const [rewindGuideOpen, setRewindGuideOpen] = useState(false);
   const [resumePicker, setResumePicker] = useState<{ initialQuery: string } | null>(null);
   useEffect(() => { setRewindGuideOpen(false); }, [session.id]);
+  useEffect(() => { if (rewindScopes.length > 0) setRewindGuideOpen(false); }, [rewindScopes.length]);
   useEffect(() => {
     if (!rewindGuideOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -1137,6 +1138,7 @@ export function ChatPane({
           break;
         case "capabilities":
           setImageSupport(event.images);
+          if (event.rewindScopes !== undefined) setRewindScopes(event.rewindScopes);
           break;
         case "codexSettingsChanged":
           if ("serviceTier" in event) setServiceTier(event.serviceTier ?? "");
@@ -2388,8 +2390,13 @@ export function ChatPane({
   const switchToRef = useRef(switchTo);
   switchToRef.current = switchTo;
   const switchToTerminal = useCallback(() => switchToRef.current("tui"), []);
+  // Show the terminal-view fallback guide only when a live Antigravity ACP server has finished its
+  // handshake and confirmed it lacks per-turn fork support (`agy < 1.5.28`). While the process is
+  // not running yet, show the standard inactive tooltip just like Claude and Codex.
+  const antigravityLegacyNoRewind =
+    session.kind === "antigravity" && engineRunning && imageSupport !== null && rewindScopes.length === 0;
   const rewindGuide = useMemo<RewindGuide | undefined>(() => {
-    if (readOnly || session.kind !== "antigravity") return undefined;
+    if (readOnly || !antigravityLegacyNoRewind) return undefined;
     return {
       title: t("chat.antigravity.rewindTitle"),
       tooltip: t("chat.antigravity.rewindHint"),
@@ -2398,7 +2405,7 @@ export function ChatPane({
         ? { actionLabel: t("chat.antigravity.switchToTerminal"), onAction: switchToTerminal }
         : {}),
     };
-  }, [readOnly, session.kind, t, canSwitchToTerminal, switchToTerminal]);
+  }, [readOnly, antigravityLegacyNoRewind, t, canSwitchToTerminal, switchToTerminal]);
   const finishRewindRequest = useCallback((token: number) => {
     setRewindRequest((request) => request?.token === token ? null : request);
   }, []);
@@ -2678,7 +2685,7 @@ export function ChatPane({
       return;
     }
     if (localCommand === "rewind") {
-      if (session.kind === "antigravity") {
+      if (antigravityLegacyNoRewind) {
         setError(null);
         updateDraft("");
         setCaret(0);
@@ -3218,7 +3225,12 @@ export function ChatPane({
       );
     }
     if (session.kind === "antigravity") {
-      local.push({ name: "rewind", description: t("chat.antigravity.rewindCommandDescription") });
+      local.push({
+        name: "rewind",
+        description: antigravityLegacyNoRewind
+          ? t("chat.antigravity.rewindCommandDescription")
+          : t("chat.command.rewindDescription"),
+      });
     }
     // What Codex's own interface offers as commands and this pane asks for through requests of its own.
     if (session.kind === "codex") {
@@ -3247,7 +3259,7 @@ export function ChatPane({
     }
     const localNames = new Set(local.map((command) => command.name).concat("new"));
     return [...local, ...commands.filter((command) => command.invocation || !localNames.has(command.name))];
-  }, [commands, session.kind, t]);
+  }, [antigravityLegacyNoRewind, commands, session.kind, t]);
 
   const completion = useMemo(
     () =>

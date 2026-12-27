@@ -2737,9 +2737,10 @@ it("lists Antigravity background tasks in the Tasks chip without Stop or Move-to
   expect(screen.queryByText("Move the running work to the background")).toBeNull();
 });
 
-it("explains terminal-view rewind on Antigravity message actions and guides /rewind to terminal view", async () => {
+it("explains terminal-view rewind on legacy Antigravity servers lacking fork support and guides /rewind to terminal view", async () => {
   snapshotOverrides = {
-    running: false,
+    running: true,
+    images: true,
     rewindScopes: [],
     rows: [{ kind: "user", id: "agy-u1", text: "Explain this change" }],
   };
@@ -2776,8 +2777,8 @@ it("explains terminal-view rewind on Antigravity message actions and guides /rew
   expect(screen.queryByRole("region", { name: "Rewind in terminal view" })).toBeNull();
 });
 
-it("shows the Antigravity /rewind guide on mobile without offering a terminal switch button", async () => {
-  snapshotOverrides = { running: false, rewindScopes: [], rows: [] };
+it("shows the Antigravity /rewind guide on mobile for legacy servers without offering a terminal switch button", async () => {
+  snapshotOverrides = { running: true, images: true, rewindScopes: [], rows: [] };
   const { container } = await mountPane("antigravity", null, true);
   const input = container.querySelector<HTMLTextAreaElement>(".sv-box textarea")!;
   fireEvent.change(input, { target: { value: "/rewind", selectionStart: 7 } });
@@ -2787,6 +2788,66 @@ it("shows the Antigravity /rewind guide on mobile without offering a terminal sw
   expect(screen.queryByRole("button", { name: "Switch to terminal view" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("region", { name: "Rewind in terminal view" })).toBeNull();
+});
+
+it("shows the standard inactive rewind tooltip on idle Antigravity sessions instead of claiming rewind is unsupported", async () => {
+  snapshotOverrides = {
+    running: false,
+    rewindScopes: [],
+    rows: [{ kind: "user", id: "agy-idle-u1", text: "Idle request" }],
+  };
+  await mountPane("antigravity", null);
+  const rewindBtn = screen.getByRole("button", { name: "Rewind from here" }) as HTMLButtonElement;
+  const editBtn = screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement;
+  expect(rewindBtn.disabled).toBe(true);
+  expect(editBtn.disabled).toBe(true);
+  expect(rewindBtn.title).toContain("process is not running");
+  expect(rewindBtn.title).not.toContain("/rewind");
+});
+
+it("enables native conversation rewind and /rewind for Antigravity when capabilities include conversation scope", async () => {
+  snapshotOverrides = {
+    running: true,
+    rewindScopes: [],
+    rows: [
+      { kind: "user", id: "agy-u1", text: "First prompt" },
+      { kind: "assistant", id: "agy-a1", text: "First answer", streaming: false },
+      { kind: "user", id: "agy-u2", text: "Second prompt" },
+    ],
+  };
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === "chat_rewind"
+      ? Promise.resolve({ prefillText: "Second prompt" }) as Promise<never>
+      : previous(command, args),
+  );
+  const { container } = await mountPane("antigravity", null);
+
+  // Handshake advertises per-turn fork support via `capabilities.rewindScopes`.
+  act(() => {
+    eventCallback({ type: "capabilities", images: true, rewindScopes: ["conversation"] });
+  });
+
+  // `/rewind` opens the native rewind menu on the latest user message instead of the terminal guide card.
+  const input = container.querySelector<HTMLTextAreaElement>(".sv-box textarea")!;
+  fireEvent.change(input, { target: { value: "/rewind", selectionStart: 7 } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.queryByRole("region", { name: "Rewind in terminal view" })).toBeNull();
+
+  const option = await screen.findByRole("button", { name: "Rewind conversation" });
+  fireEvent.click(option);
+  fireEvent.click(screen.getByRole("button", { name: "Rewind" }));
+
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("chat_rewind", {
+      sessionId: "s",
+      rowId: "agy-u2",
+      scope: "conversation",
+    }),
+  );
+  await waitFor(() => expect(input.value).toBe("Second prompt"));
+  expect(screen.getAllByText("Second prompt").every((el) => el.tagName === "TEXTAREA")).toBe(true);
+  expect(screen.getByText("First prompt")).toBeTruthy();
 });
 
 it("applies the configured image size cap to pasted images in Antigravity conversations", async () => {

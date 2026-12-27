@@ -92,10 +92,13 @@ pub fn resolve(kind: SessionKind, id: &str) -> Result<Resolved, String> {
             Ok(Resolved {segments:vec![Segment {path:roots.database.filter(|path|path.is_file()).ok_or("source_missing: Kiro database is unavailable")?,
                 native_id:id.into(),end_byte:None,end_ordinal:None}],error:None})
         },
-        SessionKind::Antigravity => Ok(Resolved {segments:vec![Segment {
-            path:crate::agent::antigravity::transcript_path(id).ok_or("source_missing: Antigravity transcript file not found")?,
-            native_id:id.to_owned(),end_byte:None,end_ordinal:None,
-        }],error:None}),
+        SessionKind::Antigravity => match crate::agent::antigravity::resolve_transcript_slice(id)? {
+            Some((path, end_byte)) => Ok(Resolved {
+                segments: vec![Segment { path, native_id: id.to_owned(), end_byte, end_ordinal: None }],
+                error: None,
+            }),
+            None => Ok(Resolved { segments: Vec::new(), error: None }),
+        },
         other => Err(format!("Bounded history adapter is unavailable for {} sessions", other.as_str())),
     }
 }

@@ -264,11 +264,35 @@ pub fn transcript_path(id: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+#[cfg(test)]
+fn test_conv_db_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, PathBuf>> {
+    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, PathBuf>>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_conv_db(id: &str, db_path: Option<PathBuf>) {
+    let mut map = test_conv_db_map().lock().unwrap();
+    match db_path {
+        Some(path) => {
+            map.insert(id.to_string(), path);
+        }
+        None => {
+            map.remove(id);
+        }
+    }
+}
+
 /// Antigravity's per-conversation step store, which records when each model response started and
 /// finished. Only `antigravity_stats` reads it, to estimate output speed.
 pub fn conversation_db_path(id: &str) -> Option<PathBuf> {
     if !native_id(id) {
         return None;
+    }
+    #[cfg(test)]
+    if let Some(path) = test_conv_db_map().lock().unwrap().get(id).cloned() {
+        return path.is_file().then_some(path);
     }
     let path = crate::host::home_dir()?
         .join(".gemini/antigravity-cli/conversations")
@@ -276,9 +300,157 @@ pub fn conversation_db_path(id: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+fn read_proto_varint(data: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut result = 0u64;
+    let mut shift = 0u32;
+    while *pos < data.len() && shift < 64 {
+        let byte = data[*pos];
+        *pos += 1;
+        result |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(result);
+        }
+        shift += 7;
+    }
+    None
+}
+
+/// Extract field 1 (`parent_trajectory_id`) from a `parent_references.data` protobuf row.
+fn parse_parent_reference_id(data: &[u8]) -> Option<String> {
+    let mut pos = 0usize;
+    while pos < data.len() {
+        let tag = read_proto_varint(data, &mut pos)?;
+        let field_num = tag >> 3;
+        let wire_type = tag & 0x7;
+        match wire_type {
+            0 => {
+                let _ = read_proto_varint(data, &mut pos)?;
+            }
+            1 => {
+                pos = pos.checked_add(8)?;
+                if pos > data.len() {
+                    return None;
+                }
+            }
+            2 => {
+                let len = usize::try_from(read_proto_varint(data, &mut pos)?).ok()?;
+                let end = pos.checked_add(len)?;
+                if end > data.len() {
+                    return None;
+                }
+                if field_num == 1 {
+                    let s = std::str::from_utf8(&data[pos..end]).ok()?.trim();
+                    return native_id(s).then(|| s.to_string());
+                }
+                pos = end;
+            }
+            5 => {
+                pos = pos.checked_add(4)?;
+                if pos > data.len() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Find the byte offset right after the last line with `step_index < step_count` in an ancestor
+/// transcript that has no `step_index` reset.
+fn transcript_cutoff_byte(path: &Path, step_count: u64) -> Option<u64> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut offset = 0u64;
+    let mut cutoff = None;
+    let mut last_step: Option<u64> = None;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = reader.read_until(b'\n', &mut line).ok()?;
+        if n == 0 {
+            break;
+        }
+        let next_offset = offset + n as u64;
+        if let Ok(text) = std::str::from_utf8(&line) {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                    if let Some(step) = val.get("step_index").and_then(serde_json::Value::as_u64) {
+                        if last_step.is_some_and(|prev| step < prev) {
+                            return None;
+                        }
+                        last_step = Some(step);
+                        if step < step_count {
+                            cutoff = Some(next_offset);
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        offset = next_offset;
+    }
+    cutoff
+}
+
+/// Resolve the physical transcript file and optional `end_byte` cutoff for `id`.
+///
+/// - When `transcript_full.jsonl` exists for `id`, returns `Ok(Some((path, None)))`.
+/// - When `transcript_full.jsonl` has not been created yet but `conversations/<id>.db` exists:
+///   - `0` steps (`session/new`, such as a Turn-1 rewind before its next prompt) returns `Ok(None)`;
+///   - `> 0` steps (`session/fork` before its next prompt) resolves the most recent ancestor in
+///     `parent_references` that already has `transcript_full.jsonl` and returns its prefix slice.
+pub fn resolve_transcript_slice(id: &str) -> Result<Option<(PathBuf, Option<u64>)>, String> {
+    if let Some(path) = transcript_path(id) {
+        return Ok(Some((path, None)));
+    }
+    let Some(db_path) = conversation_db_path(id) else {
+        return Err("source_missing: Antigravity transcript file not found".into());
+    };
+    let conn = rusqlite::Connection::open_with_flags(
+        &db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|_| "source_missing: Antigravity transcript file not found".to_string())?;
+    let step_count: u64 = conn
+        .query_row("SELECT count(*) FROM steps", [], |row| row.get::<_, i64>(0))
+        .ok()
+        .and_then(|n| u64::try_from(n).ok())
+        .ok_or_else(|| "source_missing: Antigravity transcript file not found".to_string())?;
+    if step_count == 0 {
+        return Ok(None);
+    }
+    if let Ok(mut stmt) = conn.prepare("SELECT data FROM parent_references ORDER BY idx DESC") {
+        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0)) {
+            for blob in rows.flatten() {
+                let Some(parent_id) = parse_parent_reference_id(&blob) else { continue };
+                if parent_id == id {
+                    continue;
+                }
+                let Some(parent_transcript) = transcript_path(&parent_id) else { continue };
+                if let Some(end_byte) = transcript_cutoff_byte(&parent_transcript, step_count) {
+                    return Ok(Some((parent_transcript, Some(end_byte))));
+                }
+            }
+        }
+    }
+    Err("source_missing: Antigravity transcript file not found".into())
+}
+
 pub fn read_transcript(id: &str) -> Result<String, String> {
-    let path = transcript_path(id).ok_or("Antigravity transcript file not found")?;
-    crate::agent::history_store::compat::read_path(&path)
+    let Some((path, end_byte)) = resolve_transcript_slice(id)? else {
+        return Ok(String::new());
+    };
+    crate::agent::history_store::compat::read_segments(&[
+        crate::agent::history_store::source::Segment {
+            path,
+            native_id: id.to_owned(),
+            end_byte,
+            end_ordinal: None,
+        },
+    ])
 }
 
 /// First user message of an Antigravity conversation, read from the transcript a hook payload names.
@@ -938,5 +1110,56 @@ mod tests {
         });
         assert_eq!(refreshed, Some(false));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn resolve_transcript_slice_handles_empty_new_db_and_forked_parent_slice() {
+        let dir = std::env::temp_dir().join(format!("vlx-agy-slice-{}", uuid::Uuid::new_v4()));
+        let parent_sys = dir.join("parent-sys");
+        std::fs::create_dir_all(parent_sys.join("logs")).unwrap();
+        let line0 = "{\"step_index\":0,\"type\":\"USER_INPUT\",\"content\":\"<USER_REQUEST>Turn one</USER_REQUEST>\"}\n";
+        let line1 = "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"Answer one\"}\n";
+        let line2 = "{\"step_index\":2,\"type\":\"USER_INPUT\",\"content\":\"<USER_REQUEST>Dropped turn two</USER_REQUEST>\"}\n";
+        std::fs::write(
+            parent_sys.join("logs/transcript_full.jsonl"),
+            format!("{line0}{line1}{line2}"),
+        )
+        .unwrap();
+        set_test_system_dir("parent-conv-1", Some(parent_sys));
+
+        // 1) Empty 0-step `.db` (e.g. Turn-1 rewind via `session/new` before next turn) resolves cleanly as empty.
+        let empty_db = dir.join("empty-conv.db");
+        {
+            let conn = rusqlite::Connection::open(&empty_db).unwrap();
+            conn.execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY); CREATE TABLE parent_references (idx INTEGER PRIMARY KEY, data BLOB);").unwrap();
+        }
+        set_test_conv_db("empty-conv-1", Some(empty_db));
+        assert_eq!(resolve_transcript_slice("empty-conv-1").unwrap(), None);
+        assert_eq!(read_transcript("empty-conv-1").unwrap(), "");
+
+        // 2) Forked `.db` with 2 inherited steps (0 and 1) and protobuf field 1 pointing to `parent-conv-1`.
+        let fork_db = dir.join("fork-conv.db");
+        {
+            let conn = rusqlite::Connection::open(&fork_db).unwrap();
+            conn.execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY); CREATE TABLE parent_references (idx INTEGER PRIMARY KEY, data BLOB);").unwrap();
+            conn.execute("INSERT INTO steps(idx) VALUES (0), (1)", []).unwrap();
+            let parent_id = b"parent-conv-1";
+            let mut proto = vec![0x0a, parent_id.len() as u8];
+            proto.extend_from_slice(parent_id);
+            proto.extend_from_slice(&[0x10, 0x02]);
+            conn.execute("INSERT INTO parent_references(idx, data) VALUES (0, ?1)", [proto]).unwrap();
+        }
+        set_test_conv_db("fork-conv-1", Some(fork_db));
+        let (path, cutoff) = resolve_transcript_slice("fork-conv-1").unwrap().expect("fork slice");
+        assert!(path.ends_with("transcript_full.jsonl"));
+        assert_eq!(cutoff, Some((line0.len() + line1.len()) as u64));
+        let sliced = read_transcript("fork-conv-1").unwrap();
+        assert!(sliced.contains("Turn one") && sliced.contains("Answer one"));
+        assert!(!sliced.contains("Dropped turn two"));
+
+        set_test_system_dir("parent-conv-1", None);
+        set_test_conv_db("empty-conv-1", None);
+        set_test_conv_db("fork-conv-1", None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

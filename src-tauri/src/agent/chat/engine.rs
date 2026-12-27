@@ -2692,7 +2692,7 @@ impl ChatManager {
         emit(
             app,
             session_id,
-            json!({"type":"process","pid":proc.pid,"startedAt":proc.started_at,"rewindScopes":rewind_scopes(proc.kind)}),
+            json!({"type":"process","pid":proc.pid,"startedAt":proc.started_at,"rewindScopes":rewind_scopes_for_process(&proc)}),
         );
 
         // Say which agent is running here, the same way a typed PTY spawn does. Nothing else says it for
@@ -4520,7 +4520,7 @@ impl ChatManager {
             submission_receipts: true,
             rows_revision,
             queue_revision,
-            rewind_scopes: rewind_scopes(proc.kind),
+            rewind_scopes: rewind_scopes_for_process(&proc),
             running,
             rows,
             queue,
@@ -4580,6 +4580,9 @@ impl ChatManager {
         if proc.kind == SessionKind::Codex {
             return Err("Codex does not expose native file restore through app-server".to_string());
         }
+        if proc.kind == SessionKind::Antigravity {
+            return Err("Antigravity does not expose native file restore through ACP".to_string());
+        }
         if proc.kind.uses_opencode() {
             // OpenCode restores the files along with the conversation and has no dry run; the answer is
             // only whether the message can be named.
@@ -4610,6 +4613,7 @@ impl ChatManager {
             SessionKind::Claude=>proc.request_and_wait("rewind_files",|id|protocol::control_request(id,protocol::rewind_files(&selection.target.message_id,true)))?,
             kind if kind.uses_opencode()=>json!({"canRewind":true}),
             SessionKind::Codex=>return Err("Codex does not expose native file restore through app-server".into()),
+            SessionKind::Antigravity=>return Err("Antigravity does not expose native file restore through ACP".into()),
             _=>return Err("Conversation rewind is unavailable for this provider".into()),
         };
         value["historyGeneration"]=json!(selection.branch.generation);Ok(value)
@@ -4621,11 +4625,13 @@ impl ChatManager {
         let files=matches!(scope,"files"|"both");
         if !matches!(scope,"conversation"|"files"|"both") {return Err(format!("Unknown rewind scope: {scope}"));}
         if proc.kind==SessionKind::Codex && files {return Err("Codex does not expose native file restore through app-server".into());}
+        if proc.kind==SessionKind::Antigravity && files {return Err("Antigravity does not expose native file restore through ACP".into());}
         let selection=crate::agent::history_store::rewind::select(crate::agent::history_store::api::prepare(app,session)?,row,Some(generation))?;
         if proc.agent_session_id.lock().unwrap().as_deref()!=Some(selection.branch.native_id.as_str()) {return Err("source_changed: running conversation branch changed".into());}
         let prefill=if conversation {Some(selection.prefill()?)} else {None};
         let latest=if conversation && proc.kind==SessionKind::Claude {Some(selection.latest()?)} else {None};
         let turns=if conversation && proc.kind==SessionKind::Codex {Some(selection.turn_count()?)} else {None};
+        let agy_fork=if conversation && proc.kind==SessionKind::Antigravity {Some(selection.antigravity_fork_point()?)} else {None};
         // Finish all reads and revalidate immediately before the first provider operation.
         crate::agent::history_store::rewind::select(crate::agent::history_store::api::prepare(app,session)?,row,Some(generation))?;
         let file_result=if files && proc.kind==SessionKind::Claude {
@@ -4641,12 +4647,17 @@ impl ChatManager {
                 SessionKind::Codex=>{
                     let thread=fork_codex_for_rewind(&proc,&selection.target,&[],turns)?;activate_rewound_codex(app,session,&proc,&thread);
                 },
+                SessionKind::Antigravity=>{
+                    acp::rewind(app,session,&proc,agy_fork.flatten().as_deref(),true)?;
+                },
                 kind if kind.uses_opencode()=>opencode::rewind(&proc,&selection.target)?,
                 _=>return Err("Conversation rewind is unavailable for this provider".into()),
             }
             // The provider owns the branch mutation. Clients locate a fresh bounded page afterwards.
             proc.turn.lock().unwrap().suggestion = Default::default();
-            proc.timeline.lock().unwrap().replace_all(Vec::new());proc.user_targets.lock().unwrap().clear();
+            if proc.kind!=SessionKind::Antigravity {
+                proc.timeline.lock().unwrap().replace_all(Vec::new());proc.user_targets.lock().unwrap().clear();
+            }
             emit_state(app,session,AgentState::Waiting);
         }
         Ok(json!({"prefillText":prefill,"files":file_result}))
@@ -4670,6 +4681,41 @@ impl ChatManager {
         }
         if proc.kind == SessionKind::Codex && files {
             return Err("Codex does not expose native file restore through app-server".to_string());
+        }
+        if proc.kind == SessionKind::Antigravity {
+            if files {
+                return Err("Antigravity does not expose native file restore through ACP".to_string());
+            }
+            let (users, index, prefill_text) = {
+                let timeline = proc.timeline.lock().unwrap();
+                let users = timeline.user_messages();
+                let Some(index) = users.iter().position(|(id, _)| id == row_id) else {
+                    return Err("That user message is no longer in the conversation".to_string());
+                };
+                let prefill = users[index].1.clone();
+                (users, index, prefill)
+            };
+            let fork_point = if index == 0 {
+                None
+            } else {
+                Some(antigravity_fork_point(&proc, &users, index - 1)?)
+            };
+            acp::rewind(app, session_id, &proc, fork_point.as_deref(), false)?;
+            if !proc.timeline.lock().unwrap().trim_from_user(row_id) {
+                return Err("That user message is no longer in the conversation".to_string());
+            }
+            {
+                let mut targets = proc.user_targets.lock().unwrap();
+                for (dropped_id, _) in &users[index..] {
+                    targets.remove(dropped_id);
+                }
+            }
+            proc.turn.lock().unwrap().suggestion = Default::default();
+            emit_state(app, session_id, AgentState::Waiting);
+            return Ok(json!({
+                "prefillText": Some(prefill_text),
+                "files": Value::Null,
+            }));
         }
         if proc.kind == SessionKind::Zcode {
             let prefill_text = proc.timeline.lock().unwrap().user_messages().into_iter()
@@ -5430,6 +5476,49 @@ fn rewind_scopes(kind: SessionKind) -> Vec<&'static str> {
         SessionKind::Zcode => vec!["conversation", "files", "both"],
         _ => Vec::new(),
     }
+}
+
+/// Process-aware restoration scopes. Antigravity enables conversation rewind only when the live
+/// `agy acp` server advertises `sessionCapabilities.fork` at version 1.5.28 or newer.
+fn rewind_scopes_for_process(proc: &ChatProcess) -> Vec<&'static str> {
+    if proc.kind == SessionKind::Antigravity {
+        return if proc.acp.lock().unwrap().per_turn_fork {
+            vec!["conversation"]
+        } else {
+            Vec::new()
+        };
+    }
+    rewind_scopes(proc.kind)
+}
+
+/// Resolve the `step-<N>` fork point for the Antigravity user turn at `prev_index`.
+fn antigravity_fork_point(
+    proc: &ChatProcess,
+    users: &[(String, String)],
+    prev_index: usize,
+) -> Result<String, String> {
+    let prev_row_id = &users[prev_index].0;
+    if let Some(target) = proc.user_targets.lock().unwrap().get(prev_row_id) {
+        if !target.message_id.is_empty() {
+            return Ok(target.message_id.clone());
+        }
+    }
+    if let Some(native) = proc.agent_session_id.lock().unwrap().clone() {
+        if let Ok(content) = crate::agent::antigravity::read_transcript(&native) {
+            let targets = super::antigravity_protocol::rewind_targets(&content);
+            if let Some(found) = targets.get(prev_index) {
+                let prefix_matches = targets.len() == users.len()
+                    || users[..=prev_index]
+                        .iter()
+                        .zip(targets[..=prev_index].iter())
+                        .all(|((_, u_text), t)| u_text.trim() == t.text.trim());
+                if prefix_matches && !found.message_id.is_empty() {
+                    return Ok(found.message_id.clone());
+                }
+            }
+        }
+    }
+    Err("The native user identity is not confirmed; refresh the conversation before rewinding".into())
 }
 
 fn ensure_rewind_idle(proc: &ChatProcess) -> Result<(), String> {
@@ -8133,6 +8222,7 @@ fn dispatch_steer(
         // itself when the turn has no boundary left, so the receipt below stays honest either way.
         SessionKind::Zcode => zcode::steer(app, session_id, proc, &row_id, text, images)?,
         SessionKind::Antigravity => {
+            acp::track_user_row(proc, &row_id);
             acp::steer(proc, text, images)?;
             antigravity_tasks::ensure_poller(app, session_id, proc);
             acp::start_prompt_watchdog(app, session_id, proc);
@@ -8217,6 +8307,7 @@ fn dispatch(
     } else if proc.kind == SessionKind::Zcode {
         zcode::dispatch(app, session_id, proc, &row_id, text, images)?;
     } else if acp_protocol::supported(proc.kind) {
+        acp::track_user_row(proc, &row_id);
         acp::dispatch(proc, text, images)?;
         if proc.kind == SessionKind::Antigravity {
             antigravity_tasks::ensure_poller(app, session_id, proc);
