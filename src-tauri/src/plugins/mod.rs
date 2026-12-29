@@ -105,6 +105,7 @@ pub struct PluginSummary {
     pub description: String,
     pub source: PluginSource,
     pub builtin: bool,
+    pub has_bundled: bool,
     pub path: String,
     pub enabled: bool,
     pub status: PluginRuntimeStatus,
@@ -142,6 +143,10 @@ struct LoadedPlugin {
 
 struct ManagerInner {
     plugins: BTreeMap<String, LoadedPlugin>,
+    /// Bundled plugin ID -> archive path discovered from the packaged resources directory.
+    bundled_archives: BTreeMap<String, PathBuf>,
+    /// Optional per-manager bundled plugins directory override (used by isolated tests).
+    bundled_dir_override: Option<PathBuf>,
     /// Map of host session ID -> owning plugin ID for `host.event` notifications.
     watched_sessions: HashMap<String, String>,
     next_rev: u64,
@@ -163,10 +168,17 @@ impl PluginManager {
         Self {
             inner: Arc::new(Mutex::new(ManagerInner {
                 plugins: BTreeMap::new(),
+                bundled_archives: BTreeMap::new(),
+                bundled_dir_override: None,
                 watched_sessions: HashMap::new(),
                 next_rev: 1,
             })),
         }
+    }
+
+    fn resolved_bundled_dir(&self) -> Option<PathBuf> {
+        let override_dir = self.inner.lock().unwrap().bundled_dir_override.clone();
+        override_dir.or_else(bundled_plugins_dir)
     }
 
     /// Load `registry.json` and plugin manifests into memory without spawning backend sidecars.
@@ -178,7 +190,12 @@ impl PluginManager {
         let Ok(reg) = registry::load_registry(&data_dir) else {
             return;
         };
+        let bundled_archives = self
+            .resolved_bundled_dir()
+            .map(|dir| registry::list_bundled_archives(&dir))
+            .unwrap_or_default();
         let mut inner = self.inner.lock().unwrap();
+        inner.bundled_archives = bundled_archives;
         inner.plugins.clear();
         for (id, rec) in reg.plugins {
             let rev = next_revision(&mut inner);
@@ -230,8 +247,9 @@ impl PluginManager {
         let Ok(data_dir) = app.data_dir() else {
             return;
         };
-        if let Some(bundled_dir) = bundled_plugins_dir() {
-            match registry::sync_bundled_plugins(&data_dir, &bundled_dir, |_| {}) {
+        let bundled_dir = self.resolved_bundled_dir();
+        if let Some(bundled_dir) = &bundled_dir {
+            match registry::sync_bundled_plugins(&data_dir, bundled_dir, |_| {}) {
                 Ok(synced) if !synced.is_empty() => {
                     crate::diagnostics::record(
                         "INFO",
@@ -249,6 +267,10 @@ impl PluginManager {
                 }
             }
         }
+        let bundled_archives = bundled_dir
+            .as_deref()
+            .map(registry::list_bundled_archives)
+            .unwrap_or_default();
         let reg = match registry::load_registry(&data_dir) {
             Ok(r) => r,
             Err(err) => {
@@ -260,6 +282,7 @@ impl PluginManager {
         let mut to_start: Vec<(String, PathBuf, PluginManifest)> = Vec::new();
         {
             let mut inner = self.inner.lock().unwrap();
+            inner.bundled_archives = bundled_archives;
             inner.plugins.clear();
             for (id, rec) in reg.plugins {
                 let rev = next_revision(&mut inner);
@@ -330,7 +353,11 @@ impl PluginManager {
     /// Return all registered plugins and their current runtime status.
     pub fn list(&self) -> Vec<PluginSummary> {
         let inner = self.inner.lock().unwrap();
-        inner.plugins.values().map(summarize).collect()
+        inner
+            .plugins
+            .values()
+            .map(|entry| summarize(entry, inner.bundled_archives.contains_key(&entry.record.id)))
+            .collect()
     }
 
     /// Install a plugin from a `.zip` or `.vlxplugin` archive and start it immediately if enabled.
@@ -355,8 +382,25 @@ impl PluginManager {
 
     /// Link a local developer plugin directory and start it immediately.
     pub fn link_dev(&self, app: &AppCtx, dir_path: &Path) -> Result<PluginSummary, String> {
+        self.link_dev_with_options(app, dir_path, None, true)
+    }
+
+    /// Link a local developer plugin directory with optional target plugin ID verification
+    /// and explicit opt-in for overriding a bundled built-in plugin.
+    pub fn link_dev_with_options(
+        &self,
+        app: &AppCtx,
+        dir_path: &Path,
+        expected_id: Option<&str>,
+        allow_builtin_override: bool,
+    ) -> Result<PluginSummary, String> {
         let data_dir = app.data_dir()?;
-        let (record, manifest) = registry::link_dev_dir(&data_dir, dir_path)?;
+        let (record, manifest) = registry::link_dev_dir_with_options(
+            &data_dir,
+            dir_path,
+            expected_id,
+            allow_builtin_override,
+        )?;
         self.activate_entry(app, record, manifest)
     }
 
@@ -408,15 +452,36 @@ impl PluginManager {
     }
 
     /// Stop and remove an installed plugin (and optionally delete its isolated data directory).
+    /// When unlinking a Dev override of a bundled built-in plugin, immediately restores and
+    /// activates the bundled built-in version while preserving user data.
     pub fn uninstall(&self, app: &AppCtx, plugin_id: &str, remove_data: bool) -> Result<(), String> {
         let data_dir = app.data_dir()?;
-        if let Ok(reg) = registry::load_registry(&data_dir) {
-            if reg
-                .plugins
-                .get(plugin_id)
-                .is_some_and(|r| r.source == PluginSource::Bundled)
-            {
-                return Err(format!("Built-in plugin '{plugin_id}' cannot be uninstalled."));
+        let existing_source = registry::load_registry(&data_dir)
+            .ok()
+            .and_then(|reg| reg.plugins.get(plugin_id).map(|r| r.source));
+        if existing_source == Some(PluginSource::Bundled) {
+            return Err(format!("Built-in plugin '{plugin_id}' cannot be uninstalled."));
+        }
+        if existing_source == Some(PluginSource::Dev) {
+            if let Some(bundled_dir) = self.resolved_bundled_dir() {
+                let bundled_archives = registry::list_bundled_archives(&bundled_dir);
+                if bundled_archives.contains_key(plugin_id) {
+                    let prev_proc = {
+                        let mut inner = self.inner.lock().unwrap();
+                        inner.bundled_archives = bundled_archives;
+                        inner
+                            .plugins
+                            .get_mut(plugin_id)
+                            .and_then(|p| p.process.take())
+                    };
+                    if let Some(proc_ref) = prev_proc {
+                        proc_ref.shutdown();
+                    }
+                    let (record, manifest) =
+                        registry::restore_bundled_plugin(&data_dir, &bundled_dir, plugin_id, |_| {})?;
+                    self.activate_entry(app, record, manifest)?;
+                    return Ok(());
+                }
             }
         }
         let prev_proc = {
@@ -838,7 +903,10 @@ impl PluginManager {
             .plugins
             .get(&id)
             .ok_or_else(|| format!("Plugin '{id}' missing after activation."))?;
-        Ok(summarize(entry))
+        Ok(summarize(
+            entry,
+            inner.bundled_archives.contains_key(&entry.record.id),
+        ))
     }
 
     fn sync_cli_and_skills(&self, data_dir: &Path) {
@@ -927,7 +995,7 @@ fn spawn_into_state(
     app.emit(PLUGINS_CHANGED, ());
 }
 
-fn summarize(entry: &LoadedPlugin) -> PluginSummary {
+fn summarize(entry: &LoadedPlugin, has_bundled: bool) -> PluginSummary {
     let m = entry.manifest.as_ref();
     PluginSummary {
         id: entry.record.id.clone(),
@@ -938,6 +1006,7 @@ fn summarize(entry: &LoadedPlugin) -> PluginSummary {
         description: m.map(|x| x.description.clone()).unwrap_or_default(),
         source: entry.record.source,
         builtin: entry.record.source == PluginSource::Bundled,
+        has_bundled: entry.record.source == PluginSource::Bundled || has_bundled,
         path: entry.record.path.clone(),
         enabled: entry.record.enabled,
         status: entry.status,
@@ -1019,7 +1088,21 @@ pub fn dispatch(
         }
         "plugin_link_dev" => {
             let path = str_arg(args, "path")?;
-            let summary = app.plugins().link_dev(app, Path::new(path))?;
+            let expected_id = args
+                .get("expectedId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let allow_builtin_override = args
+                .get("allowBuiltinOverride")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let summary = app.plugins().link_dev_with_options(
+                app,
+                Path::new(path),
+                expected_id,
+                allow_builtin_override,
+            )?;
             serde_json::to_value(summary).map_err(|e| e.to_string())
         }
         "plugin_set_enabled" => {
@@ -1406,6 +1489,119 @@ done
             registry::load_registry(&dir).unwrap().plugins["vlx-audit"].source,
             PluginSource::Dev
         );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn builtin_dev_override_requires_opt_in_and_restores_bundled_on_unlink() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        fn write_bundled_zip(zip_path: &Path, id: &str, version: &str) {
+            let file = std::fs::File::create(zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = SimpleFileOptions::default();
+            let manifest = serde_json::to_string_pretty(&json!({
+                "schemaVersion": 1,
+                "id": id,
+                "name": id,
+                "version": version,
+                "ui": { "entry": "ui/entry.js" }
+            }))
+            .unwrap();
+            zip.start_file("manifest.json", opts).unwrap();
+            zip.write_all(manifest.as_bytes()).unwrap();
+            zip.start_file("ui/entry.js", opts).unwrap();
+            zip.write_all(format!("export const VER = '{version}';").as_bytes())
+                .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let (ctx, dir) = test_ctx();
+        let bundled_dir = dir.join("bundled-plugins");
+        std::fs::create_dir_all(&bundled_dir).unwrap();
+        write_bundled_zip(&bundled_dir.join("rebased.vlxplugin"), "rebased", "1.0.0");
+
+        ctx.plugins().inner.lock().unwrap().bundled_dir_override = Some(bundled_dir.clone());
+        ctx.plugins().start(ctx.clone());
+
+        let initial = ctx.plugins().list();
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].source, PluginSource::Bundled);
+        assert!(initial[0].builtin);
+        assert!(initial[0].has_bundled);
+
+        // Prepare a dev directory for `rebased` and another unrelated plugin `other`.
+        let dev_rebased = dir.join("dev-rebased");
+        std::fs::create_dir_all(dev_rebased.join("ui")).unwrap();
+        std::fs::write(
+            dev_rebased.join("manifest.json"),
+            serde_json::to_string_pretty(&json!({
+                "schemaVersion": 1,
+                "id": "rebased",
+                "name": "rebased",
+                "version": "1.0.99-dev",
+                "ui": { "entry": "ui/entry.js" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dev_rebased.join("ui/entry.js"), "export const DEV = true;").unwrap();
+
+        let dev_other = dir.join("dev-other");
+        std::fs::create_dir_all(dev_other.join("ui")).unwrap();
+        std::fs::write(
+            dev_other.join("manifest.json"),
+            serde_json::to_string_pretty(&json!({
+                "schemaVersion": 1,
+                "id": "other",
+                "name": "other",
+                "version": "0.1.0",
+                "ui": { "entry": "ui/entry.js" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dev_other.join("ui/entry.js"), "export const OTHER = true;").unwrap();
+
+        // Standard mode (allow_builtin_override = false) rejects overriding a built-in plugin.
+        assert!(ctx
+            .plugins()
+            .link_dev_with_options(&ctx, &dev_rebased, None, false)
+            .is_err());
+
+        // Mismatched expected_id rejects linking an unrelated plugin onto `rebased`.
+        assert!(ctx
+            .plugins()
+            .link_dev_with_options(&ctx, &dev_other, Some("rebased"), true)
+            .is_err());
+
+        // Option-opened settings (allow_builtin_override = true) overrides `rebased` as Dev while
+        // keeping `has_bundled = true`.
+        let linked = ctx
+            .plugins()
+            .link_dev_with_options(&ctx, &dev_rebased, Some("rebased"), true)
+            .unwrap();
+        assert_eq!(linked.source, PluginSource::Dev);
+        assert!(!linked.builtin);
+        assert!(linked.has_bundled);
+        assert_eq!(linked.version, "1.0.99-dev");
+
+        // Preserve user plugin data when restoring the bundled built-in version.
+        let pdata = registry::plugin_data_dir(&dir, "rebased");
+        std::fs::create_dir_all(&pdata).unwrap();
+        std::fs::write(pdata.join("state.json"), "{}").unwrap();
+
+        // Unlinking the Dev override immediately restores the bundled built-in plugin.
+        ctx.plugins().uninstall(&ctx, "rebased", true).unwrap();
+        let restored = ctx.plugins().list();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].source, PluginSource::Bundled);
+        assert!(restored[0].builtin);
+        assert!(restored[0].has_bundled);
+        assert_eq!(restored[0].version, "1.0.0");
+        assert!(pdata.join("state.json").is_file());
 
         let _ = std::fs::remove_dir_all(dir);
     }

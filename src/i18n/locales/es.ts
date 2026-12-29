@@ -3258,6 +3258,7 @@ const es: typeof en = {
   "plugins.enable": "Activar",
   "plugins.disable": "Desactivar",
   "plugins.reload": "Recargar",
+  "plugins.restoreBuiltin": "Restaurar versión integrada",
   "plugins.uninstall": "Desinstalar",
   "plugins.uninstallConfirm": (name: string) => `¿Desinstalar el complemento «${name}»?`,
   "plugins.removeData": "Eliminar también el directorio de datos local de este complemento",

@@ -3238,6 +3238,7 @@ const ja: typeof en = {
   "plugins.enable": "有効化",
   "plugins.disable": "無効化",
   "plugins.reload": "再読み込み",
+  "plugins.restoreBuiltin": "組み込み版に戻す",
   "plugins.uninstall": "アンインストール",
   "plugins.uninstallConfirm": (name: string) => `プラグイン「${name}」をアンインストールしますか？`,
   "plugins.removeData": "このプラグインのローカルデータディレクトリも削除する",

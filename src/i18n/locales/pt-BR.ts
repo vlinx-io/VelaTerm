@@ -3254,6 +3254,7 @@ const ptBR: typeof en = {
   "plugins.enable": "Ativar",
   "plugins.disable": "Desativar",
   "plugins.reload": "Recarregar",
+  "plugins.restoreBuiltin": "Restaurar versão integrada",
   "plugins.uninstall": "Desinstalar",
   "plugins.uninstallConfirm": (name: string) => `Desinstalar o plugin "${name}"?`,
   "plugins.removeData": "Excluir também o diretório de dados local deste plugin",

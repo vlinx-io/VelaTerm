@@ -3175,6 +3175,7 @@ const zhCN: typeof en = {
   "plugins.enable": "启用",
   "plugins.disable": "禁用",
   "plugins.reload": "重载",
+  "plugins.restoreBuiltin": "恢复内置版",
   "plugins.uninstall": "卸载",
   "plugins.uninstallConfirm": (name: string) => `确认卸载插件“${name}”？`,
   "plugins.removeData": "同时删除该插件的本地数据目录",

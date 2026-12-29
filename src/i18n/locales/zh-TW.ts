@@ -3178,6 +3178,7 @@ const zhTW: typeof en = {
   "plugins.enable": "啟用",
   "plugins.disable": "停用",
   "plugins.reload": "重新載入",
+  "plugins.restoreBuiltin": "還原內建版",
   "plugins.uninstall": "解除安裝",
   "plugins.uninstallConfirm": (name: string) => `確定要解除安裝外掛「${name}」嗎？`,
   "plugins.removeData": "同時刪除此外掛的本機資料目錄",

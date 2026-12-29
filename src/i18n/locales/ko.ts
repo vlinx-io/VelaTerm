@@ -3221,6 +3221,7 @@ const ko: typeof en = {
   "plugins.enable": "활성화",
   "plugins.disable": "비활성화",
   "plugins.reload": "다시 로드",
+  "plugins.restoreBuiltin": "내장 버전으로 복원",
   "plugins.uninstall": "제거",
   "plugins.uninstallConfirm": (name: string) => `"${name}" 플러그인을 제거하시겠습니까?`,
   "plugins.removeData": "이 플러그인의 로컬 데이터 디렉터리도 함께 삭제",

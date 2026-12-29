@@ -3265,6 +3265,7 @@ const ru: typeof en = {
   "plugins.enable": "Включить",
   "plugins.disable": "Отключить",
   "plugins.reload": "Перезагрузить",
+  "plugins.restoreBuiltin": "Восстановить встроенную",
   "plugins.uninstall": "Удалить",
   "plugins.uninstallConfirm": (name: string) => `Удалить плагин «${name}»?`,
   "plugins.removeData": "Также удалить локальный каталог данных этого плагина",

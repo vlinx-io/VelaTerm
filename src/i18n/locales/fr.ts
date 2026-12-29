@@ -3260,6 +3260,7 @@ const fr: typeof en = {
   "plugins.enable": "Activer",
   "plugins.disable": "Désactiver",
   "plugins.reload": "Recharger",
+  "plugins.restoreBuiltin": "Rétablir la version intégrée",
   "plugins.uninstall": "Désinstaller",
   "plugins.uninstallConfirm": (name: string) => `Désinstaller l’extension « ${name} » ?`,
   "plugins.removeData": "Supprimer également le dossier de données local de cette extension",

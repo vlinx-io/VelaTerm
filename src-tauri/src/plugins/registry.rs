@@ -169,12 +169,42 @@ pub fn install_archive(
 
 /// Register a local plugin directory directly for development (zero copies, instant reload).
 pub fn link_dev_dir(data_dir: &Path, dir_path: &Path) -> Result<(PluginRecord, PluginManifest), String> {
+    link_dev_dir_with_options(data_dir, dir_path, None, true)
+}
+
+/// Register a local plugin directory directly for development with optional target ID verification
+/// and an explicit gate for overriding a bundled built-in plugin.
+pub fn link_dev_dir_with_options(
+    data_dir: &Path,
+    dir_path: &Path,
+    expected_id: Option<&str>,
+    allow_builtin_override: bool,
+) -> Result<(PluginRecord, PluginManifest), String> {
     if !dir_path.is_dir() {
         return Err(format!("Plugin directory not found: {}", dir_path.display()));
     }
     let canonical = fs::canonicalize(dir_path).unwrap_or_else(|_| dir_path.to_path_buf());
     let manifest = PluginManifest::load_from_dir(&canonical)?;
+    if let Some(expected) = expected_id {
+        if manifest.id != expected {
+            return Err(format!(
+                "Selected directory contains plugin '{}' instead of '{}'.",
+                manifest.id, expected
+            ));
+        }
+    }
     let mut reg = load_registry(data_dir)?;
+    if !allow_builtin_override
+        && reg
+            .plugins
+            .get(&manifest.id)
+            .is_some_and(|r| r.source == PluginSource::Bundled)
+    {
+        return Err(format!(
+            "Built-in plugin '{}' cannot be linked from standard settings.",
+            manifest.id
+        ));
+    }
     let record = PluginRecord {
         id: manifest.id.clone(),
         source: PluginSource::Dev,
@@ -240,6 +270,58 @@ pub fn uninstall(data_dir: &Path, plugin_id: &str, remove_data: bool) -> Result<
         }
     }
     Ok(removed)
+}
+
+/// Scan a bundled-plugins directory and map each bundled plugin ID to its `.vlxplugin` archive path.
+pub fn list_bundled_archives(bundled_dir: &Path) -> BTreeMap<String, PathBuf> {
+    let mut map = BTreeMap::new();
+    let Ok(entries) = fs::read_dir(bundled_dir) else {
+        return map;
+    };
+    let mut archives: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("vlxplugin"))
+        })
+        .collect();
+    archives.sort();
+    for archive_path in archives {
+        if let Ok(plugin_id) = peek_archive_plugin_id(&archive_path) {
+            map.insert(plugin_id, archive_path);
+        }
+    }
+    map
+}
+
+/// Restore a single built-in plugin from its bundled `.vlxplugin` archive, replacing any Dev link
+/// while preserving the plugin's user data directory.
+pub fn restore_bundled_plugin(
+    data_dir: &Path,
+    bundled_dir: &Path,
+    plugin_id: &str,
+    before_replace: impl FnOnce(&str),
+) -> Result<(PluginRecord, PluginManifest), String> {
+    if !is_valid_plugin_id(plugin_id) {
+        return Err(format!("Invalid plugin id: '{plugin_id}'"));
+    }
+    let archives = list_bundled_archives(bundled_dir);
+    let archive_path = archives
+        .get(plugin_id)
+        .ok_or_else(|| format!("Bundled archive for plugin '{plugin_id}' was not found."))?;
+    let archive_sha = compute_file_sha256(archive_path)?;
+    let (mut record, manifest) = install_archive(data_dir, archive_path, before_replace)?;
+    let mut updated_reg = load_registry(data_dir)?;
+    record.source = PluginSource::Bundled;
+    record.enabled = true;
+    record.bundled_sha256 = Some(archive_sha);
+    updated_reg.plugins.insert(record.id.clone(), record.clone());
+    save_registry(data_dir, &updated_reg)?;
+    Ok((record, manifest))
 }
 
 /// Synchronize built-in `.vlxplugin` archives shipped with VelaTerm (e.g. slim `vlx-audit`)

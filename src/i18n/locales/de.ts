@@ -3250,6 +3250,7 @@ const de: typeof en = {
   "plugins.enable": "Aktivieren",
   "plugins.disable": "Deaktivieren",
   "plugins.reload": "Neu laden",
+  "plugins.restoreBuiltin": "Integrierte Version wiederherstellen",
   "plugins.uninstall": "Deinstallieren",
   "plugins.uninstallConfirm": (name: string) => `Plugin „${name}“ deinstallieren?`,
   "plugins.removeData": "Lokales Datenverzeichnis dieses Plugins ebenfalls löschen",

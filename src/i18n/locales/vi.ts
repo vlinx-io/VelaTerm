@@ -3201,6 +3201,7 @@ const vi: typeof en = {
   "plugins.enable": "Bật",
   "plugins.disable": "Tắt",
   "plugins.reload": "Tải lại",
+  "plugins.restoreBuiltin": "Khôi phục bản tích hợp sẵn",
   "plugins.uninstall": "Gỡ cài đặt",
   "plugins.uninstallConfirm": (name: string) => `Gỡ cài đặt plugin "${name}"?`,
   "plugins.removeData": "Đồng thời xóa thư mục dữ liệu cục bộ của plugin này",

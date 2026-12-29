@@ -610,6 +610,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const legacyTranslation = route.get("settings") === "conversation" && route.get("settingsSection") === "translation";
   const requestedCategory = legacyTranslation ? "translation" : categoryOf(route.get("settings"));
   const showTranslation = route.get("settingsTranslation") === "1" || requestedCategory === "translation";
+  const showBuiltinPluginDev = route.get("settingsPlugins") === "1";
   const showPlugins = PLUGINS_ENABLED;
   // The section lives in local state so switching panels does not go through settings persistence; the
   // store only seeds it on open and records each change, so Settings reopens where it was left.
@@ -685,7 +686,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
               return (
                 <a
                   key={c.key}
-                  href={translationUrl({ settings: c.key, settingsSection: null, settingsTranslation: showTranslation ? "1" : null, settingsPlugins: null, translationService: null })}
+                  href={translationUrl({ settings: c.key, settingsSection: null, settingsTranslation: showTranslation ? "1" : null, settingsPlugins: showBuiltinPluginDev ? "1" : null, translationService: null })}
                   onClick={(event) => { followTranslationLink(event); if (event.defaultPrevented) setCat(c.key); }}
                   className={cn(
                     "relative flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-ui no-underline transition-colors",
@@ -1169,7 +1170,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
             {cat === "agents" && <AgentsPanel />}
 
-            {showPlugins && cat === "plugins" && <PluginsPanel />}
+            {showPlugins && cat === "plugins" && (
+              <PluginsPanel allowBuiltinDevLink={showBuiltinPluginDev} />
+            )}
 
             {cat === "shortcuts" && <ShortcutsPanel />}
 

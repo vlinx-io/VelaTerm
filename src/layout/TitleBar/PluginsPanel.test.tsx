@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../i18n/locales/en";
 import type { PluginSummary } from "../../ipc/plugins";
@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   setEnabled: vi.fn(),
   uninstall: vi.fn(),
   refresh: vi.fn(),
+  pickDirectory: vi.fn(),
+  isTauri: false,
 }));
 
 vi.mock("../../ipc/plugins", () => ({
@@ -34,8 +36,13 @@ vi.mock("../../plugins/PluginViews", () => ({
 }));
 
 vi.mock("../../platform", () => ({
-  env: { isBrowser: false, isElectron: false, hasNativeHost: false },
-  platform: { dialog: { pickFile: vi.fn(), pickDirectory: vi.fn() } },
+  env: {
+    get isTauri() { return state.isTauri; },
+    isBrowser: false,
+    isElectron: false,
+    hasNativeHost: false,
+  },
+  platform: { dialog: { pickFile: vi.fn(), pickDirectory: state.pickDirectory } },
 }));
 
 vi.mock("../../i18n", () => ({
@@ -69,6 +76,7 @@ const samplePlugin: PluginSummary = {
 beforeEach(() => {
   vi.clearAllMocks();
   state.plugins = [];
+  state.isTauri = false;
   state.capabilities.mockResolvedValue({ editable: true });
   state.refresh.mockResolvedValue(undefined);
 });
@@ -126,7 +134,7 @@ it("uses shadcn Button variants for plugin card and uninstall confirmation butto
   expect(cancelBtn.getAttribute("data-variant")).toBe("outline");
 });
 
-it("displays bundled built-in plugins with a Built-in badge and hides disable/uninstall controls", async () => {
+it("displays bundled built-in plugins with a Built-in badge and hides disable/uninstall and per-card Link Dev controls by default", async () => {
   state.plugins = [
     {
       ...samplePlugin,
@@ -134,12 +142,70 @@ it("displays bundled built-in plugins with a Built-in badge and hides disable/un
       name: "vlx-audit",
       source: "bundled",
       builtin: true,
+      hasBundled: true,
     },
   ];
   render(<PluginsPanel />);
 
-  expect(await screen.findByText("Built-in")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Uninstall" })).toBeNull();
+  const badge = await screen.findByText("Built-in");
+  const card = badge.closest('[data-slot="card"]') as HTMLElement;
+  expect(within(card).getByRole("button", { name: "Reload" })).toBeTruthy();
+  expect(within(card).queryByRole("button", { name: "Link Local Plugin…" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Disable" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Uninstall" })).toBeNull();
+});
+
+it("reveals per-card Link Dev on built-in plugins only when allowBuiltinDevLink is enabled", async () => {
+  state.isTauri = true;
+  state.pickDirectory.mockResolvedValue("/Users/dev/vlx-plugin-rebased");
+  state.linkDev.mockResolvedValue({});
+  state.plugins = [
+    {
+      ...samplePlugin,
+      id: "rebased",
+      name: "Rebased",
+      source: "bundled",
+      builtin: true,
+      hasBundled: true,
+    },
+  ];
+  render(<PluginsPanel allowBuiltinDevLink />);
+
+  const badge = await screen.findByText("Built-in");
+  const card = badge.closest('[data-slot="card"]') as HTMLElement;
+  const linkBtn = within(card).getByRole("button", { name: "Link Local Plugin…" });
+  fireEvent.click(linkBtn);
+
+  await vi.waitFor(() => {
+    expect(state.linkDev).toHaveBeenCalledWith("/Users/dev/vlx-plugin-rebased", {
+      expectedId: "rebased",
+      allowBuiltinOverride: true,
+    });
+  });
+});
+
+it("offers Restore Built-in for a dev-overridden built-in plugin", async () => {
+  state.uninstall.mockResolvedValue({ ok: true });
+  state.plugins = [
+    {
+      ...samplePlugin,
+      id: "rebased",
+      name: "Rebased",
+      source: "dev",
+      builtin: false,
+      hasBundled: true,
+    },
+  ];
+  render(<PluginsPanel />);
+
+  const badge = await screen.findByText("Local Dev");
+  const card = badge.closest('[data-slot="card"]') as HTMLElement;
+  expect(within(card).queryByRole("button", { name: "Disable" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Uninstall" })).toBeNull();
+  const restoreBtn = within(card).getByRole("button", { name: "Restore Built-in" });
+  fireEvent.click(restoreBtn);
+
+  await vi.waitFor(() => {
+    expect(state.uninstall).toHaveBeenCalledWith("rebased", false);
+  });
 });

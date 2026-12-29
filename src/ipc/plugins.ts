@@ -38,6 +38,7 @@ export interface PluginSummary {
   description: string;
   source: PluginSource;
   builtin?: boolean;
+  hasBundled?: boolean;
   path: string;
   enabled: boolean;
   status: PluginRuntimeStatus;
@@ -83,8 +84,22 @@ export const pluginInvoke = <T = unknown>(
 export const pluginInstallArchive = (path: string): Promise<PluginSummary> =>
   invoke("plugin_install_archive", { path });
 
-export const pluginLinkDev = (path: string): Promise<PluginSummary> =>
-  invoke("plugin_link_dev", { path });
+export interface PluginLinkDevOptions {
+  expectedId?: string;
+  allowBuiltinOverride?: boolean;
+}
+
+export const pluginLinkDev = (
+  path: string,
+  opts?: PluginLinkDevOptions,
+): Promise<PluginSummary> =>
+  invoke("plugin_link_dev", {
+    path,
+    ...(opts?.expectedId ? { expectedId: opts.expectedId } : {}),
+    ...(opts?.allowBuiltinOverride !== undefined
+      ? { allowBuiltinOverride: opts.allowBuiltinOverride }
+      : {}),
+  });
 
 export const pluginSetEnabled = (pluginId: string, enabled: boolean): Promise<PluginSummary> =>
   invoke("plugin_set_enabled", { pluginId, enabled });

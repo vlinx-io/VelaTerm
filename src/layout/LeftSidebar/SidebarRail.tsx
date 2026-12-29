@@ -549,13 +549,13 @@ function RailFooter() {
           title={t("settings.title")}
           aria-label={t("settings.title")}
           onClick={(e) => {
-            // Option/Alt reveals hidden categories (translation, plugins) for this opening only.
+            // Option/Alt reveals hidden categories (translation) and built-in plugin dev linking for this opening only.
             if (settingsOpen && !e.altKey) {
               setSettingsOpen(false);
               navigateTranslation(translationUrl({ settings: null, settingsSection: null, settingsTranslation: null, settingsPlugins: null, translationService: null }));
             } else {
               const nextTab = useTermStore.getState().settingsTab || "appearance";
-              navigateTranslation(translationUrl({ settings: nextTab, settingsSection: null, settingsTranslation: e.altKey ? "1" : null, settingsPlugins: null, translationService: null }));
+              navigateTranslation(translationUrl({ settings: nextTab, settingsSection: null, settingsTranslation: e.altKey ? "1" : null, settingsPlugins: e.altKey ? "1" : null, translationService: null }));
             }
           }}
         >

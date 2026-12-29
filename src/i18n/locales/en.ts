@@ -3260,6 +3260,7 @@ const en = {
   "plugins.enable": "Enable",
   "plugins.disable": "Disable",
   "plugins.reload": "Reload",
+  "plugins.restoreBuiltin": "Restore Built-in",
   "plugins.uninstall": "Uninstall",
   "plugins.uninstallConfirm": (name: string) => `Uninstall plugin "${name}"?`,
   "plugins.removeData": "Also delete this plugin's local data directory",

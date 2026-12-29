@@ -53,15 +53,20 @@ it("reveals Translation only for an Alt settings opening and hides it on the nex
   await act(async () => fireEvent.click(screen.getByTitle("Settings"), { altKey: true }));
   const translation = screen.getByRole("link", { name: "Translation" });
   expect(new URL(translation.getAttribute("href")!).searchParams.get("settingsTranslation")).toBe("1");
+  expect(new URL(translation.getAttribute("href")!).searchParams.get("settingsPlugins")).toBe("1");
   expect(useTermStore.getState().errorLogOpen).toBe(false);
   fireEvent.click(translation);
   expect(new URL(location.href).searchParams.get("settings")).toBe("translation");
+  expect(new URL(location.href).searchParams.get("settingsPlugins")).toBe("1");
   fireEvent.click(screen.getByRole("link", { name: "Appearance" }));
   expect(screen.getByRole("link", { name: "Translation" })).toBeTruthy();
+  expect(new URL(location.href).searchParams.get("settingsPlugins")).toBe("1");
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(new URL(location.href).searchParams.has("settingsTranslation")).toBe(false);
+  expect(new URL(location.href).searchParams.has("settingsPlugins")).toBe(false);
   await act(async () => fireEvent.click(screen.getByTitle("Settings")));
   expect(screen.queryByRole("link", { name: "Translation" })).toBeNull();
+  expect(new URL(location.href).searchParams.has("settingsPlugins")).toBe(false);
   expect(screen.getByRole("link", { name: "Plugins" })).toBeTruthy();
 });
 

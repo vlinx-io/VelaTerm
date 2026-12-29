@@ -32,7 +32,11 @@ const FolderPickerModal = lazy(() =>
 
 type ActionMode = null | "archive" | "dev";
 
-export function PluginsPanel() {
+export function PluginsPanel({
+  allowBuiltinDevLink = false,
+}: {
+  allowBuiltinDevLink?: boolean;
+} = {}) {
   const t = useT();
   const plugins = usePlugins();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -40,6 +44,7 @@ export function PluginsPanel() {
   const [mode, setMode] = useState<ActionMode>(null);
   const [pathInput, setPathInput] = useState("");
   const [showDevPicker, setShowDevPicker] = useState(false);
+  const [linkTarget, setLinkTarget] = useState<PluginSummary | null>(null);
   const archiveFileRef = useRef<HTMLInputElement | null>(null);
   const [confirmUninstall, setConfirmUninstall] = useState<PluginSummary | null>(null);
   const [removeData, setRemoveData] = useState(false);
@@ -94,19 +99,28 @@ export function PluginsPanel() {
     setPathInput("");
   };
 
-  const pickDevDir = async () => {
+  const linkDevDir = async (dir: string, target: PluginSummary | null) => {
+    const opts = {
+      ...(target ? { expectedId: target.id } : {}),
+      allowBuiltinOverride: Boolean(target) || allowBuiltinDevLink,
+    };
+    await runAction(target?.id ?? "__link__", () => pluginLinkDev(dir, opts));
+  };
+
+  const pickDevDir = async (target: PluginSummary | null = null) => {
     setError(null);
     if (isLocalDesktop) {
       try {
         const picked = await platform.dialog.pickDirectory();
         if (picked) {
-          await runAction("__link__", () => pluginLinkDev(picked));
+          await linkDevDir(picked, target);
         }
         return;
       } catch {
         // Fall through to server/manual picker.
       }
     }
+    setLinkTarget(target);
     setShowDevPicker(true);
   };
 
@@ -116,10 +130,11 @@ export function PluginsPanel() {
     if (mode === "archive") {
       await runAction("__install__", () => pluginInstallArchive(trimmed));
     } else {
-      await runAction("__link__", () => pluginLinkDev(trimmed));
+      await linkDevDir(trimmed, linkTarget);
     }
     setMode(null);
     setPathInput("");
+    setLinkTarget(null);
   };
 
   const statusLabel = (p: PluginSummary): string => {
@@ -173,7 +188,7 @@ export function PluginsPanel() {
             variant="outline"
             size="sm"
             disabled={busyId !== null}
-            onClick={() => void pickDevDir()}
+            onClick={() => void pickDevDir(null)}
           >
             {t("plugins.linkDev")}
           </Button>
@@ -253,14 +268,19 @@ export function PluginsPanel() {
       {showDevPicker && (
         <Suspense fallback={null}>
           <FolderPickerModal
-            title={t("plugins.linkDev")}
+            title={linkTarget ? `${t("plugins.linkDev")} (${linkTarget.name})` : t("plugins.linkDev")}
             confirmLabel={t("common.confirm")}
             zIndex={400}
             onChoose={async (dir) => {
+              const target = linkTarget;
               setShowDevPicker(false);
-              await runAction("__link__", () => pluginLinkDev(dir));
+              setLinkTarget(null);
+              await linkDevDir(dir, target);
             }}
-            onCancel={() => setShowDevPicker(false)}
+            onCancel={() => {
+              setShowDevPicker(false);
+              setLinkTarget(null);
+            }}
           />
         </Suspense>
       )}
@@ -280,6 +300,7 @@ export function PluginsPanel() {
           {plugins.map((p) => {
             const busy = busyId === p.id;
             const isBuiltin = p.source === "bundled" || Boolean(p.builtin);
+            const isBuiltinDevOverride = !isBuiltin && p.source === "dev" && Boolean(p.hasBundled);
             return (
               <Card key={p.id} className="gap-2 p-3">
                 <div className="flex items-center gap-2">
@@ -339,8 +360,8 @@ export function PluginsPanel() {
                 )}
 
                 {canManage && (
-                  <div className="mt-0.5 flex items-center gap-1.5">
-                    {!isBuiltin && (
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                    {!isBuiltin && !isBuiltinDevOverride && (
                       <Button
                         type="button"
                         variant={p.enabled ? "outline" : "default"}
@@ -364,7 +385,31 @@ export function PluginsPanel() {
                         <Icons.restart size={12} /> {t("plugins.reload")}
                       </Button>
                     )}
-                    {!isBuiltin && (
+                    {(isBuiltin || isBuiltinDevOverride) && allowBuiltinDevLink && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={busy}
+                        onClick={() => void pickDevDir(p)}
+                      >
+                        {t("plugins.linkDev")}
+                      </Button>
+                    )}
+                    {isBuiltinDevOverride && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={busy}
+                        onClick={() =>
+                          void runAction(p.id, () => pluginUninstall(p.id, false))
+                        }
+                      >
+                        {t("plugins.restoreBuiltin")}
+                      </Button>
+                    )}
+                    {!isBuiltin && !isBuiltinDevOverride && (
                       <Button
                         type="button"
                         variant="destructive-outline"
