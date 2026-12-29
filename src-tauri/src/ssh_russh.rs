@@ -451,10 +451,12 @@ impl SshTransport for RusshTransport {
         {
             t.abort();
         }
-        // Disconnect SSH; dropping the Box also shuts down the runtime completely.
-        let _ = self
-            .rt
-            .block_on(self.handle.disconnect(Disconnect::ByApplication, "", "en"));
+        // Disconnect SSH with a short bound so a wedged link cannot stall window teardown;
+        // dropping the Box also shuts down the runtime completely.
+        let _ = self.rt.block_on(tokio::time::timeout(
+            Duration::from_secs(3),
+            self.handle.disconnect(Disconnect::ByApplication, "", "en"),
+        ));
     }
 
     fn session(&self) -> &str {

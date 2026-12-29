@@ -531,6 +531,23 @@ pub fn open_master_pty(
     }
 }
 
+/// Wait up to `timeout` for a teardown child process to exit; kill and reap it if stalled.
+#[cfg(not(windows))]
+fn wait_child_bounded(child: &mut Child, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
+}
+
 /// Close a ControlMaster with `-O exit` and remove its socket, ignoring already-disconnected errors.
 /// Windows has no master and returns immediately; forwarding is terminated separately.
 pub fn close_master(host: &str, session: &str) {
@@ -548,7 +565,10 @@ pub fn close_master(host: &str, session: &str) {
         cmd.args(ssh_common_args(&sock, port, true));
         cmd.args(["-O", "exit"]);
         cmd.arg(target);
-        let _ = cmd.output();
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if let Ok(mut child) = cmd.spawn() {
+            wait_child_bounded(&mut child, Duration::from_secs(3));
+        }
         let _ = std::fs::remove_file(&sock);
     }
 }
@@ -3653,6 +3673,25 @@ mod tests {
             args.windows(2).any(|pair| pair == ["-o", "Compression=yes"]),
             "SSH tunnels must enable zlib stream compression for dynamic WebSocket/PTY traffic"
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn wait_child_bounded_kills_stalled_process_within_timeout() {
+        let mut child = Command::new("/bin/sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        wait_child_bounded(&mut child, Duration::from_millis(120));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "bounded wait should kill stalled child promptly"
+        );
+        assert!(child.try_wait().unwrap().is_some(), "stalled child should be reaped");
     }
 }
 

@@ -18,7 +18,7 @@ import { Checkbox } from "../components/ui/checkbox";
 import { useT } from "../i18n";
 import * as transport from "../ipc/transport";
 import { useTermStore } from "../store/termStore";
-import { effectiveStatus } from "../types";
+import type { Session, SessionRuntime } from "../types";
 import { cn } from "@/lib/utils";
 
 export interface RemoteCloseRequest {
@@ -61,22 +61,30 @@ export function saveRememberKeepRunning(transport: string, host: string, remembe
   }
 }
 
+function isSessionRunning(rt: SessionRuntime | undefined): boolean {
+  if (!rt) return false;
+  if (rt.status === "exited" || rt.status === "error") return false;
+  // Backend `session://state` reports `alive` authoritatively. Restored historical chat sessions
+  // carry `alive: false` with `agentState: "waiting"`, which must not be counted as active
+  // processes. Fall back to local lifecycle status only before `alive` has been reported.
+  if (typeof rt.alive === "boolean") return rt.alive;
+  return rt.status === "running";
+}
+
 /** Count currently running agent and terminal sessions from the live store. */
 export function summarizeRemoteActivity(): RemoteActivitySummary {
-  const { sessions, runtimes } = useTermStore.getState();
+  const { sessions, ephemeralSessions, runtimes } = useTermStore.getState();
   let activeAgents = 0;
   let runningTerminals = 0;
-  for (const s of sessions) {
-    if (s.kind === "browser") continue;
-    const rt = runtimes[s.id];
-    const eff = effectiveStatus(rt);
-    const alive =
-      eff === "running" ||
-      eff === "working" ||
-      eff === "asking" ||
-      eff === "waiting" ||
-      eff === "background";
-    if (!alive) continue;
+  const seen = new Set<string>();
+  const allSessions: readonly Session[] = ephemeralSessions
+    ? [...sessions, ...Object.values(ephemeralSessions)]
+    : sessions;
+  for (const s of allSessions) {
+    if (seen.has(s.id)) continue;
+    seen.add(s.id);
+    if (s.kind === "browser" || s.archivedAt) continue;
+    if (!isSessionRunning(runtimes[s.id])) continue;
     if (s.kind === "terminal") {
       runningTerminals++;
     } else {
@@ -169,8 +177,16 @@ export function RemoteCloseModal() {
         className="flex w-[min(440px,calc(100vw-32px))] flex-col gap-4 rounded-lg border border-border bg-card p-5 text-card-foreground shadow-[var(--sh-shadow-md)] outline-none"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === "Escape") reply("cancel");
-          if (e.key === "Enter") reply("keep");
+          if (e.key === "Escape") {
+            e.preventDefault();
+            reply("cancel");
+          } else if (
+            e.key === "Enter" &&
+            (!(e.target instanceof HTMLButtonElement) || e.target.getAttribute("role") === "checkbox")
+          ) {
+            e.preventDefault();
+            reply("keep");
+          }
         }}
       >
         <div className="flex flex-col gap-1.5">

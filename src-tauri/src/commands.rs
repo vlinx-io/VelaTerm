@@ -1594,15 +1594,23 @@ pub(crate) fn remote_close_reply(label: &str, action: &str) {
     }
 }
 
-/// Claim the per-window disconnect lock once and tear down the connection before destroying the window.
+/// Claim the per-window disconnect lock once, hide the window immediately so closing never feels
+/// frozen while teardown runs, then disconnect and destroy the window on a background thread.
 fn begin_remote_close(entry: PendingRemoteClose, close_service: bool) {
     if entry.disconnecting.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
+    }
+    if let Some(w) = entry.app.get_webview_window(&entry.label) {
+        let _ = w.hide();
     }
     std::thread::spawn(move || {
         use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
         if let Err(error) = entry.kind.disconnect(&entry.host, &entry.session, close_service) {
             entry.disconnecting.store(false, std::sync::atomic::Ordering::SeqCst);
+            if let Some(w) = entry.app.get_webview_window(&entry.label) {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
             entry
                 .app
                 .dialog()
@@ -1746,6 +1754,9 @@ fn open_login_window(
             let disconnecting = disconnecting.clone();
             if desktop_link {
                 if disconnecting.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
+                if let Some(w) = app2.get_webview_window(&label2) {
+                    let _ = w.hide();
+                }
                 std::thread::spawn(move || {
                     let _ = kind.disconnect(&host, &session, false);
                     if let Some(w) = app2.get_webview_window(&label2) {
