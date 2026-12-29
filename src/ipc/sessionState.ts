@@ -39,6 +39,8 @@ export interface SessionStateRecord {
   runs?: BackgroundRun[];
   /** Whether idle replies wait on another workflow session (`parent` or `children`) instead of the user. */
   workflowWait?: WorkflowWait | null;
+  /** Whether this session is muted by the user and must never enter Pending or raise notifications. */
+  muted?: boolean;
   /** Milliseconds since the epoch of the record's last change. */
   updatedAt?: number;
 }
@@ -85,6 +87,14 @@ export function markSessionUnread(sessionId: string): Promise<void> {
  */
 export function markSessionPending(sessionId: string): Promise<void> {
   return invoke<void>("session_mark_pending", { sessionId });
+}
+
+/**
+ * Mute or unmute a session. Muted sessions never enter Pending (no unread marker, notification, or
+ * Pending indicator/count); enabling mute clears any existing marker immediately.
+ */
+export function setSessionMuted(sessionId: string, muted: boolean): Promise<void> {
+  return invoke<void>("set_session_muted", { sessionId, muted });
 }
 
 /** What a client saw on a session's rendered terminal screen. Mirrors the backend's `ScreenReport`. */

@@ -524,6 +524,9 @@ export function SessionInfo({
           />
         )}
         {runtime?.title && <InfoRow label={t("info.termTitle")} value={runtime.title} />}
+        {(session.muted || runtime?.muted) && (
+          <InfoRow label={t("info.notifications")} value={t("info.muted")} />
+        )}
         <InfoRow
           label={t("info.createdAt")}
           // createdAt is stored as Unix seconds; Date expects milliseconds.

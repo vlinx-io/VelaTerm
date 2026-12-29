@@ -752,6 +752,8 @@ svg { display: block; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 /* Keep 8px status dots centered on the same vertical axis as 14px workflow glyphs inside sidebar rows. */
 .row > .status-dot { margin: 0 3px; }
+/* Subtle indicator for sessions muted so they never enter Pending. */
+.session-muted-ic { flex: none; display: inline-flex; align-items: center; color: var(--text-faint); }
 /* Status colors: ready blue, working pulsing green, attention pulsing yellow, replied magenta. */
 .st-ready { background: var(--blue); }
 .st-working { background: var(--green); box-shadow: 0 0 0 2px var(--accent-soft); }

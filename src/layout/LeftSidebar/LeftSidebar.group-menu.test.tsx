@@ -114,6 +114,7 @@ vi.mock("../../components/ContextMenu", () => {
 });
 vi.mock("../sessionMenu", () => ({
   sessionStatusItem: vi.fn(() => null),
+  sessionMuteItem: vi.fn(() => null),
   useSessionMenu: () => ({
     newSessionItems: menuMocks.newSessionItems,
     buildSessionItems: vi.fn(() => []),

@@ -457,6 +457,21 @@ pub fn set_node_mark(
     Ok(())
 }
 
+/// Mutes or unmutes a session so it never enters Pending (no unread marker, notification, or Pending badge).
+/// Persists to SQLite for tree sessions and updates authoritative session state for both persisted and
+/// ephemeral sessions.
+pub fn set_session_muted(ctx: &AppCtx, id: &str, muted: bool) -> Result<(), String> {
+    let persisted = {
+        let conn = ctx.db().conn.lock().unwrap();
+        repo::set_session_muted(&conn, id, muted)?
+    };
+    crate::session_state::set_muted(ctx, id, muted);
+    if persisted {
+        ctx.emit(TREE_CHANGED, ());
+    }
+    Ok(())
+}
+
 /// Records activity on a session for the sidebar's activity order and returns whether anything was written.
 /// The repository coalesces bursts to at most one write per second per session. The stamp is always kept, so
 /// switching the mode on later shows the real history, but `tree://changed` is broadcast only while the mode
@@ -1462,6 +1477,9 @@ pub fn chat_clear(ctx: &AppCtx, session_id: &str) -> Result<Session, String> {
 
     ctx.chat().stop(ctx, session_id)?;
     crate::agent::chat::auto_continue::cancel(ctx, session_id);
+    if fresh.muted {
+        crate::session_state::set_muted(ctx, &fresh.id, true);
+    }
     ctx.emit(TREE_CHANGED, ());
     Ok(fresh)
 }
@@ -2460,7 +2478,11 @@ pub fn session_states(ctx: &AppCtx) -> Result<std::collections::HashMap<String,c
         }
         (sessions,owners)
     };
-    for session in sessions.into_iter().filter(|s|s.engine=="chat" && s.archived_at.is_none()) {
+    for session in sessions.into_iter().filter(|s| s.archived_at.is_none()) {
+        if session.muted && !known.get(&session.id).is_some_and(|s| s.muted) {
+            crate::session_state::set_muted(ctx, &session.id, true);
+        }
+        if session.engine != "chat" { continue; }
         if ctx.chat().is_alive(&session.id) { continue; }
         if !known.contains_key(&session.id) {
             if !owner_rows.contains(&session.id)

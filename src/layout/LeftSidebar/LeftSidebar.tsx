@@ -42,7 +42,7 @@ import {
   type SessionRuntime,
 } from "../../types";
 import { MARK_LABEL_KEYS, NODE_MARKS, normalizeMark } from "../../marks";
-import { sessionStatusItem, useSessionMenu } from "../sessionMenu";
+import { sessionMuteItem, sessionStatusItem, useSessionMenu } from "../sessionMenu";
 import { GRID_MAX } from "../CenterPane/paneTree";
 import { labelWithCombo } from "../../hooks/shortcutRegistry";
 import {
@@ -932,11 +932,12 @@ export function LeftSidebar() {
             },
           });
         }
-        // Set Status applies to every selected session at once.
-        const statusItem = sessionStatusItem(
-          selection.filter((s) => s.kind === "session").map((s) => s.id),
-        );
+        // Set Status and Mute apply to every selected session at once.
+        const selectedIdsForStatus = selection.filter((s) => s.kind === "session").map((s) => s.id);
+        const statusItem = sessionStatusItem(selectedIdsForStatus);
         if (statusItem) items.push(statusItem);
+        const muteItem = sessionMuteItem(selectedIdsForStatus);
+        if (muteItem) items.push(muteItem);
         // Offer Move Selected To only when every selected session belongs to one project.
         const moveItem = buildMoveToMany(
           selection.filter((s) => s.kind === "session").map((s) => s.id),

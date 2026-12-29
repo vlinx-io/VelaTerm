@@ -1485,6 +1485,9 @@ const zhTW: typeof en = {
   "tree.refreshStatusFilter": "重新整理狀態篩選",
   "tree.refreshStatusMatch": "重新整理狀態",
   "tree.setStatus": "設定狀態", // Set Status
+  "tree.muteSession": "靜音", // Mute
+  "tree.unmuteSession": "取消靜音", // Unmute
+  "tree.mutedHint": "已靜音 · 不會進入等待處理狀態", // Muted · never enters Pending
   "tree.filterStatusSection": "狀態", // Status
   "tree.filterMarkSection": "標記", // Mark
   "tree.sortSection": "排序", // Order
@@ -1612,6 +1615,8 @@ const zhTW: typeof en = {
   "info.permissionSkip": "跳過全部確認", // Skip all confirmations
   "info.parentSessionId": "父會話 ID", // Parent ID
   "info.termTitle": "終端機標題", // Terminal title
+  "info.notifications": "通知", // Notifications
+  "info.muted": "已靜音（不會進入等待處理狀態）", // Muted (never enters Pending)
   "info.createdAt": "建立時間", // Created at
 
   // Resume-session dialog

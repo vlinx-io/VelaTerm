@@ -1192,6 +1192,7 @@ fn run_with_builder(builder: tauri::Builder<tauri::Wry>, initial_open_project: O
             app.manage(hooks);
             // Track `vrun` commands by session, including ones that outlived the previous run of the app.
             agent::runs::start(app_ctx.clone());
+            session_state::sync_muted_from_db(&app_ctx);
             agent::plan_execute::sync_session_states(&app_ctx);
             let _ = mobile_push::start(&app_ctx);
             let _ = web::public_relay::start(&app_ctx);
@@ -2437,6 +2438,7 @@ fn serve_main(args: &ServeArgs) -> Result<(), String> {
     let ctx = AppCtx::Headless(std::sync::Arc::clone(&host));
     host.set_hooks(HookServer::start(ctx.clone())?);
     agent::runs::start(ctx.clone());
+    session_state::sync_muted_from_db(&ctx);
     agent::plan_execute::sync_session_states(&ctx);
     ctx.plugins().start(ctx.clone());
     let _ = mobile_push::start(&ctx);

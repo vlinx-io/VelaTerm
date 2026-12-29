@@ -1502,6 +1502,9 @@ const de: typeof en = {
   "tree.refreshStatusFilter": "Statusfilter aktualisieren",
   "tree.refreshStatusMatch": "Status aktualisieren",
   "tree.setStatus": "Status festlegen", // Set Status
+  "tree.muteSession": "Stummschalten", // Mute
+  "tree.unmuteSession": "Stummschaltung aufheben", // Unmute
+  "tree.mutedHint": "Stummgeschaltet · wechselt nie in „Ausstehend“", // Muted · never enters Pending
   "tree.filterStatusSection": "Status", // Status
   "tree.filterMarkSection": "Markierung", // Mark
   "tree.sortSection": "Reihenfolge", // Order
@@ -1631,6 +1634,8 @@ const de: typeof en = {
   "info.permissionSkip": "Alle Abfragen überspringen", // Skip all confirmations
   "info.parentSessionId": "Eltern-ID", // Parent ID
   "info.termTitle": "Terminaltitel", // Terminal title
+  "info.notifications": "Benachrichtigungen", // Notifications
+  "info.muted": "Stummgeschaltet (wechselt nie in „Ausstehend“)", // Muted (never enters Pending)
   "info.createdAt": "Erstellt am", // Created at
 
   // Resume-session dialog

@@ -1504,6 +1504,9 @@ const fr: typeof en = {
   "tree.refreshStatusFilter": "Actualiser le filtre d’état",
   "tree.refreshStatusMatch": "Actualiser l’état",
   "tree.setStatus": "Définir l’état", // Set Status
+  "tree.muteSession": "Mettre en sourdine", // Mute
+  "tree.unmuteSession": "Désactiver la sourdine", // Unmute
+  "tree.mutedHint": "En sourdine · ne passe jamais en « À traiter »", // Muted · never enters Pending
   "tree.filterStatusSection": "État", // Status
   "tree.filterMarkSection": "Repère", // Mark
   "tree.sortSection": "Ordre", // Order
@@ -1635,6 +1638,8 @@ const fr: typeof en = {
   "info.permissionSkip": "Ignorer toutes les confirmations", // Skip all confirmations
   "info.parentSessionId": "ID parent", // Parent ID
   "info.termTitle": "Titre du terminal", // Terminal title
+  "info.notifications": "Notifications", // Notifications
+  "info.muted": "En sourdine (ne passe jamais en « À traiter »)", // Muted (never enters Pending)
   "info.createdAt": "Créé le", // Created at
 
   // Resume-session dialog

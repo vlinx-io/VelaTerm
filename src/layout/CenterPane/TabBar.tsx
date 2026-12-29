@@ -55,9 +55,23 @@ function closeAnyTab(tabId: string) {
  * breadcrumbs. Unread follows ProjectTree notification semantics and clears after two seconds of viewing,
  * so activation does not immediately change Waiting for Reply to Seen. */
 function SessionTabStatus({ tabId }: { tabId: string }) {
+  const t = useT();
   const status = useTermStore((s) => effectiveStatus(s.runtimes[tabId]));
   const unread = useTermStore((s) => tabId in s.notifications);
-  return <StatusIndicator status={status} unread={unread} />;
+  const muted = useTermStore((s) => {
+    const sess = s.sessions.find((x) => x.id === tabId) ?? s.ephemeralSessions[tabId];
+    return Boolean(sess?.muted || s.runtimes[tabId]?.muted);
+  });
+  return (
+    <>
+      {muted && (
+        <span className="session-muted-ic" title={t("tree.mutedHint")} aria-label={t("tree.mutedHint")}>
+          <Icons.bellOff size={12} />
+        </span>
+      )}
+      <StatusIndicator status={status} unread={unread} />
+    </>
+  );
 }
 
 // Show a fast frontend tooltip before the native title while retaining the native fallback. Do not rely on

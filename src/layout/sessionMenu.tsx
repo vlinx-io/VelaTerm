@@ -184,8 +184,14 @@ export function sessionStatusItem(ids: readonly string[]): MenuItem | null {
     return kind !== undefined && kind !== "browser";
   });
   if (targets.length === 0) return null;
+  const isMuted = (id: string) => {
+    const sess = st.sessions.find((s) => s.id === id) ?? st.ephemeralSessions[id];
+    return Boolean(sess?.muted || st.runtimes[id]?.muted);
+  };
   const unread = targets.filter((id) => id in st.notifications).length;
-  const pendingTargets = targets.filter((id) => !isV2WorkerWait(st.runtimes[id]?.workflowWait));
+  const pendingTargets = targets.filter(
+    (id) => !isV2WorkerWait(st.runtimes[id]?.workflowWait) && !isMuted(id),
+  );
   const pendingUnread = pendingTargets.filter((id) => id in st.notifications).length;
   return {
     label: t("tree.setStatus"),
@@ -201,6 +207,28 @@ export function sessionStatusItem(ids: readonly string[]): MenuItem | null {
         onClick: () => useTermStore.getState().markSessionsReview(pendingTargets, "pending"),
       },
     ],
+  };
+}
+
+/**
+ * Mute / Unmute toggle for one or more sessions, shared by single-session, tab, scratch-terminal, and
+ * multiselection menus. Muted sessions never enter Pending (no unread marker, notification, or Pending count).
+ */
+export function sessionMuteItem(ids: readonly string[]): MenuItem | null {
+  const st = useTermStore.getState();
+  const targets = ids.filter((id) => {
+    const kind = (st.sessions.find((s) => s.id === id) ?? st.ephemeralSessions[id])?.kind;
+    return kind !== undefined && kind !== "browser";
+  });
+  if (targets.length === 0) return null;
+  const allMuted = targets.every((id) => {
+    const sess = st.sessions.find((s) => s.id === id) ?? st.ephemeralSessions[id];
+    return Boolean(sess?.muted || st.runtimes[id]?.muted);
+  });
+  return {
+    label: t(allMuted ? "tree.unmuteSession" : "tree.muteSession"),
+    icon: allMuted ? <Icons.bell size={14} /> : <Icons.bellOff size={14} />,
+    onClick: () => void useTermStore.getState().setSessionsMuted(targets, !allMuted),
   };
 }
 
@@ -1365,6 +1393,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       null;
 
     const statusItem = sessionStatusItem([node.id]);
+    const muteItem = sessionMuteItem([node.id]);
     const items: MenuItem[] = [
       { label: t("common.open"), onClick: () => openSession(node.id) },
       { label: t("tree.openNewTab"), onClick: () => openSession(node.id, { newTab: true }) },
@@ -1498,6 +1527,7 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
       sep,
       ...(refreshStatusItem ? [refreshStatusItem] : []),
       ...(statusItem ? [statusItem] : []),
+      ...(muteItem ? [muteItem] : []),
       // Marks apply only to persisted nodes; drafts have no database row to write.
       buildMarkItem("session", node.id),
       {
@@ -1685,8 +1715,10 @@ export function useSessionMenu(opts?: { groupNavigation?: boolean }): SessionMen
 
     if (opts?.onRename) items.push({ label: t("common.rename"), onClick: opts.onRename });
 
-    // Session Info applies only to terminal drafts; browser/document drafts are not sessions.
+    // Session Info and Mute apply only to terminal drafts; browser/document drafts are not sessions.
     if (variant === "terminal") {
+      const muteItem = sessionMuteItem([node.id]);
+      if (muteItem) items.push(muteItem);
       items.push({
         label: t("tree.sessionInfo"),
         // Option/Alt opens advanced mode with the complete launch command.

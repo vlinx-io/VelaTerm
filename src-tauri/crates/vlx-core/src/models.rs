@@ -321,6 +321,10 @@ pub struct Session {
     /// Optional tab accent color (e.g. from Claude `/color`: red, blue, green, yellow, purple, orange, pink, cyan).
     #[serde(default)]
     pub tab_color: Option<String>,
+    /// Whether this session is muted and must never enter the Pending state (no unread marker, notification,
+    /// Pending badge, or Pending filter match).
+    #[serde(default)]
+    pub muted: bool,
     /// Primary orchestration workflow role when this session participates in any `plan_execute_runs`
     /// workflow (`planner`, `reviewer`, `executor`, or `owner`). Populated by `list_tree`; absent
     /// for ordinary sessions.

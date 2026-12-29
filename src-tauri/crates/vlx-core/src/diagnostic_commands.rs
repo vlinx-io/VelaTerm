@@ -381,6 +381,7 @@ const COMMANDS: &[&str] = &[
     "set_project_collection",
     "set_session_archived",
     "set_session_engine",
+    "set_session_muted",
     "set_session_tab_color",
     "single",
     "spawn_prepare",

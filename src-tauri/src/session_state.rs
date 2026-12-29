@@ -92,6 +92,10 @@ pub struct SessionState {
     /// signals (`waiting`, `background`, `notify`) do not raise `unread` or trigger notifications;
     /// interactive `asking` prompts and manual Pending markers still alert the user.
     pub workflow_wait: Option<String>,
+    /// Whether this session is muted by the user and must never enter the Pending state (no `unread`,
+    /// no notifications, no Pending indicator or count).
+    #[serde(default)]
+    pub muted: bool,
     /// Milliseconds since the epoch of the last change, for clients that need to order records.
     pub updated_at: u64,
 }
@@ -161,6 +165,8 @@ struct Hub {
     own_agent_states: HashMap<String, Option<String>>,
     /// Planners that already held `unread = true` before their first delegated permission arrived.
     delegated_prior_unread: HashSet<String>,
+    /// Sessions muted by the user so they never raise `unread` (Pending) or trigger notifications.
+    muted: HashSet<String>,
 }
 
 /// Whether `wait` marks a v2 centralized worker (`exec_standby`, `exec_active`, or `reviewer`)
@@ -185,6 +191,7 @@ fn hub() -> &'static Mutex<Hub> {
             delegated_asking_counts: HashMap::new(),
             own_agent_states: HashMap::new(),
             delegated_prior_unread: HashSet::new(),
+            muted: HashSet::new(),
         })
     })
 }
@@ -231,6 +238,65 @@ pub fn forget(session_id: &str) {
     guard.delegated_asking_counts.remove(session_id);
     guard.own_agent_states.remove(session_id);
     guard.delegated_prior_unread.remove(session_id);
+    guard.muted.remove(session_id);
+}
+
+/// Whether `session_id` is muted and must never enter Pending or fire notifications.
+pub fn is_muted(session_id: &str) -> bool {
+    hub().lock().unwrap().muted.contains(session_id)
+}
+
+/// Mute or unmute a session. Muting immediately clears any existing `unread` / Pending marker.
+pub fn set_muted(ctx: &AppCtx, session_id: &str, muted: bool) -> bool {
+    update_hub(ctx, session_id, false, |hub, record| {
+        if muted {
+            hub.muted.insert(session_id.to_string());
+            hub.delegated_prior_unread.remove(session_id);
+            record.muted = true;
+            record.unread = false;
+            record.unread_manual = false;
+        } else {
+            hub.muted.remove(session_id);
+            record.muted = false;
+        }
+    })
+}
+
+/// Seed muted sessions from SQLite at startup so muted sessions stay quiet before any client connects.
+pub fn sync_muted_from_db(ctx: &AppCtx) {
+    let ids = {
+        let conn = ctx.db().conn.lock().unwrap();
+        match crate::db::repo::list_muted_session_ids(&conn) {
+            Ok(ids) => ids,
+            Err(err) => {
+                crate::diagnostic_warn!("failed to load muted sessions: {err}");
+                return;
+            }
+        }
+    };
+    let changed = {
+        let mut guard = hub().lock().unwrap();
+        let mut any_changed = false;
+        for id in ids {
+            guard.muted.insert(id.clone());
+            let before = guard.states.get(&id).cloned().unwrap_or_default();
+            let mut candidate = before.clone();
+            candidate.muted = true;
+            candidate.unread = false;
+            candidate.unread_manual = false;
+            let compared = SessionState { updated_at: before.updated_at, ..candidate.clone() };
+            if compared != before || !guard.states.contains_key(&id) {
+                candidate.updated_at = now_ms();
+                guard.states.insert(id.clone(), candidate);
+                guard.dirty.insert(id);
+                any_changed = true;
+            }
+        }
+        any_changed
+    };
+    if changed {
+        schedule_flush(ctx);
+    }
 }
 
 /// Apply `edit` to a session's record and broadcast if anything actually changed.
@@ -272,6 +338,14 @@ fn update_hub(
         let before = guard.states.get(session_id).cloned().unwrap_or_default();
         let mut candidate = before.clone();
         edit(&mut guard, &mut candidate);
+
+        // Muted sessions never carry an unread/Pending marker regardless of which path updated the record.
+        let is_muted = guard.muted.contains(session_id);
+        candidate.muted = is_muted;
+        if is_muted {
+            candidate.unread = false;
+            candidate.unread_manual = false;
+        }
 
         let left_working =
             before.agent_state.as_deref() == Some("working") && candidate.agent_state.as_deref() != Some("working");
@@ -378,7 +452,7 @@ pub fn set_unread(ctx: &AppCtx, session_id: &str, unread: bool) -> bool {
         if !unread {
             hub.delegated_prior_unread.remove(session_id);
         }
-        if unread && is_v2_worker_wait(s.workflow_wait.as_deref()) {
+        if unread && (is_v2_worker_wait(s.workflow_wait.as_deref()) || hub.muted.contains(session_id)) {
             return;
         }
         s.unread = unread;
@@ -391,8 +465,8 @@ pub fn set_unread(ctx: &AppCtx, session_id: &str, unread: bool) -> bool {
 /// Differs from `set_unread` only in flagging the marker as manual, so clients skip the system
 /// notification a new result would bring. A marker already raised by a result keeps its origin.
 pub fn mark_pending(ctx: &AppCtx, session_id: &str) -> bool {
-    update(ctx, session_id, |s| {
-        if is_v2_worker_wait(s.workflow_wait.as_deref()) {
+    update_hub(ctx, session_id, true, |hub, s| {
+        if is_v2_worker_wait(s.workflow_wait.as_deref()) || hub.muted.contains(session_id) {
             return;
         }
         if !s.unread {
@@ -465,6 +539,11 @@ pub fn sync_workflow_waits(ctx: &AppCtx, desired: HashMap<String, &'static str>)
                 && candidate.agent_state.as_deref() != Some("asking")
             {
                 candidate.unread = false;
+            }
+            if guard.muted.contains(&session_id) {
+                candidate.muted = true;
+                candidate.unread = false;
+                candidate.unread_manual = false;
             }
             let compared = SessionState { updated_at: before.updated_at, ..candidate.clone() };
             if compared != before {
@@ -621,10 +700,12 @@ pub fn sync_delegated_permissions(
             }
             let before = guard.states.get(&planner_id).cloned().unwrap_or_default();
             let mut candidate = before.clone();
+            let planner_muted = guard.muted.contains(&planner_id);
+            candidate.muted = planner_muted;
             if count > 0 {
                 if prev_count == 0 {
                     guard.own_agent_states.entry(planner_id.clone()).or_insert_with(|| before.agent_state.clone());
-                    if before.unread {
+                    if before.unread && !planner_muted {
                         guard.delegated_prior_unread.insert(planner_id.clone());
                     } else {
                         guard.delegated_prior_unread.remove(&planner_id);
@@ -635,10 +716,13 @@ pub fn sync_delegated_permissions(
                     candidate.agent = planner_kind;
                 }
                 candidate.agent_state = Some("asking".to_string());
-                if count > prev_count {
+                if count > prev_count && !planner_muted {
                     candidate.unread = true;
                     candidate.unread_manual = false;
                     mobile_alerts.push(planner_id.clone());
+                } else if planner_muted {
+                    candidate.unread = false;
+                    candidate.unread_manual = false;
                 }
             } else {
                 guard.delegated_asking_counts.remove(&planner_id);
@@ -756,12 +840,14 @@ pub fn observe_status(
         }
         // Active workflow sessions awaiting a parent or child peer (or draining their final
         // worker turn right after the workflow ended) do not need user attention for ordinary
-        // turn completions; v2 centralized workers suppress unread unconditionally.
+        // turn completions; v2 centralized workers and user-muted sessions suppress unread unconditionally.
+        let muted = hub.muted.contains(session_id);
         let suppress_unread = v2_worker
+            || muted
             || ((record.workflow_wait.is_some() || draining)
                 && entered != Some("asking")
                 && !user_turn);
-        if v2_worker {
+        if v2_worker || muted {
             record.unread = false;
             record.unread_manual = false;
         } else if notable && !suppress_unread {
@@ -1012,6 +1098,7 @@ pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     hub.delegated_asking_counts.clear();
     hub.own_agent_states.clear();
     hub.delegated_prior_unread.clear();
+    hub.muted.clear();
     flush_scheduled().store(false, Ordering::SeqCst);
     guard
 }
@@ -1805,5 +1892,74 @@ mod tests {
             &[json!({ "kind": "state", "state": "waiting", "authoritative": true })],
         );
         assert!(snapshot()["agy-exec"].unread, "queued user prompt after automated report must raise Pending");
+    }
+
+    #[test]
+    fn muted_session_never_raises_unread_or_pending_and_clears_existing_marker() {
+        let _lock = test_lock();
+        let app = ctx("muted-session");
+        let sid = "muted-s1";
+
+        // Raise an unread marker first, then mute: it must clear immediately.
+        observe_status(&app, sid, &state("waiting", false), Some(&state("working", false)));
+        assert!(unread_of(sid));
+        assert!(set_muted(&app, sid, true));
+        assert!(is_muted(sid));
+        assert!(snapshot()[sid].muted);
+        assert!(!unread_of(sid), "muting must clear existing unread immediately");
+
+        // Turn completions (waiting, asking, background) and OSC notify stay silent.
+        observe_status(&app, sid, &state("working", false), Some(&state("waiting", false)));
+        observe_status(&app, sid, &state("waiting", false), Some(&state("working", false)));
+        assert!(!unread_of(sid));
+        observe_status(&app, sid, &state("asking", false), Some(&state("waiting", false)));
+        assert!(!unread_of(sid));
+        observe_status(&app, sid, &state("background", false), Some(&state("working", false)));
+        assert!(!unread_of(sid));
+        observe_status(&app, sid, &json!({ "kind": "notify", "body": "done" }), None);
+        assert!(!unread_of(sid));
+
+        // Direct set_unread, manual mark_pending, and delegated permissions cannot raise unread.
+        set_unread(&app, sid, true);
+        assert!(!unread_of(sid));
+        mark_pending(&app, sid);
+        assert!(!unread_of(sid));
+        let mut delegated = HashMap::new();
+        delegated.insert(sid.to_string(), (1usize, Some("antigravity".to_string())));
+        sync_delegated_permissions(&app, delegated);
+        assert!(!unread_of(sid));
+
+        // Unmuting restores normal behavior for subsequent turns without retroactively raising unread.
+        assert!(set_muted(&app, sid, false));
+        assert!(!is_muted(sid));
+        assert!(!snapshot()[sid].muted);
+        assert!(!unread_of(sid));
+        observe_status(&app, sid, &state("working", false), Some(&state("waiting", false)));
+        observe_status(&app, sid, &state("waiting", false), Some(&state("working", false)));
+        assert!(unread_of(sid));
+    }
+
+    #[test]
+    fn sync_muted_from_db_seeds_persisted_muted_sessions() {
+        let _lock = test_lock();
+        let app = ctx("muted-db-sync");
+        let sid = {
+            let conn = app.db().conn.lock().unwrap();
+            let dir = std::env::temp_dir().join(format!("vlx-muted-proj-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let proj = crate::db::repo::import_project(&conn, dir.to_str().unwrap()).unwrap();
+            let s = crate::db::repo::create_session(
+                &conn, &proj.id, None, "Quiet", vlx_core::models::SessionKind::Antigravity,
+                None, None, None, None, None,
+            ).unwrap();
+            assert!(crate::db::repo::set_session_muted(&conn, &s.id, true).unwrap());
+            let _ = std::fs::remove_dir_all(&dir);
+            s.id
+        };
+        sync_muted_from_db(&app);
+        assert!(is_muted(&sid));
+        assert!(snapshot()[&sid].muted);
+        observe_status(&app, &sid, &state("waiting", false), Some(&state("working", false)));
+        assert!(!unread_of(&sid));
     }
 }

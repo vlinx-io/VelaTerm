@@ -40,7 +40,10 @@ export function SessionStatusBadge({ sessionId }: { sessionId: string }) {
   const t = useT();
   const status = useTermStore((s) => effectiveStatus(s.runtimes[sessionId]));
   const unread = useTermStore(
-    (s) => !isV2WorkerWait(s.runtimes[sessionId]?.workflowWait) && sessionId in s.notifications,
+    (s) =>
+      !s.runtimes[sessionId]?.muted &&
+      !isV2WorkerWait(s.runtimes[sessionId]?.workflowWait) &&
+      sessionId in s.notifications,
   );
   // Match the left session tree's StatusIndicator: unread takes precedence over runtime state.
   const displayStatus = unread ? "asking" : status;

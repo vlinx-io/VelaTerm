@@ -414,6 +414,8 @@ export interface Session {
   extraRoots?: string[];
   /** Optional tab tint color (e.g. from Claude `/color`: red, blue, green, yellow, purple, orange, pink, cyan). */
   tabColor?: string | null;
+  /** Whether this session is muted and must never enter the Pending state. */
+  muted?: boolean;
   /** Primary orchestration workflow role when this session participates in any Plan/Execute workflow; absent for ordinary sessions. */
   orchestrationRole?: "planner" | "reviewer" | "executor" | "owner" | null;
   sortOrder: number;
@@ -447,6 +449,8 @@ export interface SessionRuntime {
   agentState?: AgentState | null;
   /** Whether an active workflow session waits on a parent or child session instead of the user. */
   workflowWait?: WorkflowWait | null;
+  /** Whether this session is muted by the user and must never enter the Pending state. */
+  muted?: boolean;
   /**
    * Activity source selected by the backend at launch. `chat` marks a conversation-view session, whose states
    * come from the agent protocol. For a Codex terminal, modern Codex is `hooks` and must never accept
@@ -569,9 +573,10 @@ export function effectiveStatus(rt: SessionRuntime | undefined): DisplayStatus {
   }
   if (rt.status === "exited" || rt.status === "error") return rt.status;
   if (rt.agent && rt.agentState) {
-    if (rt.agentState === "waiting" && rt.workflowWait === "parent") return "awaiting_parent";
-    if (rt.agentState === "waiting" && rt.workflowWait === "children") return "awaiting_children";
-    return rt.agentState;
+    const state = rt.muted && rt.agentState === "asking" ? "waiting" : rt.agentState;
+    if (state === "waiting" && rt.workflowWait === "parent") return "awaiting_parent";
+    if (state === "waiting" && rt.workflowWait === "children") return "awaiting_children";
+    return state;
   }
   if (
     rt.agent === "codex" &&
@@ -613,15 +618,16 @@ export function matchesAgentState(
  * the active session remains unread/awaiting response instead of jumping instantly to viewed.
  */
 export function countByAgentState(
-  sessions: readonly { id: string }[],
+  sessions: readonly { id: string; muted?: boolean }[],
   runtimes: Record<string, SessionRuntime>,
   notifications: Record<string, unknown>,
 ): Record<AgentState, number> {
   const c: Record<AgentState, number> = { working: 0, asking: 0, waiting: 0, background: 0 };
   for (const s of sessions) {
     const rt = runtimes[s.id];
-    const st = effectiveStatus(rt);
-    const unread = !isV2WorkerWait(rt?.workflowWait) && s.id in notifications;
+    const muted = Boolean(s.muted || rt?.muted);
+    const st = effectiveStatus(muted && rt && !rt.muted ? { ...rt, muted: true } : rt);
+    const unread = !muted && !isV2WorkerWait(rt?.workflowWait) && s.id in notifications;
     for (const k of AGENT_STATES) {
       if (matchesAgentState(k, st, unread, rt?.workflowWait)) c[k]++;
     }

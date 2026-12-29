@@ -1505,6 +1505,9 @@ const es: typeof en = {
   "tree.refreshStatusFilter": "Actualizar filtro de estado",
   "tree.refreshStatusMatch": "Actualizar estado",
   "tree.setStatus": "Establecer estado", // Set Status
+  "tree.muteSession": "Silenciar", // Mute
+  "tree.unmuteSession": "Dejar de silenciar", // Unmute
+  "tree.mutedHint": "Silenciada · nunca pasa a Pendiente", // Muted · never enters Pending
   "tree.filterStatusSection": "Estado", // Status
   "tree.filterMarkSection": "Marca", // Mark
   "tree.sortSection": "Orden", // Order
@@ -1635,6 +1638,8 @@ const es: typeof en = {
   "info.permissionSkip": "Omitir todas las confirmaciones", // Skip all confirmations
   "info.parentSessionId": "ID del padre", // Parent ID
   "info.termTitle": "Título del terminal", // Terminal title
+  "info.notifications": "Notificaciones", // Notifications
+  "info.muted": "Silenciada (nunca pasa a Pendiente)", // Muted (never enters Pending)
   "info.createdAt": "Creado el", // Created at
 
   // Resume-session dialog

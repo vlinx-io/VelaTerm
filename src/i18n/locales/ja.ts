@@ -1502,6 +1502,9 @@ const ja: typeof en = {
   "tree.refreshStatusFilter": "ステータスフィルターを更新",
   "tree.refreshStatusMatch": "ステータスを更新",
   "tree.setStatus": "ステータスを設定", // Set Status
+  "tree.muteSession": "ミュート", // Mute
+  "tree.unmuteSession": "ミュートを解除", // Unmute
+  "tree.mutedHint": "ミュート中 · 対応待ちにならない", // Muted · never enters Pending
   "tree.filterStatusSection": "ステータス", // Status
   "tree.filterMarkSection": "マーク", // Mark
   "tree.sortSection": "並び順", // Order
@@ -1631,6 +1634,8 @@ const ja: typeof en = {
   "info.permissionSkip": "すべての確認をスキップ", // Skip all confirmations
   "info.parentSessionId": "親セッション ID", // Parent ID
   "info.termTitle": "ターミナルタイトル", // Terminal title
+  "info.notifications": "通知", // Notifications
+  "info.muted": "ミュート中（対応待ちにならない）", // Muted (never enters Pending)
   "info.createdAt": "作成日時", // Created at
 
   // Resume-session dialog

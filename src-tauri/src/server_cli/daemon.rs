@@ -736,6 +736,7 @@ pub fn run_foreground(data_dir: &Path, mut overrides: DaemonRunOverrides) -> Res
     }
     host.set_hooks(HookServer::start(ctx.clone())?);
     crate::agent::runs::start(ctx.clone());
+    crate::session_state::sync_muted_from_db(&ctx);
     crate::agent::plan_execute::sync_session_states(&ctx);
     ctx.plugins().start(ctx.clone());
     let _ = crate::mobile_push::start(&ctx);

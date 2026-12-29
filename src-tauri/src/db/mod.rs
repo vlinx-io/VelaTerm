@@ -301,6 +301,10 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         conn.execute("ALTER TABLE sessions ADD COLUMN tab_color TEXT", [])
             .map_err(|e| format!("Failed to migrate sessions.tab_color: {e}"))?;
     }
+    if !column_exists(conn, "sessions", "muted") {
+        conn.execute("ALTER TABLE sessions ADD COLUMN muted INTEGER NOT NULL DEFAULT 0", [])
+            .map_err(|e| format!("Failed to migrate sessions.muted: {e}"))?;
+    }
     migrate_project_folders(conn)?;
     // Create the parent index only after migration adds parent_session_id. Putting it in SCHEMA would fail
     // on old databases before ALTER runs; IF NOT EXISTS remains safe and idempotent for new databases.

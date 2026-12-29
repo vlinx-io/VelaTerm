@@ -181,6 +181,7 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
   const s = p.session;
   const status = effectiveStatus(useTermStore((st) => st.runtimes[s.id]));
   const unread = useTermStore((st) => s.id in st.notifications);
+  const muted = useTermStore((st) => Boolean(s.muted || st.runtimes[s.id]?.muted));
   const mark = normalizeMark(s.mark);
   const markTitle = mark && mark in MARK_LABEL_KEYS ? tr(MARK_LABEL_KEYS[mark as NodeMark]) : undefined;
   const pressRef = useRef<{
@@ -286,6 +287,11 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
         e.stopPropagation();if(e.button!==0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)return;
         e.preventDefault();p.onOpen(s.id);
       }}>{s.name}</a> : <span className="m-row-name">{s.name}</span>}
+      {muted && (
+        <span className="session-muted-ic" title={tr("tree.mutedHint")} aria-label={tr("tree.mutedHint")}>
+          <Icons.bellOff size={12} />
+        </span>
+      )}
       <span className="m-row-kind">{kindLabel(s)}</span>
       {p.onActions && (
         <button

@@ -1505,6 +1505,9 @@ const en = {
   "tree.refreshStatusFilter": "Refresh status filter",
   "tree.refreshStatusMatch": "Refresh Status",
   "tree.setStatus": "Set Status",
+  "tree.muteSession": "Mute",
+  "tree.unmuteSession": "Unmute",
+  "tree.mutedHint": "Muted · never enters Pending",
   "tree.filterStatusSection": "Status",
   "tree.filterMarkSection": "Mark",
   "tree.sortSection": "Order",
@@ -1634,6 +1637,8 @@ const en = {
   "info.permissionSkip": "Skip all confirmations",
   "info.parentSessionId": "Parent ID",
   "info.termTitle": "Terminal title",
+  "info.notifications": "Notifications",
+  "info.muted": "Muted (never enters Pending)",
   "info.createdAt": "Created at",
 
   // Resume-session dialog

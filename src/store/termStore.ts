@@ -29,6 +29,7 @@ import {
   markSessionUnread,
   reportScreen,
   sessionStates,
+  setSessionMuted,
   type SessionStateBatch,
 } from "../ipc/sessionState";
 import type { BackgroundRun } from "../ipc/runs";
@@ -1745,6 +1746,8 @@ interface TermStore {
    * raises it without a system notification. Both apply on every client.
    */
   markSessionsReview: (ids: readonly SessionId[], status: "viewed" | "pending") => void;
+  /** Mutes or unmutes sessions so muted sessions never enter Pending or trigger notifications. */
+  setSessionsMuted: (ids: readonly SessionId[], muted: boolean) => Promise<void>;
   /** Clears everything the Dock badge counts: unread markers and undecided spawn cards. */
   clearAllBadges: () => void;
   /** Merges a batch of authoritative session records from the backend into local state. */
@@ -2260,6 +2263,14 @@ function snapshotCollapsed(
   return out;
 }
 
+function isSessionMutedIn(
+  state: Pick<TermStore, "sessions" | "ephemeralSessions" | "runtimes">,
+  id: SessionId,
+): boolean {
+  const sess = state.sessions.find((s) => s.id === id) ?? state.ephemeralSessions[id];
+  return Boolean(sess?.muted || state.runtimes[id]?.muted);
+}
+
 function statusSnapshot(
   state: Pick<TermStore, "sessions" | "runtimes" | "notifications">,
   filters: AgentState[] | null,
@@ -2268,8 +2279,9 @@ function statusSnapshot(
   const ids: Record<string, true> = {};
   for (const session of state.sessions) {
     const rt = state.runtimes[session.id];
-    const effective = effectiveStatus(rt);
-    const unread = !isV2WorkerWait(rt?.workflowWait) && session.id in state.notifications;
+    const muted = Boolean(session.muted || rt?.muted);
+    const effective = effectiveStatus(muted && rt && !rt.muted ? { ...rt, muted: true } : rt);
+    const unread = !muted && !isV2WorkerWait(rt?.workflowWait) && session.id in state.notifications;
     if (
       filters.some((filter) => matchesAgentState(filter, effective, unread, rt?.workflowWait))
     ) {
@@ -2518,11 +2530,22 @@ export const useTermStore = create<TermStore>((set, get) => ({
     }
     set((state) => {
       const runtimes = { ...state.runtimes };
+      const notifications = { ...state.notifications };
+      let notifDirty = false;
       // Merge the persisted activity with the live copy: a stamp noted here moments ago may be newer than
       // what the coalesced write has persisted, and sessions that left the tree drop out of the map.
       const sessionActivity: Record<SessionId, number> = {};
       for (const s of t.sessions) {
-        if (!runtimes[s.id]) runtimes[s.id] = { status: "idle" };
+        const nextMuted = Boolean(s.muted);
+        if (!runtimes[s.id]) {
+          runtimes[s.id] = nextMuted ? { status: "idle", muted: true } : { status: "idle" };
+        } else if (Boolean(runtimes[s.id].muted) !== nextMuted) {
+          runtimes[s.id] = { ...runtimes[s.id], muted: nextMuted };
+        }
+        if (nextMuted && s.id in notifications) {
+          delete notifications[s.id];
+          notifDirty = true;
+        }
         const at = Math.max(state.sessionActivity[s.id] ?? 0, s.lastActiveAt ?? 0);
         if (at > 0) sessionActivity[s.id] = at;
       }
@@ -2628,6 +2651,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
         sessions: applyShareCollapse("session", t.sessions),
         treeLoaded: true,
         runtimes,
+        ...(notifDirty ? { notifications } : {}),
         sessionActivity,
         sidebarTreeViews,
         treeFilter: primaryView.treeFilter,
@@ -4585,6 +4609,8 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
 
   raiseUnread: (id, body, title) => {
+    // Muted sessions never enter Pending or trigger notifications.
+    if (isSessionMutedIn(get(), id)) return;
     // The rising edge is what a notification is for. A client learns of an unread result twice — from the
     // signal it can read directly, and from the backend record a moment later — so marking locally at the
     // same moment as popping is what keeps one result from interrupting the user twice.
@@ -4706,7 +4732,10 @@ export const useTermStore = create<TermStore>((set, get) => ({
       });
       return;
     }
-    const eligible = ids.filter((id) => !isV2WorkerWait(runtimes[id]?.workflowWait));
+    const state = get();
+    const eligible = ids.filter(
+      (id) => !isV2WorkerWait(runtimes[id]?.workflowWait) && !isSessionMutedIn(state, id),
+    );
     if (eligible.length === 0) return;
     // The active session holds its marker even when it was already unread: the two-second read delay
     // would otherwise clear it right after the user asked for it to stay.
@@ -4720,6 +4749,52 @@ export const useTermStore = create<TermStore>((set, get) => ({
       for (const id of unmarked) next[id] = now;
       return { notifications: next, ...hold };
     });
+  },
+
+  setSessionsMuted: async (ids, muted) => {
+    const targets = Array.from(new Set(ids)).filter((id) => {
+      const st = get();
+      const sess = st.sessions.find((s) => s.id === id) ?? st.ephemeralSessions[id];
+      return sess !== undefined && sess.kind !== "browser";
+    });
+    if (targets.length === 0) return;
+    const targetSet = new Set(targets);
+    set((state) => {
+      const runtimes = { ...state.runtimes };
+      const notifications = { ...state.notifications };
+      let notifDirty = false;
+      for (const id of targets) {
+        const prev = runtimes[id] ?? { status: "idle" as const };
+        runtimes[id] = { ...prev, muted };
+        if (muted && id in notifications) {
+          delete notifications[id];
+          notifDirty = true;
+        }
+      }
+      const sessions = state.sessions.map((s) => (targetSet.has(s.id) ? { ...s, muted } : s));
+      let ephDirty = false;
+      const ephemeralSessions = { ...state.ephemeralSessions };
+      for (const id of targets) {
+        if (ephemeralSessions[id]) {
+          ephemeralSessions[id] = { ...ephemeralSessions[id], muted };
+          ephDirty = true;
+        }
+      }
+      const clearHold = muted && state.unreadHold && targetSet.has(state.unreadHold);
+      return {
+        sessions,
+        ...(ephDirty ? { ephemeralSessions } : {}),
+        runtimes,
+        ...(notifDirty ? { notifications } : {}),
+        ...(clearHold ? { unreadHold: null } : {}),
+      };
+    });
+    try {
+      await Promise.all(targets.map((id) => setSessionMuted(id, muted)));
+    } catch {
+      void get().syncSessionStates();
+      void get().loadTree();
+    }
   },
 
   clearAllNotifications: () => {
@@ -4776,7 +4851,8 @@ export const useTermStore = create<TermStore>((set, get) => ({
       for (const [id, record] of Object.entries(batch)) {
         if (!record) continue;
         const effectiveWait = record.workflowWait ?? state.runtimes[id]?.workflowWait ?? null;
-        if (record.unread && !isV2WorkerWait(effectiveWait)) {
+        const effectiveMuted = record.muted ?? isSessionMutedIn(state, id);
+        if (record.unread && !isV2WorkerWait(effectiveWait) && !effectiveMuted) {
           // Keep an existing timestamp. It records when this client first saw the marker and drives the
           // two-second read delay; restarting it on every broadcast would keep pushing that delay back.
           if (!(id in notifications)) {
@@ -4823,7 +4899,13 @@ export const useTermStore = create<TermStore>((set, get) => ({
             dormantDirty = true;
           }
         }
-        if (keepsOwnState.has(id)) continue;
+        if (keepsOwnState.has(id)) {
+          if (record.muted !== undefined && Boolean(runtimes[id]?.muted) !== record.muted) {
+            runtimes[id] = { ...(runtimes[id] ?? { status: "idle" as const }), muted: record.muted };
+            runtimeDirty = true;
+          }
+          continue;
+        }
         const prev = runtimes[id] ?? { status: "idle" as const };
         const next: SessionRuntime = {
           ...prev,
@@ -4835,6 +4917,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
           authoritative: record.authoritative,
           everWorked: record.everWorked,
           workflowWait: record.workflowWait ?? null,
+          muted: record.muted ?? prev.muted,
           codexReadReceipt: record.codexReadReceipt?.threadId === prev.codexReadReceipt?.threadId
             && record.codexReadReceipt?.revision === prev.codexReadReceipt?.revision
             ? prev.codexReadReceipt : record.codexReadReceipt ?? null,
@@ -5350,8 +5433,9 @@ export const useTermStore = create<TermStore>((set, get) => ({
       );
       if (!session) return {};
       const rt = state.runtimes[sessionId];
-      const effective = effectiveStatus(rt);
-      const unread = !isV2WorkerWait(rt?.workflowWait) && sessionId in state.notifications;
+      const muted = Boolean(session.muted || rt?.muted);
+      const effective = effectiveStatus(muted && rt && !rt.muted ? { ...rt, muted: true } : rt);
+      const unread = !muted && !isV2WorkerWait(rt?.workflowWait) && sessionId in state.notifications;
       const matches = current.statusFilter.some((filter) =>
         matchesAgentState(filter, effective, unread, rt?.workflowWait),
       );

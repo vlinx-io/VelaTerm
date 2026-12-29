@@ -756,6 +756,11 @@ fn dispatch_inner(app: &AppCtx, cmd: &str, args: &Value, source: &str, origin: C
             )?;
             Ok(Value::Null)
         }
+        // Mute or unmute a session so it never enters Pending or raises notifications.
+        "set_session_muted" => {
+            core::set_session_muted(app, &req_str(args, "sessionId")?, req_bool(args, "muted")?)?;
+            Ok(Value::Null)
+        }
         "set_session_tab_color" => {
             let sid = req_str(args, "sessionId")?;
             let raw = opt_str(args, "color").unwrap_or_default();

@@ -193,6 +193,8 @@ fn map_session(row: &Row) -> rusqlite::Result<Session> {
         extra_roots: parse_extra_roots(row.get(28)?),
         // Append optional tab tint color (e.g. Claude /color) at index 29.
         tab_color: row.get(29)?,
+        // Append whether this session is muted (never enters Pending) at index 30.
+        muted: row.get::<_, i64>(30)? != 0,
         orchestration_role: None,
     })
 }
@@ -202,7 +204,7 @@ const SESSION_COLUMNS: &str = "id, project_id, group_id, name, shell, cwd, env_j
      hotkey, sort_order, created_at, kind, agent_session_id, \
      parent_session_id, collapsed, worktree_path, archived_at, browser_url, agent_args, \
      permission_mode, worktree_base_ref, mark, agent_preset_id, agent_path, engine, collaboration_mode, legacy_agent_session_id, \
-     last_active_at, extra_roots, tab_color";
+     last_active_at, extra_roots, tab_color, muted";
 
 /// Import an existing directory as a project, using its directory name.
 pub fn import_project(conn: &Connection, root_path: &str) -> Result<Project, String> {
@@ -620,6 +622,7 @@ pub fn create_session_identified(
         mark: None,
         extra_roots: Vec::new(),
         tab_color: None,
+        muted: false,
         orchestration_role: None,
         last_active_at: None,
         // A preset's launch values are copied here by the caller; this ID is display data only.
@@ -714,6 +717,7 @@ pub fn create_fresh_chat_session(
         mark: source.mark.clone(),
         extra_roots: source.extra_roots.clone(),
         tab_color: source.tab_color.clone(),
+        muted: source.muted,
         orchestration_role: None,
         // A fresh line of work starts without activity, even when the source has a timestamp.
         last_active_at: None,
@@ -727,9 +731,9 @@ pub fn create_fresh_chat_session(
         "INSERT INTO sessions
            (id, project_id, group_id, name, kind, shell, cwd, env_json, init_cmd, hotkey,
             parent_session_id, collapsed, worktree_path, worktree_base_ref, sort_order, created_at,
-            agent_args, permission_mode, collaboration_mode, mark, agent_preset_id, agent_path, engine, extra_roots)
+            agent_args, permission_mode, collaboration_mode, mark, agent_preset_id, agent_path, engine, extra_roots, muted)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?13, ?14, ?15,
-                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
         params![
             session.id,
             session.project_id,
@@ -754,6 +758,7 @@ pub fn create_fresh_chat_session(
             session.agent_path,
             session.engine,
             encode_extra_roots(&session.extra_roots),
+            if session.muted { 1 } else { 0 },
         ],
     )
     .map_err(|e| format!("Failed to create fresh chat session: {e}"))?;
@@ -817,6 +822,7 @@ pub fn persist_session(
         mark: None,
         extra_roots: Vec::new(),
         tab_color: None,
+        muted: false,
         orchestration_role: None,
         last_active_at: None,
         sort_order: new_session_sort_order(conn, project_id, group_id, parent_session_id)?,
@@ -1215,6 +1221,30 @@ pub fn set_session_tab_color(conn: &Connection, id: &str, color: Option<&str>) -
     )
     .map_err(|e| format!("Failed to save session tab color: {e}"))?;
     Ok(())
+}
+
+/// Persist whether a session is muted (`sessions.muted`), preventing it from ever entering Pending.
+/// Returns `true` when a persisted session row was matched, or `false` for ephemeral/unknown IDs.
+pub fn set_session_muted(conn: &Connection, id: &str, muted: bool) -> Result<bool, String> {
+    let rows = conn
+        .execute(
+            "UPDATE sessions SET muted = ?1 WHERE id = ?2",
+            params![if muted { 1 } else { 0 }, id],
+        )
+        .map_err(|e| format!("Failed to save session mute state: {e}"))?;
+    Ok(rows > 0)
+}
+
+/// Return all persisted session IDs currently marked muted.
+pub fn list_muted_session_ids(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM sessions WHERE muted != 0")
+        .map_err(|e| format!("Failed to query muted sessions: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| format!("Failed to read muted sessions: {e}"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("Failed to collect muted sessions: {e}"))
 }
 
 /// Read permission mode for inject::permission_flag, returning Ok(None) when absent or unset.
@@ -1655,6 +1685,7 @@ pub fn fork_session(conn: &Connection, source_id: &str) -> Result<Session, Strin
         mark: source.mark.clone(),
         extra_roots: source.extra_roots.clone(),
         tab_color: source.tab_color.clone(),
+        muted: false,
         orchestration_role: None,
         last_active_at: None,
         sort_order: new_session_sort_order(
@@ -6443,5 +6474,46 @@ mod tests {
         let forked = fork_session(&conn, "legacy-root").unwrap();
         assert_eq!(forked.project_id, collection.id);
         assert!(forked.group_id.is_none());
+    }
+
+    #[test]
+    fn set_session_muted_persists_lists_and_carries_across_chat_clear() {
+        let conn = mem_conn();
+        let proj = dir_project(&conn);
+        let session = create_session_full(
+            &conn,
+            &proj.id,
+            None,
+            "Antigravity",
+            SessionKind::Antigravity,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("chat"),
+        )
+        .unwrap();
+        assert!(!session.muted);
+        assert!(list_muted_session_ids(&conn).unwrap().is_empty());
+
+        assert!(set_session_muted(&conn, &session.id, true).unwrap());
+        assert!(!set_session_muted(&conn, "eph-unknown", true).unwrap());
+        assert_eq!(list_muted_session_ids(&conn).unwrap(), vec![session.id.clone()]);
+        let loaded = get_session(&conn, &session.id).unwrap().unwrap();
+        assert!(loaded.muted);
+
+        // `/clear` replaces the chat session in-place and preserves mute.
+        let fresh = create_fresh_chat_session(&conn, &loaded, "Antigravity 2").unwrap();
+        assert!(fresh.muted);
+        assert!(get_session(&conn, &fresh.id).unwrap().unwrap().muted);
+
+        assert!(set_session_muted(&conn, &session.id, false).unwrap());
+        assert!(!get_session(&conn, &session.id).unwrap().unwrap().muted);
     }
 }

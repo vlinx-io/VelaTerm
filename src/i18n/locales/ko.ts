@@ -1497,6 +1497,9 @@ const ko: typeof en = {
   "tree.refreshStatusFilter": "상태 필터 새로 고침",
   "tree.refreshStatusMatch": "상태 새로 고침",
   "tree.setStatus": "상태 설정", // Set Status
+  "tree.muteSession": "음소거", // Mute
+  "tree.unmuteSession": "음소거 해제", // Unmute
+  "tree.mutedHint": "음소거됨 · 처리 대기 상태가 되지 않음", // Muted · never enters Pending
   "tree.filterStatusSection": "상태", // Status
   "tree.filterMarkSection": "표시", // Mark
   "tree.sortSection": "정렬", // Order
@@ -1624,6 +1627,8 @@ const ko: typeof en = {
   "info.permissionSkip": "모든 확인 건너뛰기", // Skip all confirmations
   "info.parentSessionId": "부모 세션 ID", // Parent ID
   "info.termTitle": "터미널 제목", // Terminal title
+  "info.notifications": "알림", // Notifications
+  "info.muted": "음소거됨 (처리 대기 상태가 되지 않음)", // Muted (never enters Pending)
   "info.createdAt": "생성 시각", // Created at
 
   // Resume-session dialog

@@ -1513,6 +1513,9 @@ const ru: typeof en = {
   "tree.refreshStatusFilter": "Обновить фильтр по статусу",
   "tree.refreshStatusMatch": "Обновить статус",
   "tree.setStatus": "Установить статус", // Set Status
+  "tree.muteSession": "Тихий режим", // Mute
+  "tree.unmuteSession": "Выключить тихий режим", // Unmute
+  "tree.mutedHint": "Тихий режим · не переходит в статус «Ожидает»", // Muted · never enters Pending
   "tree.filterStatusSection": "Статус", // Status
   "tree.filterMarkSection": "Метка", // Mark
   "tree.sortSection": "Порядок", // Order
@@ -1642,6 +1645,8 @@ const ru: typeof en = {
   "info.permissionSkip": "Пропускать все подтверждения", // Skip all confirmations
   "info.parentSessionId": "ID родителя", // Parent ID
   "info.termTitle": "Заголовок терминала", // Terminal title
+  "info.notifications": "Уведомления", // Notifications
+  "info.muted": "Тихий режим (не переходит в статус «Ожидает»)", // Muted (never enters Pending)
   "info.createdAt": "Создано", // Created at
 
   // Resume-session dialog

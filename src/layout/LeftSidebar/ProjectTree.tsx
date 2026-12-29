@@ -395,6 +395,7 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
   // Shown in another pane of the active tab. A single-pane tab only holds the active session, so it marks nothing.
   const inView = useTermStore((st) => st.activeSessionId !== s.id && isVisibleSession(st, s.id));
   const unread = useTermStore((st) => s.id in st.notifications);
+  const muted = useTermStore((st) => Boolean(s.muted || st.runtimes[s.id]?.muted));
   const selected = useTermStore((st) => st.selection.some((x) => x.id === s.id));
   const isBrowser = s.kind === "browser";
   const isAgent = s.kind !== "terminal" && !isBrowser;
@@ -488,6 +489,11 @@ const SessionRow = memo(function SessionRow(p: SessionRowProps) {
         </span>
       </span>}
       {/* Browser page nodes have no PTY or agent, so a status dot would be meaningless and is omitted. */}
+      {!isBrowser && muted && (
+        <span className="session-muted-ic" title={t("tree.mutedHint")} aria-label={t("tree.mutedHint")}>
+          <Icons.bellOff size={12} />
+        </span>
+      )}
       {!isBrowser && <StatusIndicator status={status} unread={unread} />}
     </div>
   );

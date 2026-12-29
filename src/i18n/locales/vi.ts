@@ -1490,6 +1490,9 @@ const vi: typeof en = {
   "tree.refreshStatusFilter": "Làm mới bộ lọc trạng thái",
   "tree.refreshStatusMatch": "Làm mới trạng thái",
   "tree.setStatus": "Đặt trạng thái",
+  "tree.muteSession": "Bật im lặng",
+  "tree.unmuteSession": "Tắt im lặng",
+  "tree.mutedHint": "Đang im lặng · không bao giờ chuyển sang Đang chờ",
   "tree.filterStatusSection": "Trạng thái", // Status
   "tree.filterMarkSection": "Dấu", // Mark
   "tree.sortSection": "Thứ tự", // Order
@@ -1615,6 +1618,8 @@ const vi: typeof en = {
   "info.permissionSkip": "Bỏ qua mọi xác nhận",
   "info.parentSessionId": "ID cha",
   "info.termTitle": "Tiêu đề terminal",
+  "info.notifications": "Thông báo",
+  "info.muted": "Đang im lặng (không bao giờ chuyển sang Đang chờ)",
   "info.createdAt": "Được tạo lúc",
   "importSessions.results": ({ count }: { count: number }) => `Kết quả: ${count}`,
   "importSessions.selected": ({ count }: { count: number }) => `Đã chọn: ${count}`,

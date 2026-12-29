@@ -8,12 +8,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { markSessionPending, markSessionRead, markSessionUnread, reportScreen, sessionStates } = vi.hoisted(() => ({
+const { markSessionPending, markSessionRead, markSessionUnread, reportScreen, sessionStates, setSessionMuted } = vi.hoisted(() => ({
   markSessionPending: vi.fn().mockResolvedValue(undefined),
   markSessionRead: vi.fn().mockResolvedValue(undefined),
   markSessionUnread: vi.fn().mockResolvedValue(undefined),
   reportScreen: vi.fn().mockResolvedValue(undefined),
   sessionStates: vi.fn().mockResolvedValue({}),
+  setSessionMuted: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../ipc/sessionState", () => ({
   markSessionPending,
@@ -21,6 +22,7 @@ vi.mock("../ipc/sessionState", () => ({
   markSessionUnread,
   reportScreen,
   sessionStates,
+  setSessionMuted,
 }));
 
 const { resolveSpawnMock } = vi.hoisted(() => ({
@@ -48,7 +50,7 @@ vi.mock("../notify", () => ({
 }));
 
 import { useTermStore } from "./termStore";
-import { effectiveStatus } from "../types";
+import { countByAgentState, effectiveStatus } from "../types";
 import * as transport from "../ipc/transport";
 import { registerTerminal, unregisterTerminal } from "../terminal/registry";
 
@@ -60,6 +62,7 @@ beforeEach(() => {
   markSessionUnread.mockClear();
   reportScreen.mockClear();
   sessionStates.mockClear();
+  setSessionMuted.mockClear();
   notify.mockClear();
   useTermStore.setState({
     notifications: {},
@@ -483,5 +486,67 @@ describe("workflow wait status display and counts", () => {
     useTermStore.getState().markSessionsReview([SID], "pending");
     expect(SID in useTermStore.getState().notifications).toBe(false);
     expect(markSessionPending).not.toHaveBeenCalled();
+  });
+});
+
+describe("muted sessions never enter Pending", () => {
+  it("clears existing unread markers on mute and suppresses asking, unread, counts, and manual pending", async () => {
+    const session = {
+      id: SID,
+      projectId: "p1",
+      name: "Antigravity 1",
+      kind: "antigravity" as const,
+      collapsed: false,
+      sortOrder: 0,
+      createdAt: 1,
+    };
+    useTermStore.setState({
+      sessions: [session],
+      notifications: { [SID]: 1 },
+      unreadHold: SID,
+      runtimes: { [SID]: { status: "running", agent: "antigravity", agentState: "asking" } },
+    });
+
+    await useTermStore.getState().setSessionsMuted([SID], true);
+
+    expect(setSessionMuted).toHaveBeenCalledWith(SID, true);
+    expect(useTermStore.getState().sessions[0].muted).toBe(true);
+    expect(useTermStore.getState().runtimes[SID]?.muted).toBe(true);
+    expect(SID in useTermStore.getState().notifications).toBe(false);
+    expect(useTermStore.getState().unreadHold).toBeNull();
+    expect(effectiveStatus(useTermStore.getState().runtimes[SID])).toBe("waiting");
+
+    // Incoming backend unread/asking records, local raiseUnread, and manual Pending all stay quiet.
+    useTermStore.getState().applySessionStates({
+      [SID]: { agent: "antigravity", agentState: "asking", unread: true, muted: true },
+    });
+    expect(SID in useTermStore.getState().notifications).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+    expect(effectiveStatus(useTermStore.getState().runtimes[SID])).toBe("waiting");
+
+    const counts = countByAgentState(
+      useTermStore.getState().sessions,
+      useTermStore.getState().runtimes,
+      useTermStore.getState().notifications,
+    );
+    expect(counts.asking).toBe(0);
+    expect(counts.waiting).toBe(1);
+
+    useTermStore.getState().raiseUnread(SID, "Done");
+    expect(SID in useTermStore.getState().notifications).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+
+    useTermStore.getState().markSessionsReview([SID], "pending");
+    expect(SID in useTermStore.getState().notifications).toBe(false);
+    expect(markSessionPending).not.toHaveBeenCalled();
+
+    // Unmuting restores normal Pending behavior on subsequent updates.
+    await useTermStore.getState().setSessionsMuted([SID], false);
+    expect(setSessionMuted).toHaveBeenCalledWith(SID, false);
+    expect(useTermStore.getState().sessions[0].muted).toBe(false);
+    useTermStore.getState().applySessionStates({
+      [SID]: { agent: "antigravity", agentState: "waiting", unread: true, muted: false },
+    });
+    expect(SID in useTermStore.getState().notifications).toBe(true);
   });
 });

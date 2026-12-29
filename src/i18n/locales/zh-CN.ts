@@ -1484,6 +1484,9 @@ const zhCN: typeof en = {
   "tree.refreshStatusFilter": "刷新状态筛选",
   "tree.refreshStatusMatch": "刷新状态",
   "tree.setStatus": "设置状态",
+  "tree.muteSession": "静默",
+  "tree.unmuteSession": "取消静默",
+  "tree.mutedHint": "已静默 · 不会进入等待处理状态",
   "tree.filterStatusSection": "状态",
   "tree.filterMarkSection": "标记",
   "tree.sortSection": "排序",
@@ -1611,6 +1614,8 @@ const zhCN: typeof en = {
   "info.permissionSkip": "跳过全部确认",
   "info.parentSessionId": "父会话 ID",
   "info.termTitle": "终端标题",
+  "info.notifications": "提醒",
+  "info.muted": "已静默（不会进入等待处理状态）",
   "info.createdAt": "创建时间",
 
   // Resume-session dialog

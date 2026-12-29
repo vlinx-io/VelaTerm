@@ -60,8 +60,10 @@ export function MobileSessionActionsSheet({
   const t = useT();
   const runtime = useTermStore((s) => (session ? s.runtimes[session.id] : undefined));
   const unread = useTermStore((s) => (session ? session.id in s.notifications : false));
+  const muted = Boolean(session?.muted || runtime?.muted);
   const renameNode = useTermStore((s) => s.renameNode);
   const setNodeMark = useTermStore((s) => s.setNodeMark);
+  const setSessionsMuted = useTermStore((s) => s.setSessionsMuted);
   const archiveSession = useTermStore((s) => s.archiveSession);
   const deleteNode = useTermStore((s) => s.deleteNode);
   const clearNotification = useTermStore((s) => s.clearNotification);
@@ -156,6 +158,13 @@ export function MobileSessionActionsSheet({
     clearNotification(session.id);
     void mobileNotifications()?.dismiss?.(session.id).catch(() => {});
     triggerHaptic("success");
+    onClose();
+  };
+
+  const handleToggleMute = async () => {
+    if (!session) return;
+    triggerHaptic("selection");
+    await setSessionsMuted([session.id], !muted);
     onClose();
   };
 
@@ -359,6 +368,17 @@ export function MobileSessionActionsSheet({
                 >
                   <Icons.check size={16} />
                   <span>{t("mobile.markRead")}</span>
+                </button>
+              )}
+
+              {session.kind !== "browser" && (
+                <button
+                  type="button"
+                  className="m-action-item"
+                  onClick={() => void handleToggleMute()}
+                >
+                  {muted ? <Icons.bell size={16} /> : <Icons.bellOff size={16} />}
+                  <span>{t(muted ? "tree.unmuteSession" : "tree.muteSession")}</span>
                 </button>
               )}
 
