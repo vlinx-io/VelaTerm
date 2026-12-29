@@ -124,7 +124,7 @@ keyring = { version = "3", features = ["apple-native", "windows-native"] }
 portable-pty = "0.8"
 rusqlite = { version = "0.32", features = ["bundled", "blob", "functions"] }
 uuid = { workspace = true }
-# The retired DeepSeek Harness wrote its session logs as zstd-compressed JSONL.
+tempfile = "3"
 zstd = "0.13"
 # Server audit-log timestamps use local `yyyy-MM-dd HH:mm:ss` date and time.
 time = { workspace = true }

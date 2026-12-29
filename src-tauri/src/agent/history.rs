@@ -242,7 +242,9 @@ fn files(root: &Path, extension: &str, recursive: bool) -> Result<Vec<PathBuf>, 
             let entry = entry.map_err(|e| format!("Cannot read history entry: {e}"))?;
             let ty = entry.file_type().map_err(|e| e.to_string())?;
             if ty.is_dir() && recursive { stack.push(entry.path()); }
-            if ty.is_file() && entry.path().extension().and_then(|x| x.to_str()) == Some(extension) {
+            if ty.is_file() && (entry.path().extension().and_then(|x| x.to_str()) == Some(extension)
+                || (recursive && extension == "jsonl" && super::resume::compressed::compressed(&entry.path())
+                    && !entry.path().with_extension("").is_file())) {
                 out.push(entry.path());
             }
         }
@@ -268,6 +270,9 @@ fn content_text(content: &Value) -> String {
 fn jsonl(path: &Path, kind: SessionKind, directory: Option<&Path>) -> Result<Option<HistoricalSession>, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let updated_at = modified_millis(&file);
+    let file: Box<dyn std::io::Read> = if kind == SessionKind::Codex && super::resume::compressed::compressed(path) {
+        Box::new(super::resume::compressed::decoder(file).map_err(|e| e.to_string())?)
+    } else { Box::new(file) };
     // Only opening metadata and a title are needed. Large initial context can occupy megabytes;
     // missing titles fall back to the native ID and do not make a session unavailable.
     let mut id = String::new();
@@ -816,6 +821,25 @@ mod tests {
     fn write(path: &Path, values: &[Value]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, values.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")).unwrap();
+    }
+
+    #[test]
+    fn codex_discovery_reads_compressed_headers_without_duplicates() {
+        let temp = Temp::new();
+        let plain = temp.0.join("rollout-thread.jsonl");
+        write(&plain, &[
+            serde_json::json!({"type":"session_meta","payload":{"id":"thread","cwd":temp.0}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":"Archived prompt"}}),
+        ]);
+        let data = std::fs::read(&plain).unwrap();
+        std::fs::write(plain.with_extension("jsonl.zst"), zstd::encode_all(&data[..], 1).unwrap()).unwrap();
+        for compressed_only in [false, true] {
+            if compressed_only { std::fs::remove_file(&plain).unwrap(); }
+            let mut found = Vec::new();
+            scan_jsonl(&temp.0, SessionKind::Codex, Some(&temp.0), &mut found).unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].title, "Archived prompt");
+        }
     }
 
     #[test]
