@@ -729,6 +729,9 @@ fn apply_action(app: &AppCtx, req: &Request) -> Result<Value, String> {
         if !is_plan {
             return Err("Only the planning session can submit work for review with vflow review".into());
         }
+        if run.config.review_enabled != Some(true) {
+            return Err("Independent review is disabled for this workflow; vflow review is only available when independent review is enabled".into());
+        }
     }
     if req.action == "reject" {
         if !run.config.is_v2() {
@@ -752,7 +755,7 @@ fn apply_action(app: &AppCtx, req: &Request) -> Result<Value, String> {
             return Err("Independent review is enabled; submit this round with vflow review and wait for vflow accept before finishing".into());
         }
         if run.config.review_enabled == Some(false) && !matches!(run.review_status.as_str(), "not_enabled" | "passed") {
-            return Err("An on-demand review is pending or requested changes for this round; wait for vflow accept or dispatch a new round before finishing".into());
+            return Err("An existing review is pending or requested changes for this round; wait for vflow accept or dispatch a new round before finishing".into());
         }
     }
     let is_v2 = run.config.is_v2();
@@ -824,6 +827,7 @@ fn apply_action(app: &AppCtx, req: &Request) -> Result<Value, String> {
         "review"
             if is_v2
                 && is_plan
+                && run.config.review_enabled == Some(true)
                 && req.round == run.round
                 && matches!(run.state.as_str(), "reported" | "summarizing" | "blocked")
                 && (run.config.split_tasks || review::has_report(app, &run)?) =>

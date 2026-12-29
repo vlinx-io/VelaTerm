@@ -8,12 +8,12 @@ pub(super) fn protocol(config: &Config) -> String {
     }
     if config.is_v2() {
         return format!(
-            "{}\n\nIndependent review mode: {}.",
+            "{}\n\nIndependent review: {}. This selection is fixed for this workflow.",
             include_str!("../../../../skills/vspawn/references/plan-execute-v2.md"),
             if config.review_enabled == Some(true) {
-                "mandatory (enabled); Plan must submit every round with vflow review and wait for vflow accept before vflow finish"
+                "enabled; Plan must submit every round with vflow review and wait for vflow accept before vflow finish"
             } else {
-                "optional (disabled by default); Plan must not perform technical review itself, and may either finish from reported without independent review or invoke vflow review on demand"
+                "disabled; vflow review is not available and Plan must not perform technical review itself — collect execution reports, coordinate remaining work with Execute, and call vflow finish directly from reported"
             }
         );
     }
@@ -49,11 +49,13 @@ pub(super) fn reviewer_has_prior_review(app: &AppCtx, reviewer_id: &str) -> Resu
         .map_err(|e| e.to_string())
 }
 
-/// Create or reuse the persistent Review session for a v2 workflow, supporting both mandatory
-/// (`review_enabled == Some(true)`) and on-demand (`review_enabled == Some(false)`) audits.
+/// Create or reuse the persistent Review session for a v2 workflow when independent review is enabled.
 pub(super) fn ensure_reviewer_v2(app: &AppCtx, run: &mut Run) -> Result<(), String> {
     let root_id = split::parent_id(app, &run.id)?.unwrap_or_else(|| run.id.clone());
     let mut root = get(app, &root_id)?;
+    if root.config.review_enabled != Some(true) {
+        return Err("Independent review is not enabled".into());
+    }
     let planner = session(app, &root.planner_id)?;
     if root.config.review.agent.is_none() {
         let normalized_review = normalize(app, &root.config.review, &planner)?;

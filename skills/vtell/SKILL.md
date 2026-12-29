@@ -72,8 +72,8 @@ vtell <planner-session> --report --round N --message-id msg-UUID < result.txt
 Read `vflow status <workflow-id>` to obtain the current round. `--report` is for the assigned executor:
 in centralized v2 workflows (`protocolVersion = 2`, the default for new and bound orchestrations), `--report`
 delivers the full report exclusively to the planning session (`planner_id`), entering `reported`; any explicit
-target other than `planner_id` is rejected, and the planning session then decides whether to invoke
-`vflow review`, `vflow dispatch` (next round), or `vflow finish`. For in-flight v1 workflows without
+target other than `planner_id` is rejected, and the planning session then advances the workflow (`vflow review`
+when independent review is enabled, `vflow dispatch` for a new round, or `vflow finish`). For in-flight v1 workflows without
 `protocolVersion: 2`, the backend preserves v1 routing (with independent review enabled, the full report goes
 to Review and a progress notice to Plan, entering `reviewing`; with review disabled, the full report goes to
 Plan, entering `summarizing`; legacy workflows without a review setting retain planner review). When omitting the target, supply

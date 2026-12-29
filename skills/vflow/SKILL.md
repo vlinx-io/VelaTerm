@@ -54,7 +54,7 @@ does not authorize those actions.
 
 In centralized v2 workflows (`protocolVersion = 2`, the default for new and bound orchestrations):
 
-- Only the command/planning session (`planner`) runs `vflow dispatch` and `vflow review <workflow-id> --round N --message-id msg-UUID < request.txt` (both when `reviewEnabled = true` and on demand when `reviewEnabled = false`).
+- Only the command/planning session (`planner`) runs `vflow dispatch` and, when independent review is enabled (`reviewEnabled = true`), `vflow review <workflow-id> --round N --message-id msg-UUID < request.txt` (when `reviewEnabled = false`, independent review is disabled and `vflow review` is rejected).
 - The review session (`reviewer`) inspects execution evidence read-only via `vrefer <executor-session-id>` and `vflow read-report`, and returns its verdict exclusively to the planning session via `vflow accept`, `vflow reject <workflow-id> --round N --message-id msg-UUID < findings.txt`, or `vflow block`; `reviewer` cannot run `vflow dispatch` directly to executors.
 - In an orchestration (planner) session, do not attach timers/cron tasks to poll child sessions and do not proactively call `vflow status` or `vflow list` to check working child sessions without an explicit user request — end your turn and wait for child sessions to report back.
 - For an already authorized planning/execution handoff, read `../vspawn/references/plan-execute-v2.md` (or `../vspawn/references/plan-execute.md` for older v1 workflows).

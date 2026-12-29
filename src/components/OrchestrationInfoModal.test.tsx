@@ -328,7 +328,7 @@ describe("OrchestrationInfoModal", () => {
     await waitFor(() => expect(screen.getByText("orchInfo.empty")).toBeTruthy());
   });
 
-  it("renders reported state and on-demand review status when reviewEnabled is false", async () => {
+  it("renders reported state and historical review status when reviewEnabled is false", async () => {
     mocks.planExecuteInfo.mockResolvedValueOnce({
       sessionId: "s-plan",
       workflows: [

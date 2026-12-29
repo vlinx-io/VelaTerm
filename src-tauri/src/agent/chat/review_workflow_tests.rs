@@ -370,45 +370,29 @@ fn v2_centralized_single_task_enforces_hub_routing_review_reject_and_tell_guardr
 }
 
 #[test]
-fn v2_ondemand_review_when_review_disabled_gates_finish_until_accepted() {
+fn v2_review_action_rejected_when_review_disabled_and_finish_succeeds_from_reported() {
     let _state_guard = crate::session_state::test_lock();
     use crate::agent::plan_execute as flow;
     let app = v2_review_fixture(false);
-    // Clear pre-populated review role config to verify ensure_reviewer_v2 normalizes defaults on demand.
-    app.db()
-        .conn
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE plan_execute_runs SET config = json_remove(config, '$.review') WHERE id = 'run'",
-            [],
-        )
-        .unwrap();
 
     flow::action(&app, &flow_request("planner", "dispatch", 1, "Implement quick task")).unwrap();
     let rep = tell_report(&app, &flow_request("executor", "report", 1, "Quick task ready")).unwrap();
     assert_eq!(rep["run"]["state"], "reported");
     assert_eq!(rep["run"]["reviewStatus"], "not_enabled");
 
-    // Planner initiates on-demand review even though reviewEnabled == false.
-    let rev_req = flow_request("planner", "review", 1, "Spot-check security");
-    assert!(flow::action(&app, &rev_req).unwrap_err().contains("saved"));
+    // Calling vflow review when reviewEnabled == false must be rejected without creating a reviewer.
+    let err = flow::action(&app, &flow_request("planner", "review", 1, "Spot-check security")).unwrap_err();
+    assert!(err.contains("Independent review is disabled"), "unexpected error: {err}");
     let st = flow::action(&app, &flow_request("planner", "status", 0, "")).unwrap();
-    let reviewer = st["run"]["reviewerId"].as_str().unwrap().to_owned();
-    assert_eq!(st["run"]["reviewStatus"], "pending");
-    menu_peer(&app, &reviewer);
-    flow::action(&app, &rev_req).unwrap();
+    assert!(st["run"]["reviewerId"].is_null());
+    assert_eq!(st["run"]["state"], "reported");
+    assert_eq!(st["run"]["reviewStatus"], "not_enabled");
 
-    // Once on-demand review is pending, finish is gated until vflow accept (or a new round).
-    assert!(flow::action(&app, &flow_request("planner", "finish", 1, "Cannot skip pending audit"))
-        .unwrap_err()
-        .contains("on-demand review"));
-
-    flow::action(&app, &flow_request(&reviewer, "accept", 1, "Security spot-check passed")).unwrap();
-    let done = flow::action(&app, &flow_request("planner", "finish", 1, "Completed with on-demand audit")).unwrap();
+    // Planner can finish directly from reported with the no-independent-review notice.
+    let done = flow::action(&app, &flow_request("planner", "finish", 1, "Delivered without review")).unwrap();
     assert_eq!(done["run"]["state"], "completed");
-    assert_eq!(done["run"]["reviewStatus"], "passed");
-    assert!(!done["run"]["summary"].as_str().unwrap().contains("No independent review"));
+    assert_eq!(done["run"]["reviewStatus"], "not_enabled");
+    assert!(done["run"]["summary"].as_str().unwrap().contains("No independent review was performed"));
     review_cleanup(app);
 }
 

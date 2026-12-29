@@ -360,7 +360,11 @@ pub fn confirm(app: &AppCtx, req: &Confirmation) -> Result<Value, String> {
         let instructions = if run.config.review_enabled.is_none() {
             "Review each task with dispatch and accept; perform the final audit before overall acceptance."
         } else if run.config.is_v2() {
-            "Plan coordinates all child sessions centrally. Each task executor reports back here (`reported`). When review is enabled (or requested on demand), submit ready tasks to the shared reviewer with `vflow review` and wait for `vflow accept` before `vflow finish`; once every task is complete, run `vflow review` (when required) and `vflow finish` on the overall workflow. Do not perform technical review yourself."
+            if run.config.review_enabled == Some(true) {
+                "Plan coordinates all child sessions centrally. Each task executor reports back here (`reported`). Submit each ready task to the shared reviewer with `vflow review` and wait for `vflow accept` before `vflow finish`; once every task is complete, run `vflow review` and wait for `vflow accept` before `vflow finish` on the overall workflow. Do not perform technical review yourself."
+            } else {
+                "Plan coordinates all child sessions centrally. Each task executor reports back here (`reported`). Independent review is disabled (`vflow review` is unavailable): use `vflow finish` for each ready task (or `vflow dispatch` if reported remaining work requires another round), then run `vflow finish` on the overall workflow once every task is complete. Do not perform technical review yourself."
+            }
         } else {
             "Plan only collects progress and summarizes. Use finish for each ready task, then finish the overall workflow. When review is enabled, the shared reviewer must pass each task and integrated delivery first. Do not perform technical review."
         };
