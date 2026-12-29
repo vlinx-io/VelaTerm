@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="196" height="44" viewBox="0 0 196 44" role="img" aria-label="Built with VelaTerm" shape-rendering="geometricPrecision">
+  <title>Built with VelaTerm</title>
+  <defs>
+    <linearGradient id="vt-d-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b2027"/>
+      <stop offset="1" stop-color="#11151b"/>
+    </linearGradient>
+    <linearGradient id="vt-d-tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2329"/>
+      <stop offset="1" stop-color="#080a0e"/>
+    </linearGradient>
+    <linearGradient id="vt-d-sail" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0" stop-color="#6eeeab"/>
+      <stop offset="1" stop-color="#00ae6b"/>
+    </linearGradient>
+    <linearGradient id="vt-d-boom" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6eeeab"/>
+      <stop offset="1" stop-color="#50d492"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="195" height="43" rx="10" fill="url(#vt-d-bg)" stroke="#30363d" stroke-width="1"/>
+  <g transform="translate(8, 7) scale(0.30)">
+    <rect x="0" y="0" width="100" height="100" rx="23.5" fill="url(#vt-d-tile)"/>
+    <rect x="1" y="1" width="98" height="98" rx="22.5" fill="none" stroke="#6eeeab" stroke-opacity="0.20" stroke-width="2"/>
+    <rect x="29.5" y="20" width="6" height="62" rx="3" fill="#4b986f"/>
+    <rect x="29.5" y="80" width="25" height="6.5" rx="3.25" fill="url(#vt-d-boom)"/>
+    <path d="M 40 24 Q 67 30 76 51 Q 65 70 40 74 Z" fill="url(#vt-d-sail)"/>
+    <path d="M 40 49 Q 58 49 70 53" fill="none" stroke="#0b0d12" stroke-opacity="0.35" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
+  <text x="48" y="17.5" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="600" letter-spacing="1.05">BUILT WITH</text>
+  <text x="48" y="33.5" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" letter-spacing="-0.3">VelaTerm</text>
+  <rect x="125" y="21.5" width="32" height="14" rx="4" fill="#0d2920" stroke="#1f5c43" stroke-width="0.9"/>
+  <text x="141" y="31.2" text-anchor="middle" fill="#6eeeab" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="8.5" font-weight="700">ADE</text>
+  <path d="M 176 18 L 180.5 22 L 176 26" fill="none" stroke="#6eeeab" stroke-opacity="0.72" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
