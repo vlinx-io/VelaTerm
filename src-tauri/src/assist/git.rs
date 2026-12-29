@@ -42,16 +42,24 @@ fn branch(root: &Path) -> Option<String> {
     head.trim().strip_prefix("ref: refs/heads/").map(str::to_string)
 }
 
+fn rebased_enabled(app: &AppCtx) -> bool {
+    app.plugins().list().iter().any(|p| p.id == "rebased" && p.enabled)
+}
+
 fn context(app: &AppCtx, origin: CallOrigin) -> Result<Value> {
+    if !rebased_enabled(app) {
+        return Ok(json!({"available": false, "repositories": []}));
+    }
     let tree = call(app, "list_tree", json!({}), origin)?;
     let repositories = tree["projects"].as_array().into_iter().flatten().filter_map(|p| {
         let root = p["rootPath"].as_str().filter(|r| !r.is_empty())?;
         Path::new(root).join(".git").exists().then(|| json!({"path": root, "project": p["name"], "branch": branch(Path::new(root))}))
     }).collect::<Vec<_>>();
-    Ok(json!({"repositories": repositories}))
+    Ok(json!({"available": true, "repositories": repositories}))
 }
 
 fn validate(app: &AppCtx, raw: &Value, _context: &Value, origin: CallOrigin) -> std::result::Result<Value, &'static str> {
+    if !rebased_enabled(app) { return Err("pluginDisabled"); }
     let repo = path(app, &raw["path"], origin)?.ok_or("invalidPath")?;
     if !Path::new(&repo).join(".git").exists() { return Err("notRepository"); }
     let reference = |key: &str| text(&raw[key], 255);
@@ -77,3 +85,27 @@ fn validate(app: &AppCtx, raw: &Value, _context: &Value, origin: CallOrigin) -> 
 }
 
 fn run(_app: &AppCtx, _action: &Value, _args: &Value, _origin: CallOrigin) -> Result<Value> { Err("Git actions run in the workbench".into()) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_git_actions_when_rebased_plugin_is_unavailable() {
+        let dir = std::env::temp_dir().join(format!("vlx-assist-git-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("repo/.git")).unwrap();
+        let db = crate::db::Db::open(&dir.join("test.db")).unwrap();
+        let app = AppCtx::Headless(std::sync::Arc::new(crate::host::HeadlessHost::new(dir.clone(), db)));
+        let ctx = context(&app, CallOrigin::Local).unwrap();
+        assert_eq!(ctx["available"], false);
+        assert_eq!(ctx["repositories"], json!([]));
+        let res = validate(
+            &app,
+            &json!({"kind": "commit", "path": dir.join("repo")}),
+            &ctx,
+            CallOrigin::Local,
+        );
+        assert_eq!(res, Err("pluginDisabled"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

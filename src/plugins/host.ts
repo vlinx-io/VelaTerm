@@ -124,13 +124,105 @@ function dispatchPluginEvent(env: PluginEventEnvelope): void {
   }
 }
 
-/** Interpolate `{0}`, `{1}`, ... placeholders inside plugin JSON translation strings. */
-function formatTemplate(template: string, args: Array<string | number>): string {
-  if (args.length === 0) return template;
-  return template.replace(/\{(\d+)\}/g, (match, idxStr) => {
-    const idx = Number(idxStr);
-    return idx >= 0 && idx < args.length ? String(args[idx]) : match;
-  });
+function parsePluralBranches(body: string): Record<string, string> {
+  const branches: Record<string, string> = {};
+  let i = 0;
+  const len = body.length;
+  while (i < len) {
+    while (i < len && /\s/.test(body[i])) i++;
+    if (i >= len) break;
+    const selStart = i;
+    while (i < len && !/[\s{]/.test(body[i])) i++;
+    const selector = body.slice(selStart, i);
+    while (i < len && /\s/.test(body[i])) i++;
+    if (!selector || body[i] !== "{") break;
+    i++;
+    let depth = 1;
+    const textStart = i;
+    while (i < len && depth > 0) {
+      if (body[i] === "{") depth++;
+      else if (body[i] === "}") depth--;
+      i++;
+    }
+    if (depth === 0) {
+      branches[selector] = body.slice(textStart, i - 1);
+    }
+  }
+  return branches;
+}
+
+/** Interpolate `{0}`, `{0:lower[:locale]}`, and `{0, plural, ...}` placeholders inside plugin JSON translation strings. */
+export function formatTemplate(template: string, args: Array<string | number>): string {
+  if (args.length === 0 || !template.includes("{")) return template;
+  let out = "";
+  let i = 0;
+  const len = template.length;
+  while (i < len) {
+    const open = template.indexOf("{", i);
+    if (open === -1) {
+      out += template.slice(i);
+      break;
+    }
+    out += template.slice(i, open);
+    let depth = 1;
+    let j = open + 1;
+    while (j < len && depth > 0) {
+      if (template[j] === "{") depth++;
+      else if (template[j] === "}") depth--;
+      j++;
+    }
+    if (depth !== 0) {
+      out += template.slice(open);
+      break;
+    }
+    const expr = template.slice(open + 1, j - 1);
+    const pluralMatch = /^(\d+)\s*,\s*plural\s*,([\s\S]+)$/.exec(expr);
+    if (pluralMatch) {
+      const idx = Number(pluralMatch[1]);
+      if (idx >= 0 && idx < args.length) {
+        const n = Number(args[idx]);
+        const branches = parsePluralBranches(pluralMatch[2]);
+        let chosen: string | undefined;
+        if (Number.isFinite(n) && Object.prototype.hasOwnProperty.call(branches, `=${n}`)) {
+          chosen = branches[`=${n}`];
+        } else if (Number.isFinite(n) && ("few" in branches || "many" in branches)) {
+          const abs = Math.abs(Math.trunc(n));
+          const d = abs % 10;
+          const h = abs % 100;
+          if (d === 1 && h !== 11 && "one" in branches) chosen = branches.one;
+          else if (d >= 2 && d <= 4 && (h < 12 || h > 14) && "few" in branches) chosen = branches.few;
+          else chosen = branches.many ?? branches.other;
+        } else if (n === 1 && "one" in branches) {
+          chosen = branches.one;
+        } else {
+          chosen = branches.other ?? branches.one;
+        }
+        out += chosen !== undefined ? formatTemplate(chosen, args) : template.slice(open, j);
+      } else {
+        out += template.slice(open, j);
+      }
+    } else {
+      const simpleMatch = /^(\d+)(?::lower(?::([a-zA-Z-]+))?)?$/.exec(expr);
+      if (simpleMatch) {
+        const idx = Number(simpleMatch[1]);
+        if (idx >= 0 && idx < args.length) {
+          const val = String(args[idx]);
+          if (expr.includes(":lower") && val.length > 0) {
+            const loc = simpleMatch[2];
+            out += (loc ? val.charAt(0).toLocaleLowerCase(loc) : val.charAt(0).toLowerCase()) + val.slice(1);
+          } else {
+            out += val;
+          }
+        } else {
+          out += template.slice(open, j);
+        }
+      } else {
+        out += template.slice(open, j);
+      }
+    }
+    i = j;
+  }
+  return out;
 }
 
 async function ensurePluginLocale(summary: PluginSummary, locale: Locale): Promise<void> {
@@ -389,6 +481,9 @@ function makePluginHost(pluginId: string): VlxPluginHost {
         [i18nRev],
       );
     },
+    t: (key, ...args) => translatePluginKey(pluginId, key, ...args),
+    hostT: (key, ...args) =>
+      (hostTranslate as unknown as (k: string, ...a: Array<string | number>) => string)(key, ...args),
     getLocale,
     transfers: {
       getTransfers: hostGetTransfers,

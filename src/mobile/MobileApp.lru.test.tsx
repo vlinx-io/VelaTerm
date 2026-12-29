@@ -30,7 +30,11 @@ vi.mock("../theme", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../theme")>()),
   watchSystemTheme: () => () => {},
 }));
-vi.mock("../plugins/host", () => ({ initPluginHost: () => {} }));
+vi.mock("../plugins/host", () => ({
+  initPluginHost: () => {},
+  usePlugins: () => [],
+  translatePluginKey: (_id: string, key: string) => key,
+}));
 vi.mock("../plugins/navigation", () => ({
   clearPluginSearchParams: () => {},
   readPluginRoute: () => null,

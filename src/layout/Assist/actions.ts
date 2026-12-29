@@ -11,7 +11,8 @@ import { revealPath } from "../../ipc/info";
 import { pluginInvoke } from "../../ipc/plugins";
 import { memoryUrl } from "../Memory/navigation";
 import { pluginNavigate } from "../../plugins/navigation";
-import { explorerPluginUrl } from "../../plugins/explorerLink";
+import { isPluginEnabled } from "../../plugins/enabledRegistry";
+import { explorerPluginUrl, EXPLORER_PLUGIN_ID } from "../../plugins/explorerLink";
 import { rebasedPluginUrl, REBASED_PLUGIN_ID } from "../../plugins/rebasedLink";
 import { notebookRoute, openVaultFile } from "../Notebook/shared";
 import { presetCloneUrl, projectDialogUrl } from "../../remote/dialogNavigation";
@@ -209,6 +210,17 @@ async function pullTarget(cwd: string) {
 export async function performAction(action: AssistAction): Promise<void> {
   const a = action as Record<string, unknown> & AssistAction;
   const store = useTermStore.getState();
+  if (a.domain === "git" && !isPluginEnabled(REBASED_PLUGIN_ID)) {
+    throw new Error("The Git Workbench is currently unavailable.");
+  }
+  if (
+    a.domain === "files" &&
+    a.kind !== "openFile" &&
+    a.kind !== "reveal" &&
+    !isPluginEnabled(EXPLORER_PLUGIN_ID)
+  ) {
+    throw new Error("The File Manager is currently unavailable.");
+  }
   switch (`${a.domain}.${a.kind}`) {
     case "projects.createProject":
       go(withParams(projectDialogUrl("create", str(a.collectionId) || null), { projectName: str(a.name), projectParent: str(a.parentDir) }));

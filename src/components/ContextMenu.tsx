@@ -1,6 +1,7 @@
 //! Shared pointer and keyboard menus. Pointer interaction preserves the editor's selection;
 //! keyboard navigation moves focus into the menu and restores its invoking control on dismissal.
 import { type ReactNode, type Ref, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronRight } from "lucide-react";
 import { useSuspendNativeViews } from "../hooks/nativeViewSuspend";
 
@@ -86,11 +87,12 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
     const rect = panel.current.getBoundingClientRect();
     setPos({ left: Math.max(MARGIN, Math.min(x, innerWidth - rect.width - MARGIN)), top: Math.max(MARGIN, Math.min(y, innerHeight - rect.height - MARGIN)) });
   }, [x, y, items]);
-  return <div ref={overlay} className="context-menu-layer" style={{ position: "fixed", inset: 0, zIndex: 1250 }} onClick={close} onContextMenu={e => { e.preventDefault(); close(); }}>
+  const layer = <div ref={overlay} className="context-menu-layer" style={{ position: "fixed", inset: 0, zIndex: 1250 }} onClick={close} onContextMenu={e => { e.preventDefault(); close(); }}>
     <div style={{ position: "fixed", ...pos }}>
       <MenuPanel panelRef={panel} items={items} path={[]} active={active} open={open} id={id} setActive={setActive} setOpen={setOpen} onClose={close} />
     </div>
   </div>;
+  return typeof document !== "undefined" ? createPortal(layer, document.body) : layer;
 }
 
 interface PanelProps {

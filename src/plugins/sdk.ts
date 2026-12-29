@@ -226,6 +226,10 @@ export interface VlxPluginHost {
   useT: () => PluginTranslateFn;
   /** Fallback to VelaTerm's core `t(...)` dictionary for shared common/git strings. */
   useHostT: () => PluginTranslateFn;
+  /** Synchronously translate a plugin-scoped i18n key outside React hooks (e.g. context menu builders). */
+  t?: PluginTranslateFn;
+  /** Synchronously translate a host core i18n key outside React hooks. */
+  hostT?: PluginTranslateFn;
   /** Current interface locale code (e.g. `"en"`, `"zh-CN"`). */
   getLocale: () => Locale;
   /** File upload/download transfer queue integration for browser and remote windows. */

@@ -42,7 +42,7 @@ import { SessionListPage } from "./SessionListPage";
 import { TerminalPage } from "./TerminalPage";
 import { PluginCenterRoute } from "../plugins/PluginViews";
 import { clearPluginSearchParams, readPluginRoute, usePluginLocation } from "../plugins/navigation";
-import { initPluginHost } from "../plugins/host";
+import { initPluginHost, translatePluginKey, usePlugins } from "../plugins/host";
 import Icons from "../components/Icons";
 import { useT } from "../i18n";
 import "./mobile.css";
@@ -126,6 +126,17 @@ function MobileApp() {
   const { sessionId: openId, view, panel } = useMobileSessionNavigation();
   const pluginSearch = usePluginLocation();
   const activePluginRoute = readPluginRoute(pluginSearch);
+  const installedPlugins = usePlugins();
+  const activePluginTitle = (() => {
+    if (!activePluginRoute) return "";
+    const meta = installedPlugins.find((p) => p.id === activePluginRoute.pluginId);
+    const key = meta?.ui?.centerPage?.tabTitleKey ?? meta?.ui?.rail?.labelKey ?? "";
+    if (key) {
+      const translated = translatePluginKey(activePluginRoute.pluginId, key);
+      if (translated !== key) return translated;
+    }
+    return meta?.name ?? activePluginRoute.pluginId;
+  })();
   const tr = useT();
   const treeLoaded = useTermStore((s) => s.treeLoaded);
   const wide = useWideMobileViewport();
@@ -344,7 +355,7 @@ function MobileApp() {
             >
               <Icons.chevL size={15} />
             </button>
-            <strong style={{ fontSize: "var(--ui-fs-lg)" }}>{activePluginRoute.pluginId}</strong>
+            <strong style={{ fontSize: "var(--ui-fs-lg)" }}>{activePluginTitle}</strong>
           </header>
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
             <PluginCenterRoute />

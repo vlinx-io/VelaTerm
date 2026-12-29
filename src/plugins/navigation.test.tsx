@@ -48,9 +48,10 @@ const mockPluginSummary = {
 let mockCenterPage: (() => React.JSX.Element) | null = () => (
   <div data-testid="colab-workbench">Colab Ready</div>
 );
+let mockPluginsList = [mockPluginSummary];
 
 vi.mock("./host", () => ({
-  usePlugins: () => [mockPluginSummary],
+  usePlugins: () => mockPluginsList,
   useLoadedPlugin: (id: string | null) =>
     id === "colab"
       ? {
@@ -90,6 +91,7 @@ function TabHost() {
 
 describe("plugin navigation URLs", () => {
   afterEach(() => {
+    mockPluginsList = [mockPluginSummary];
     vi.unstubAllGlobals();
     window.history.replaceState(null, "", "/");
   });
@@ -281,5 +283,25 @@ describe("plugin tab switching and isolation", () => {
     } finally {
       errSpy.mockRestore();
     }
+  });
+
+  it("restores and keeps PluginTab pinned after direct URL refresh when plugins load asynchronously", () => {
+    window.history.replaceState(null, "", "/?plugin=colab&pluginRoute=overview");
+    mockPluginsList = [];
+    const { rerender } = render(<TabHost />);
+    expect(document.querySelector(".tab.on")).toBeNull();
+
+    // Simulate async pluginList() completion after initial mount.
+    mockPluginsList = [mockPluginSummary];
+    rerender(<TabHost />);
+    expect(document.querySelector(".tab.on")).not.toBeNull();
+
+    // Switching away to a regular session keeps the plugin tab pinned in the background.
+    act(() => {
+      window.history.pushState(null, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(document.querySelector(".tab")).not.toBeNull();
+    expect(document.querySelector(".tab.on")).toBeNull();
   });
 });

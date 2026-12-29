@@ -94,6 +94,10 @@ export function PluginTab({
     return () => window.removeEventListener(PLUGIN_CLOSE_TAB_EVENT, onCloseRequest);
   }, []);
 
+  const activeMatchingPlugin = activeRoute
+    ? plugins.find((p) => p.id === activeRoute.pluginId && p.enabled && p.ui) ?? null
+    : null;
+
   useEffect(() => {
     if (activeRoute) {
       lastRouteRef.current[activeRoute.pluginId] = activeRoute.route;
@@ -103,20 +107,23 @@ export function PluginTab({
         if (key !== "plugin" && key !== "pluginRoute") extra[key] = value;
       }
       lastExtraRef.current[activeRoute.pluginId] = extra;
-      setPinnedPluginId(activeRoute.pluginId);
+      if (activeMatchingPlugin) {
+        setPinnedPluginId(activeRoute.pluginId);
+      }
     }
-  }, [activeRoute?.pluginId, activeRoute?.route, search]);
+  }, [activeRoute?.pluginId, activeRoute?.route, search, activeMatchingPlugin]);
 
-  // Drop pinned tab automatically if the plugin was disabled or uninstalled.
-  const plugin = pinnedPluginId
-    ? plugins.find((p) => p.id === pinnedPluginId && p.enabled && p.ui) ?? null
+  // Drop pinned tab automatically if the plugin was disabled or uninstalled once no longer matching an active loading route.
+  const targetPluginId = activeRoute?.pluginId ?? pinnedPluginId;
+  const plugin = targetPluginId
+    ? plugins.find((p) => p.id === targetPluginId && p.enabled && p.ui) ?? null
     : null;
 
   useEffect(() => {
-    if (pinnedPluginId && !plugin) {
+    if (pinnedPluginId && !plugin && activeRoute?.pluginId !== pinnedPluginId) {
       setPinnedPluginId(null);
     }
-  }, [pinnedPluginId, plugin]);
+  }, [pinnedPluginId, plugin, activeRoute?.pluginId]);
 
   const visiblePlugin = plugin && !pluginHasManagedTabs(plugin.id) ? plugin : null;
   const isActive = !!visiblePlugin && activeRoute?.pluginId === visiblePlugin.id;
