@@ -229,8 +229,8 @@ fn cached_recording_state(
 
 fn native_state_from_recording(kind: SessionKind, path: &std::path::Path) -> Result<Value, String> {
     cached_recording_state(recording_cache(), kind, path, || {
-        let file =
-            std::fs::File::open(path).map_err(|e| format!("Failed to read session settings: {e}"))?;
+        let file = super::resume::compressed::open(path, 0)
+            .map_err(|e| format!("Failed to read session settings: {e}"))?;
         parse_recording_lines(kind, std::io::BufReader::new(file).lines())
     })
 }
@@ -935,5 +935,17 @@ mod native_tests {
         assert_eq!(parses.get(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_state_from_recording_reads_compressed_codex_rollout() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("rollout-thread.jsonl.zst");
+        let raw = "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-5.4\",\"effort\":\"high\"}}\n";
+        std::fs::write(&archive, zstd::encode_all(raw.as_bytes(), 1).unwrap()).unwrap();
+
+        let state = native_state_from_recording(SessionKind::Codex, &archive).unwrap();
+        assert_eq!(state["model"], "gpt-5.4");
+        assert_eq!(state["effort"], "high");
     }
 }
