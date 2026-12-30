@@ -1669,7 +1669,6 @@ impl ChatManager {
     }
     /// Application exit stops every agent this backend owns and releases its conversation lease.
     pub fn shutdown(&self, app: &AppCtx) {
-        crate::agent::resume::compressed::clear();
         self.closing.store(true,Ordering::Relaxed);
         let _start=self.starts.write().unwrap();
         let runs: Vec<_> = self.shell_runs.lock().unwrap().drain().map(|(_,run)|run).collect();

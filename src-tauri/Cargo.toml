@@ -64,6 +64,9 @@ strip = true
 # Cross-crate dead-code elimination and inlining to shrink release binaries without adding high-entropy blobs.
 lto = "thin"
 
+[dev-dependencies]
+tempfile = "3"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -124,7 +127,7 @@ keyring = { version = "3", features = ["apple-native", "windows-native"] }
 portable-pty = "0.8"
 rusqlite = { version = "0.32", features = ["bundled", "blob", "functions"] }
 uuid = { workspace = true }
-tempfile = "3"
+# Codex rollouts and legacy DeepSeek logs use Zstandard-compressed JSONL.
 zstd = "0.13"
 # Server audit-log timestamps use local `yyyy-MM-dd HH:mm:ss` date and time.
 time = { workspace = true }

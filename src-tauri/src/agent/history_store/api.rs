@@ -52,8 +52,9 @@ impl ProcessCut {
         if kind.uses_opencode() || kind==SessionKind::Kiro {return None;}
         let resolved=source::resolve(kind,native_id).ok()?;
         let sizes=resolved.segments.into_iter().map(|segment| {
-            let size=std::fs::metadata(&segment.path).map(|meta|meta.len()).unwrap_or(0);(Self::key(kind,&segment),size)
-        }).collect();
+            let size=crate::agent::resume::compressed::logical_size(&segment.path).ok()?;
+            Some((Self::key(kind,&segment),size))
+        }).collect::<Option<Vec<_>>>()?;
         Some(ProcessCut {sizes})
     }
     pub fn has_history(&self) -> bool {self.sizes.iter().any(|(_,size)|*size>0)}

@@ -243,7 +243,7 @@ fn files(root: &Path, extension: &str, recursive: bool) -> Result<Vec<PathBuf>, 
             let ty = entry.file_type().map_err(|e| e.to_string())?;
             if ty.is_dir() && recursive { stack.push(entry.path()); }
             if ty.is_file() && (entry.path().extension().and_then(|x| x.to_str()) == Some(extension)
-                || (recursive && extension == "jsonl" && super::resume::compressed::compressed(&entry.path())
+                || (recursive && extension == "jsonl" && super::resume::compressed::is_archive(&entry.path())
                     && !entry.path().with_extension("").is_file())) {
                 out.push(entry.path());
             }
@@ -270,8 +270,8 @@ fn content_text(content: &Value) -> String {
 fn jsonl(path: &Path, kind: SessionKind, directory: Option<&Path>) -> Result<Option<HistoricalSession>, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let updated_at = modified_millis(&file);
-    let file: Box<dyn std::io::Read> = if kind == SessionKind::Codex && super::resume::compressed::compressed(path) {
-        Box::new(super::resume::compressed::decoder(file).map_err(|e| e.to_string())?)
+    let file: Box<dyn std::io::Read> = if kind == SessionKind::Codex && super::resume::compressed::is_archive(path) {
+        Box::new(std::io::Read::take(super::resume::compressed::decoder(file).map_err(|e| e.to_string())?, 4 * 1024 * 1024))
     } else { Box::new(file) };
     // Only opening metadata and a title are needed. Large initial context can occupy megabytes;
     // missing titles fall back to the native ID and do not make a session unavailable.

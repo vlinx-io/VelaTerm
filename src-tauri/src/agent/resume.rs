@@ -86,7 +86,7 @@ fn walk_recordings(root: &Path, codex: bool) -> Vec<PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if p.extension().and_then(|s| s.to_str()) == Some("jsonl") || (codex && compressed::compressed(&p)) {
+            } else if p.extension().and_then(|s| s.to_str()) == Some("jsonl") || (codex && compressed::is_archive(&p)) {
                 out.push(p);
             }
         }
@@ -147,7 +147,7 @@ pub(super) fn is_user_thread_payload(payload: &serde_json::Value) -> bool {
 
 /// Reads and parses the first line of a rollout file.
 fn read_rollout_meta(path: &Path) -> Option<RolloutMeta> {
-    let file = std::fs::File::open(path).ok()?;
+    let file = std::io::Read::take(compressed::open(path, 0).ok()?, 4 * 1024 * 1024);
     let mut reader = std::io::BufReader::new(file);
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
@@ -205,7 +205,7 @@ fn read_omp_meta(path: &Path) -> Option<(String, Option<String>)> {
 /// reliable than waiting for agent-turn-complete notification.
 #[cfg(test)]
 fn read_first_codex_user_prompt(path: &Path) -> Option<String> {
-    let file = std::fs::File::open(path).ok()?;
+    let file = compressed::open(path, 0).ok()?;
     for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
@@ -849,7 +849,7 @@ fn claude_transcript_exists(projects: &Path, id: &str) -> bool {
 
 /// Whether sessions contains a rollout filename with `<id>`, such as `rollout-<ts>-<id>.jsonl`.
 fn codex_rollout_exists(sessions: &Path, id: &str) -> bool {
-    codex_source(sessions, id).is_some()
+    find_codex_rollout_in(sessions, id).is_some()
 }
 
 /// Whether sessions contains a Pi JSONL filename with the resume UUID, across cwd-specific subdirectories.
@@ -878,19 +878,10 @@ fn find_claude_transcript_in(projects: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// Prefer the writable recording during compression or reactivation.
-fn codex_source(sessions: &Path, id: &str) -> Option<PathBuf> {
+fn find_codex_rollout_in(sessions: &Path, id: &str) -> Option<PathBuf> {
     walk_recordings(sessions, true).into_iter()
         .filter(|p| p.file_name().and_then(|s| s.to_str()).is_some_and(|n| n.contains(id)))
-        .min_by_key(|p| compressed::compressed(p))
-}
-
-fn find_codex_rollout_in(sessions: &Path, id: &str) -> Option<PathBuf> {
-    let source = codex_source(sessions, id)?;
-    if compressed::compressed(&source) {
-        compressed::seekable(&source).ok()
-    } else {
-        Some(source)
-    }
+        .min_by_key(|p| compressed::is_archive(p))
 }
 
 fn find_pi_in(sessions: &Path, id: &str) -> Option<PathBuf> {
@@ -1379,7 +1370,6 @@ mod tests {
             let (_, restored) = read_codex_rollout_chain_in(&tmp.join("sessions"), "child").unwrap();
             assert_eq!(logical, restored);
         }
-        compressed::forget_test_sources(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -1395,7 +1385,9 @@ mod tests {
         assert!(codex_rollout_exists(root, "thread"));
         assert!(!pi_session_exists(root, "thread"));
         let view = find_codex_rollout_in(root, "thread").unwrap();
-        assert_eq!(std::fs::read(&view).unwrap(), b"firstsecond");
+        assert_eq!(view, archive);
+        let stamp = compressed::fingerprint(&view).unwrap();
+        assert_eq!(compressed::snapshot(&view, &stamp).unwrap(), b"firstsecond");
         assert_eq!(find_codex_rollout_in(root, "thread").unwrap(), view);
         assert!(!plain.exists());
         std::fs::write(&plain, "active").unwrap();
@@ -1403,10 +1395,9 @@ mod tests {
         std::fs::remove_file(plain).unwrap();
         bytes.pop();
         std::fs::write(&archive, &bytes).unwrap();
-        assert!(find_codex_rollout_in(root, "thread").is_none());
+        assert!(compressed::snapshot(&archive, &compressed::fingerprint(&archive).unwrap()).is_err());
         assert!(codex_rollout_exists(root, "thread"));
-        compressed::forget_test_sources(root);
-        assert!(!view.exists());
+        assert!(archive.exists());
     }
 
     #[test]
@@ -1758,35 +1749,33 @@ mod tests {
         assert!(!droid_session_missing_in(None, "abc-123"));
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
 
-#[test]
-#[ignore = "requires local Codex thread IDs in VLX_TEST_CODEX_THREADS"]
-fn compressed_codex_history_smoke() {
-    use crate::agent::history_store::{api, source, store::Store};
-    struct Cleanup;
-    impl Drop for Cleanup {
-        fn drop(&mut self) { compressed::clear(); }
-    }
-    let _cleanup = Cleanup;
-    let ids = std::env::var("VLX_TEST_CODEX_THREADS").unwrap();
-    let mut opened = 0;
-    for id in ids.split_whitespace() {
-        let temp = tempfile::tempdir().unwrap();
-        let kind = SessionKind::Codex;
-        let resolved = source::resolve(kind, id).unwrap();
-        assert_eq!(resolved.error, None);
-        let store = Store::at(temp.path()).unwrap();
-        let mut sources = vec![];
-        for segment in resolved.segments {
-            let registered = store.register(kind, segment).unwrap();
-            store.scan(kind, &registered, &std::sync::atomic::AtomicBool::new(false), true).unwrap();
-            sources.push(registered);
+    #[test]
+    #[ignore = "requires local Codex thread IDs in VLX_TEST_CODEX_THREADS"]
+    fn compressed_codex_history_smoke() {
+        use crate::agent::history_store::{api, source, store::Store};
+        let ids = std::env::var("VLX_TEST_CODEX_THREADS").unwrap();
+        let mut opened = 0;
+        for id in ids.split_whitespace() {
+            let temp = tempfile::tempdir().unwrap();
+            let kind = SessionKind::Codex;
+            let resolved = source::resolve(kind, id).unwrap();
+            assert_eq!(resolved.error, None);
+            let store = Store::at(temp.path()).unwrap();
+            let mut sources = vec![];
+            for segment in resolved.segments {
+                let registered = store.register(kind, segment).unwrap();
+                store.scan(kind, &registered, &std::sync::atomic::AtomicBool::new(false), true).unwrap();
+                sources.push(registered);
+            }
+            let branch = api::bind(store, sources, kind, id.to_owned(), None, "test").unwrap();
+            let page = branch.page(None, None, None).unwrap();
+            if !page["rows"].as_array().unwrap().is_empty() {opened += 1;}
+            drop(branch);
+            crate::agent::history_store::store::release_test_directory(temp.path());
         }
-        let branch = api::bind(store, sources, kind, id.to_owned(), None, "test").unwrap();
-        let page = branch.page(None, None, None).unwrap();
-        if !page["rows"].as_array().unwrap().is_empty() {opened += 1;}
+        eprintln!("Loaded {opened} nonempty pages for {} threads", ids.split_whitespace().count());
+        assert!(opened > 0);
+        assert_eq!(opened, ids.split_whitespace().count());
     }
-    eprintln!("Loaded {opened} nonempty pages for {} threads", ids.split_whitespace().count());
-    assert!(opened > 0);
 }

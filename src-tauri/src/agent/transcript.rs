@@ -506,17 +506,26 @@ fn tool_file_path(input: &Value) -> Option<String> {
 /// Reads at most `cap` bytes from a file tail, discarding the leading partial line when starting mid-file.
 fn read_tail(path: &Path, cap: u64) -> Result<String, String> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path).map_err(|e| format!("Failed to open transcript: {e}"))?;
-    let len = f
-        .metadata()
-        .map_err(|e| format!("Failed to read transcript metadata: {e}"))?
-        .len();
-    let start = len.saturating_sub(cap);
-    f.seek(SeekFrom::Start(start))
-        .map_err(|e| format!("Failed to seek transcript: {e}"))?;
     let mut buf = Vec::new();
-    f.read_to_end(&mut buf)
-        .map_err(|e| format!("Failed to read transcript: {e}"))?;
+    let start = if resume::compressed::is_archive(path) {
+        let mut stream = resume::compressed::open(path, 0).map_err(|e| e.to_string())?;
+        let mut block = [0; 65536];
+        let mut total = 0u64;
+        loop {
+            let count = stream.read(&mut block).map_err(|e| e.to_string())?;
+            if count == 0 { break; }
+            total += count as u64;
+            buf.extend_from_slice(&block[..count]);
+            if buf.len() as u64 > cap { buf.drain(..buf.len() - cap as usize); }
+        }
+        total.saturating_sub(cap)
+    } else {
+        let mut f = std::fs::File::open(path).map_err(|e| format!("Failed to open transcript: {e}"))?;
+        let start = f.metadata().map_err(|e| e.to_string())?.len().saturating_sub(cap);
+        f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+        f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        start
+    };
     let mut s = String::from_utf8_lossy(&buf).into_owned();
     if start > 0 {
         match s.find('\n') {
@@ -1842,6 +1851,11 @@ printf '%s\n' '{"id":1,"result":{"outcome":"alreadyRedeemed"}}'
         // Starting inside the second line drops its fragment and begins at the third.
         let tail = read_tail(&path, "third line\n".len() as u64 + 3).unwrap();
         assert_eq!(tail, "third line\n");
+        let archive = path.with_extension("jsonl.zst");
+        std::fs::write(&archive, zstd::encode_all(all.as_bytes(), 1).unwrap()).unwrap();
+        assert_eq!(read_tail(&archive, 4096).unwrap(), all);
+        assert_eq!(read_tail(&archive, tail.len() as u64 + 3).unwrap(), tail);
+        std::fs::remove_file(archive).unwrap();
         let _ = std::fs::remove_file(&path);
     }
 

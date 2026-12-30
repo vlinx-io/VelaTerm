@@ -117,9 +117,10 @@ fn codex(id: &str, end_byte: Option<u64>, end_ordinal: Option<u64>, seen: &mut H
     if seen.len() >= 32 { return Err("Codex rollout fork history is deeper than 32 levels".into()); }
     if !seen.insert(id.to_owned()) { return Err("Codex rollout fork history contains a cycle".into()); }
     let path = lookup(id).ok_or("Codex parent rollout file not found")?;
-    let mut file = File::open(&path).map_err(|e| format!("History source is unavailable: {e}"))?;
-    let size = file.metadata().map_err(|e| e.to_string())?.len();
-    if end_byte.is_some_and(|end| end > size) { return Err("Codex fork history has an invalid byte boundary".into()); }
+    let mut file = resume::compressed::open(&path, 0).map_err(|e| format!("History source is unavailable: {e}"))?;
+    if let Some(end) = end_byte {
+        if end > resume::compressed::logical_size(&path).map_err(|e| e.to_string())? { return Err("Codex fork history has an invalid byte boundary".into()); }
+    }
     // A valid session_meta is decisive even when it has no history_base. Never scan the rollout looking
     // for a second metadata record. Missing metadata is an explicit partial-history condition.
     let mut parser = Projector::new((&mut file).take(super::limits::TAIL_BYTES), 0);
