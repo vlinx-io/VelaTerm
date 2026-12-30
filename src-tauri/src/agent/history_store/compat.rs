@@ -14,16 +14,18 @@ pub fn read_path(path:&Path) -> Result<String,String> {
 pub fn read_segments(segments:&[Segment]) -> Result<String,String> {
     let mut content=String::new();
     for segment in segments {
-        let file=std::fs::File::open(&segment.path).map_err(|_|"detail_unavailable: conversation recording is unavailable")?;
-        let size=file.metadata().map_err(|e|e.to_string())?.len();
-        let limit=segment.end_byte.unwrap_or(size);
-        if limit>size {return Err("source_changed: conversation recording was truncated".into());}
+        let file=crate::agent::resume::compressed::open(&segment.path,0).map_err(|_|"detail_unavailable: conversation recording is unavailable")?;
+        let limit=segment.end_byte.unwrap_or(u64::MAX);
         let budget=PAGE_BYTES-content.len();
-        if segment.end_ordinal.is_none() && limit>budget as u64 {return Err(UPGRADE.into());}
+        if segment.end_ordinal.is_none() && segment.end_byte.is_some() && limit>budget as u64 {return Err(UPGRADE.into());}
         // Compatibility can materialize only a response whose entire original input was bounded
         // before reading. An ordinal cutoff reads at most the remaining budget plus one sentinel byte.
         let mut raw=Vec::new();file.take(limit.min(budget as u64+1)).read_to_end(&mut raw).map_err(|e|e.to_string())?;
-        let limited=(raw.len() as u64)<limit;
+        if segment.end_byte.is_some() && raw.len()<=budget && (raw.len() as u64)<limit {
+            return Err("source_changed: conversation recording was truncated".into());
+        }
+        let limited=raw.len()>budget;
+        if limited && segment.end_ordinal.is_none() {return Err(UPGRADE.into());}
         let mut parser=Projector::new(raw.as_slice(),0);let mut cutoff=false;
         while let Some(record)=parser.next(&mut |_|Ok(()))? {
             if segment.end_ordinal.is_some_and(|end|record.value["ordinal"].as_u64().is_some_and(|ordinal|ordinal>=end)) {cutoff=true;break;}

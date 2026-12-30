@@ -40,14 +40,21 @@ impl Branch {
 pub struct ProcessCut {pub sizes:Vec<(std::path::PathBuf,u64)>}
 
 impl ProcessCut {
-    /// Reads file metadata only; no recording byte is read before the agent starts. Database
+    // Codex may restore a compressed rollout to a writable file on resume.
+    // The thread ID and logical byte offsets survive that path change.
+    fn key(kind:SessionKind,segment:&source::Segment) -> std::path::PathBuf {
+        if kind==SessionKind::Codex {segment.native_id.clone().into()} else {segment.path.clone()}
+    }
+
+    /// Capture logical recording lengths before the agent starts. Database
     /// providers have no byte offset that separates earlier rows from rows the process will add.
     pub fn capture(kind:SessionKind,native_id:&str) -> Option<ProcessCut> {
         if kind.uses_opencode() || kind==SessionKind::Kiro {return None;}
         let resolved=source::resolve(kind,native_id).ok()?;
         let sizes=resolved.segments.into_iter().map(|segment| {
-            let size=std::fs::metadata(&segment.path).map(|meta|meta.len()).unwrap_or(0);(segment.path,size)
-        }).collect();
+            let size=crate::agent::resume::compressed::logical_size(&segment.path).ok()?;
+            Some((Self::key(kind,&segment),size))
+        }).collect::<Option<Vec<_>>>()?;
         Some(ProcessCut {sizes})
     }
     pub fn has_history(&self) -> bool {self.sizes.iter().any(|(_,size)|*size>0)}
@@ -302,7 +309,8 @@ impl Branch {
         let sources=self.sources.iter().map(|source| {
             let mut source=source.clone();
             // A recording that did not exist at launch was written entirely by this process.
-            let size=cut.sizes.iter().find(|(path,_)|*path==source.segment.path).map_or(0,|(_,size)|*size);
+            let key=ProcessCut::key(self.kind,&source.segment);
+            let size=cut.sizes.iter().find(|(path,_)|*path==key).map_or(0,|(_,size)|*size);
             source.segment.end_byte=Some(source.segment.end_byte.map_or(size,|end|end.min(size)));source
         }).collect();
         Ok(Branch {sources,..self.clone()})

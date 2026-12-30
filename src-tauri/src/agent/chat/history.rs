@@ -502,7 +502,7 @@ pub fn translation_aliases(kind: SessionKind, agent_session_id: &str) -> Result<
         let saved=cache.lock().unwrap();
         if let Some(value)=saved.get(&key) {
             if let Ok(meta)=std::fs::metadata(&value.path) {
-                if meta.len()==value.size && meta.modified().ok()==Some(value.modified) {return Ok(value.aliases.clone());}
+                if (kind!=SessionKind::Codex || resume::compressed::current(&value.path)) && meta.len()==value.size && meta.modified().ok()==Some(value.modified) {return Ok(value.aliases.clone());}
             }
         }
     }

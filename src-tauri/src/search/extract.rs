@@ -79,8 +79,7 @@ enum Line<'a> {Text(&'a [u8]),Oversized}
 
 /// Visit every complete line from `from`, up to `to` when given, with its starting offset.
 fn lines(path:&Path,from:u64,to:Option<u64>,cancel:&AtomicBool,mut each:impl FnMut(u64,Line)->Result<(),String>) -> Result<(),String> {
-    let mut file=File::open(path).map_err(|_|"source_missing: search source is unavailable")?;
-    file.seek(SeekFrom::Start(from)).map_err(|e|e.to_string())?;
+    let file=crate::agent::resume::compressed::open(path,from).map_err(|_|"source_missing: search source is unavailable")?;
     let mut reader=BufReader::with_capacity(1024*1024,file.take(to.map_or(u64::MAX,|to|to.saturating_sub(from))));
     let mut line=Vec::new();let mut start=from;let mut oversized=false;let mut position=from;
     let mut block=vec![0;256*1024];let mut since_check=0usize;
@@ -204,7 +203,7 @@ fn tree_selection(kind:SessionKind,path:&Path,cancel:&AtomicBool) -> Result<Sele
 
 /// The first bytes of the file, up to `limit`.
 fn head(path:&Path,limit:u64) -> Result<String,String> {
-    let mut file=File::open(path).map_err(|_|"source_missing: search source is unavailable")?;
+    let mut file=crate::agent::resume::compressed::open(path,0).map_err(|_|"source_missing: search source is unavailable")?;
     let mut bytes=Vec::new();(&mut file).take(limit.min(HEAD_BYTES)).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
     Ok(Sha256::digest(&bytes).iter().map(|byte|format!("{byte:02x}")).collect())
 }
@@ -335,7 +334,7 @@ struct MetaPayload {id:Option<String>}
 
 /// The thread id in a Codex rollout's `session_meta`, which leads the file.
 fn codex_thread(path:&Path) -> Option<String> {
-    let file=File::open(path).ok()?;
+    let file=crate::agent::resume::compressed::open(path,0).ok()?;
     serde_json::Deserializer::from_reader(BufReader::new(file)).into_iter::<Meta>().take(16).map_while(Result::ok)
         .find(|meta|meta.kind.as_deref()==Some("session_meta")).and_then(|meta|meta.payload?.id)
 }

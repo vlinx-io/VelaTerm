@@ -957,7 +957,7 @@ pub fn current_turn_stats(kind: SessionKind, agent_session_id: &str) -> Result<T
         cache.clear();
     }
     let entry = cache.entry(key).or_default();
-    if entry.path.as_os_str().is_empty() || !entry.path.is_file() {
+    if entry.path.as_os_str().is_empty() || !resume::compressed::current(&entry.path) {
         entry.path = if kind == SessionKind::Claude {
             resume::find_claude_transcript(agent_session_id)
         } else {
@@ -974,6 +974,19 @@ fn read_cached(entry: &mut Cached, kind: SessionKind) -> Result<TurnStats, Strin
     let metadata = std::fs::metadata(&entry.path).map_err(|e| e.to_string())?;
     let modified = metadata.modified().ok();
     if entry.modified == modified && entry.offset == metadata.len() {
+        return Ok(entry.accounting.snapshot());
+    }
+    if resume::compressed::is_archive(&entry.path) {
+        let mut accounting = Accounting::default();
+        let mut reader = BufReader::new(resume::compressed::open(&entry.path, 0).map_err(|e| e.to_string())?);
+        let mut line = String::new();
+        while reader.read_line(&mut line).map_err(|e| e.to_string())? != 0 {
+            if line.ends_with('\n') { accounting.consume(line.trim_end(), kind); }
+            line.clear();
+        }
+        entry.accounting = accounting;
+        entry.offset = metadata.len();
+        entry.modified = modified;
         return Ok(entry.accounting.snapshot());
     }
     if metadata.len() <= entry.offset {
@@ -1111,7 +1124,7 @@ pub fn session_edited_files(
         cache.clear();
     }
     let entry = cache.entry(key).or_default();
-    if entry.path.as_os_str().is_empty() || !entry.path.is_file() {
+    if entry.path.as_os_str().is_empty() || !resume::compressed::current(&entry.path) {
         entry.path = match kind {
             SessionKind::Claude => resume::find_claude_transcript(agent_session_id),
             SessionKind::Codex => resume::find_codex_rollout(agent_session_id),
@@ -1123,12 +1136,12 @@ pub fn session_edited_files(
     let metadata = std::fs::metadata(&entry.path).map_err(|e| e.to_string())?;
     let modified = metadata.modified().ok();
     if entry.modified != modified || entry.offset != metadata.len() {
-        if metadata.len() < entry.offset {
+        let archive = resume::compressed::is_archive(&entry.path);
+        if archive || metadata.len() < entry.offset {
             // The recording was replaced rather than appended to.
             *entry = EditsCached { path: std::mem::take(&mut entry.path), ..EditsCached::default() };
         }
-        let mut file = BufReader::new(std::fs::File::open(&entry.path).map_err(|e| e.to_string())?);
-        file.seek(SeekFrom::Start(entry.offset)).map_err(|e| e.to_string())?;
+        let mut file = BufReader::new(resume::compressed::open(&entry.path, entry.offset).map_err(|e| e.to_string())?);
         loop {
             let mut line = String::new();
             let n = file.read_line(&mut line).map_err(|e| e.to_string())?;
@@ -1144,6 +1157,7 @@ pub fn session_edited_files(
                 entry.lines.consume(line.trim_end(), kind);
             }
         }
+        if archive { entry.offset = metadata.len(); }
         entry.modified = modified;
     }
     let files = if pi { &entry.pi.all_files } else { &entry.lines.all_files };
@@ -1221,6 +1235,25 @@ mod tests {
         assert_eq!(stats.session_tokens, Some(400));
         assert_eq!(stats.files_touched, Some(0));
     }
+    #[test]
+    fn compressed_codex_stats_refresh_and_yield_to_live_recording() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("rollout-thread.jsonl.zst");
+        let mut entry = Cached { path: path.clone(), ..Cached::default() };
+        for input in [100, 1234567] {
+            let usage = json!({"input_tokens":input,"output_tokens":5});
+            let record = json!({"type":"token_usage_record","payload":{"turn_token_usage":usage}});
+            let raw = format!("{record}\n");
+            std::fs::write(&path, zstd::encode_all(raw.as_bytes(), 1).unwrap()).unwrap();
+            for _ in 0..2 {
+                assert_eq!(read_cached(&mut entry, SessionKind::Codex).unwrap().total_tokens, Some(input + 5));
+            }
+        }
+        assert!(resume::compressed::current(&path));
+        std::fs::write(path.with_extension(""), "live").unwrap();
+        assert!(!resume::compressed::current(&path));
+    }
+
     #[test]
     fn codex_prefers_native_turn_usage_and_never_adds_repeated_snapshots() {
         let usage = json!({"input_tokens":1000,"output_tokens":100,"cached_input_tokens":800});

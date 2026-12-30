@@ -251,7 +251,15 @@ fn track(app:&AppCtx,session:&Session,previous:Option<&State>) -> Result<Track,S
     if let Some(id)=session.native.as_deref().map(str::trim).filter(|id|!id.is_empty()) {
         if session.kind==SessionKind::Kiro {return Ok(Track::Transcript(PathBuf::new()));}
         // The recorded path costs one stat; the per-kind lookup walks the agent's whole session tree.
-        let remembered=previous.filter(|state|state.source=="transcript" || state.source=="failed").and_then(|state|state.path.clone()).map(PathBuf::from).filter(|path|path.is_file());
+        let remembered=previous.filter(|state|state.source=="transcript" || state.source=="failed").and_then(|state|state.path.clone()).map(PathBuf::from)
+            .and_then(|path| {
+                if session.kind==SessionKind::Codex {
+                    // Ignore obsolete temporary paths saved by earlier builds.
+                    if path.file_name()?.to_string_lossy().starts_with("vlx-rollout-") {return None;}
+                    return crate::agent::resume::compressed::preferred(path);
+                }
+                path.is_file().then_some(path)
+            });
         if let Some(path)=remembered.or_else(||transcript::source_path(session.kind,id).filter(|path|path.is_file())) {return Ok(Track::Transcript(path));}
         // A recording the conversation view opened in this process stays searchable after the provider's
         // directory catalogue changes; only the path held in memory is reused.
@@ -490,7 +498,7 @@ fn index_file(conn:&Connection,session:&Session,path:&Path,previous:Option<&Stat
     cancel:&Arc<AtomicBool>) -> Result<Refreshed,String> {
     if session.native.as_deref().map(str::trim).is_none_or(str::is_empty) {return Ok(Refreshed::Unchanged);}
     let transcript=super::extract::Transcript::open(session.kind,path,cancel)?;
-    let grown=previous.filter(|state|(state.source=="transcript" || state.source=="failed") && state.path==path_text && length>=state.length);
+    let grown=previous.filter(|_|!crate::agent::resume::compressed::is_archive(path)).filter(|state|(state.source=="transcript" || state.source=="failed") && state.path==path_text && length>=state.length);
     let resume=grown.and_then(|state|state.resume.as_deref()).and_then(|raw|serde_json::from_str::<super::extract::Resume>(raw).ok())
         .filter(|resume|grown.is_some_and(|state|resume.number as i64==state.messages-1));
     let resume=match resume {Some(resume) if transcript.resumes(&resume)? => Some(resume),_=>None};
@@ -749,6 +757,61 @@ mod tests {
     fn message(id:&str,role:&str,text:&str) -> String {
         format!("{}\n",serde_json::json!({"type":"response_item","payload":{"type":"message","id":id,"role":role,
             "content":[{"type":if role=="user" {"input_text"} else {"output_text"},"text":text}]}}))
+    }
+
+    #[test]
+    fn archived_codex_hit_opens_the_decoded_row_and_switches_to_live_jsonl() {
+        use crate::agent::history_store::{api::Branch,source::Segment,store::Store};
+        let tmp=tempfile::tempdir().unwrap();
+        let root=tmp.path();
+        let db=crate::db::Db::open(&root.join("business.sqlite")).unwrap();
+        db.conn.lock().unwrap().execute_batch("INSERT INTO projects(id,name,root_path,sort_order,created_at) VALUES('p','p','/p',0,0);
+            INSERT INTO sessions(id,project_id,name,kind,sort_order,created_at,agent_session_id,archived_at)
+            VALUES('s','p','codex','codex',0,0,'thread',1);").unwrap();
+        let app=AppCtx::Headless(Arc::new(crate::host::HeadlessHost::new(root.to_owned(),db)));
+        let archive=root.join("rollout-thread.jsonl.zst");
+        let prefix=String::from("{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread\"}}\n")
+            +&message("u1","user",&"árvíz ".repeat(600));
+        let raw=prefix.clone()+&message("a1","assistant","needle in the archive");
+        std::fs::write(&archive,zstd::encode_all(raw.as_bytes(),1).unwrap()).unwrap();
+        assert!(archive.metadata().unwrap().len()<prefix.len() as u64);
+        let conn=open(&app).unwrap();
+        conn.execute("INSERT INTO corpus_state VALUES('s','transcript',?1,0,NULL,NULL,0,0,NULL)",[archive.to_string_lossy()]).unwrap();
+        let session=sessions(&app,None).unwrap().remove(0);
+        let cancel=Arc::new(AtomicBool::new(false));
+        assert!(matches!(refresh_session(&app,&conn,&session,&cancel).unwrap(),Refreshed::Indexed(_)));
+        drop(conn);
+        let conn=open(&app).unwrap();
+        assert!(matches!(refresh_session(&app,&conn,&session,&cancel).unwrap(),Refreshed::Unchanged));
+        let query=rank(&conn,"needle",SearchScope::All,None,None).unwrap().0.unwrap();
+        let hits=matches(&conn,&query,"s").unwrap();
+        assert_eq!(hits.len(),1);
+        let offset=hits[0].record_offset.unwrap();
+        assert_eq!(offset,prefix.len() as u64);
+        let store=Store::at(root).unwrap();
+        let segment=Segment {path:archive.clone(),native_id:"thread".into(),end_byte:None,end_ordinal:None};
+        let source=store.register(SessionKind::Codex,segment).unwrap();
+        assert_eq!(source.size,raw.len() as u64);
+        store.scan(SessionKind::Codex,&source,&cancel,false).unwrap();
+        let branch=Branch::test_branch(store,source,SessionKind::Codex);
+        let row=branch.row_at_record(offset).unwrap().unwrap();
+        let page=branch.page(None,None,Some(&row)).unwrap();
+        let hit=page["rows"].as_array().unwrap().iter().find(|r| r["id"]==row).unwrap();
+        assert!(hit.to_string().contains("needle in the archive"));
+        assert_eq!(page["locatedRowId"],row);
+        let mut markdown=Vec::new();
+        crate::agent::history_store::markdown::write_markdown(branch.clone(),"Archived",None,&cancel,&mut markdown).unwrap();
+        let text=String::from_utf8(markdown).unwrap();
+        assert!(text.contains(&archive.display().to_string()));
+        assert!(text.contains("needle in the archive"));
+        // Keep both files to exercise a resume while the original is still open.
+        let plain=archive.with_extension("");
+        std::fs::write(&plain,raw+&message("u2","user","reactivated")).unwrap();
+        assert!(matches!(refresh_session(&app,&conn,&session,&cancel).unwrap(),Refreshed::Indexed(_)));
+        assert_eq!(rank(&conn,"reactivated",SearchScope::All,None,None).unwrap().1.len(),1);
+        assert_eq!(branch.row_at_record(offset).unwrap(),Some(row));
+        drop(branch);
+        crate::agent::history_store::store::release_test_directory(root);
     }
 
     #[test]

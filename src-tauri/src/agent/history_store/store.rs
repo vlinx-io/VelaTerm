@@ -322,7 +322,10 @@ fn evict_idle() {
     let mut registry=registry().lock().unwrap();
     registry.indexes.retain(|_,index|Arc::strong_count(index)>1 || index.scanning() || index.idle()<IDLE);
     let mut idle=registry.indexes.iter().filter(|(_,index)|Arc::strong_count(index)==1 && !index.scanning())
-        .map(|(key,index)|(index.idle(),index.read().memory,key.clone())).collect::<Vec<_>>();
+        .map(|(key,index)|(index.idle(),{
+            let state=index.read();
+            state.memory+match &state.bytes {Bytes::Memory(bytes)=>bytes.capacity(),Bytes::File=>0}
+        },key.clone())).collect::<Vec<_>>();
     let mut total=idle.iter().map(|(_,bytes,_)|*bytes).sum::<usize>();
     idle.sort_by(|a,b|b.0.cmp(&a.0));
     for (_,bytes,key) in idle {if total<=IDLE_BUDGET {break;}registry.indexes.remove(&key);total-=bytes;}
@@ -357,6 +360,16 @@ impl Store {
     }
 
     pub fn register(&self,kind:SessionKind,segment:Segment) -> Result<RegisteredSource,String> {
+        use crate::agent::resume::compressed;
+        if kind==SessionKind::Codex && compressed::is_archive(&segment.path) {
+            let stamp=compressed::fingerprint(&segment.path).map_err(|e|e.to_string())?;
+            let key=format!("codex-zstd:{}\n{}",segment.path.display(),segment.native_id);
+            let mut source=self.register_virtual(kind,&key,&segment.path,&segment.native_id,stamp.clone(),
+                ||compressed::snapshot(&segment.path,&stamp))?;
+            // Fork boundaries are specific to this reader, not the shared index.
+            source.segment=segment;
+            return Ok(source);
+        }
         let mut file=File::open(&segment.path).map_err(|e|format!("History source is unavailable: {e}"))?;
         let stamp=source::stamp(&mut file)?;
         // Rows are named after the conversation identity, so another identity never shares the index.
