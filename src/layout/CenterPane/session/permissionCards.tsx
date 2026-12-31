@@ -27,6 +27,7 @@ import type {
   DelegatedChatPermission,
   QuestionAnswerSelection,
 } from "../../../ipc/chat";
+import { formatSubmissionError } from "../../../ipc/backendError";
 import { QuestionText, useQuestionTranslation } from "../../../translation/Question";
 import { translationError } from "../../../translation/SettingsSection";
 import { Markdown } from "./markdown";
@@ -355,6 +356,7 @@ function QuestionCard({
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [translationFailed, setTranslationFailed] = useState(false);
   const submitting = useRef(false);
 
   const index = Math.min(active, questions.length - 1);
@@ -428,7 +430,7 @@ function QuestionCard({
     const oth = override?.otherTexts ?? otherTexts;
     const skp = override?.skipped ?? skipped;
     if (!areQuestionsAnswered(questions, sel, oth, skp) || submitting.current) return;
-    submitting.current = true; setBusy(true); setError("");
+    submitting.current = true; setBusy(true); setError(""); setTranslationFailed(false);
     try {
       await onAnswer(request, {
         allow: true,
@@ -439,7 +441,12 @@ function QuestionCard({
         })),
         sendOriginal,
       });
-    } catch (error) { setError(translationError(error, t)); }
+    } catch (error) {
+      const raw = String(error);
+      const isTranslation = raw.includes("translation:");
+      setTranslationFailed(isTranslation);
+      setError(isTranslation ? translationError(error, t) : formatSubmissionError(raw));
+    }
     finally { submitting.current = false; setBusy(false); }
   };
 
@@ -576,7 +583,7 @@ function QuestionCard({
       {busy && <div className="translation-message-status" role="status">{t(translation.outgoing && Object.values(otherTexts).some(text => text.trim()) ? "translation.translating" : "common.loading")}</div>}
       {error && <div className="translation-message-status" role="alert">{error}
         <button className="vlx-btn" onClick={() => void submit()}>{t("common.retry")}</button>
-        {translation.outgoing && <button className="vlx-btn" onClick={() => void submit(true)}>{t("translation.sendOriginal")}</button>}
+        {translationFailed && translation.outgoing && <button className="vlx-btn" onClick={() => void submit(true)}>{t("translation.sendOriginal")}</button>}
       </div>}
 
       <div className="sv-permission-actions">

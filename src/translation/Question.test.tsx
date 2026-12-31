@@ -177,3 +177,16 @@ it("supports skipping individual questions in a multi-question prompt", async ()
     sendOriginal: false,
   }));
 });
+
+it("surfaces delivery errors without blaming translation when answering an async question fails", async () => {
+  const answer = vi.fn().mockRejectedValueOnce("steer refused").mockResolvedValue(undefined);
+  render(<PermissionCard request={{ ...request, asyncQuestion: true }} onAnswer={answer} />);
+  fireEvent.click(screen.getByRole("radio", { name: /Additive/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("steer refused");
+  expect(alert.textContent).not.toContain("Translation unavailable");
+  expect(screen.queryByRole("button", { name: "Send original" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
+});

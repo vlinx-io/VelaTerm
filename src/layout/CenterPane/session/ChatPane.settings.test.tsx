@@ -2305,6 +2305,8 @@ it("keeps Stop available while Codex works past an async question, until the tur
   const { container } = await mountPane("codex");
   act(() => useTermStore.setState({ runtimes: { s: { status: "running", agent: "codex", agentState: "asking" } } }));
   expect(container.querySelector(".sv-stop")).not.toBeNull();
+  act(() => useTermStore.setState({ runtimes: { s: { status: "running", agent: "codex", agentState: "asking", muted: true } } }));
+  expect(container.querySelector(".sv-stop")).not.toBeNull();
   act(() => eventCallback({ type: "turnCompleted" }));
   expect(container.querySelector(".sv-stop")).toBeNull();
   expect(container.querySelector(".sv-permissions")).not.toBeNull();

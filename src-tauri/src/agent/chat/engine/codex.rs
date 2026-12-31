@@ -58,12 +58,19 @@ pub(super) fn async_answer(request: &Value, input: Option<&Value>) -> Result<Opt
     }
     let mut lines = Vec::new();
     for (index, question) in questions.iter().enumerate() {
-        // Shared clients send only the answers keyed by the original question text.
-        let answer = match ordered {
-            Some(list) => &list[index],
-            None => &input["answers"][question["question"].as_str().ok_or("Invalid Codex question")?],
-        };
-        let text = answer.as_str().ok_or("Invalid Codex question answer")?.trim();
+        // Shared clients send only the answered entries keyed by the original question text, omitting skipped ones.
+        let text = match ordered {
+            Some(list) => list[index].as_str().ok_or("Invalid Codex question answer")?,
+            None => {
+                let answers = input["answers"].as_object().ok_or("Missing Codex question answers")?;
+                let key = question["question"].as_str().ok_or("Invalid Codex question")?;
+                match answers.get(key) {
+                    Some(Value::Null) | None => "",
+                    Some(value) => value.as_str().ok_or("Invalid Codex question answer")?,
+                }
+            }
+        }
+        .trim();
         if !text.is_empty() {
             lines.push(if questions.len() == 1 { text.to_owned() } else { format!("{}. {text}", index + 1) });
         }

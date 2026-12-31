@@ -3429,7 +3429,7 @@ impl ChatManager {
             drop(turn);
             // A snapshot may have observed the clock in the brief interval before the failed write.
             emit(app, session_id, json!({"type":"turnCompleted"}));
-            emit_state(app, session_id, AgentState::Waiting);
+            emit_state(app, session_id, idle_turn_state(&proc));
             return Err(e.message);
         }
         Ok("sent")
@@ -6864,7 +6864,7 @@ fn start_waiting_message(app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>
         }
         emit(app, session_id, json!({"type":"error","message":message.message}));
         emit(app, session_id, json!({"type":"turnCompleted"}));
-        emit_state(app, session_id, AgentState::Waiting);
+        emit_state(app, session_id, idle_turn_state(proc));
     }
 }
 
@@ -7103,7 +7103,7 @@ fn handle_codex_notification(
                     }
                 }
             }
-            emit_state(app, session_id, AgentState::Working);
+            emit_state(app, session_id, codex::question_state(proc, true));
         }
         "turn/completed" => {
             *proc.current_turn.lock().unwrap() = None;
@@ -7826,10 +7826,8 @@ fn finish_turn_end(
         if background {
             emit_state(app, session_id, AgentState::Background);
             settle_background_state(app, session_id, proc);
-        } else if proc.kind == SessionKind::Codex {
-            emit_state(app, session_id, codex::question_state(proc, false));
         } else {
-            emit_state(app, session_id, AgentState::Waiting);
+            emit_state(app, session_id, idle_turn_state(proc));
         }
         emit(app, session_id, json!({"type":"turnCompleted"}));
         crate::search::reindex_session_quiet(app, session_id);
@@ -7885,7 +7883,7 @@ fn finish_turn_end(
         emit_queue(app,session_id,proc);
         emit(app, session_id, json!({"type":"error","message":e.message}));
         emit(app, session_id, json!({"type":"turnCompleted"}));
-        emit_state(app, session_id, AgentState::Waiting);
+        emit_state(app, session_id, idle_turn_state(proc));
     }
 }
 
@@ -8212,6 +8210,14 @@ fn steer_receipt(proc: &ChatProcess) -> &'static str {
     if blocked { "blocked" } else { "steered" }
 }
 
+fn idle_turn_state(proc: &ChatProcess) -> AgentState {
+    if proc.kind == SessionKind::Codex {
+        codex::question_state(proc, false)
+    } else {
+        AgentState::Waiting
+    }
+}
+
 /// Submit a prompt to the active turn without changing its clock or draining its queue.
 fn dispatch_steer(
     app: &AppCtx,
@@ -8335,7 +8341,11 @@ fn dispatch(
     if newly_started {
         emit(app, session_id, json!({"type":"turnStarted","startedAt":turn_started_at}));
     }
-    emit_state(app, session_id, AgentState::Working);
+    emit_state(
+        app,
+        session_id,
+        if proc.kind == SessionKind::Codex { codex::question_state(proc, true) } else { AgentState::Working },
+    );
     if proc.kind.uses_opencode() {
         opencode::dispatch(app, session_id, proc, &row_id, text, images)?;
     } else if matches!(proc.kind, SessionKind::Pi | SessionKind::Omp) {
@@ -14166,12 +14176,42 @@ mod tests {
         );
         assert_eq!(codex::question_state(&proc, false), AgentState::Asking);
         assert_eq!(steer_receipt(&proc), "steered");
+        let card = &app.chat().snapshot("s").permissions[0];
+        let shared_omitted = json!({"answers":{"First?":"Custom reply","Third?":"A"}});
+        assert_eq!(
+            codex::async_answer(card, Some(&shared_omitted)).unwrap().as_deref(),
+            Some("1. Custom reply\n3. A")
+        );
+        let shared_null = json!({"answers":{"First?":"Custom reply","Second?":null,"Third?":"A"}});
+        assert_eq!(
+            codex::async_answer(card, Some(&shared_null)).unwrap().as_deref(),
+            Some("1. Custom reply\n3. A")
+        );
+        let latest_state = Arc::new(Mutex::new(None::<String>));
+        let captured_state = latest_state.clone();
+        app.listen(&StatusSignal::event_name("s"), move |payload| {
+            let value: Value = serde_json::from_str(payload).unwrap();
+            if let Some(state) = value.get("state").and_then(Value::as_str) {
+                *captured_state.lock().unwrap() = Some(state.to_string());
+            }
+        });
+        let second_frame = async_question_frame("call_2b", json!([{"title":"Keep asking?"}]));
+        handle_codex_line(&app, "s", &proc, &second_frame.to_string());
+        assert_eq!(latest_state.lock().unwrap().as_deref(), Some("asking"));
+        *proc.agent_session_id.lock().unwrap() = None;
         let answer = json!([{"text":"Custom reply"},{"skipped":true},{"selected":[0]}]);
+        assert!(crate::agent::translation::answer_question(&app, "s", "codex-async:call_2", &answer, false).is_err());
+        assert_eq!(latest_state.lock().unwrap().as_deref(), Some("asking"));
+        *proc.agent_session_id.lock().unwrap() = Some("thread-permissions".into());
         crate::agent::translation::answer_question(&app, "s", "codex-async:call_2", &answer, false).unwrap();
         let wire = read_codex_request(&mut reader);
         assert_eq!(wire["method"], "turn/start");
         assert_eq!(wire["params"]["threadId"], "thread-permissions");
         assert_eq!(wire["params"]["input"][0]["text"], "1. Custom reply\n3. A");
+        handle_codex_notification(&app, "s", &proc, "turn/started", json!({"turn":{"id":"t2"}}));
+        assert_eq!(latest_state.lock().unwrap().as_deref(), Some("asking"));
+        app.chat().respond_permission(&app, "s", "codex-async:call_2b", false, None, None, None).unwrap();
+        assert_eq!(latest_state.lock().unwrap().as_deref(), Some("working"));
         assert!(app.chat().snapshot("s").permissions.is_empty());
         *proc.stdin.lock().unwrap() = None;
         proc.child.lock().unwrap().wait().unwrap();

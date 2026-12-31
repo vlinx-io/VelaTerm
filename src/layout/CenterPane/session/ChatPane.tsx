@@ -316,6 +316,7 @@ export function ChatPane({
   const composerHeight = useComposerHeight();
   const [paneRef, shortPane] = useShortPane();
   const status = useTermStore((s) => effectiveStatus(s.runtimes[session.id]));
+  const agentState = useTermStore((s) => s.runtimes[session.id]?.agentState ?? null);
   const workflowWait = useTermStore((s) => s.runtimes[session.id]?.workflowWait ?? null);
   const isOrchestratedExecutor =
     !readOnly && (workflowWait === "exec_active" || workflowWait === "exec_standby");
@@ -2341,8 +2342,8 @@ export function ChatPane({
   // composer's stop control and queueing do not follow it.
   const heldForBackground =
     turnStartedAt === undefined && (extras.backgroundTasks ?? []).some((task) => !isTaskFinished(task));
-  const askingWhileWorking = status === "asking" && turnStartedAt !== undefined &&
-    permissions.length > 0 && permissions.every((request) => request.asyncQuestion);
+  const askingWhileWorking = (status === "asking" || (status === "waiting" && agentState === "asking")) &&
+    turnStartedAt !== undefined && permissions.length > 0 && permissions.every((request) => request.asyncQuestion);
   const busy = (status === "working" || askingWhileWorking) && !heldForBackground;
   const suggestedPrompt = promptSuggestionsEnabled && session.kind === "claude" &&
     !busy && !heldForBackground && !turnStartedAt && !draft && !attachments.length &&
