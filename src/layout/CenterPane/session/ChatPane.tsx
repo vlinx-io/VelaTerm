@@ -2341,7 +2341,9 @@ export function ChatPane({
   // composer's stop control and queueing do not follow it.
   const heldForBackground =
     turnStartedAt === undefined && (extras.backgroundTasks ?? []).some((task) => !isTaskFinished(task));
-  const busy = status === "working" && !heldForBackground;
+  const askingWhileWorking = status === "asking" && turnStartedAt !== undefined &&
+    permissions.length > 0 && permissions.every((request) => request.asyncQuestion);
+  const busy = (status === "working" || askingWhileWorking) && !heldForBackground;
   const suggestedPrompt = promptSuggestionsEnabled && session.kind === "claude" &&
     !busy && !heldForBackground && !turnStartedAt && !draft && !attachments.length &&
     !queue.length && !permissions.length && !sending && !attachingCount && !clientCommandRunning &&

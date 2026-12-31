@@ -3147,8 +3147,17 @@ impl ChatManager {
         &self, app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, text: &str,
         images: Vec<ChatImage>, behavior: &str, message_id: Option<&str>, attempted: &mut bool,
     ) -> Result<&'static str, String> {
-        crate::diagnostics::record("INFO","agent_submission",json!({"sessionId":session_id,"originalChars":text.chars().count(),"imageCount":images.len(),"status":"started"}));
         let _action = proc.action.lock().unwrap();
+        self.send_locked(app, session_id, proc, text, images, behavior, message_id, attempted)
+    }
+
+    /// The caller holds proc.action across the entire send, including any question being answered.
+    #[allow(clippy::too_many_arguments)]
+    fn send_locked(
+        &self, app: &AppCtx, session_id: &str, proc: &Arc<ChatProcess>, text: &str,
+        images: Vec<ChatImage>, behavior: &str, message_id: Option<&str>, attempted: &mut bool,
+    ) -> Result<&'static str, String> {
+        crate::diagnostics::record("INFO","agent_submission",json!({"sessionId":session_id,"originalChars":text.chars().count(),"imageCount":images.len(),"status":"started"}));
         let _callbacks = proc.callbacks.read().unwrap();
         self.check_permission_restart(session_id)?;
         if self.closing.load(Ordering::Relaxed) { return Err("The application is shutting down.".into()); }
@@ -3202,7 +3211,7 @@ impl ChatManager {
                 // A turn stopped on a permission question is still running, so the message is written
                 // into it as usual. Its agent, though, is blocked waiting for that answer and reads
                 // nothing until someone gives it. The sender is told which of the two happened.
-                return Ok(if proc.permissions.lock().unwrap().is_empty() { "steered" } else { "blocked" });
+                return Ok(steer_receipt(proc));
             }
         }
         if !proc.ready.load(Ordering::Relaxed) {
@@ -3567,6 +3576,20 @@ impl ChatManager {
             .get(request_id)
             .cloned()
             .ok_or("That permission request is no longer waiting for an answer")?;
+        if proc.kind == SessionKind::Codex && request["asyncQuestion"] == true {
+            // This is a delivered message, not a server request. Leave the card pending on failure.
+            if allow {
+                if let Some(text) = codex::async_answer(&request, updated_input.as_ref())? {
+                    self.send_locked(app, session_id, &proc, &text, Vec::new(), "steer", None, &mut false)?;
+                }
+            }
+            proc.permissions.lock().unwrap().remove(request_id);
+            emit_permission_resolved(app, session_id, request_id);
+            let running = proc.turn.lock().unwrap().running;
+            emit_state(app, session_id, codex::question_state(&proc, running));
+            release_if_idle(app, session_id, &proc);
+            return Ok(());
+        }
         if proc.kind.uses_opencode() {
             let remember = updated_permissions
                 .as_ref()
@@ -3649,7 +3672,7 @@ impl ChatManager {
                     });
                 }
                 emit_permission_resolved(app, session_id, request_id);
-                emit_state(app, session_id, AgentState::Working);
+                emit_state(app, session_id, codex::question_state(&proc, true));
                 return Ok(());
             }
             if request.get("subtype").and_then(Value::as_str) == Some("elicitation") {
@@ -7017,7 +7040,7 @@ fn handle_codex_notification(
         proc.extras.lock().unwrap().generation.codex_request_resolved(&key, now_ms());
         if proc.permissions.lock().unwrap().remove(&key).is_some() {
             emit_permission_resolved(app, session_id, &key);
-            emit_state(app, session_id, AgentState::Working);
+            emit_state(app, session_id, codex::question_state(proc, true));
         }
         return;
     }
@@ -7134,6 +7157,11 @@ fn handle_codex_notification(
             codex_identity::observe(app,session_id,proc,&params);
             if let Some(item) = params.get("item") {
                 upsert_codex_item_at(proc, item, false, None);
+                if let Some((key, card)) = codex::async_question(item) {
+                    if !crate::agent::plan_execute::intercepts_user_question(app, session_id, Some("AskUserQuestion")) {
+                        record_permission(app, session_id, proc, key, card);
+                    }
+                }
             }
         }
         "item/agentMessage/delta" => codex_text_delta_at(proc, &params, false, None),
@@ -7798,6 +7826,8 @@ fn finish_turn_end(
         if background {
             emit_state(app, session_id, AgentState::Background);
             settle_background_state(app, session_id, proc);
+        } else if proc.kind == SessionKind::Codex {
+            emit_state(app, session_id, codex::question_state(proc, false));
         } else {
             emit_state(app, session_id, AgentState::Waiting);
         }
@@ -8176,6 +8206,12 @@ fn write_claude_user_message(app: &AppCtx, session_id: &str, proc: &ChatProcess,
     claude_identity::write(session_id,proc,row,text,images,preset)
 }
 
+fn steer_receipt(proc: &ChatProcess) -> &'static str {
+    let blocked = proc.permissions.lock().unwrap().values()
+        .any(|request| proc.kind != SessionKind::Codex || request["asyncQuestion"] != true);
+    if blocked { "blocked" } else { "steered" }
+}
+
 /// Submit a prompt to the active turn without changing its clock or draining its queue.
 fn dispatch_steer(
     app: &AppCtx,
@@ -8236,7 +8272,7 @@ fn dispatch_steer(
     let row=user_row(row_id,text,images.to_vec(),Some(sent_at as i64));
     proc.timeline.lock().unwrap().upsert(row);
     if let Some(id) = message_id {
-        let receipt = if proc.permissions.lock().unwrap().is_empty() { "steered" } else { "blocked" };
+        let receipt = steer_receipt(proc);
         super::submissions::finish_dispatch(&app.db().conn.lock().unwrap(), session_id, id, receipt)?;
     }
     emit(app, session_id, json!({"type":"steerAccepted"}));
@@ -14025,7 +14061,7 @@ mod tests {
         {
             let conn = app.db().conn.lock().unwrap();
             conn.execute("INSERT INTO projects(id,name,root_path,created_at) VALUES ('p','test','/tmp',0)", []).unwrap();
-            conn.execute("INSERT INTO sessions(id,project_id,name,kind,permission_mode,created_at) VALUES ('s','p','Permissions','codex','auto',0)", []).unwrap();
+            conn.execute("INSERT INTO sessions(id,project_id,name,kind,engine,permission_mode,created_at) VALUES ('s','p','Permissions','codex','chat','auto',0)", []).unwrap();
         }
         let (mut proc, stdout) = cat_process();
         Arc::get_mut(&mut proc).unwrap().kind = SessionKind::Codex;
@@ -14039,6 +14075,134 @@ mod tests {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
+    }
+
+    fn async_question_frame(id: &str, questions: Value) -> Value {
+        json!({"method":"item/completed","params":{"threadId":"thread-permissions","turnId":"t1",
+            "item":{"type":"agentMessage","id":id,"delivery":"async","phase":"final_answer",
+                "text":"Open the version form?\n- Yes\n- Only upload the build","questions":questions}}})
+    }
+
+    #[test]
+    fn codex_async_question_steers_on_explicit_answer_and_survives_refusal() {
+        let (app, proc, mut reader) = codex_permission_fixture("async-steer");
+        proc.turn.lock().unwrap().running = true;
+        *proc.current_turn.lock().unwrap() = Some("t1".into());
+        let frame = async_question_frame(
+            "call_1",
+            json!([{"title":"Open the version form?","options":["Yes","Only upload the build"]}]),
+        );
+        handle_codex_line(&app, "s", &proc, &frame.to_string());
+        let snapshot = app.chat().snapshot("s");
+        assert_eq!(snapshot.permissions.len(), 1);
+        let card = &snapshot.permissions[0];
+        assert_eq!(card["tool_name"], "AskUserQuestion");
+        assert_eq!(card["asyncQuestion"], true);
+        assert_eq!(
+            card["input"]["questions"][0]["options"][1]["label"],
+            "Only upload the build"
+        );
+        let keyed = json!({"answers":{"Open the version form?":"Only upload the build"}});
+        assert_eq!(
+            codex::async_answer(card, Some(&keyed)).unwrap().as_deref(),
+            Some("Only upload the build")
+        );
+        let args = json!({"sessionId":"s","requestId":card["id"],"allow":true,"questionAnswers":[{"selected":[1]}]});
+        let responder = proc.clone();
+        let ctx = app.clone();
+        let worker = std::thread::spawn(move || {
+            for attempt in 0..2 {
+                let request = read_codex_request(&mut reader);
+                assert_eq!(request["method"], "turn/steer");
+                assert_eq!(request["params"]["expectedTurnId"], "t1");
+                assert_eq!(request["params"]["input"][0]["text"], "Only upload the build");
+                let reply = if attempt == 0 {
+                    json!({"id":request["id"],"error":{"code":-32600,"message":"steer refused"}})
+                } else {
+                    json!({"id":request["id"],"result":{"turnId":"t1"}})
+                };
+                handle_codex_line(&ctx, "s", &responder, &reply.to_string());
+            }
+        });
+        let submit = || {
+            crate::web::dispatch::dispatch(
+                &app,
+                "chat_permission",
+                &args,
+                "test",
+                crate::web::dispatch::CallOrigin::Local,
+            )
+        };
+        let error = submit().unwrap_err();
+        assert!(error.contains("steer refused"), "{error}");
+        assert_eq!(app.chat().snapshot("s").permissions.len(), 1);
+        submit().unwrap();
+        worker.join().unwrap();
+        assert!(submit().is_err());
+        assert!(app.chat().snapshot("s").permissions.is_empty());
+        assert_eq!(said(app.chat(), "s"), vec!["Only upload the build"]);
+        assert!(proc.turn.lock().unwrap().running);
+        *proc.stdin.lock().unwrap() = None;
+        proc.child.lock().unwrap().wait().unwrap();
+    }
+
+    #[test]
+    fn codex_async_question_after_completion_starts_a_turn_with_numbered_answers() {
+        let (app, proc, mut reader) = codex_permission_fixture("async-idle");
+        proc.turn.lock().unwrap().running = true;
+        let frame = async_question_frame(
+            "call_2",
+            json!([
+                {"title":"First?","options":null}, {"title":"Second?"}, {"title":"Third?","options":["A","B"]}
+            ]),
+        );
+        handle_codex_line(&app, "s", &proc, &frame.to_string());
+        handle_codex_notification(
+            &app,
+            "s",
+            &proc,
+            "turn/completed",
+            json!({"turn":{"status":"completed"}}),
+        );
+        assert_eq!(codex::question_state(&proc, false), AgentState::Asking);
+        assert_eq!(steer_receipt(&proc), "steered");
+        let answer = json!([{"text":"Custom reply"},{"skipped":true},{"selected":[0]}]);
+        crate::agent::translation::answer_question(&app, "s", "codex-async:call_2", &answer, false).unwrap();
+        let wire = read_codex_request(&mut reader);
+        assert_eq!(wire["method"], "turn/start");
+        assert_eq!(wire["params"]["threadId"], "thread-permissions");
+        assert_eq!(wire["params"]["input"][0]["text"], "1. Custom reply\n3. A");
+        assert!(app.chat().snapshot("s").permissions.is_empty());
+        *proc.stdin.lock().unwrap() = None;
+        proc.child.lock().unwrap().wait().unwrap();
+    }
+
+    #[test]
+    fn codex_async_question_dismissal_sends_nothing_and_ignores_plain_messages() {
+        let (app, proc, mut reader) = codex_permission_fixture("async-dismiss");
+        for questions in [
+            Value::Null,
+            json!([]),
+            json!([{"title":"  "}]),
+            json!([{"title":"A","options":[2]}]),
+        ] {
+            let frame = async_question_frame("notice", questions);
+            handle_codex_line(&app, "s", &proc, &frame.to_string());
+        }
+        let mut frame = async_question_frame("call_3", json!([{"title":"Confirm?"}]));
+        frame["params"]["threadId"] = json!("child");
+        handle_codex_line(&app, "s", &proc, &frame.to_string());
+        assert!(app.chat().snapshot("s").permissions.is_empty());
+        frame["params"]["threadId"] = json!("thread-permissions");
+        handle_codex_line(&app, "s", &proc, &frame.to_string());
+        app.chat()
+            .respond_permission(&app, "s", "codex-async:call_3", false, None, None, None)
+            .unwrap();
+        assert!(app.chat().snapshot("s").permissions.is_empty());
+        assert!(!proc.turn.lock().unwrap().running);
+        *proc.stdin.lock().unwrap() = None;
+        proc.child.lock().unwrap().wait().unwrap();
+        assert_eq!(reader.read_line(&mut String::new()).unwrap(), 0);
     }
 
     #[test]

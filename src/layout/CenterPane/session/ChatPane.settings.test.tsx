@@ -2299,6 +2299,17 @@ it("keeps the stop shortcut available after closing a settings menu with the key
   expect(invoke).toHaveBeenCalledWith("chat_interrupt", { sessionId: "s" });
 });
 
+it("keeps Stop available while Codex works past an async question, until the turn ends", async () => {
+  snapshotOverrides = { running: true, turnStartedAt: Date.now() };
+  permissions = [{ id: "q", tool_name: "AskUserQuestion", asyncQuestion: true }];
+  const { container } = await mountPane("codex");
+  act(() => useTermStore.setState({ runtimes: { s: { status: "running", agent: "codex", agentState: "asking" } } }));
+  expect(container.querySelector(".sv-stop")).not.toBeNull();
+  act(() => eventCallback({ type: "turnCompleted" }));
+  expect(container.querySelector(".sv-stop")).toBeNull();
+  expect(container.querySelector(".sv-permissions")).not.toBeNull();
+});
+
 it("disables account changes during work and shows a failed sign-out without claiming success", async () => {
   snapshotOverrides = { turnStartedAt: Date.now() };
   await mountPane("codex");

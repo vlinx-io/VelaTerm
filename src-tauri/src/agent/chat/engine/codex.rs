@@ -18,6 +18,69 @@ use crate::agent::chat::codex_protocol;
 use crate::host::AppCtx;
 use crate::pty::AgentState;
 
+/// Async questions arrive on a completed agent message. Its text is still the transcript fallback.
+pub(super) fn async_question(item: &Value) -> Option<(String, Value)> {
+    if item["type"] != "agentMessage" || item["delivery"] != "async" {
+        return None;
+    }
+    let id = item["id"].as_str().filter(|id| !id.is_empty())?;
+    let raw = item["questions"].as_array().filter(|qs| !qs.is_empty())?;
+    let mut questions = Vec::with_capacity(raw.len());
+    for (index, q) in raw.iter().enumerate() {
+        let title = q["title"].as_str().filter(|s| !s.trim().is_empty())?;
+        let mut options = Vec::new();
+        if !q["options"].is_null() {
+            for label in q["options"].as_array()? {
+                let label = label.as_str().filter(|s| !s.trim().is_empty())?;
+                options.push(json!({"label":label}));
+            }
+        }
+        questions.push(json!({
+            "header":format!("#{}", index + 1), "question":title, "options":options,
+            "multiSelect":false, "allowOther":true
+        }));
+    }
+    let key = format!("codex-async:{id}");
+    let card = json!({
+        "id":key, "tool_name":"AskUserQuestion", "display_name":"Codex",
+        "input":{"questions":questions}, "asyncQuestion":true
+    });
+    Some((key, card))
+}
+
+/// Keep the original numbering when questions were skipped. Never send the agent's prompt as user text.
+pub(super) fn async_answer(request: &Value, input: Option<&Value>) -> Result<Option<String>, String> {
+    let questions = request["input"]["questions"].as_array().ok_or("Missing Codex questions")?;
+    let input = input.ok_or("Missing Codex question answers")?;
+    let ordered = input["_answerList"].as_array();
+    if ordered.is_some_and(|list| list.len() != questions.len()) {
+        return Err("Invalid Codex question count".into());
+    }
+    let mut lines = Vec::new();
+    for (index, question) in questions.iter().enumerate() {
+        // Shared clients send only the answers keyed by the original question text.
+        let answer = match ordered {
+            Some(list) => &list[index],
+            None => &input["answers"][question["question"].as_str().ok_or("Invalid Codex question")?],
+        };
+        let text = answer.as_str().ok_or("Invalid Codex question answer")?.trim();
+        if !text.is_empty() {
+            lines.push(if questions.len() == 1 { text.to_owned() } else { format!("{}. {text}", index + 1) });
+        }
+    }
+    Ok((!lines.is_empty()).then(|| lines.join("\n")))
+}
+
+pub(super) fn question_state(proc: &ChatProcess, running: bool) -> AgentState {
+    if !proc.permissions.lock().unwrap().is_empty() {
+        AgentState::Asking
+    } else if running {
+        AgentState::Working
+    } else {
+        AgentState::Waiting
+    }
+}
+
 /// A fresh id for a row that has no native item behind it, such as a warning or a retry notice.
 fn notice_id(proc: &ChatProcess, tag: &str) -> String {
     format!("n-{tag}-{}", proc.next_request.fetch_add(1, Ordering::Relaxed))
