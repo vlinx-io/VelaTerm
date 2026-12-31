@@ -1472,7 +1472,6 @@ const zhCN: typeof en = {
   "clone.slowHint":
     "已连续 30 秒没有进度，请检查远程机器的网络或代理；你也可以取消后重试。",
   "clone.submit": "克隆",
-  "tree.globalSearch": "搜索所有会话",
   "tree.archivedSessions": "已归档会话",
   "tree.searchPlaceholder": "搜索会话 / 分组…",
   "tree.clearSearch": "清空搜索",
@@ -1807,6 +1806,8 @@ const zhCN: typeof en = {
   "term.splitDown": "下分屏",
   "term.closePane": "关闭分屏",
   "term.redraw": "重绘",
+  "pane.chatFontSettings": "会话字体设置",
+  "pane.termFontSettings": "终端字体设置",
   "term.mirrorTooltip":
     "当前为镜像显示（尺寸由其它端主控）。点击把 PTY 尺寸调整为本窗口大小",
   "term.mirrorBadge": (dims) => `⤢ 镜像${dims} · 点击适配本窗口`,

@@ -1478,7 +1478,6 @@ const vi: typeof en = {
   "clone.slowHint":
     "Không có tiến độ trong 30 giây. Hãy kiểm tra mạng hoặc proxy của máy từ xa; bạn có thể hủy rồi thử lại.",
   "clone.submit": "Sao chép",
-  "tree.globalSearch": "Tìm mọi phiên",
   "tree.archivedSessions": "Phiên đã lưu trữ",
   "tree.searchPlaceholder": "Tìm phiên / nhóm…",
   "tree.clearSearch": "Xóa tìm kiếm",
@@ -1817,6 +1816,8 @@ const vi: typeof en = {
   "term.splitDown": "Chia xuống dưới",
   "term.closePane": "Đóng khung chia",
   "term.redraw": "Vẽ lại",
+  "pane.chatFontSettings": "Cài đặt phông chữ hội thoại",
+  "pane.termFontSettings": "Cài đặt phông chữ terminal",
   "term.mirrorTooltip":
     "Đang phản chiếu (kích thước do máy khách khác điều khiển). Nhấp để đổi kích thước PTY theo cửa sổ này",
   "term.mirrorBadge": (dims: string) =>

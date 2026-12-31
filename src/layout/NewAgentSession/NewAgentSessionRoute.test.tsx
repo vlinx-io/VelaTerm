@@ -24,7 +24,7 @@ vi.mock("../../store/termStore", () => ({ useTermStore: Object.assign(
 const project = { id: "p1", name: "Workspace", rootPath: "/tmp/project" } as Project;
 const session = { id: "s1", projectId: "p1", groupId: "g1", parentSessionId: "parent", name: "Active", kind: "codex" } as Session;
 const preparation = {
-  options: [{ id: "codex", label: "Codex" }, { id: "claude", label: "Claude" }, { id: "terminal", label: "Terminal" }],
+  options: [{ id: "codex", label: "Codex", installed: false }, { id: "claude", label: "Claude", installed: false }, { id: "terminal", label: "Terminal" }],
   presets: [{ id: "custom", name: "Custom Codex", baseKind: "codex", execPath: "/tmp/custom", permissionMode: "default", agentArgs: "--model custom" }],
   locationNames: ["Workspace", "Group", "Parent"],
 };

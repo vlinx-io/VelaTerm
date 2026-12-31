@@ -904,7 +904,8 @@ body.splitting iframe { pointer-events: none; }
 .pane-head .branch { color: var(--text-faint); font-size: var(--ui-fs-xs); display: flex; align-items: center; gap: 4px; flex: none; }
 .pane-tools { display: flex; gap: 2px; flex: none; }
 .pane-tools button { width: var(--pane-tool-sz); height: var(--pane-tool-sz); display: grid; place-items: center; border-radius: 4px; color: var(--text-faint); }
-.pane-tools button:hover { background: var(--bg-active); color: var(--text); }
+.pane-tools button:hover,
+.pane-tools button[aria-expanded="true"] { background: var(--bg-active); color: var(--text); }
 .pane-tools button:disabled { opacity: 0.3; cursor: default; }
 
 /* Shell-switch pill sits left of pane tools and includes text, so it does not reuse fixed-width tool buttons. */

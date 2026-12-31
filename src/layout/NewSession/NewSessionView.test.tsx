@@ -296,6 +296,26 @@ describe("NewSessionView aligned controls", () => {
     expect(screen.queryByRole("combobox", { name: "Permission" })).toBeNull();
   });
 
+  it("omits not-installed badges from the agent selector while keeping recent and view hints", async () => {
+    localStorage.setItem("vlx-agent-picker-recent", JSON.stringify(["kind:claude"]));
+    fixture.prepare.mockResolvedValueOnce({
+      options: [
+        ...options.map((opt) => ({ ...opt, installed: false })),
+        { id: "crush", label: "Crush", acceptsTask: true, effortFlag: null, effortLevels: [], supportsPlanExecute: false, supportsReferSummary: false, installed: false },
+      ],
+      presets,
+      locationNames: ["Workspace"],
+    });
+    renderView();
+    await waitFor(() => expect(fixture.prepare).toHaveBeenCalled());
+
+    fireEvent.click(selectCombobox("Agent"));
+    const popup = await screen.findByRole("listbox");
+    expect(popup.textContent).not.toContain(en["agentInstall.notInstalledBadge"]);
+    expect(within(popup).getByRole("option", { name: /Claude/ }).textContent).toContain(en["agentPicker.recent"]);
+    expect(within(popup).getByRole("option", { name: /Crush/ }).textContent).toContain(en["newSession.terminalOnly"]);
+  });
+
   it("keeps fields mounted, enabled, and labeled while switching between Project, Task, and Chat", async () => {
     const tasksCollection = { id: "vlx-system-tasks", name: "Tasks", rootPath: "" } as Project;
     const chatCollection = { id: "vlx-system-chat", name: "Chats", rootPath: "" } as Project;

@@ -1501,7 +1501,6 @@ const ru: typeof en = {
   "clone.slowHint":
     "Нет прогресса в течение 30 секунд. Проверьте сеть или прокси удалённого компьютера; можно отменить и повторить попытку.",
   "clone.submit": "Клонировать", // Clone
-  "tree.globalSearch": "Искать во всех сессиях", // Search All Sessions
   "tree.archivedSessions": "Архив сессий", // Archived Sessions
   "tree.searchPlaceholder": "Поиск сессий / групп…", // Search sessions / groups…
   "tree.clearSearch": "Очистить поиск", // Clear search
@@ -1857,6 +1856,8 @@ const ru: typeof en = {
   "term.splitDown": "Разделить вниз", // Split down (⌘⇧D)
   "term.closePane": "Закрыть панель", // Close split
   "term.redraw": "Перерисовать", // Redraw
+  "pane.chatFontSettings": "Настройки шрифта диалога", // Conversation font settings
+  "pane.termFontSettings": "Настройки шрифта терминала", // Terminal font settings
   "term.mirrorTooltip":
     "Зеркальный режим (размером управляет другой клиент). Нажмите, чтобы подогнать PTY под это окно", // Mirroring (size controlled by another client)…
   "term.mirrorBadge": (dims) =>

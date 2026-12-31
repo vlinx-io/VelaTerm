@@ -1493,7 +1493,6 @@ const en = {
   "clone.slowHint":
     "No progress for 30 seconds. Check the remote machine's network or proxy; you can cancel and retry.",
   "clone.submit": "Clone",
-  "tree.globalSearch": "Search All Sessions",
   "tree.archivedSessions": "Archived Sessions",
   "tree.searchPlaceholder": "Search sessions / groups…",
   "tree.clearSearch": "Clear search",
@@ -1850,6 +1849,8 @@ const en = {
   "term.splitDown": "Split down",
   "term.closePane": "Close split",
   "term.redraw": "Redraw",
+  "pane.chatFontSettings": "Conversation font settings",
+  "pane.termFontSettings": "Terminal font settings",
   "term.mirrorTooltip":
     "Mirroring (size controlled by another client). Click to resize the PTY to this window",
   "term.mirrorBadge": (dims: string) =>

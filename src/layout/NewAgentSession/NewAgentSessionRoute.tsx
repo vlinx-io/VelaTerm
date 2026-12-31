@@ -193,19 +193,15 @@ function NewAgentSessionPicker({ route }: { route: AgentPickerRoute }) {
         <p>{t("agentPicker.loadFailed")}</p><Button variant="outline" size="sm" onClick={() => setRevision(value => value + 1)}>{t("common.retry")}</Button>
       </div> : !choices ? <p role="status">{t("common.loading")}</p> : <>
         <div className="new-agent-picker-list" ref={list} id={`${id}-list`} role="listbox" aria-label={t("agentPicker.title")}>
-          {filtered.map((choice, index) => {
-            const meta = [
-              !choice.preset && choice.installed === false ? t("agentInstall.notInstalledBadge") : "",
-              choice.recent ? t("agentPicker.recent") : "",
-            ].filter(Boolean).join(" · ");
-            return <button type="button" role="option" id={`${id}-option-${index}`} key={choice.id}
+          {filtered.map((choice, index) => (
+            <button type="button" role="option" id={`${id}-option-${index}`} key={choice.id}
               aria-selected={choice.id === selected?.id} className="new-agent-picker-choice" tabIndex={-1} disabled={busy}
               onClick={() => { update({ choice: choice.id }, true); search.current?.focus(); }}>
               {choice.preset ? <PresetIcon preset={choice.preset} size={20} /> : kindIconEl(choice.kind, 20)}
               <span className="new-agent-picker-label">{choice.label}</span>
-              {meta && <span className="new-agent-picker-recent">{meta}</span>}
-            </button>;
-          })}
+              {choice.recent && <span className="new-agent-picker-recent">{t("agentPicker.recent")}</span>}
+            </button>
+          ))}
         </div>
         {route.projectId && !filtered.length && <p className="new-agent-picker-empty" role="status">{t("agentPicker.noResults", route.search)}</p>}
       </>}

@@ -169,6 +169,11 @@ const Icons = {
     r("path", { key: 3, d: "M3.5 8c0 1 2 1.8 4.5 1.8s4.5-.8 4.5-1.8" }),
   ]),
   font: I(r("path", { key: 1, d: "M4 12.5l4-9.5 4 9.5M5.4 9.2h5.2" })),
+  // View typography settings: paired large and small A glyphs on one baseline.
+  typography: I([
+    r("path", { key: 1, d: "M1.5 12.5L4.6 3.5l3.1 9M2.5 9.6h4.2" }),
+    r("path", { key: 2, d: "M9.8 12.5L12.1 6.5l2.3 6M10.6 10.5h3" }),
+  ]),
   docLines: I([
     r("path", { key: 1, d: "M4 2.5h5L12 5.5V13a.5.5 0 01-.5.5h-7A.5.5 0 014 13z" }),
     r("path", { key: 2, d: "M8.8 2.6V5.5H11.7" }),

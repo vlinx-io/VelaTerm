@@ -11,6 +11,7 @@ import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { AGENT_KIND_LABEL, kindIconEl } from "../sessionViewers/sessionMeta";
 import { useT } from "../../i18n";
 import { TermScrollbar } from "./TermScrollbar";
+import { PaneFontButton } from "./PaneFontButton";
 import { RunStrip } from "./RunStrip";
 import { AssistRequests } from "../Assist/AssistRequests";
 import { isShareSurface } from "../../ipc/shareBase";
@@ -349,6 +350,7 @@ export const TerminalView = memo(function TerminalView({
             >
               <Icons.restart size={16} />
             </button>
+            <PaneFontButton mode="terminal" />
             <button
               title={labelWithCombo(t("term.splitRight"), "splitRight", shortcutOverrides)}
               onMouseDown={stop}

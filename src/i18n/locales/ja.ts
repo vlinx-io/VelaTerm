@@ -1490,7 +1490,6 @@ const ja: typeof en = {
   "clone.slowHint":
     "30 秒間進捗がありません。リモートマシンのネットワークまたはプロキシを確認するか、キャンセルして再試行してください。",
   "clone.submit": "クローン", // Clone
-  "tree.globalSearch": "すべてのセッションを検索", // Search All Sessions
   "tree.archivedSessions": "アーカイブ済みセッション", // Archived Sessions
   "tree.searchPlaceholder": "セッション / グループを検索…", // Search sessions / groups…
   "tree.clearSearch": "検索をクリア", // Clear search
@@ -1837,6 +1836,8 @@ const ja: typeof en = {
   "term.splitDown": "下に分割", // Split down (⌘⇧D)
   "term.closePane": "分割を閉じる", // Close split
   "term.redraw": "再描画", // Redraw
+  "pane.chatFontSettings": "会話のフォント設定", // Conversation font settings
+  "pane.termFontSettings": "ターミナルのフォント設定", // Terminal font settings
   "term.mirrorTooltip":
     "ミラー表示中（サイズは他のクライアントが制御）。クリックすると PTY をこのウィンドウのサイズに合わせます", // Mirroring (size controlled by another client)…
   "term.mirrorBadge": (dims) =>

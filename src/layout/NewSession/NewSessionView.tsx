@@ -523,7 +523,6 @@ export function NewSessionView({ tab, hidden }: { tab: NewSessionTab; hidden: bo
                     value: c.id, label: c.label, icon: agentGlyph(c, 14),
                     // Most agents have both views; the few with one say which, so the view switch is no surprise.
                     hint: [
-                      !c.preset && c.installed === false ? t("agentInstall.notInstalledBadge") : "",
                       c.recent ? t("agentPicker.recent") : "",
                       !supportsChatEngine(c.kind) ? t("newSession.terminalOnly") : !hasTerminalInterface(c.kind) ? t("newSession.conversationOnly") : "",
                     ]

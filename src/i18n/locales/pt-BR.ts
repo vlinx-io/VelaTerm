@@ -1490,7 +1490,6 @@ const ptBR: typeof en = {
   "clone.slowHint":
     "Sem progresso há 30 segundos. Verifique a rede ou o proxy da máquina remota; você pode cancelar e tentar novamente.",
   "clone.submit": "Clonar", // Clone
-  "tree.globalSearch": "Pesquisar em todas as sessões", // Search All Sessions
   "tree.archivedSessions": "Sessões arquivadas", // Archived Sessions
   "tree.searchPlaceholder": "Buscar sessões / grupos…", // Search sessions / groups…
   "tree.clearSearch": "Limpar busca", // Clear search
@@ -1848,6 +1847,8 @@ const ptBR: typeof en = {
   "term.splitDown": "Dividir abaixo", // Split down (⌘⇧D)
   "term.closePane": "Fechar divisão", // Close split
   "term.redraw": "Redesenhar", // Redraw
+  "pane.chatFontSettings": "Configurações de fonte da conversa", // Conversation font settings
+  "pane.termFontSettings": "Configurações de fonte do terminal", // Terminal font settings
   "term.mirrorTooltip":
     "Exibindo em espelho (tamanho controlado por outro cliente). Clique para ajustar o PTY a esta janela", // Mirroring (size controlled by another client)…
   "term.mirrorBadge": (dims) =>

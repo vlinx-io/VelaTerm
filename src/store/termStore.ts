@@ -1933,6 +1933,8 @@ interface TermStore {
   /** Terminal font size in pixels, clamped to 10–24. */
   setTermFontSize: (v: number) => void;
   setTermLineHeight: (v: number) => void;
+  /** Restores every terminal font setting together. */
+  resetTermTypography: () => void;
   setOptionAsMeta: (side: "left" | "right", enabled: boolean) => void;
   setChatFontFamily: (v: string | null) => void;
   setChatFontSize: (v: number | null) => void;
@@ -5802,6 +5804,14 @@ export const useTermStore = create<TermStore>((set, get) => ({
   },
   setTermLineHeight: (v) => {
     set({ termLineHeight: normalizeTextLineHeight(v) });
+    persistAndApplyVisual(get);
+  },
+  resetTermTypography: () => {
+    set({
+      termFontFamily: SETTINGS_DEFAULTS.termFontFamily,
+      termFontSize: SETTINGS_DEFAULTS.termFontSize,
+      termLineHeight: SETTINGS_DEFAULTS.termLineHeight,
+    });
     persistAndApplyVisual(get);
   },
   setOptionAsMeta: (side, enabled) => {

@@ -136,6 +136,7 @@ import { useEngineSwitch } from "./engineSwitch";
 import { ConversationViewHint } from "./ConversationViewHint";
 import { AgentMissingNotice } from "./AgentMissingNotice";
 import { AgentVersionBadge } from "./AgentVersionBadge";
+import { PaneFontButton } from "../PaneFontButton";
 import { isShareSurface } from "../../../ipc/shareBase";
 import { formatSubmissionError, isAgentNotInstalledError, isPreviousAgentError, mapBackendError, stripAnsi } from "../../../ipc/backendError";
 import { usePermissionRestart } from "./permissionRestart";
@@ -3758,6 +3759,7 @@ export function ChatPane({
             {/* The same control the terminal view carries, in the same place, pointing the other way. An agent
                 without a terminal interface has no other view to point to. */}
             {hasTerminalInterface(session.kind) && <ConversationViewHint enabled={!readOnly && !mobile && !isShareSurface && focused && !hidden} onSwitch={() => switchTo("tui")} />}
+            <PaneFontButton mode="chat" />
             <button title={labelWithCombo(t("term.splitRight"), "splitRight", shortcutOverrides)} onClick={() => paneId && onSplit(paneId, session.id, "horizontal")}>
               <Icons.splitV size={16} />
             </button>

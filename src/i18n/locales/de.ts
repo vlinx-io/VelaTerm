@@ -1490,7 +1490,6 @@ const de: typeof en = {
   "clone.slowHint":
     "Seit 30 Sekunden kein Fortschritt. Prüfen Sie Netzwerk oder Proxy des Remote-Rechners; Sie können abbrechen und erneut versuchen.",
   "clone.submit": "Klonen", // Clone
-  "tree.globalSearch": "Alle Sitzungen durchsuchen", // Search All Sessions
   "tree.archivedSessions": "Archivierte Sitzungen", // Archived Sessions
   "tree.searchPlaceholder": "Sitzungen / Gruppen suchen…", // Search sessions / groups…
   "tree.clearSearch": "Suche löschen", // Clear search
@@ -1845,6 +1844,8 @@ const de: typeof en = {
   "term.splitDown": "Unten teilen", // Split down (⌘⇧D)
   "term.closePane": "Teilung schließen", // Close split
   "term.redraw": "Neu zeichnen", // Redraw
+  "pane.chatFontSettings": "Schrifteinstellungen der Unterhaltung", // Conversation font settings
+  "pane.termFontSettings": "Schrifteinstellungen des Terminals", // Terminal font settings
   "term.mirrorTooltip":
     "Spiegelanzeige (Größe wird von einem anderen Client gesteuert). Klicken, um das PTY an dieses Fenster anzupassen", // Mirroring (size controlled by another client)…
   "term.mirrorBadge": (dims) => `⤢ Spiegel${dims} · klicken zum Anpassen`, // ⤢ Mirror{dims} · click to fit this window

@@ -433,4 +433,13 @@ describe("LeftSidebar filter menu counts", () => {
     expect(btn.getAttribute("aria-pressed")).toBe("true");
     expect(btn.classList.contains("on")).toBe(true);
   });
+
+  it("does not render a duplicate global search button in the sidebar header", () => {
+    const { container } = render(<LeftSidebar />);
+    const header = container.querySelector(".col-head");
+    expect(header).not.toBeNull();
+    const headerButtons = Array.from(header!.querySelectorAll("button, a"));
+    expect(headerButtons.some((el) => /globalSearch/i.test(el.getAttribute("title") ?? ""))).toBe(false);
+    expect(storeState.setGlobalSearchOpen).not.toHaveBeenCalled();
+  });
 });

@@ -1485,7 +1485,6 @@ const ko: typeof en = {
   "clone.slowHint":
     "30초 동안 진행되지 않았습니다. 원격 컴퓨터의 네트워크 또는 프록시를 확인하거나 취소 후 다시 시도하세요.",
   "clone.submit": "클론", // Clone
-  "tree.globalSearch": "모든 세션 검색", // Search All Sessions
   "tree.archivedSessions": "보관된 세션", // Archived Sessions
   "tree.searchPlaceholder": "세션 / 그룹 검색…", // Search sessions / groups…
   "tree.clearSearch": "검색 지우기", // Clear search
@@ -1828,6 +1827,8 @@ const ko: typeof en = {
   "term.splitDown": "아래 분할", // Split down (⌘⇧D)
   "term.closePane": "분할 닫기", // Close split
   "term.redraw": "다시 그리기", // Redraw
+  "pane.chatFontSettings": "대화 글꼴 설정", // Conversation font settings
+  "pane.termFontSettings": "터미널 글꼴 설정", // Terminal font settings
   "term.mirrorTooltip":
     "미러 표시 중 (크기는 다른 클라이언트가 제어). 클릭하면 PTY를 이 창 크기에 맞춥니다", // Mirroring (size controlled by another client)…
   "term.mirrorBadge": (dims) => `⤢ 미러${dims} · 클릭해 이 창에 맞춤`, // ⤢ Mirror{dims} · click to fit this window

@@ -44,7 +44,6 @@ import {
 import { MARK_LABEL_KEYS, NODE_MARKS, normalizeMark } from "../../marks";
 import { sessionMuteItem, sessionStatusItem, useSessionMenu } from "../sessionMenu";
 import { GRID_MAX } from "../CenterPane/paneTree";
-import { labelWithCombo } from "../../hooks/shortcutRegistry";
 import {
   ProjectTree,
   type TreeHandlers,
@@ -646,7 +645,6 @@ function SidebarTreeDivider({
 
 export function LeftSidebar() {
   const t = useT();
-  const shortcutOverrides = useTermStore((s) => s.shortcutOverrides);
   const width = useTermStore((s) => s.leftWidth);
   const importProject = useTermStore((s) => s.importProject);
   const openProjectPath = useTermStore((s) => s.openProjectPath);
@@ -672,7 +670,6 @@ export function LeftSidebar() {
   const archiveGroup = useTermStore((s) => s.archiveGroup);
   const archiveCollection = useTermStore((s) => s.archiveCollection);
   const clearNodeWorktree = useTermStore((s) => s.clearNodeWorktree);
-  const setGlobalSearchOpen = useTermStore((s) => s.setGlobalSearchOpen);
 
   // Keep shallow component mocks and pre-migration in-memory states renderable while the store initializes.
   const views: SidebarTreeView[] = sidebarTreeViews?.length
@@ -1506,13 +1503,6 @@ export function LeftSidebar() {
           <Icons.projectClone size={16} />
         </button>
         </>}
-        {!knowledgeSection && !archiveSection && !schedulesSection && !pluginSection && <button
-          className="icon-btn sm"
-          title={labelWithCombo(t("tree.globalSearch"), "globalSearch", shortcutOverrides)}
-          onClick={() => setGlobalSearchOpen(true)}
-        >
-          <Icons.search size={16} />
-        </button>}
       </div>
 
       <div ref={treeStageRef} className="sidebar-tree-stage">

@@ -79,13 +79,15 @@ export function isKnownFontSelection(value: string | null, catalog: FontCatalog 
 
 /** Only enumerated families are suggested. Typing filters them, and text matching no family becomes a row
  *  that commits the name as-is, so saved/custom stacks never need a separate editing mode. */
-export function FontSelect({ value, onChange, label, fonts, defaultFont }: {
+export function FontSelect({ value, onChange, label, fonts, defaultFont, width = 220, menuWidth = 280 }: {
   value: string | null;
   onChange: (value: string | null) => void;
   label: string;
   fonts: FontCatalogState;
   /** Effective font family name shown for the default option when value is null. */
   defaultFont?: string;
+  width?: number | string;
+  menuWidth?: number;
 }) {
   const t = useT();
   const { catalog, loading } = fonts;
@@ -105,14 +107,14 @@ export function FontSelect({ value, onChange, label, fonts, defaultFont }: {
     : null;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4, width: 220, maxWidth: "100%" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, width, maxWidth: "100%" }}>
       <Select
         value={value ?? ""}
         onChange={(next) => onChange(next || null)}
         options={options}
         size="sm"
-        width={220}
-        menuWidth={280}
+        width={width}
+        menuWidth={menuWidth}
         menuPortal
         align="right"
         searchable

@@ -1473,7 +1473,6 @@ const zhTW: typeof en = {
   "clone.slowHint":
     "已連續 30 秒沒有進度，請檢查遠端機器的網路或 Proxy；你也可以取消後重試。",
   "clone.submit": "複製", // Clone
-  "tree.globalSearch": "搜尋所有會話", // Search All Sessions
   "tree.archivedSessions": "已封存會話", // Archived Sessions
   "tree.searchPlaceholder": "搜尋會話 / 群組…", // Search sessions / groups…
   "tree.clearSearch": "清空搜尋", // Clear search
@@ -1808,6 +1807,8 @@ const zhTW: typeof en = {
   "term.splitDown": "下分割", // Split down (⌘⇧D)
   "term.closePane": "關閉分割", // Close split
   "term.redraw": "重繪", // Redraw
+  "pane.chatFontSettings": "對話字型設定", // Conversation font settings
+  "pane.termFontSettings": "終端機字型設定", // Terminal font settings
   "term.mirrorTooltip":
     "目前為鏡像顯示（尺寸由其它端主控）。點擊把 PTY 尺寸調整為本視窗大小", // Mirroring (size controlled by another client)…
   "term.mirrorBadge": (dims) => `⤢ 鏡像${dims} · 點擊適配本視窗`, // ⤢ Mirror{dims} · click to fit this window
