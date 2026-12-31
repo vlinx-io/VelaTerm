@@ -372,10 +372,17 @@ fn v2_centralized_single_task_enforces_hub_routing_review_reject_and_tell_guardr
 #[test]
 fn v2_review_action_rejected_when_review_disabled_and_finish_succeeds_from_reported() {
     let _state_guard = crate::session_state::test_lock();
-    use crate::agent::plan_execute as flow;
-    let app = v2_review_fixture(false);
+    use crate::agent::plan_execute::{self as flow, split};
 
+    // 1. Single-task v2 workflow with reviewEnabled == false.
+    let app = v2_review_fixture(false);
     flow::action(&app, &flow_request("planner", "dispatch", 1, "Implement quick task")).unwrap();
+    let exec_msg = serde_json::to_value(app.chat().snapshot("executor")).unwrap();
+    let injected_proto = exec_msg["rows"][0]["text"].as_str().unwrap();
+    assert!(injected_proto.contains("Independent review: disabled; vflow review is not available"));
+    assert!(!injected_proto.to_ascii_lowercase().contains("on demand"));
+    assert!(!injected_proto.to_ascii_lowercase().contains("on-demand"));
+
     let rep = tell_report(&app, &flow_request("executor", "report", 1, "Quick task ready")).unwrap();
     assert_eq!(rep["run"]["state"], "reported");
     assert_eq!(rep["run"]["reviewStatus"], "not_enabled");
@@ -387,12 +394,112 @@ fn v2_review_action_rejected_when_review_disabled_and_finish_succeeds_from_repor
     assert!(st["run"]["reviewerId"].is_null());
     assert_eq!(st["run"]["state"], "reported");
     assert_eq!(st["run"]["reviewStatus"], "not_enabled");
+    assert_eq!(
+        app.db().conn.lock().unwrap().query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(),
+        3
+    );
 
     // Planner can finish directly from reported with the no-independent-review notice.
     let done = flow::action(&app, &flow_request("planner", "finish", 1, "Delivered without review")).unwrap();
     assert_eq!(done["run"]["state"], "completed");
     assert_eq!(done["run"]["reviewStatus"], "not_enabled");
     assert!(done["run"]["summary"].as_str().unwrap().contains("No independent review was performed"));
+    review_cleanup(app);
+
+    // 2. Split-task v2 workflow with reviewEnabled == false.
+    let app = v2_review_fixture(false);
+    app.db()
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE plan_execute_runs SET executor_id=NULL,config=json_set(config,'$.splitTasks',json('true')) WHERE id='run'",
+            [],
+        )
+        .unwrap();
+    let proposal = split_propose(&app);
+    let tasks = split::read(&app, "run").unwrap()["tasks"].as_array().unwrap()[..2].to_vec();
+    let confirmation = serde_json::from_value(json!({"runId":"run","proposalId":proposal.message_id,"tasks":tasks})).unwrap();
+    let launch = split::confirm(&app, &confirmation).unwrap();
+    for task in launch["tasks"].as_array().unwrap() {
+        menu_peer(&app, task["run"]["executorId"].as_str().unwrap());
+    }
+    split::confirm(&app, &confirmation).unwrap();
+
+    let plan_snap = serde_json::to_value(app.chat().snapshot("planner")).unwrap();
+    let confirm_notice = plan_snap["rows"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert!(confirm_notice.contains("Independent review is disabled (`vflow review` is unavailable)"));
+    assert!(!confirm_notice.to_ascii_lowercase().contains("on demand"));
+
+    for task in launch["tasks"].as_array().unwrap() {
+        let id = task["run"]["id"].as_str().unwrap();
+        let exec = task["run"]["executorId"].as_str().unwrap();
+        let mut rep_req = flow_request(exec, "report", 1, "Task ready");
+        rep_req.run_id = id.into();
+        tell_report(&app, &rep_req).unwrap();
+
+        let mut rev_req = flow_request("planner", "review", 1, "Try child review");
+        rev_req.run_id = id.into();
+        assert!(flow::action(&app, &rev_req).unwrap_err().contains("Independent review is disabled"));
+
+        let mut fin_req = flow_request("planner", "finish", 1, "Child task summary");
+        fin_req.run_id = id.into();
+        let fin = flow::action(&app, &fin_req).unwrap();
+        assert_eq!(fin["run"]["state"], "completed");
+        assert!(fin["run"]["reviewerId"].is_null());
+    }
+
+    let overall_st = flow::action(&app, &flow_request("planner", "status", 0, "")).unwrap();
+    assert_eq!(overall_st["run"]["state"], "reported");
+    assert_eq!(overall_st["run"]["reviewStatus"], "not_enabled");
+    assert!(overall_st["run"]["reviewerId"].is_null());
+    assert!(flow::action(&app, &flow_request("planner", "review", 1, "Try overall review"))
+        .unwrap_err()
+        .contains("Independent review is disabled"));
+
+    let overall_done = flow::action(&app, &flow_request("planner", "finish", 1, "Overall delivery summary")).unwrap();
+    assert_eq!(overall_done["run"]["state"], "completed");
+    assert_eq!(overall_done["run"]["reviewStatus"], "not_enabled");
+    assert!(overall_done["run"]["summary"].as_str().unwrap().contains("No independent review was performed"));
+    review_cleanup(app);
+
+    // 3. Pre-upgrade in-flight compatibility: an already-running reviewer can still complete its round,
+    // while any new vflow review in subsequent rounds is blocked.
+    let app = v2_review_fixture(false);
+    flow::action(&app, &flow_request("planner", "dispatch", 1, "Round 1")).unwrap();
+    tell_report(&app, &flow_request("executor", "report", 1, "Round 1 done")).unwrap();
+    {
+        let conn = app.db().conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO sessions(id,project_id,name,kind,engine,permission_mode,created_at) VALUES ('hist-rev','p','Review','claude','chat','default',0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE plan_execute_runs SET reviewer_id='hist-rev',state='reviewing',review_status='pending' WHERE id='run'",
+            [],
+        )
+        .unwrap();
+    }
+    menu_peer(&app, "hist-rev");
+    assert!(flow::action(&app, &flow_request("planner", "finish", 1, "Skip pending"))
+        .unwrap_err()
+        .contains("existing review is pending"));
+    flow::action(&app, &flow_request("hist-rev", "reject", 1, "Fix edge case")).unwrap();
+    flow::action(&app, &flow_request("planner", "dispatch", 2, "Fix edge case in round 2")).unwrap();
+    tell_report(&app, &flow_request("executor", "report", 2, "Fixed in round 2")).unwrap();
+    assert!(flow::action(&app, &flow_request("planner", "review", 2, "Re-trigger review"))
+        .unwrap_err()
+        .contains("Independent review is disabled"));
+    let round2_done = flow::action(&app, &flow_request("planner", "finish", 2, "Round 2 delivered")).unwrap();
+    assert_eq!(round2_done["run"]["state"], "completed");
+    assert_eq!(round2_done["run"]["reviewStatus"], "not_enabled");
     review_cleanup(app);
 }
 
