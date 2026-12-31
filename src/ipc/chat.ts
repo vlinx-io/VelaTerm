@@ -225,6 +225,8 @@ export type ChatRow = (
 export interface ChatPermission {
   /** Answer with this id. */
   id: string;
+  /** Codex can keep working while this question is open. */
+  asyncQuestion?: boolean;
   /** `can_use_tool` for a tool asking permission; `elicitation` for an MCP server asking for input. */
   subtype?: string;
   /** Elicitation only: the server asking, what it asks, and the form it wants filled in. */
