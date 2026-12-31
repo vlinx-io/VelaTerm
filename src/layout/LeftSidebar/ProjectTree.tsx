@@ -2913,7 +2913,7 @@ export function ProjectTree(h: TreeHandlers) {
             </span>
             <span className="nm">{row.name}</span>
             {canFilterHistory && (
-              <span className="meta">
+              <span className={"meta" + (isFilteredPath ? " visible" : "")}>
                 <span
                   className={"add" + (isFilteredPath ? " on" : "")}
                   title={t("git.committed")}

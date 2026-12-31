@@ -741,11 +741,14 @@ svg { display: block; }
 .sidebar-section-empty-title { color: var(--text); font-size: var(--ui-fs-md); font-weight: 600; }
 .sidebar-section-empty-desc { margin-bottom: 12px; text-wrap: pretty; }
 .row.session .nm { font-weight: 400; }
-.row .meta { flex: none; min-width: 22px; justify-content: flex-end; color: var(--text-faint); font-size: var(--ui-fs-xs); display: flex; gap: 2px; transition: opacity .1s; }
-@media (hover: hover) {
-  .row:not(:hover) .meta:not(:focus-within):not(:has(.add.on)) {
-    position: absolute; right: 7px; opacity: 0; pointer-events: none; transition: none;
-  }
+/* Hide row actions out of flow until hover/focus/pinned so titles keep full width; avoid :not(:hover)+:has()
+   selectors that miss hover invalidation on unselected rows in WKWebView. */
+.row .meta { flex: none; min-width: 22px; justify-content: flex-end; color: var(--text-faint); font-size: var(--ui-fs-xs); display: flex; gap: 2px; position: absolute; right: 7px; opacity: 0; pointer-events: none; }
+.row:hover .meta,
+.row .meta:focus-within,
+.row .meta.visible { position: static; opacity: 1; pointer-events: auto; transition: opacity .1s; }
+@media (hover: none) {
+  .row .meta { position: static; opacity: 1; pointer-events: auto; }
 }
 .row .add { width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center; }
 .row .add:hover { background: var(--bg-active); color: var(--accent); }
