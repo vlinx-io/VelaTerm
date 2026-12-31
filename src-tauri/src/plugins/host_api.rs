@@ -136,6 +136,10 @@ fn dispatch_method(
             require_perm(manifest, "projects")?;
             handle_projects_list(app)
         }
+        "projects.import_local" => {
+            require_perm(manifest, "projects")?;
+            handle_projects_import_local(app, args)
+        }
         "projects.list_skills" => {
             require_perm(manifest, "projects")?;
             handle_projects_list_skills(app, args)
@@ -150,9 +154,13 @@ fn dispatch_method(
             handle_agents_models(app, args)
         }
         // ── Sessions domain ──
-        "sessions.create_hidden_or_project" => {
+        "sessions.create_hidden_or_project" | "sessions.create" => {
             require_perm(manifest, "sessions")?;
-            handle_sessions_create(app, plugin_id, args)
+            handle_sessions_create(app, plugin_id, manifest, args)
+        }
+        "sessions.exists" => {
+            require_perm(manifest, "sessions")?;
+            handle_sessions_exists(app, args)
         }
         "sessions.configure_runtime" => {
             require_perm(manifest, "sessions")?;
@@ -344,6 +352,57 @@ fn handle_projects_list(app: &AppCtx) -> Result<Value, (u16, String)> {
     Ok(json!({ "projects": projects }))
 }
 
+fn handle_projects_import_local(app: &AppCtx, args: &Value) -> Result<Value, (u16, String)> {
+    let root_path = req_str(args, "rootPath")?;
+    let project = {
+        let conn = app.db().conn.lock().unwrap();
+        crate::db::repo::import_project(&conn, root_path).map_err(|e| (400, e))?
+    };
+    app.emit(crate::host::TREE_CHANGED, ());
+    Ok(json!({
+        "id": project.id,
+        "name": project.name,
+        "rootPath": project.root_path,
+        "collectionId": project.collection_id,
+    }))
+}
+
+fn handle_sessions_exists(app: &AppCtx, args: &Value) -> Result<Value, (u16, String)> {
+    let requested: Vec<String> = args
+        .get("sessionIds")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .take(200)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut existing_ids: Vec<String> = Vec::new();
+    let mut sessions: Vec<Value> = Vec::new();
+    let conn = app.db().conn.lock().unwrap();
+    for sid in requested {
+        if let Ok(Some(session)) = crate::db::repo::get_session(&conn, &sid) {
+            existing_ids.push(session.id.clone());
+            sessions.push(json!({
+                "id": session.id,
+                "name": session.name,
+                "projectId": session.project_id,
+                "kind": session.kind.as_str(),
+                "archived": session.archived_at.is_some(),
+            }));
+        }
+    }
+    Ok(json!({
+        "existingIds": existing_ids,
+        "sessions": sessions,
+    }))
+}
+
 fn handle_projects_list_skills(app: &AppCtx, args: &Value) -> Result<Value, (u16, String)> {
     let mut roots: Vec<(Option<String>, PathBuf)> = Vec::new();
     let requested_ids: Vec<String> = args
@@ -437,21 +496,52 @@ fn parse_chat_kind(raw: &str) -> Result<SessionKind, (u16, String)> {
     Ok(kind)
 }
 
+fn find_matching_project_id(app: &AppCtx, target_dir: &str) -> Result<Option<String>, (u16, String)> {
+    let target_canon = Path::new(target_dir)
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from(target_dir));
+    let conn = app.db().conn.lock().unwrap();
+    let tree = crate::db::repo::list_tree(&conn).map_err(|e| (500, e))?;
+    let mut best: Option<(usize, String)> = None;
+    for p in tree.projects {
+        if p.id.starts_with(PLUGIN_COLLECTION_PREFIX) || p.root_path.trim().is_empty() {
+            continue;
+        }
+        let proj_canon = Path::new(&p.root_path)
+            .canonicalize()
+            .unwrap_or_else(|_| PathBuf::from(&p.root_path));
+        if target_canon == proj_canon || target_canon.starts_with(&proj_canon) {
+            let depth = proj_canon.components().count();
+            if best.as_ref().is_none_or(|(d, _)| depth > *d) {
+                best = Some((depth, p.id));
+            }
+        }
+    }
+    Ok(best.map(|(_, id)| id))
+}
+
 fn handle_sessions_create(
     app: &AppCtx,
     plugin_id: &str,
+    manifest: &super::manifest::PluginManifest,
     args: &Value,
 ) -> Result<Value, (u16, String)> {
-    let kind_str = args.get("kind").and_then(Value::as_str).unwrap_or("claude");
+    let kind_str = args
+        .get("agent")
+        .or_else(|| args.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("claude");
     let kind = parse_chat_kind(kind_str)?;
     let name = args
-        .get("name")
+        .get("title")
+        .or_else(|| args.get("name"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("Bot Chat");
-    let cwd = args
+    let requested_cwd = args
         .get("cwd")
+        .or_else(|| args.get("repoPath"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
@@ -470,6 +560,36 @@ fn handle_sessions_create(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let use_worktree = args
+        .get("worktree")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let auto_import_project = args
+        .get("autoImportProject")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let initial_prompt = args
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (worktree_path, branch, base_ref, effective_cwd) = if use_worktree {
+        require_perm(manifest, "worktrees")?;
+        let repo_dir = requested_cwd.ok_or_else(|| {
+            (400, "Worktree sessions require a valid local cwd.".to_string())
+        })?;
+        let info = crate::git::worktree_add(repo_dir, name).map_err(|e| (400, e))?;
+        (
+            Some(info.path.clone()),
+            Some(info.branch),
+            Some(info.base_ref),
+            Some(info.path),
+        )
+    } else {
+        (None, None, None, requested_cwd.map(str::to_string))
+    };
+
     let project_id = match args
         .get("projectId")
         .and_then(Value::as_str)
@@ -477,6 +597,21 @@ fn handle_sessions_create(
         .filter(|s| !s.is_empty())
     {
         Some(pid) => pid.to_string(),
+        None if auto_import_project => {
+            require_perm(manifest, "projects")?;
+            if let Some(dir) = requested_cwd {
+                if let Some(existing_id) = find_matching_project_id(app, dir)? {
+                    existing_id
+                } else {
+                    let conn = app.db().conn.lock().unwrap();
+                    crate::db::repo::import_project(&conn, dir)
+                        .map_err(|e| (400, e))?
+                        .id
+                }
+            } else {
+                ensure_plugin_collection(app, plugin_id)?
+            }
+        }
         None => ensure_plugin_collection(app, plugin_id)?,
     };
 
@@ -489,13 +624,13 @@ fn handle_sessions_create(
             name,
             kind,
             None,
-            cwd,
+            effective_cwd.as_deref(),
             None,
             None,
-            None,
+            worktree_path.as_deref(),
             None,
             permission_mode,
-            None,
+            base_ref.as_deref(),
             None,
             None,
             Some("chat"),
@@ -513,7 +648,48 @@ fn handle_sessions_create(
 
     app.plugins().watch_session(plugin_id, &session.id);
     app.emit(crate::host::TREE_CHANGED, ());
-    serde_json::to_value(&session).map_err(|e| (500, e.to_string()))
+
+    let mut delivery: Option<&str> = None;
+    if let Some(prompt) = initial_prompt {
+        let dispatch_res = crate::command_core::chat_start(app, &session.id, model, effort, false)
+            .and_then(|_| {
+                app.chat()
+                    .send_identified(app, &session.id, prompt, Vec::new(), "queue", None)
+            });
+        match dispatch_res {
+            Ok(d) => {
+                delivery = Some(d);
+            }
+            Err(err) => {
+                let conn = app.db().conn.lock().unwrap();
+                let _ = conn.execute(
+                    "DELETE FROM sessions WHERE id = ?1",
+                    rusqlite::params![&session.id],
+                );
+                drop(conn);
+                app.emit(crate::host::TREE_CHANGED, ());
+                return Err((400, err));
+            }
+        }
+    }
+
+    let mut val = serde_json::to_value(&session).map_err(|e| (500, e.to_string()))?;
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("sessionId".to_string(), json!(session.id));
+        if let Some(wt) = worktree_path {
+            obj.insert("worktreePath".to_string(), json!(wt));
+        }
+        if let Some(br) = branch {
+            obj.insert("branch".to_string(), json!(br));
+        }
+        if let Some(bref) = base_ref {
+            obj.insert("baseRef".to_string(), json!(bref));
+        }
+        if let Some(d) = delivery {
+            obj.insert("delivery".to_string(), json!(d));
+        }
+    }
+    Ok(val)
 }
 
 fn handle_sessions_configure_runtime(app: &AppCtx, args: &Value) -> Result<Value, (u16, String)> {
@@ -1037,6 +1213,111 @@ mod tests {
             &json!({"path": "foo.rs"}),
             &allowed_mcp,
         ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn creates_visible_project_sessions_and_checks_existence() {
+        let (ctx, dir) = test_ctx();
+        let repo_dir = dir.join("sample-repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let sessions_only = sample_manifest(&["sessions"]);
+        let full_manifest = sample_manifest(&["sessions", "projects", "worktrees"]);
+
+        // projects.import_local requires `projects` permission.
+        assert_eq!(
+            dispatch_method(
+                &ctx,
+                "vlx-audit",
+                &sessions_only,
+                "projects.import_local",
+                &json!({ "rootPath": repo_dir.to_string_lossy() }),
+            )
+            .unwrap_err()
+            .0,
+            403
+        );
+
+        let imported = dispatch_method(
+            &ctx,
+            "vlx-audit",
+            &full_manifest,
+            "projects.import_local",
+            &json!({ "rootPath": repo_dir.to_string_lossy() }),
+        )
+        .unwrap();
+        let project_id = imported["id"].as_str().unwrap().to_string();
+        assert!(!project_id.starts_with(PLUGIN_COLLECTION_PREFIX));
+
+        // Second import of the same directory returns the same project id.
+        let imported_again = dispatch_method(
+            &ctx,
+            "vlx-audit",
+            &full_manifest,
+            "projects.import_local",
+            &json!({ "rootPath": repo_dir.to_string_lossy() }),
+        )
+        .unwrap();
+        assert_eq!(imported_again["id"], json!(project_id));
+
+        // Worktree flag enforces `worktrees` permission.
+        assert_eq!(
+            dispatch_method(
+                &ctx,
+                "vlx-audit",
+                &sessions_only,
+                "sessions.create",
+                &json!({
+                    "agent": "claude",
+                    "title": "Audit Fix",
+                    "cwd": repo_dir.to_string_lossy(),
+                    "worktree": true,
+                }),
+            )
+            .unwrap_err()
+            .0,
+            403
+        );
+
+        // Create visible session under the matched normal project using autoImportProject.
+        let sub_dir = repo_dir.join("src");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let created = dispatch_method(
+            &ctx,
+            "vlx-audit",
+            &full_manifest,
+            "sessions.create",
+            &json!({
+                "agent": "codex",
+                "title": "Audit Review · sample-repo",
+                "cwd": sub_dir.to_string_lossy(),
+                "autoImportProject": true,
+                "permissionMode": "read-only",
+                "model": "gpt-5.4",
+                "effort": "high",
+            }),
+        )
+        .unwrap();
+        let sid = created["sessionId"].as_str().unwrap().to_string();
+        assert_eq!(created["id"], json!(sid));
+        assert_eq!(created["projectId"], json!(project_id));
+        assert_eq!(created["name"], json!("Audit Review · sample-repo"));
+        assert_eq!(created["permissionMode"], json!("read-only"));
+
+        // Verify sessions.exists finds the created session and omits unknown ones.
+        let exists = dispatch_method(
+            &ctx,
+            "vlx-audit",
+            &full_manifest,
+            "sessions.exists",
+            &json!({ "sessionIds": [sid, "missing-session-id"] }),
+        )
+        .unwrap();
+        let existing_ids = exists["existingIds"].as_array().unwrap();
+        assert_eq!(existing_ids.len(), 1);
+        assert_eq!(existing_ids[0], json!(sid));
 
         let _ = std::fs::remove_dir_all(dir);
     }
