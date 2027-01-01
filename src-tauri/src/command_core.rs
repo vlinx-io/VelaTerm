@@ -436,6 +436,7 @@ pub fn rename_node(ctx: &AppCtx, kind: NodeKind, id: &str, name: &str) -> Result
     // The person chose this name; stop an agent-written title from replacing it later.
     if matches!(kind, NodeKind::Session) {
         crate::agent::server::forget_adopted_title(ctx, id);
+        crate::agent::codex_names::renamed(ctx, id, name.trim());
     }
     ctx.emit(TREE_CHANGED, ());
     Ok(())
@@ -2710,6 +2711,7 @@ pub fn chat_attach(ctx: &AppCtx, session_id: &str) -> Result<(), String> {
         repo::get_session(&conn, session_id).ok().flatten()
     };
     if let Some(session) = session {
+        crate::agent::codex_names::attached(ctx, &session);
         if session.kind == SessionKind::Codex {
             if let Some(thread) = session.agent_session_id.as_deref() {
                 let bin = crate::agent::executable::for_session(ctx, &session);
