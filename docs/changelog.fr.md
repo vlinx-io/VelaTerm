@@ -1,3 +1,15 @@
+## v0.3.13 — 2027-01-01
+
+- ⏪ Ajout du retour en arrière dans la conversation (`/rewind`) et de la modification avec renvoi pour les conversations Antigravity (`agy` 1.5.28 et versions ultérieures), tout en préservant proprement l’historique lors de la réouverture des onglets.
+- 🔕 Ajout d’une option permettant de mettre en sourdine une session depuis les menus contextuels (sélection simple ou multiple) et la feuille d’actions mobile afin de masquer les indicateurs En attente, les notifications de bureau et les alertes push mobiles même après redémarrage.
+- 🤖 Ajout de cartes interactives pour les questions asynchrones de Codex et prise en charge de la lecture de l’historique, des données de recherche et des paramètres Codex compressés au format `.jsonl.zst`.
+- 🗂️ Ajout d’un filtre Consultées dans la barre latérale accompagné d’une option permettant de masquer les indicateurs Consultées dans les paramètres, d’une case lors de la suppression pour archiver les fils Codex ou supprimer les conversations natives Claude et Antigravity, ainsi que d’améliorations de la sélection tactile, de la taille de police et des actions sur les liens dans le terminal mobile.
+- 🔤 Ajout d’un menu contextuel intégré pour régler la police et sa taille directement depuis l’en-tête des panneaux terminal et conversation, simplification de l’en-tête de la barre latérale et du sélecteur d’agent, et affichage fiable des boutons d’action au survol sur les lignes non sélectionnées de la barre latérale sous macOS.
+- 🌐 Amélioration de la réactivité des espaces de travail distants, isolation par fenêtre des boîtes de confirmation de fermeture SSH avec décompte exact des sessions actives et masquage immédiat de la fenêtre, et synchronisation automatique des mots de passe `vela-server` renouvelés après reconnexion du tunnel.
+- ⚡ Chargement paginé non bloquant de l’historique au démarrage afin que les longues conversations s’ouvrent rapidement sans figer l’interface.
+- 🧩 Extension du SDK et de l’API hôte des plugins avec l’import de projets locaux, la recherche et la création de sessions, le formatage pluriel ICU, l’épinglage fiable des onglets de plugin après actualisation, des menus contextuels non tronqués, des titres de plugins localisés sur mobile et la vérification de disponibilité des plugins pour les actions Fichiers et Git d’Assist.
+- 🧭 Application stricte de la désactivation de la revue indépendante dans les workflows Plan/Execute v2 et correction des permissions de fichiers dans les paquets RPM Fedora.
+
 ## v0.3.12 — 2026-12-26
 
 - 🌐 Refonte des espaces de travail distants SSH, URL et Remote sur un même compte avec ports stables, fenêtres SSH et URL natives sur Linux, préférences locales d’apparence et de zoom indépendantes sans relancer l’assistant initial, prise en charge de `ProxyJump` et des directives `Include` récursives de `~/.ssh/config`, rétablissement automatique des redirections de ports et transfert automatique des liens `localhost`, ainsi qu’une boîte de confirmation avant la fermeture d’une fenêtre distante active.

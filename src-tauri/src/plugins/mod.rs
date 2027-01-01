@@ -271,6 +271,23 @@ impl PluginManager {
             .as_deref()
             .map(registry::list_bundled_archives)
             .unwrap_or_default();
+        match registry::reconcile_removed_bundled_plugins(&data_dir, &bundled_archives) {
+            Ok(demoted) if !demoted.is_empty() => {
+                crate::diagnostics::record(
+                    "INFO",
+                    "plugins_bundled_demoted",
+                    json!({ "plugins": demoted }),
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                crate::diagnostics::record(
+                    "WARN",
+                    "plugins_bundled_reconcile_failed",
+                    json!({ "error": err }),
+                );
+            }
+        }
         let reg = match registry::load_registry(&data_dir) {
             Ok(r) => r,
             Err(err) => {
@@ -1602,6 +1619,19 @@ done
         assert!(restored[0].has_bundled);
         assert_eq!(restored[0].version, "1.0.0");
         assert!(pdata.join("state.json").is_file());
+
+        // Removing the bundled archive demotes the orphaned Bundled record to Installed so it can
+        // be disabled or uninstalled cleanly.
+        std::fs::remove_file(bundled_dir.join("rebased.vlxplugin")).unwrap();
+        ctx.plugins().start(ctx.clone());
+        let demoted = ctx.plugins().list();
+        assert_eq!(demoted.len(), 1);
+        assert_eq!(demoted[0].source, PluginSource::Installed);
+        assert!(!demoted[0].builtin);
+        assert!(!demoted[0].has_bundled);
+        ctx.plugins().set_enabled(&ctx, "rebased", false).unwrap();
+        ctx.plugins().uninstall(&ctx, "rebased", false).unwrap();
+        assert!(ctx.plugins().list().is_empty());
 
         let _ = std::fs::remove_dir_all(dir);
     }

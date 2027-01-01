@@ -1,3 +1,15 @@
+## v0.3.13 — 2027-01-01
+
+- ⏪ Zurückspulen von Gesprächen (`/rewind`) sowie Bearbeiten und erneutes Senden für Antigravity-Gespräche (`agy` ab 1.5.28) hinzugefügt, wobei der zurückgespulte Verlauf beim erneuten Öffnen von Tabs sauber erhalten bleibt.
+- 🔕 Eine Stummschalt-Option für Sitzungen in Einzel- und Mehrfachauswahl-Kontextmenüs sowie im mobilen Aktionsmenü hinzugefügt, die Ausstehend-Hinweise, Desktop-Benachrichtigungen und mobile Push-Meldungen dauerhaft über Neustarts hinweg unterdrückt.
+- 🤖 Interaktive Karten für asynchrone Codex-Fragen sowie Unterstützung für das Lesen komprimierter `.jsonl.zst`-Codex-Sitzungsverläufe, Suchdaten und Einstellungen hinzugefügt.
+- 🗂️ Einen „Angesehen“-Filter in der Seitenleiste samt Einstellungsoption zum Ausblenden der Angesehen-Markierung, eine Option beim Löschen von Sitzungen zum gleichzeitigen Archivieren von Codex-Threads oder Löschen nativer Claude- und Antigravity-Gespräche sowie verbesserte Touch-Auswahl, Schriftgrößenanpassung und Link-Aktionen im mobilen Terminal hinzugefügt.
+- 🔤 Ein direktes Popover für Schriftart und Schriftgröße in den Kopfzeilen von Terminal- und Gesprächsbereichen ergänzt, die Seitenleisten-Kopfzeile und Agentenauswahl verschlankt und die zuverlässige Anzeige von Hover-Aktionsschaltflächen bei nicht ausgewählten Zeilen unter macOS korrigiert.
+- 🌐 Remote-Arbeitsbereiche deutlich reaktionsschneller gemacht, SSH-Schließdialoge pro Fenster isoliert samt genauer Zählung laufender Sitzungen und sofortigem Ausblenden des Fensters, und geänderte `vela-server`-Passwörter nach Tunnel-Wiederverbindungen automatisch synchronisiert.
+- ⚡ Startverlauf nicht blockierend seitenweise geladen, sodass umfangreiche Gespräche schnell öffnen, ohne die Oberfläche anzuhalten.
+- 🧩 Plugin-SDK und Host-API um lokalen Projektimport, Sitzungssuche und -erstellung, ICU-Pluralformatierung, zuverlässiges Anheften von Plugin-Tabs beim Neuladen, unbeschnittene Kontextmenüs, lokalisierte mobile Plugin-Titel sowie Verfügbarkeitsprüfungen für Assist-Datei- und Git-Aktionen erweitert.
+- 🧭 Deaktivierte unabhängige Prüfungen in v2-Plan/Execute-Workflows strikt durchgesetzt und Dateiberechtigungen in Fedora-RPM-Paketen korrigiert.
+
 ## v0.3.12 — 2026-12-26
 
 - 🌐 Remote-Arbeitsbereiche über SSH, URL und Remote-Zugriff im selben Konto umfassend überarbeitet: stabile Ports, native SSH- und URL-Fenster unter Linux-Desktop, unabhängige lokale Design- und Zoom-Einstellungen ohne wiederholten Einrichtungsassistenten, Unterstützung für `ProxyJump` sowie rekursive `~/.ssh/config`-`Include`-Direktiven, automatische Wiederherstellung von Portweiterleitungen samt `localhost`-Linkweiterleitung und ein Bestätigungsdialog vor dem Schließen aktiver Remote-Fenster.

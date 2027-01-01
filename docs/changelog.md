@@ -1,11 +1,23 @@
 # Changelog
 
-> Created: 2026-07-09 16:10 · Updated: 2026-12-26
+> Created: 2026-07-09 16:10 · Updated: 2027-01-01
 
 All notable changes to VelaTerm are documented here, newest first.
 v0.1.91 is the first public release; earlier version numbers were internal iterations and are not covered.
 
 ---
+
+## v0.3.13 — 2027-01-01
+
+- ⏪ Added conversation rewind (`/rewind`) and edit-and-resend support for Antigravity conversations (`agy` 1.5.28 and later), preserving rewound history cleanly when reopening tabs.
+- 🔕 Added a session Mute toggle in single- and multi-select context menus and the mobile action sheet to suppress Pending indicators, desktop notifications, and mobile push alerts across restarts.
+- 🤖 Added interactive cards for asynchronous Codex questions and support for reading compressed `.jsonl.zst` Codex session history, search records, and settings.
+- 🗂️ Added a sidebar Viewed filter with a Settings option to hide Viewed indicators, an option when deleting sessions to also archive Codex threads or delete native Claude and Antigravity conversations, and improved mobile terminal touch selection, font sizing, and link actions.
+- 🔤 Added an inline font and font-size popover directly in terminal and conversation pane headers, streamlined the sidebar header and agent picker, and fixed hover action buttons appearing reliably on unselected sidebar rows on macOS.
+- 🌐 Made remote workspaces faster and more responsive, isolated SSH close-confirmation dialogs per window with accurate running-session counts and instant window hiding, and synced updated `vela-server` passwords automatically after tunnel reconnects.
+- ⚡ Loaded startup history in non-blocking pages so large conversations open quickly without stalling the interface.
+- 🧩 Expanded the plugin SDK and host API with local project import, session lookup and creation, ICU plural formatting, reliable plugin tab pinning on page refresh, unclipped context menus, localized mobile plugin titles, and availability checks for Assist file and Git actions.
+- 🧭 Strictly enforced disabled independent review in v2 Plan/Execute workflows and fixed file permissions in Fedora RPM packages.
 
 ## v0.3.12 — 2026-12-26
 

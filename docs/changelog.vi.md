@@ -1,3 +1,15 @@
+## v0.3.13 — 2027-01-01
+
+- ⏪ Bổ sung tua lại cuộc trò chuyện (`/rewind`) cùng tính năng chỉnh sửa và gửi lại cho các cuộc trò chuyện Antigravity (`agy` từ 1.5.28 trở lên), giữ nguyên lịch sử đã tua lại khi mở lại thẻ.
+- 🔕 Thêm tùy chọn tắt tiếng phiên trong menu chuột phải (chọn đơn và chọn nhiều) cũng như bảng thao tác trên di động để ẩn chỉ báo Đang chờ, thông báo máy tính và thông báo đẩy trên điện thoại ngay cả sau khi khởi động lại.
+- 🤖 Bổ sung thẻ tương tác cho các câu hỏi bất đồng bộ của Codex và hỗ trợ đọc lịch sử phiên, dữ liệu tìm kiếm cùng cài đặt Codex được nén ở định dạng `.jsonl.zst`.
+- 🗂️ Bổ sung bộ lọc Đã xem trên thanh bên kèm tùy chọn ẩn chỉ báo Đã xem trong Cài đặt, tùy chọn khi xóa phiên để đồng thời lưu trữ chuỗi Codex hoặc xóa cuộc trò chuyện gốc của Claude và Antigravity, cùng cải tiến chọn văn bản cảm ứng, cỡ chữ và thao tác liên kết trên thiết bị đầu cuối di động.
+- 🔤 Thêm bảng chọn phông chữ và cỡ chữ trực tiếp trên thanh tiêu đề của khung thiết bị đầu cuối và cuộc trò chuyện, tinh gọn phần đầu thanh bên cùng bộ chọn agent, và khắc phục lỗi nút thao tác khi di chuột trên các dòng chưa chọn ở thanh bên trên macOS.
+- 🌐 Nâng cao tốc độ phản hồi của không gian làm việc từ xa, tách biệt hộp thoại xác nhận đóng cửa sổ SSH theo từng cửa sổ với số phiên đang chạy chính xác và ẩn cửa sổ tức thì, đồng thời tự động đồng bộ mật khẩu `vela-server` mới sau khi kết nối lại đường hầm.
+- ⚡ Tải lịch sử khởi động theo từng trang không chặn luồng giúp các cuộc trò chuyện dài mở nhanh mà không làm đơ giao diện.
+- 🧩 Mở rộng SDK và API máy chủ plugin với nhập dự án cục bộ, tra cứu và tạo phiên, định dạng số nhiều ICU, ghim thẻ plugin ổn định khi tải lại trang, menu chuột phải không bị cắt xén, tiêu đề plugin bản địa hóa trên di động và kiểm tra tính khả dụng cho thao tác tệp cùng Git của Assist.
+- 🧭 Thực thi nghiêm ngặt chế độ tắt đánh giá độc lập trong quy trình Plan/Execute v2 và khắc phục quyền tệp trong các gói RPM cho Fedora.
+
 ## v0.3.12 — 2026-12-26
 
 - 🌐 Nâng cấp toàn diện không gian làm việc từ xa qua SSH, URL và Remote cùng tài khoản với cổng cố định, cửa sổ SSH và URL gốc trên Linux máy tính, tùy chọn giao diện và thu phóng cục bộ độc lập không lặp lại trình hướng dẫn ban đầu, hỗ trợ `ProxyJump` và `Include` đệ quy trong `~/.ssh/config`, tự động khôi phục chuyển tiếp cổng cùng chuyển tiếp liên kết `localhost`, và hộp thoại xác nhận trước khi đóng cửa sổ từ xa đang hoạt động.

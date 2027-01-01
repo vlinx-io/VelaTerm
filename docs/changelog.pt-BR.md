@@ -1,3 +1,15 @@
+## v0.3.13 — 2027-01-01
+
+- ⏪ Adicionados o retrocesso de conversa (`/rewind`) e a edição com reenvio para conversas do Antigravity (`agy` 1.5.28 e posteriores), preservando corretamente o histórico ao reabrir abas.
+- 🔕 Adicionada a opção de silenciar sessões nos menus de contexto (seleção única ou múltipla) e na folha de ações móvel para suprimir indicadores Pendente, notificações na área de trabalho e alertas push no celular mesmo após reinicializações.
+- 🤖 Adicionados cartões interativos para perguntas assíncronas do Codex e suporte à leitura de histórico, registros de busca e configurações de sessões do Codex compactados em `.jsonl.zst`.
+- 🗂️ Adicionados o filtro Visualizadas na barra lateral com uma opção em Configurações para ocultar os indicadores de Visualizadas, uma opção ao excluir sessões para também arquivar threads do Codex ou excluir conversas nativas do Claude e do Antigravity, além de melhorias na seleção por toque, ajuste de fonte e ações de links no terminal móvel.
+- 🔤 Adicionado um popover direto de fonte e tamanho de fonte nos cabeçalhos dos painéis de terminal e conversa, simplificados o cabeçalho da barra lateral e o seletor de agentes, e corrigida a exibição confiável dos botões ao passar o cursor em linhas não selecionadas no macOS.
+- 🌐 Tornamos os espaços de trabalho remotos mais rápidos e responsivos, isolamos os diálogos de confirmação de fechamento SSH por janela com contagem precisa de sessões em execução e ocultação imediata da janela, e sincronizamos automaticamente senhas atualizadas do `vela-server` após reconexões de túnel.
+- ⚡ O histórico inicial agora carrega em páginas sem bloqueio, permitindo que conversas longas abram rapidamente sem travar a interface.
+- 🧩 Expandidos o SDK e a API host de plugins com importação local de projetos, consulta e criação de sessões, formatação plural ICU, fixação confiável de abas de plugins ao recarregar a página, menus de contexto sem cortes, títulos localizados de plugins no celular e verificações de disponibilidade para ações de arquivos e Git do Assist.
+- 🧭 Aplicada rigorosamente a desativação da revisão independente nos fluxos Plan/Execute v2 e corrigidas as permissões de arquivos nos pacotes RPM do Fedora.
+
 ## v0.3.12 — 2026-12-26
 
 - 🌐 Reformulados os espaços de trabalho remotos via SSH, URL e acesso Remote na mesma conta com portas estáveis, janelas nativas SSH e URL no Linux desktop, preferências locais de aparência e zoom independentes sem repetir o assistente inicial, suporte a `ProxyJump` e diretivas `Include` recursivas em `~/.ssh/config`, recuperação automática de encaminhamento de portas e encaminhamento automático de links `localhost`, além de diálogo de confirmação antes de fechar janelas remotas ativas.

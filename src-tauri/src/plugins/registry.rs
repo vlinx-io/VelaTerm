@@ -382,6 +382,27 @@ pub fn sync_bundled_plugins(
     Ok(synced)
 }
 
+/// Demote persisted `PluginSource::Bundled` records whose archive is no longer shipped with the
+/// application back to `PluginSource::Installed`, so users can freely disable or uninstall them.
+pub fn reconcile_removed_bundled_plugins(
+    data_dir: &Path,
+    bundled_archives: &BTreeMap<String, PathBuf>,
+) -> Result<Vec<String>, String> {
+    let mut reg = load_registry(data_dir)?;
+    let mut demoted = Vec::new();
+    for (id, rec) in reg.plugins.iter_mut() {
+        if rec.source == PluginSource::Bundled && !bundled_archives.contains_key(id) {
+            rec.source = PluginSource::Installed;
+            rec.bundled_sha256 = None;
+            demoted.push(id.clone());
+        }
+    }
+    if !demoted.is_empty() {
+        save_registry(data_dir, &reg)?;
+    }
+    Ok(demoted)
+}
+
 fn compute_file_sha256(path: &Path) -> Result<String, String> {
     let mut file = File::open(path)
         .map_err(|e| format!("Failed opening bundled plugin {}: {e}", path.display()))?;
