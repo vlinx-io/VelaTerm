@@ -312,6 +312,10 @@ pub fn thread_read_metadata(id: &str, thread_id: &str) -> Value {
     request(id, "thread/read", json!({"threadId":thread_id,"includeTurns":false}))
 }
 
+pub fn thread_set_name(id: &str, thread_id: &str, name: &str) -> Value {
+    request(id, "thread/name/set", json!({"threadId":thread_id,"name":name}))
+}
+
 pub fn thread_rollback(id: &str, thread_id: &str, num_turns: usize) -> Value {
     request(id, "thread/rollback", json!({"threadId":thread_id,"numTurns":num_turns}))
 }

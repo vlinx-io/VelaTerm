@@ -1606,7 +1606,6 @@ impl Drop for SessionEngineGuard<'_> {
 /// All chat-engine sessions, keyed by VelaTerm session id.
 #[derive(Default)]
 pub struct ChatManager {
-    pub(crate) codex_names: Mutex<crate::agent::codex_names::Queue>,
     codex_metadata: Mutex<codex_read_state::MetadataQueue>,
     sessions: Mutex<HashMap<String, Arc<ChatProcess>>>,
     permission_restarts: Mutex<HashSet<String>>,
@@ -1663,10 +1662,26 @@ impl ChatManager {
     }
 
     pub fn refresh_codex_read(&self, app: &AppCtx, session: &str, thread: &str, bin: &str) {
-        if self.sessions.lock().unwrap().get(session).is_some_and(|proc| proc.alive.load(Ordering::Relaxed)) {
-            return;
+        let proc = self.sessions.lock().unwrap().get(session).cloned();
+        if let Some(proc) = proc {
+            if proc.alive.load(Ordering::Relaxed) {
+                if proc.ready.load(Ordering::Relaxed)
+                    && proc.agent_session_id.lock().unwrap().as_deref() == Some(thread)
+                {
+                    codex_read_state::refresh_live(app, &proc, session, thread);
+                }
+                return;
+            }
         }
         codex_read_state::schedule(app, session, thread, bin, None);
+    }
+
+    pub fn rename_codex_thread(&self, app: &AppCtx, session_id: &str, name: &str) {
+        codex_read_state::rename_thread(app, session_id, name);
+    }
+
+    pub fn codex_thread_ready(&self, app: &AppCtx, session_id: &str, thread: &str) {
+        codex_read_state::thread_ready(app, session_id, thread);
     }
     /// Application exit stops every agent this backend owns and releases its conversation lease.
     pub fn shutdown(&self, app: &AppCtx) {
@@ -1695,6 +1710,7 @@ impl ChatManager {
         self.session_starts.lock().unwrap().clear();
         self.permission_restarts.lock().unwrap().clear();
         self.delegated_owners.lock().unwrap().clear();
+        codex_read_state::clear_pending(self);
         self.closing.store(false, Ordering::Relaxed);
     }
 
@@ -6498,6 +6514,10 @@ fn handle_codex_response(
         codex_read_state::response(app, session_id, proc, request_id, &result, error.as_deref());
         return;
     }
+    if kind == Some("thread_name_set") {
+        codex_read_state::name_set_response(app, session_id, proc, request_id, error.as_deref());
+        return;
+    }
     if auth::response(app, session_id, proc, kind, request_id, &result, error.as_deref()) { return; }
     let sent_mode = proc.codex_permission_state.lock().unwrap().requests.remove(request_id);
     if let Some(waiter) = proc.waiters.lock().unwrap().remove(request_id) {
@@ -6698,7 +6718,7 @@ fn handle_codex_response(
             if !verify_native_identity(app,session_id,proc,&thread_id) { return; }
             remember_codex_thread(app, session_id, proc, &thread_id, model, effort);
             if kind != Some("thread_start") {
-                codex_read_state::load(proc, &thread_id);
+                codex_read_state::load(app, proc, session_id, &thread_id);
             }
             proc.ready.store(true, Ordering::Relaxed);
             start_waiting_message(app, session_id, proc);
@@ -6767,6 +6787,7 @@ fn remember_codex_thread(
     if changed {
         app.emit(crate::host::TREE_CHANGED, ());
     }
+    app.chat().codex_thread_ready(app, session_id, thread_id);
     emit(
         app,
         session_id,
@@ -7087,9 +7108,6 @@ fn handle_codex_notification(
         }
         "turn/started" => {
             if let Some(id) = params.pointer("/turn/id").and_then(Value::as_str) {
-                if let Some(thread) = params["threadId"].as_str() {
-                    crate::agent::codex_names::started(app, session_id, thread);
-                }
                 *proc.current_turn.lock().unwrap() = Some(id.to_string());
                 for row_id in proc.pending_user_rows.lock().unwrap().drain(..) {
                     proc.user_targets.lock().unwrap().entry(row_id).or_insert(

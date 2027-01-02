@@ -56,7 +56,6 @@ pub mod resume;
 pub mod session_env;
 pub mod session_settings;
 pub mod session_query;
-pub(crate) mod codex_names;
 pub mod session_title;
 pub mod translation;
 pub mod server;

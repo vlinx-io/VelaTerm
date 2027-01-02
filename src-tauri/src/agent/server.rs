@@ -329,7 +329,7 @@ fn serve_loop(server: tiny_http::Server, app: AppCtx, token: String) {
             // `verified` reports whether the ID belongs to the session's own foreground conversation;
             // Codex notify callbacks from internal helper threads fail that check and neither replace
             // the stored anchor nor name the session.
-            let (changed, verified) = {
+            let (changed, verified, codex_ready) = {
                 let db = app_for_db.db();
                 let Ok(conn) = db.conn.lock() else {
                     return false;
@@ -360,8 +360,8 @@ fn serve_loop(server: tiny_http::Server, app: AppCtx, token: String) {
                                 &sid,
                                 &agent_session_id,
                             ) {
-                                Ok(outcome) => (outcome.changed, outcome.verified),
-                                Err(_) => (false, false),
+                                Ok(outcome) => (outcome.changed, outcome.verified, outcome.verified),
+                                Err(_) => (false, false, false),
                             }
                         } else {
                             (
@@ -373,16 +373,20 @@ fn serve_loop(server: tiny_http::Server, app: AppCtx, token: String) {
                                 )
                                 .unwrap_or(false),
                                 true,
+                                false,
                             )
                         }
                     }
-                    _ => (false, false),
+                    _ => (false, false, false),
                 }
             };
             // Broadcast a tree reload only on first capture or value change. agentSessionId controls
             // frontend Fork/export availability, so every client needs the updated session data.
             if changed {
                 app_for_db.emit(crate::host::TREE_CHANGED, ());
+            }
+            if codex_ready {
+                app_for_db.chat().codex_thread_ready(&app_for_db, &sid, &agent_session_id);
             }
             verified
         }),
@@ -432,8 +436,12 @@ pub(crate) fn try_auto_rename(app: &AppCtx, sid: &str, prompt: &str) -> bool {
         }
         match crate::db::repo::get_session_name(&conn, sid) {
             Ok(Some(name)) if is_auto_name(&name) => {
-                crate::db::repo::rename_node(&conn, crate::models::NodeKind::Session, sid, &title)
-                    .is_ok()
+                let ok = crate::db::repo::rename_node(&conn, crate::models::NodeKind::Session, sid, &title)
+                    .is_ok();
+                if ok {
+                    remember_adopted_title(&conn, sid, Some(&title));
+                }
+                ok
             }
             _ => false,
         }
@@ -445,7 +453,7 @@ pub(crate) fn try_auto_rename(app: &AppCtx, sid: &str, prompt: &str) -> bool {
 }
 
 /// Longest title an agent may name a session with, matching the AI title limit.
-const AGENT_TITLE_CHARS: usize = 80;
+pub(in crate::agent) const AGENT_TITLE_CHARS: usize = 80;
 
 /// Setting holding, by session id, the agent-written title this app last adopted.
 ///
@@ -457,7 +465,7 @@ const AGENT_TITLES_SETTING: &str = "session.agentTitle";
 /// How many adopted titles are kept; entries belong to old sessions that will never claim them again.
 const AGENT_TITLES_LIMIT: usize = 512;
 
-pub(super) fn adopted_titles(conn: &rusqlite::Connection) -> HashMap<String, String> {
+pub(in crate::agent) fn adopted_titles(conn: &rusqlite::Connection) -> HashMap<String, String> {
     crate::db::repo::get_app_settings(conn).ok()
         .and_then(|settings| settings.get(AGENT_TITLES_SETTING).cloned())
         .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -465,7 +473,7 @@ pub(super) fn adopted_titles(conn: &rusqlite::Connection) -> HashMap<String, Str
 }
 
 /// Remember, or with `None` forget, the agent title this app adopted for a session.
-pub(super) fn remember_adopted_title(conn: &rusqlite::Connection, sid: &str, title: Option<&str>) {
+pub(in crate::agent) fn remember_adopted_title(conn: &rusqlite::Connection, sid: &str, title: Option<&str>) {
     let mut titles = adopted_titles(conn);
     match title {
         Some(title) => { titles.insert(sid.to_string(), title.to_string()); }
@@ -2838,7 +2846,7 @@ pub(crate) fn split_http_url(url: &str) -> Option<(String, u16, String)> {
 mod reference_tests;
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::agent) mod tests {
     use super::*;
 
     #[test]

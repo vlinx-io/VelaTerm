@@ -476,7 +476,7 @@ fn generate_and_save(app: &AppCtx, id: &str, agent: Option<SessionKind>, model: 
     let title = title?;
     let saving = Instant::now();
     task.save(app, &session, &title)?;
-    crate::agent::codex_names::renamed(app, id, &title);
+    app.chat().rename_codex_thread(app, id, &title);
     audit(id, "save", "program", "success", 1, 1, saving.elapsed().as_millis() as u64);
     app.emit(TREE_CHANGED, ());
     Ok(GeneratedTitle { title, agent: kind })
@@ -994,7 +994,7 @@ fn parse_title(text: &str) -> Result<String, String> {
 }
 
 /// Shared rule for a trimmed session title, whether generated here or supplied through `vspawn --title`.
-pub(super) fn is_valid_title(title: &str) -> bool {
+pub(in crate::agent) fn is_valid_title(title: &str) -> bool {
     !title.is_empty() && title.chars().count() <= MAX_TITLE_CHARS && !title.chars().any(char::is_control)
 }
 

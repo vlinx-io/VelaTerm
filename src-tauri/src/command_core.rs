@@ -436,7 +436,7 @@ pub fn rename_node(ctx: &AppCtx, kind: NodeKind, id: &str, name: &str) -> Result
     // The person chose this name; stop an agent-written title from replacing it later.
     if matches!(kind, NodeKind::Session) {
         crate::agent::server::forget_adopted_title(ctx, id);
-        crate::agent::codex_names::renamed(ctx, id, name.trim());
+        ctx.chat().rename_codex_thread(ctx, id, name.trim());
     }
     ctx.emit(TREE_CHANGED, ());
     Ok(())
@@ -2711,11 +2711,14 @@ pub fn chat_attach(ctx: &AppCtx, session_id: &str) -> Result<(), String> {
         repo::get_session(&conn, session_id).ok().flatten()
     };
     if let Some(session) = session {
-        crate::agent::codex_names::attached(ctx, &session);
         if session.kind == SessionKind::Codex {
-            if let Some(thread) = session.agent_session_id.as_deref() {
-                let bin = crate::agent::executable::for_session(ctx, &session);
-                ctx.chat().refresh_codex_read(ctx, session_id, thread, &bin);
+            let fork_pending = repo::get_fork_pending(&ctx.db().conn.lock().unwrap(), session_id)
+                .unwrap_or(true);
+            if !fork_pending {
+                if let Some(thread) = session.agent_session_id.as_deref().filter(|id| !id.is_empty()) {
+                    let bin = crate::agent::executable::for_session(ctx, &session);
+                    ctx.chat().refresh_codex_read(ctx, session_id, thread, &bin);
+                }
             }
         }
         if session.kind == SessionKind::Antigravity {
