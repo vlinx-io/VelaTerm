@@ -109,9 +109,15 @@ it("uses shadcn Button and Input primitives for top action bar and manual path c
   expect(cancelBtn.getAttribute("data-variant")).toBe("outline");
 });
 
-it("uses shadcn Button variants for plugin card and uninstall confirmation buttons", async () => {
+it("opens a modal confirmation dialog above SettingsModal instead of rendering inline", async () => {
   state.plugins = [samplePlugin];
-  render(<PluginsPanel />);
+  state.uninstall.mockResolvedValue({ ok: true });
+  const parentKeyDown = vi.fn();
+  const { container } = render(
+    <div onKeyDown={parentKeyDown}>
+      <PluginsPanel />
+    </div>,
+  );
 
   const disableBtn = await screen.findByRole("button", { name: "Disable" });
   const reloadBtn = screen.getByRole("button", { name: "Reload" });
@@ -124,14 +130,51 @@ it("uses shadcn Button variants for plugin card and uninstall confirmation butto
 
   fireEvent.click(uninstallBtn);
 
-  const uninstallButtons = screen.getAllByRole("button", { name: "Uninstall" });
-  const confirmUninstallBtn = uninstallButtons[uninstallButtons.length - 1];
-  const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+  const dialog = screen.getByRole("dialog");
+  expect(container.contains(dialog)).toBe(false);
+  expect(dialog.className).toContain("z-[1201]");
+  expect(document.querySelector('[data-slot="dialog-overlay"]')?.className).toContain("z-[1200]");
+
+  const confirmUninstallBtn = within(dialog).getByRole("button", { name: "Uninstall" });
+  const cancelBtn = within(dialog).getByRole("button", { name: "Cancel" });
 
   expect(confirmUninstallBtn.getAttribute("data-slot")).toBe("button");
   expect(confirmUninstallBtn.getAttribute("data-variant")).toBe("destructive");
   expect(cancelBtn.getAttribute("data-slot")).toBe("button");
   expect(cancelBtn.getAttribute("data-variant")).toBe("outline");
+
+  // Pressing Escape inside the dialog must not bubble to an enclosing modal (SettingsModal).
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(parentKeyDown).not.toHaveBeenCalled();
+  await vi.waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // Reopen, toggle removeData, and confirm uninstall.
+  fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
+  const reopened = screen.getByRole("dialog");
+  fireEvent.click(within(reopened).getByRole("checkbox"));
+  fireEvent.click(within(reopened).getByRole("button", { name: "Uninstall" }));
+
+  await vi.waitFor(() => {
+    expect(state.uninstall).toHaveBeenCalledWith("demo.plugin", true);
+    expect(state.refresh).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+it("keeps the uninstall dialog open and shows the error when uninstall fails", async () => {
+  state.plugins = [samplePlugin];
+  state.uninstall.mockRejectedValue(new Error("permission denied"));
+  render(<PluginsPanel />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Uninstall" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Uninstall" }));
+
+  await vi.waitFor(() => {
+    expect(within(screen.getByRole("dialog")).getByText("permission denied")).toBeTruthy();
+  });
 });
 
 it("displays bundled built-in plugins with a Built-in badge and hides disable/uninstall and per-card Link Dev controls by default", async () => {

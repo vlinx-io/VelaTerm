@@ -1,13 +1,21 @@
 //! Settings > Plugins panel: install from archive, link local dev directory, enable/disable,
 //! hot-reload, and uninstall external plugins.
 
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import Icons from "../../components/Icons";
 import { Alert } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
 import { Checkbox } from "../../components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { useT } from "../../i18n";
 import {
@@ -48,6 +56,8 @@ export function PluginsPanel({
   const archiveFileRef = useRef<HTMLInputElement | null>(null);
   const [confirmUninstall, setConfirmUninstall] = useState<PluginSummary | null>(null);
   const [removeData, setRemoveData] = useState(false);
+  const [uninstallError, setUninstallError] = useState<string | null>(null);
+  const removeDataId = useId();
   const [canManage, setCanManage] = useState(!env.isBrowser || env.isElectron);
   const isLocalDesktop = env.isTauri || env.isElectron;
 
@@ -65,6 +75,23 @@ export function PluginsPanel({
       await refreshPlugins();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmUninstall = async () => {
+    if (!confirmUninstall || busyId !== null) return;
+    const target = confirmUninstall;
+    setBusyId(target.id);
+    setError(null);
+    setUninstallError(null);
+    try {
+      await pluginUninstall(target.id, removeData);
+      await refreshPlugins();
+      setConfirmUninstall(null);
+    } catch (e) {
+      setUninstallError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusyId(null);
     }
@@ -418,6 +445,7 @@ export function PluginsPanel({
                         onClick={() => {
                           setConfirmUninstall(p);
                           setRemoveData(false);
+                          setUninstallError(null);
                         }}
                       >
                         {t("plugins.uninstall")}
@@ -431,38 +459,88 @@ export function PluginsPanel({
         </div>
       )}
 
-      {confirmUninstall && (
-        <Alert variant="destructive" className="flex-col gap-2.5">
-          <span className="text-ui-sm font-semibold text-foreground">
-            {t("plugins.uninstallConfirm", confirmUninstall.name)}
-          </span>
-          <label className="flex cursor-pointer select-none items-center gap-2 text-ui-sm text-muted-foreground">
-            <Checkbox
-              checked={removeData}
-              onCheckedChange={(checked) => setRemoveData(checked === true)}
-            />
-            {t("plugins.removeData")}
-          </label>
-          <div className="flex gap-1.5">
-            <Button
-              type="button"
-              variant="destructive"
-              size="xs"
-              disabled={busyId !== null}
-              onClick={async () => {
-                const target = confirmUninstall;
-                setConfirmUninstall(null);
-                await runAction(target.id, () => pluginUninstall(target.id, removeData));
-              }}
+      <Dialog
+        open={confirmUninstall !== null}
+        onOpenChange={(open) => {
+          if (!open && busyId === null) {
+            setConfirmUninstall(null);
+            setUninstallError(null);
+          }
+        }}
+      >
+        {confirmUninstall && (
+          <DialogContent
+            showCloseButton={false}
+            overlayClassName="z-[1200]"
+            className="z-[1201] max-w-[min(420px,calc(100vw-32px))]"
+            {...(confirmUninstall.path ? {} : { "aria-describedby": undefined })}
+            onEscapeKeyDown={(e) => {
+              if (busyId !== null) e.preventDefault();
+            }}
+            onPointerDownOutside={(e) => {
+              if (busyId !== null) e.preventDefault();
+            }}
+            onKeyDown={(e) => {
+              // Keep Escape scoped to this dialog so the underlying SettingsModal stays open.
+              if (e.key === "Escape") e.stopPropagation();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>
+                {t("plugins.uninstallConfirm", confirmUninstall.name)}
+              </DialogTitle>
+              {confirmUninstall.path && (
+                <DialogDescription className="break-all font-[family-name:var(--font-mono)] text-ui-xs">
+                  {confirmUninstall.path}
+                </DialogDescription>
+              )}
+            </DialogHeader>
+
+            <label
+              htmlFor={removeDataId}
+              className="flex cursor-pointer select-none items-center gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-ui-sm text-foreground"
             >
-              {t("plugins.uninstall")}
-            </Button>
-            <Button type="button" variant="outline" size="xs" onClick={() => setConfirmUninstall(null)}>
-              {t("common.cancel")}
-            </Button>
-          </div>
-        </Alert>
-      )}
+              <Checkbox
+                id={removeDataId}
+                checked={removeData}
+                disabled={busyId !== null}
+                onCheckedChange={(checked) => setRemoveData(checked === true)}
+              />
+              <span>{t("plugins.removeData")}</span>
+            </label>
+
+            {uninstallError && (
+              <Alert variant="destructive" className="break-words py-2 text-ui-sm">
+                {uninstallError}
+              </Alert>
+            )}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busyId !== null}
+                onClick={() => {
+                  setConfirmUninstall(null);
+                  setUninstallError(null);
+                }}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={busyId !== null}
+                onClick={() => void handleConfirmUninstall()}
+              >
+                {t("plugins.uninstall")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }

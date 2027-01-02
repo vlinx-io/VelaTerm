@@ -31,16 +31,17 @@ export interface DialogContentProps
   extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
   showCloseButton?: boolean;
   closeLabel?: string;
+  overlayClassName?: string;
 }
 
 const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, showCloseButton = true, closeLabel = "Close", ...props }, ref) => {
+>(({ className, children, showCloseButton = true, closeLabel = "Close", overlayClassName, ...props }, ref) => {
   useSuspendNativeViews(true);
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Content
         ref={ref}
         data-slot="dialog-content"
