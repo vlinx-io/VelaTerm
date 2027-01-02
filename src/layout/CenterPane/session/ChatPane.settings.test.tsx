@@ -9,6 +9,10 @@ import type { SessionPermissionState } from "../../../hooks/useSessionPermission
 import type { PermissionAnswer } from "./permissionCards";
 import type { ReactNode } from "react";
 
+vi.mock("../../../hooks/shortcutRegistry", async (original) => ({
+  ...await original<typeof import("../../../hooks/shortcutRegistry")>(), IS_MAC: true,
+}));
+
 vi.mock("../../../ipc/transport", async (original) => ({
   ...await original<typeof import("../../../ipc/transport")>(), invoke: vi.fn(), listen: vi.fn(), onTransportDisconnect: vi.fn(), onTransportReconnect: vi.fn(),
 }));
@@ -541,6 +545,34 @@ function mockOutgoingTranslation(pending: TranslationSession["pending"] = []) {
     return previous(command, args);
   });
 }
+
+it("routes plain-text macOS undo and redo to native editing history", async () => {
+  const { container } = await mountPane();
+  const input = container.querySelector<HTMLTextAreaElement>(".sv-box textarea")!;
+  const execute = vi.fn(() => true);
+  const previous = Object.getOwnPropertyDescriptor(document, "execCommand");
+  Object.defineProperty(document, "execCommand", { configurable: true, value: execute });
+  try {
+    input.focus();
+    expect(fireEvent.keyDown(input, { key: "z", metaKey: true })).toBe(false);
+    expect(execute).toHaveBeenLastCalledWith("undo");
+    expect(fireEvent.keyDown(input, { key: "Z", metaKey: true, shiftKey: true })).toBe(false);
+    expect(execute).toHaveBeenLastCalledWith("redo");
+    execute.mockClear();
+    fireEvent.keyDown(input, { key: "z", metaKey: true, isComposing: true });
+    fireEvent.keyDown(input, { key: "z", metaKey: true, keyCode: 229 });
+    fireEvent.keyDown(input, { key: "z", metaKey: true, altKey: true });
+    fireEvent.keyDown(input, { key: "z", ctrlKey: true });
+    expect(execute).not.toHaveBeenCalled();
+    toggleMarkdown(container);
+    const editor = container.querySelector<HTMLElement>(".cm-content")!;
+    fireEvent.keyDown(editor, { key: "z", metaKey: true });
+    expect(execute).not.toHaveBeenCalled();
+  } finally {
+    if (previous) Object.defineProperty(document, "execCommand", previous);
+    else Reflect.deleteProperty(document, "execCommand");
+  }
+});
 
 it("sends the first translated Claude message without waiting for its native session event", async () => {
   snapshotOverrides = { running: false };

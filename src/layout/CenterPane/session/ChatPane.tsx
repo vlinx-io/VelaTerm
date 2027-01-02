@@ -3325,6 +3325,16 @@ export function ChatPane({
       placeCaret.current = suggestedPrompt.length;
       return;
     }
+    // macOS has no native Undo menu accelerator: explicitly invoke WebKit's textarea history.
+    // CodeMirror handles these chords itself through its history keymap.
+    if (IS_MAC && inputRef.current && !markdownRef.current &&
+        e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "z" &&
+        !clientCommandRunning) {
+      e.preventDefault();
+      e.stopPropagation();
+      document.execCommand(e.shiftKey ? "redo" : "undo");
+      return;
+    }
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
         !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       // An open list takes the arrows; input history waits until it is closed.
