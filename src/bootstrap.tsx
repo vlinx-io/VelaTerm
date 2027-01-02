@@ -23,6 +23,7 @@ import { RemoteCloseModal } from "./remote/RemoteCloseModal";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { isDeferredResizeNotification } from "./platform/resizeObserverError";
 import { installTauriLinkHandler } from "./platform/tauriLinkHandler";
+import { installMacTextUndoGuard } from "./platform/macTextUndoGuard";
 import { installWebkitArrowInputGuard } from "./platform/webkitArrowInputGuard";
 import { platform } from "./platform";
 import { applyStoredUiZoom } from "./platform/uiZoom";
@@ -39,10 +40,14 @@ const removeTauriLinkHandler = installTauriLinkHandler((url) => platform.opener.
 // Guard every input, textarea, and contenteditable field against WKWebView inserting U+001C–U+001F
 // control characters when an arrow key is pressed at an input boundary.
 const removeWebkitArrowInputGuard = installWebkitArrowInputGuard();
+// Route macOS Cmd+Z / Cmd+Shift+Z on plain `<input>` and `<textarea>` controls to native editing
+// history (AppKit's Undo/Redo menu accelerators are omitted so JS editors receive the chords).
+const removeMacTextUndoGuard = installMacTextUndoGuard();
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     removeTauriLinkHandler();
     removeWebkitArrowInputGuard();
+    removeMacTextUndoGuard();
   });
 }
 
