@@ -27,21 +27,18 @@ import { useSessionMenu } from "../sessionMenu";
 import { MemoryIcon } from "../Memory/MemoryIcon";
 import { MemoryTab, type MemoryTabDescriptor } from "../Memory/MemoryTab";
 import { SchedulerTab, type SchedulerTabDescriptor } from "../Scheduler/SchedulerTab";
-import {
-  openTabKey,
-  parseTabKey,
-  pluginTabKey,
-  reorderUnifiedTab,
-  useUnifiedTabOrder,
-} from "./tabOrder";
-import { useLoadedPlugin, usePlugins, usePluginTabs } from "../../plugins/host";
-import { readPluginRoute, usePluginLocation } from "../../plugins/navigation";
-import { PluginIcon, PluginTab, type PluginTabDescriptor } from "../../plugins/PluginViews";
+import { pluginReload } from "../../ipc/plugins";
+import { useLoadedPlugin, usePlugins } from "../../plugins/host";
+import { pluginUrl, usePluginLocation } from "../../plugins/navigation";
+import { PluginIcon, resolvePluginTabLabel } from "../../plugins/PluginViews";
+import type { PluginTab as StorePluginTab } from "../../store/termStore";
 import { SessionKindIcon } from "../sessionViewers/sessionMeta";
 import { taskUrl } from "./session/taskNavigation";
 import { newSessionUrl, openNewSessionHere } from "../NewSession/navigation";
 import { memoryNavigate } from "../Memory/navigation";
 import { taskIcon } from "./session/taskMeta";
+
+const EMPTY_PLUGIN_TABS: Record<string, StorePluginTab> = {};
 
 /** Close any tab, routing dirty documents through their three-choice confirmation and closing others directly. */
 function closeAnyTab(tabId: string) {
@@ -86,11 +83,7 @@ const TAB_DRAG_MIME = "application/x-vlx-tab";
 export function TabBar() {
   const t = useT();
   const plugins = usePlugins();
-  const pluginTabs = usePluginTabs();
   const pluginSearch = usePluginLocation();
-  const activePluginRoute = readPluginRoute(pluginSearch);
-  const activePluginRuntime = useLoadedPlugin(activePluginRoute?.pluginId ?? null);
-  const unifiedOrder = useUnifiedTabOrder();
   const shortcutOverrides = useTermStore((s) => s.shortcutOverrides);
   const tabRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -116,7 +109,9 @@ export function TabBar() {
   const browserTabs = useTermStore((s) => s.browserTabs);
   const taskTabs = useTermStore((s) => s.taskTabs);
   const newSessionTabs = useTermStore((s) => s.newSessionTabs);
+  const pluginTabs = useTermStore((s) => s.pluginTabs) ?? EMPTY_PLUGIN_TABS;
   const setActiveTab = useTermStore((s) => s.setActiveTab);
+  const reorderTab = useTermStore((s) => s.reorderTab);
   const closeTab = useTermStore((s) => s.closeTab);
   const requestCloseDocTab = useTermStore((s) => s.requestCloseDocTab);
   const refreshDocTab = useTermStore((s) => s.refreshDocTab);
@@ -125,17 +120,13 @@ export function TabBar() {
   const moveTabToBackground = useTermStore((s) => s.moveTabToBackground);
   const renameScratch = useTermStore((s) => s.renameScratch);
 
-  const pluginTabsByKey = new Map(
-    pluginTabs.map((entry) => [pluginTabKey(entry.pluginId, entry.tab.id), entry]),
-  );
-  const orderedKeys = isShareSurface
-    ? unifiedOrder.filter((key) => parseTabKey(key)?.kind === "open")
-    : unifiedOrder;
-  const closeTabByKey = (key: string) => {
-    const parsed = parseTabKey(key);
-    if (!parsed) return;
-    if (parsed.kind === "plugin") pluginTabsByKey.get(key)?.tab.onClose();
-    else closeAnyTab(parsed.id);
+  const activePluginTab = activeTabId ? pluginTabs[activeTabId] ?? null : null;
+  const activePluginRuntime = useLoadedPlugin(activePluginTab?.pluginId ?? null);
+  const orderedTabIds = isShareSurface
+    ? openTabs.filter((tabId) => !pluginTabs[tabId])
+    : openTabs;
+  const closeTabById = (tabId: string) => {
+    closeAnyTab(tabId);
   };
 
   // Shared session operations, temporary-session actions, shell switching, and supporting dialogs.
@@ -147,10 +138,9 @@ export function TabBar() {
   const [tabListIdx, setTabListIdx] = useState(0);
   const [extraMemoryTab, setExtraMemoryTab] = useState<MemoryTabDescriptor | null>(null);
   const [extraSchedulerTab, setExtraSchedulerTab] = useState<SchedulerTabDescriptor | null>(null);
-  const [extraPluginTab, setExtraPluginTab] = useState<PluginTabDescriptor | null>(null);
 
   // Tab context menu assembled by tab type during rendering.
-  const [menu, setMenu] = useState<{ x: number; y: number; tabKey: string } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
 
   // Temporary terminals have no Edit Session dialog, so their context-menu Rename action edits the tab title
   // in place and persists it through the existing frontend-layout path.
@@ -168,7 +158,7 @@ export function TabBar() {
 
   // HTML5 tab reordering, matching ProjectTree. A custom dataTransfer type is visible during dragover even
   // when data is not, preventing text/plain ProjectTree session drags from crossing into the tab bar.
-  const [dragTabKey, setDragTabKey] = useState<string | null>(null);
+  const [dragTabId, setDragTabId] = useState<string | null>(null);
   // Draw a vertical insertion marker before or after the target tab.
   const [dropMark, setDropMark] = useState<{ key: string; side: "before" | "after" } | null>(null);
 
@@ -178,17 +168,17 @@ export function TabBar() {
     return e.clientX < r.left + r.width / 2 ? "before" : "after";
   };
   const clearDrag = () => {
-    setDragTabKey(null);
+    setDragTabId(null);
     setDropMark(null);
   };
 
-  /** Drag properties shared by all tab types (regular and Explorer) and attached to their root div. */
-  const dragProps = (tabKey: string) => ({
-    draggable: renamingTabId !== parseTabKey(tabKey)?.id,
+  /** Drag properties shared by all tab types (regular and plugin) and attached to their root div. */
+  const dragProps = (tabId: string) => ({
+    draggable: renamingTabId !== tabId,
     onDragStart: (e: React.DragEvent) => {
-      e.dataTransfer.setData(TAB_DRAG_MIME, tabKey);
+      e.dataTransfer.setData(TAB_DRAG_MIME, tabId);
       e.dataTransfer.effectAllowed = "move";
-      setDragTabKey(tabKey);
+      setDragTabId(tabId);
       // Dragging suppresses mousemove, so dismiss the tooltip and pending timer as drag begins.
       onTabLeave();
     },
@@ -197,55 +187,55 @@ export function TabBar() {
       e.preventDefault();
       e.stopPropagation(); // Container drops on empty space move to the end.
       e.dataTransfer.dropEffect = "move";
-      if (tabKey === dragTabKey) return setDropMark(null); // No marker over the dragged tab itself.
+      if (tabId === dragTabId) return setDropMark(null); // No marker over the dragged tab itself.
       const side = calcSide(e);
-      setDropMark((m) => (m?.key === tabKey && m.side === side ? m : { key: tabKey, side }));
+      setDropMark((m) => (m?.key === tabId && m.side === side ? m : { key: tabId, side }));
     },
-    onDragLeave: () => setDropMark((m) => (m?.key === tabKey ? null : m)),
+    onDragLeave: () => setDropMark((m) => (m?.key === tabId ? null : m)),
     onDrop: (e: React.DragEvent) => {
       if (!isTabDrag(e)) return;
       e.preventDefault();
       e.stopPropagation();
       const from = e.dataTransfer.getData(TAB_DRAG_MIME);
-      if (from) reorderUnifiedTab(from, tabKey, calcSide(e));
+      if (from) reorderTab(from, tabId, calcSide(e));
       clearDrag();
     },
     onDragEnd: clearDrag, // Release and Escape cancellation share cleanup.
   });
 
   /** Tab classes for active state, dragging opacity, and insertion marker. */
-  const tabClass = (tabKey: string, isActive: boolean, extra = "") =>
+  const tabClass = (tabId: string, isActive: boolean, extra = "") =>
     "tab" +
     (extra ? ` ${extra}` : "") +
     (isActive ? " on" : "") +
-    (dragTabKey === tabKey ? " dragging" : "") +
-    (dropMark?.key === tabKey ? ` drop-${dropMark.side}` : "");
+    (dragTabId === tabId ? " dragging" : "") +
+    (dropMark?.key === tabId ? ` drop-${dropMark.side}` : "");
 
   // Dropping on tab-bar whitespace, including the action area, moves the tab to the end.
-  const lastTabKey = orderedKeys[orderedKeys.length - 1];
+  const lastTabId = orderedTabIds[orderedTabIds.length - 1];
   const onBarDragOver = (e: React.DragEvent) => {
     if (!isTabDrag(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
-    if (!lastTabKey || lastTabKey === dragTabKey) return setDropMark(null);
-    setDropMark((m) => (m?.key === lastTabKey && m.side === "after" ? m : { key: lastTabKey, side: "after" }));
+    if (!lastTabId || lastTabId === dragTabId) return setDropMark(null);
+    setDropMark((m) => (m?.key === lastTabId && m.side === "after" ? m : { key: lastTabId, side: "after" }));
   };
   const onBarDrop = (e: React.DragEvent) => {
     if (!isTabDrag(e)) return;
     e.preventDefault();
     const from = e.dataTransfer.getData(TAB_DRAG_MIME);
-    if (from && lastTabKey) reorderUnifiedTab(from, lastTabKey, "after");
+    if (from && lastTabId) reorderTab(from, lastTabId, "after");
     clearDrag();
   };
 
-  const openTabMenu = (e: React.MouseEvent, tabKey: string) => {
+  const openTabMenu = (e: React.MouseEvent, tabId: string) => {
     e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY, tabKey });
+    setMenu({ x: e.clientX, y: e.clientY, tabId });
   };
 
   // Tab armed by a middle-button press, cleared once the pointer leaves the bar so a press that started
   // outside, or one the user dragged away from, cannot close anything.
-  const midPressTabKey = useRef<string | null>(null);
+  const midPressTabId = useRef<string | null>(null);
 
   /** Middle-click closes a tab, matching browser tab strips, and is attached to every tab root.
    * Pressing does not close: the button must go down and come back up on the same tab, so dragging off
@@ -253,20 +243,19 @@ export function TabBar() {
    * we never want here — autoscroll on Chromium, primary-selection paste on WebKitGTK, which would otherwise
    * drop text into the scratch-terminal rename field. Down/up rather than auxclick: WKWebView gained that
    * event only in a later Safari than the macOS floor Tauri builds against. */
-  const middleCloseProps = (tabKey: string) => ({
+  const middleCloseProps = (tabId: string) => ({
     onMouseDown: (e: React.MouseEvent) => {
       if (e.button !== 1) return;
       e.preventDefault();
-      midPressTabKey.current = tabKey;
+      midPressTabId.current = tabId;
     },
     onMouseUp: (e: React.MouseEvent) => {
       if (e.button !== 1) return;
-      const armed = midPressTabKey.current === tabKey;
-      midPressTabKey.current = null;
-      const parsed = parseTabKey(tabKey);
+      const armed = midPressTabId.current === tabId;
+      midPressTabId.current = null;
       // An in-place rename keeps the tab open; the press existed only to swallow the paste.
-      if (!armed || (parsed?.kind === "open" && renamingTabId === parsed.id)) return;
-      closeTabByKey(tabKey);
+      if (!armed || renamingTabId === tabId) return;
+      closeTabById(tabId);
     },
   });
 
@@ -361,12 +350,12 @@ export function TabBar() {
     return parts.join(" › ");
   };
 
-  const activePluginTab = pluginTabs.find((entry) => entry.tab.active);
-  const activeVisualKey = activeTabId
-    ? openTabKey(activeTabId)
-    : activePluginTab
-      ? pluginTabKey(activePluginTab.pluginId, activePluginTab.tab.id)
-      : null;
+  const overlayTabActive = Boolean(extraMemoryTab?.active || extraSchedulerTab?.active);
+  const activeVisualKey = extraMemoryTab?.active
+    ? "memory:open"
+    : extraSchedulerTab?.active
+      ? "scheduler:open"
+      : activeTabId;
   useEffect(() => {
     if (activeVisualKey) {
       tabRefs.current[activeVisualKey]?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
@@ -531,44 +520,51 @@ export function TabBar() {
     onClose: () => void;
   }
   const hasAnyOpenTab =
-    orderedKeys.length > 0 || extraMemoryTab !== null || extraSchedulerTab !== null || extraPluginTab !== null;
-  const overlayTabActive = Boolean(extraMemoryTab?.active || extraSchedulerTab?.active || extraPluginTab?.active);
+    orderedTabIds.length > 0 || extraMemoryTab !== null || extraSchedulerTab !== null;
 
   const buildOpenTabItems = (): OpenTabItem[] => {
     const items: OpenTabItem[] = [];
-    for (const tabKey of orderedKeys) {
-      const parsed = parseTabKey(tabKey);
-      if (!parsed) continue;
-      if (parsed.kind === "plugin") {
-        const entry = pluginTabsByKey.get(tabKey);
-        if (!entry) continue;
-        const { pluginId, tab } = entry;
-        const pluginMeta = plugins.find((p) => p.id === pluginId) ?? null;
+    for (const tabId of orderedTabIds) {
+      const isRegularActive = !overlayTabActive && tabId === activeTabId;
+      const pTab = pluginTabs[tabId];
+      if (pTab) {
+        const pluginMeta = plugins.find((p) => p.id === pTab.pluginId) ?? null;
+        const label = resolvePluginTabLabel(pluginMeta, pTab, isRegularActive ? pluginSearch : null);
         items.push({
-          key: tabKey,
-          label: tab.label,
-          subtitle: tab.tooltip && tab.tooltip !== tab.label ? tab.tooltip : undefined,
-          active: tab.active,
+          key: tabId,
+          label,
+          subtitle: pTab.tooltip && pTab.tooltip !== label ? pTab.tooltip : undefined,
+          active: isRegularActive,
           icon:
-            tab.icon === "folder" ? (
+            pTab.icon === "folder" ? (
               <Icons.folder size={16} />
-            ) : tab.icon === "trash" ? (
+            ) : pTab.icon === "trash" ? (
               <Icons.trash size={16} />
             ) : (
               <PluginIcon plugin={pluginMeta} size={15} />
             ),
-          onActivate: () => tab.onActivate(),
-          onClose: () => tab.onClose(),
+          trailing: pTab.dirty ? (
+            <span
+              title={t("tab.unsavedDot")}
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: "var(--accent)",
+                flex: "none",
+              }}
+            />
+          ) : undefined,
+          onActivate: () => setActiveTab(tabId),
+          onClose: () => closeTab(tabId),
         });
         continue;
       }
-      const tabId = parsed.id;
-      const isRegularActive = !overlayTabActive && tabId === activeTabId;
       const doc = docTabs[tabId];
       if (doc) {
         const label = doc.changes ? `${changesTitle(t, doc.changes)} · ${doc.title}` : doc.title;
         items.push({
-          key: tabKey,
+          key: tabId,
           label,
           subtitle: doc.path && doc.path !== label ? doc.path : undefined,
           active: isRegularActive,
@@ -607,7 +603,7 @@ export function TabBar() {
       if (browser) {
         const label = browser.title || (browser.url === "about:blank" ? t("tab.newBrowserTab") : browser.url);
         items.push({
-          key: tabKey,
+          key: tabId,
           label,
           subtitle: browser.url && browser.url !== "about:blank" && browser.url !== label ? browser.url : undefined,
           active: isRegularActive,
@@ -621,7 +617,7 @@ export function TabBar() {
       if (task) {
         const TaskIcon = taskIcon(task.taskType);
         items.push({
-          key: tabKey,
+          key: tabId,
           label: task.title,
           active: isRegularActive,
           icon: <TaskIcon size={15} />,
@@ -637,7 +633,7 @@ export function TabBar() {
       const draft = newSessionTabs[tabId];
       if (draft) {
         items.push({
-          key: tabKey,
+          key: tabId,
           label: t("tree.newSession"),
           active: isRegularActive,
           icon: <Icons.plus size={15} />,
@@ -650,7 +646,7 @@ export function TabBar() {
       if (!session) continue;
       const pathTitle = sessionPathTitle(session);
       items.push({
-        key: tabKey,
+        key: tabId,
         label: session.name,
         subtitle: pathTitle !== session.name ? pathTitle : undefined,
         active: isRegularActive,
@@ -686,16 +682,6 @@ export function TabBar() {
         onClose: () => extraSchedulerTab.close(),
       });
     }
-    if (!isShareSurface && extraPluginTab) {
-      items.push({
-        key: "plugin:open",
-        label: extraPluginTab.label,
-        active: extraPluginTab.active,
-        icon: <PluginIcon plugin={extraPluginTab.plugin} size={15} />,
-        onActivate: () => extraPluginTab.activate(),
-        onClose: () => extraPluginTab.close(),
-      });
-    }
     return items;
   };
 
@@ -727,7 +713,7 @@ export function TabBar() {
       className="tabbar"
       onDragOver={onBarDragOver}
       onDrop={onBarDrop}
-      onMouseLeave={() => { midPressTabKey.current = null; }}
+      onMouseLeave={() => { midPressTabId.current = null; }}
     >
       <div className={stripWrapClass}>
         <div
@@ -735,47 +721,60 @@ export function TabBar() {
           className="tabbar-strip"
           onScroll={onStripScroll}
         >
-      {orderedKeys.map((tabKey) => {
-        const parsed = parseTabKey(tabKey);
-        if (!parsed) return null;
-        if (parsed.kind === "plugin") {
-          const entry = pluginTabsByKey.get(tabKey);
-          if (!entry) return null;
-          const { pluginId, tab } = entry;
-          const pluginMeta = plugins.find((p) => p.id === pluginId) ?? null;
-          const tipText = tab.tooltip || tab.label;
+      {orderedTabIds.map((tabId) => {
+        const isActive = !overlayTabActive && tabId === activeTabId;
+        const pTab = pluginTabs[tabId];
+        if (pTab) {
+          const pluginMeta = plugins.find((p) => p.id === pTab.pluginId) ?? null;
+          const label = resolvePluginTabLabel(pluginMeta, pTab, isActive ? pluginSearch : null);
+          const tipText = pTab.tooltip || label;
+          const href = pTab.href || pluginUrl(pTab.pluginId, pTab.route, pTab.params);
           return (
             <div
-              key={tabKey}
-              ref={(el) => { tabRefs.current[tabKey] = el; }}
-              className={tabClass(tabKey, tab.active, "memory-open-tab")}
+              key={tabId}
+              ref={(el) => { tabRefs.current[tabId] = el; }}
+              className={tabClass(tabId, isActive, "memory-open-tab")}
               title={tipText}
-              onContextMenu={(e) => openTabMenu(e, tabKey)}
+              onClick={() => setActiveTab(tabId)}
+              onContextMenu={(e) => openTabMenu(e, tabId)}
               onMouseEnter={(e) => onTabEnter(e, tipText)}
               onMouseLeave={onTabLeave}
-              {...dragProps(tabKey)}
-              {...middleCloseProps(tabKey)}
+              {...dragProps(tabId)}
+              {...middleCloseProps(tabId)}
             >
               <a
                 className="memory-tab-link"
                 draggable={false}
-                href={tab.href}
-                aria-current={tab.active ? "page" : undefined}
+                href={href}
+                aria-current={isActive ? "page" : undefined}
                 onClick={(event) => {
+                  event.stopPropagation();
                   if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();
-                  tab.onActivate();
+                  setActiveTab(tabId);
                 }}
               >
-                {tab.icon === "folder" ? (
+                {pTab.icon === "folder" ? (
                   <Icons.folder size={17} />
-                ) : tab.icon === "trash" ? (
+                ) : pTab.icon === "trash" ? (
                   <Icons.trash size={16} />
                 ) : (
                   <PluginIcon plugin={pluginMeta} size={15} />
                 )}
-                <span className="tnm">{tab.label}</span>
+                <span className="tnm">{label}</span>
               </a>
+              {pTab.dirty && (
+                <span
+                  title={t("tab.unsavedDot")}
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: "50%",
+                    background: "var(--accent)",
+                    flex: "none",
+                  }}
+                />
+              )}
               <button
                 type="button"
                 className="x"
@@ -783,7 +782,7 @@ export function TabBar() {
                 aria-label={t("common.close")}
                 onClick={(e) => {
                   e.stopPropagation();
-                  tab.onClose();
+                  closeTab(tabId);
                 }}
               >
                 <Icons.x size={14} />
@@ -791,23 +790,21 @@ export function TabBar() {
             </div>
           );
         }
-        const tabId = parsed.id;
         // Document tab: file icon, filename, dirty marker, and close action.
         const doc = docTabs[tabId];
         if (doc) {
-          const isActive = tabId === activeTabId;
           return (
             <div
-              key={tabKey}
-              ref={(el) => { tabRefs.current[tabKey] = el; }}
-              className={tabClass(tabKey, isActive)}
+              key={tabId}
+              ref={(el) => { tabRefs.current[tabId] = el; }}
+              className={tabClass(tabId, isActive)}
               title={doc.path}
               onClick={() => setActiveTab(tabId)}
-              onContextMenu={(e) => openTabMenu(e, tabKey)}
+              onContextMenu={(e) => openTabMenu(e, tabId)}
               onMouseEnter={(e) => onTabEnter(e, doc.path)}
               onMouseLeave={onTabLeave}
-              {...dragProps(tabKey)}
-              {...middleCloseProps(tabKey)}
+              {...dragProps(tabId)}
+              {...middleCloseProps(tabId)}
             >
               <span style={{ color: "var(--text-dim)", display: "grid", flex: "none" }}>
                 {doc.kind === "image" ? <Icons.image size={15} />
@@ -847,20 +844,19 @@ export function TabBar() {
         // Built-in browser tab: globe, host or blank-page placeholder, and close action.
         const browser = browserTabs[tabId];
         if (browser) {
-          const isActive = tabId === activeTabId;
           const label = browser.title || (browser.url === "about:blank" ? t("tab.newBrowserTab") : browser.url);
           return (
             <div
-              key={tabKey}
-              ref={(el) => { tabRefs.current[tabKey] = el; }}
-              className={tabClass(tabKey, isActive)}
+              key={tabId}
+              ref={(el) => { tabRefs.current[tabId] = el; }}
+              className={tabClass(tabId, isActive)}
               title={browser.url}
               onClick={() => setActiveTab(tabId)}
-              onContextMenu={(e) => openTabMenu(e, tabKey)}
+              onContextMenu={(e) => openTabMenu(e, tabId)}
               onMouseEnter={(e) => onTabEnter(e, browser.url)}
               onMouseLeave={onTabLeave}
-              {...dragProps(tabKey)}
-              {...middleCloseProps(tabKey)}
+              {...dragProps(tabId)}
+              {...middleCloseProps(tabId)}
             >
               <span style={{ color: "var(--text-dim)", display: "grid", flex: "none" }}>
                 <Icons.globe size={15} />
@@ -894,20 +890,19 @@ export function TabBar() {
         // Background-task tab: an icon for the task kind, the task's description, and a close action.
         const task = taskTabs[tabId];
         if (task) {
-          const isActive = tabId === activeTabId;
           const TaskIcon = taskIcon(task.taskType);
           return (
             <div
-              key={tabKey}
-              ref={(el) => { tabRefs.current[tabKey] = el; }}
-              className={tabClass(tabKey, isActive)}
+              key={tabId}
+              ref={(el) => { tabRefs.current[tabId] = el; }}
+              className={tabClass(tabId, isActive)}
               title={t("chat.tasks.tabTooltip")}
               onClick={() => setActiveTab(tabId)}
-              onContextMenu={(e) => openTabMenu(e, tabKey)}
+              onContextMenu={(e) => openTabMenu(e, tabId)}
               onMouseEnter={(e) => onTabEnter(e, task.title)}
               onMouseLeave={onTabLeave}
-              {...dragProps(tabKey)}
-              {...middleCloseProps(tabKey)}
+              {...dragProps(tabId)}
+              {...middleCloseProps(tabId)}
             >
               <a href={taskUrl(task.sessionId, task.taskId)} className="sv-task-tab-link" onClick={(event) => {
                 event.stopPropagation();
@@ -938,19 +933,18 @@ export function TabBar() {
         // New Session tab: nothing is created until the form is submitted, so closing needs no confirmation.
         const draft = newSessionTabs[tabId];
         if (draft) {
-          const isActive = tabId === activeTabId;
           const title = t("tree.newSession");
           return (
             <div
-              key={tabKey}
-              ref={(el) => { tabRefs.current[tabKey] = el; }}
-              className={tabClass(tabKey, isActive)}
+              key={tabId}
+              ref={(el) => { tabRefs.current[tabId] = el; }}
+              className={tabClass(tabId, isActive)}
               onClick={() => setActiveTab(tabId)}
-              onContextMenu={(e) => openTabMenu(e, tabKey)}
+              onContextMenu={(e) => openTabMenu(e, tabId)}
               onMouseEnter={(e) => onTabEnter(e, title)}
               onMouseLeave={onTabLeave}
-              {...dragProps(tabKey)}
-              {...middleCloseProps(tabKey)}
+              {...dragProps(tabId)}
+              {...middleCloseProps(tabId)}
             >
               <a href={newSessionUrl(draft)} className="sv-task-tab-link" onClick={(event) => {
                 event.stopPropagation();
@@ -978,22 +972,21 @@ export function TabBar() {
         const session = sessions.find((s) => s.id === tabId) ?? ephemeralSessions[tabId];
         if (!session) return null;
         const isAgent = session.kind !== "terminal";
-        const isActive = tabId === activeTabId;
         // SessionTabStatus owns status/unread subscriptions. Compute one breadcrumb for both tooltip paths.
         const pathTitle = sessionPathTitle(session);
         return (
           <div
-            key={tabKey}
-            ref={(el) => { tabRefs.current[tabKey] = el; }}
-            className={tabClass(tabKey, isActive)}
+            key={tabId}
+            ref={(el) => { tabRefs.current[tabId] = el; }}
+            className={tabClass(tabId, isActive)}
             data-tab-color={session.tabColor || undefined}
             title={pathTitle}
             onClick={() => setActiveTab(tabId)}
-            onContextMenu={(e) => openTabMenu(e, tabKey)}
+            onContextMenu={(e) => openTabMenu(e, tabId)}
             onMouseEnter={(e) => onTabEnter(e, pathTitle)}
             onMouseLeave={onTabLeave}
-            {...dragProps(tabKey)}
-            {...middleCloseProps(tabKey)}
+            {...dragProps(tabId)}
+            {...middleCloseProps(tabId)}
           >
             <span
               style={{
@@ -1041,36 +1034,24 @@ export function TabBar() {
         );
       })}
       <MemoryTab
-        otherTabCount={orderedKeys.length + (extraSchedulerTab ? 1 : 0) + (extraPluginTab ? 1 : 0)}
+        otherTabCount={orderedTabIds.length + (extraSchedulerTab ? 1 : 0)}
         onCloseOthers={() => {
-          for (const key of orderedKeys) closeTabByKey(key);
+          for (const id of orderedTabIds) closeTabById(id);
           extraSchedulerTab?.close();
-          extraPluginTab?.close();
         }}
         onTabChange={setExtraMemoryTab}
         tabRef={(el) => { tabRefs.current["memory:open"] = el; }}
       />
       <SchedulerTab
-        otherTabCount={orderedKeys.length + (extraMemoryTab ? 1 : 0) + (extraPluginTab ? 1 : 0)}
+        otherTabCount={orderedTabIds.length + (extraMemoryTab ? 1 : 0)}
         onCloseOthers={() => {
-          for (const key of orderedKeys) closeTabByKey(key);
+          for (const id of orderedTabIds) closeTabById(id);
           extraMemoryTab?.close();
-          extraPluginTab?.close();
         }}
         onTabChange={setExtraSchedulerTab}
         tabRef={(el) => { tabRefs.current["scheduler:open"] = el; }}
       />
-      <PluginTab
-        otherTabCount={orderedKeys.length + (extraMemoryTab ? 1 : 0) + (extraSchedulerTab ? 1 : 0)}
-        onCloseOthers={() => {
-          for (const key of orderedKeys) closeTabByKey(key);
-          extraMemoryTab?.close();
-          extraSchedulerTab?.close();
-        }}
-        onTabChange={setExtraPluginTab}
-        tabRef={(el) => { tabRefs.current["plugin:open"] = el; }}
-      />
-      {!isShareSurface && (activePluginRuntime?.registration?.onNewTab ? (
+      {!isShareSurface && (!overlayTabActive && activePluginRuntime?.registration?.onNewTab ? (
         <button
           type="button"
           className="tab-add"
@@ -1285,48 +1266,64 @@ export function TabBar() {
       )}
       {menu &&
         (() => {
-          const tabKey = menu.tabKey;
-          const parsed = parseTabKey(tabKey);
-          if (!parsed) return null;
-          const idx = orderedKeys.indexOf(tabKey);
+          const tabId = menu.tabId;
+          const idx = orderedTabIds.indexOf(tabId);
+          if (idx < 0) return null;
+          const totalTabs =
+            orderedTabIds.length + (extraMemoryTab ? 1 : 0) + (extraSchedulerTab ? 1 : 0);
           // Close actions shared by every tab in the unified strip.
           const closeItems: MenuItem[] = [
-            { label: t("doc.closeTab"), onClick: () => closeTabByKey(tabKey) },
+            { label: t("doc.closeTab"), onClick: () => closeTabById(tabId) },
             {
               label: t("tab.closeOthers"),
-              disabled: orderedKeys.length <= 1,
+              disabled: totalTabs <= 1,
               onClick: () => {
-                for (const key of orderedKeys) if (key !== tabKey) closeTabByKey(key);
+                for (const id of orderedTabIds) if (id !== tabId) closeTabById(id);
+                extraMemoryTab?.close();
+                extraSchedulerTab?.close();
               },
             },
             {
               label: t("tab.closeRight"),
-              disabled: idx < 0 || idx === orderedKeys.length - 1,
+              disabled: idx === orderedTabIds.length - 1 && !extraMemoryTab && !extraSchedulerTab,
               onClick: () => {
-                for (const key of orderedKeys.slice(idx + 1)) closeTabByKey(key);
+                for (const id of orderedTabIds.slice(idx + 1)) closeTabById(id);
+                extraMemoryTab?.close();
+                extraSchedulerTab?.close();
               },
             },
             {
               label: t("tab.closeAll"),
               onClick: () => {
-                for (const key of orderedKeys) closeTabByKey(key);
+                for (const id of orderedTabIds) closeTabById(id);
+                extraMemoryTab?.close();
+                extraSchedulerTab?.close();
               },
             },
           ];
 
-          if (parsed.kind === "plugin") {
-            const hosted = pluginTabsByKey.get(tabKey);
-            if (!hosted) return null;
-            const customItems = hosted.tab.contextMenu ?? [];
+          const hostedPluginTab = pluginTabs[tabId];
+          if (hostedPluginTab) {
+            const customItems = hostedPluginTab.contextMenu ?? [];
+            const reloadItem: MenuItem[] = !hostedPluginTab.managed
+              ? [
+                  {
+                    label: t("plugins.reload"),
+                    onClick: () => {
+                      void pluginReload(hostedPluginTab.pluginId);
+                    },
+                  },
+                ]
+              : [];
+            const head = [...customItems, ...reloadItem];
             const items: MenuItem[] = [
-              ...customItems,
-              ...(customItems.length > 0 ? [{ label: "", separator: true }] : []),
+              ...head,
+              ...(head.length > 0 ? [{ label: "", separator: true }] : []),
               ...closeItems,
             ];
             return <ContextMenu x={menu.x} y={menu.y} items={items} onClose={() => setMenu(null)} />;
           }
 
-          const tabId = parsed.id;
           let items: MenuItem[];
           if (docTabs[tabId]) {
             // Draft documents add Save to Disk; persisted documents add Refresh. Both offer Markdown PDF

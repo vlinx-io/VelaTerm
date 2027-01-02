@@ -356,7 +356,7 @@ export function CenterPane() {
         </Suspense>
         {searchOpen && activeSessionId && (sessionsById.get(activeSessionId) ?? ephemeralSessions[activeSessionId])?.engine !== "chat" && <SearchBar />}
 
-        {(openTabs.length === 0 || (!activeTabId && !hasStageOverlay)) && (
+        {((openTabs.length === 0 && !hasStageOverlay) || (!activeTabId && !hasStageOverlay)) && (
           <div className="empty">
             <div className="inner">
               {isShareSurface ? <>

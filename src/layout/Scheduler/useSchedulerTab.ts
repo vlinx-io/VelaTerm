@@ -35,6 +35,10 @@ export function useSchedulerTab() {
 
     const unsubscribe = useTermStore.subscribe((state, before) => {
       if (updating || !selected) return;
+      if (!new URLSearchParams(window.location.search).get("scheduler")) {
+        selected = false;
+        return;
+      }
       if (
         state.treeLoaded !== before.treeLoaded ||
         state.projects !== before.projects ||

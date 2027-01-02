@@ -67,9 +67,9 @@ export function useKeyboardShortcuts() {
     // something else: an input, a conversation view, a document/browser/task tab or an IME composition.
     const focusedTerminalSession = (e: KeyboardEvent): string | null => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return null;
-      const { activeSessionId, activeTabId, docTabs, browserTabs, taskTabs, newSessionTabs } = useTermStore.getState();
+      const { activeSessionId, activeTabId, docTabs, browserTabs, taskTabs, newSessionTabs, pluginTabs } = useTermStore.getState();
       if (!activeSessionId) return null;
-      if (activeTabId && (docTabs[activeTabId] || browserTabs[activeTabId] || taskTabs[activeTabId] || newSessionTabs[activeTabId])) return null;
+      if (activeTabId && (docTabs[activeTabId] || browserTabs[activeTabId] || taskTabs[activeTabId] || newSessionTabs[activeTabId] || pluginTabs?.[activeTabId])) return null;
       const terminal = getTerminal(activeSessionId);
       if (!(e.target instanceof Node) || !terminal?.element?.contains(e.target)
         || !terminal.element.contains(document.activeElement)) return null;
@@ -132,11 +132,11 @@ export function useKeyboardShortcuts() {
         const isMinus = e.key === "-" || e.key === "_" || e.code === "Minus";
         const isZero = e.key === "0" || e.code === "Digit0";
         if (isPlus || isMinus || isZero) {
-          const { activeSessionId, activeTabId, docTabs, browserTabs, taskTabs, newSessionTabs, termFontSize, setTermFontSize } =
+          const { activeSessionId, activeTabId, docTabs, browserTabs, taskTabs, newSessionTabs, pluginTabs, termFontSize, setTermFontSize } =
             useTermStore.getState();
           const onSessionTab =
             !!activeSessionId &&
-            !(activeTabId && (docTabs[activeTabId] || browserTabs[activeTabId] || taskTabs[activeTabId] || newSessionTabs[activeTabId]));
+            !(activeTabId && (docTabs[activeTabId] || browserTabs[activeTabId] || taskTabs[activeTabId] || newSessionTabs[activeTabId] || pluginTabs?.[activeTabId]));
           if (onSessionTab) {
             e.preventDefault();
             if (isZero) setTermFontSize(13);
@@ -189,6 +189,7 @@ export function useKeyboardShortcuts() {
           browserTabs,
           taskTabs,
           newSessionTabs,
+          pluginTabs,
           paneTrees,
           requestCloseDocTab,
           closeTab,
@@ -204,6 +205,19 @@ export function useKeyboardShortcuts() {
         // Browser, task, and New Session tabs close directly: a browser tab has no unsaved state (unmounting destroys
         // the child WebView), a task tab only shows what the agent reports, and a New Session tab has created nothing yet.
         if (activeTabId && (browserTabs[activeTabId] || taskTabs[activeTabId] || newSessionTabs[activeTabId])) {
+          e.preventDefault();
+          closeTab(activeTabId);
+          return;
+        }
+        if (activeTabId && pluginTabs?.[activeTabId]) {
+          const activePluginTab = pluginTabs[activeTabId];
+          if (
+            activePluginTab.pluginId === "explorer" &&
+            e.target instanceof Element &&
+            e.target.closest(".explorer")
+          ) {
+            return;
+          }
           e.preventDefault();
           closeTab(activeTabId);
           return;
@@ -336,10 +350,14 @@ export function useKeyboardShortcuts() {
     const bubbleFallback = (e: KeyboardEvent) => {
       if (e.defaultPrevented || !isExplorerRoute()) return;
       if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
-      const { shortcutOverrides } = useTermStore.getState();
+      const { shortcutOverrides, activeTabId, pluginTabs, closeTab } = useTermStore.getState();
       const closeCombo = shortcutOverrides.closePane || DEFAULT_BINDINGS.closePane;
       if (!matchCombo(e, closeCombo)) return;
       e.preventDefault();
+      if (activeTabId && pluginTabs?.[activeTabId]?.pluginId === "explorer") {
+        closeTab(activeTabId);
+        return;
+      }
       closeActivePluginTab("explorer");
     };
 

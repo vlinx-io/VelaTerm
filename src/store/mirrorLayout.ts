@@ -28,7 +28,7 @@ import { parseRailSection } from "../layout/LeftSidebar/systemCollections";
 import type { InspectorTab } from "../theme";
 import { AGENT_STATES, type AgentState, type Session } from "../types";
 import type { DocTab } from "./docTab";
-import type { BrowserTab, NewSessionTab, SelNode, SidebarTreeView, TaskTab } from "./termStore";
+import type { BrowserTab, NewSessionTab, PluginTab, SelNode, SidebarTreeView, TaskTab } from "./termStore";
 
 /** Current snapshot schema. A peer running an older or newer version is ignored rather than half-applied. */
 export const MIRROR_LAYOUT_VERSION = 2;
@@ -111,8 +111,9 @@ export interface MirrorLayoutSource {
    * could show nothing useful, so they are filtered out of `openTabs` and `activeTabId` below.
    */
   taskTabs: Record<string, TaskTab>;
-  /** New Session tabs are client-local too and filtered out the same way. */
+  /** New Session and plugin tabs are client-local too and filtered out the same way. */
   newSessionTabs?: Record<string, NewSessionTab>;
+  pluginTabs?: Record<string, PluginTab>;
   selection: SelNode[];
   inspectTarget: SelNode | null;
   leftCollapsed: boolean;
@@ -158,7 +159,9 @@ function sessionIdsOf(node: PaneNode, into: Set<string>): void {
  * arrangement serialize identically — that byte equality is what stops the sync loop from feeding itself.
  */
 export function buildMirrorLayout(s: MirrorLayoutSource): MirrorLayout {
-  const openTabs = s.openTabs.filter((id) => !s.taskTabs[id] && !s.newSessionTabs?.[id] && s.docTabs[id]?.kind !== "plan");
+  const openTabs = s.openTabs.filter(
+    (id) => !s.taskTabs[id] && !s.newSessionTabs?.[id] && !s.pluginTabs?.[id] && s.docTabs[id]?.kind !== "plan",
+  );
   const tabIds = [...openTabs, ...s.liveTabs.filter((id) => !openTabs.includes(id))];
   const carried = tabIds.filter((id) => s.paneTrees[id]);
   const paneTrees = pick(s.paneTrees, carried);
@@ -170,7 +173,7 @@ export function buildMirrorLayout(s: MirrorLayoutSource): MirrorLayout {
     center: {
       openTabs,
       liveTabs: [...s.liveTabs],
-      pinnedTabs: s.pinnedTabs.filter(id => s.docTabs[id]?.kind !== "plan"),
+      pinnedTabs: s.pinnedTabs.filter((id) => !s.pluginTabs?.[id] && s.docTabs[id]?.kind !== "plan"),
       activeTabId: active.activeTabId,
       lastActiveSessionTabId: s.lastActiveSessionTabId,
       activeSessionId: active.activeSessionId,
@@ -214,7 +217,9 @@ type PublishedActive = Pick<MirrorCenter, "activeTabId" | "activeSessionId" | "f
  */
 function publishedActive(s: MirrorLayoutSource, openTabs: string[]): PublishedActive {
   const own = { activeTabId: s.activeTabId, activeSessionId: s.activeSessionId, focusedPaneId: s.focusedPaneId };
-  const task = s.activeTabId ? s.taskTabs[s.activeTabId] ?? s.newSessionTabs?.[s.activeTabId] ?? s.docTabs[s.activeTabId]?.plan : undefined;
+  const task = s.activeTabId
+    ? s.taskTabs[s.activeTabId] ?? s.newSessionTabs?.[s.activeTabId] ?? s.pluginTabs?.[s.activeTabId] ?? s.docTabs[s.activeTabId]?.plan
+    : undefined;
   if (!task) return own;
   const activeTabId = task?.returnTabId && openTabs.includes(task.returnTabId)
     ? task.returnTabId :

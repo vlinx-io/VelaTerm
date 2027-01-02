@@ -31,6 +31,10 @@ export function useMemoryTab() {
     };
     const unsubscribe = useTermStore.subscribe((state, before) => {
       if (updating || !selected) return;
+      if (!new URLSearchParams(window.location.search).get("memory")) {
+        selected = false;
+        return;
+      }
       // Tree restoration and mirrored layouts must not override an explicitly opened URL.
       if (state.treeLoaded !== before.treeLoaded || state.projects !== before.projects || state.sidebarTreeViews !== before.sidebarTreeViews) {
         if (state.activeTabId && state.activeTabId !== before.activeTabId) {

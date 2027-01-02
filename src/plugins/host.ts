@@ -1,6 +1,6 @@
 //! Runtime frontend plugin loader, reactive registry, i18n dictionary bridge, and event dispatcher.
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useContext, useMemo, useSyncExternalStore } from "react";
 import { getLocale, t as hostTranslate, useI18nRevision, type Locale } from "../i18n";
 import {
   listenPluginEvent,
@@ -23,13 +23,15 @@ import {
 } from "../ipc/transfer";
 import { registerDiagnosticCommands } from "../ipc/diagnosticSafety";
 import { env, platform } from "../platform";
-import { useTermStore } from "../store/termStore";
+import { makePluginTabId, useTermStore } from "../store/termStore";
 import { isVirtualProject, projectRoot, worktreeGroup } from "../types";
 import {
   clearPluginSearchParams,
+  extractPluginHrefState,
   pluginNavigate,
   pluginUrl,
   readPluginRoute,
+  recordPluginParamKeys,
   usePluginLocation,
 } from "./navigation";
 import { registerPluginTranslator, syncEnabledPlugins } from "./enabledRegistry";
@@ -37,11 +39,17 @@ import type {
   PluginTranslateFn,
   VlxPluginHost,
   VlxPluginModule,
+  VlxPluginOpenTabOptions,
   VlxPluginRegistration,
   VlxPluginRunningSession,
+  VlxPluginTabContext,
   VlxPluginTabDescriptor,
+  VlxPluginTabPatch,
 } from "./sdk";
 import { getPluginUiKit, initPluginSharedGlobals } from "./shared";
+import { PluginSurfaceContext, type PluginSurfaceContextValue } from "./surfaceContext";
+
+export { PluginSurfaceContext, type PluginSurfaceContextValue };
 
 export interface LoadedPluginRuntime {
   pluginId: string;
@@ -79,6 +87,7 @@ const listeners = new Set<() => void>();
 const tabListeners = new Set<() => void>();
 const eventSubs = new Map<string, Set<(payload: unknown) => void>>();
 const localeFetchInFlight = new Set<string>();
+const reloadingPlugins = new Set<string>();
 let started = false;
 
 function rebuildFlatTabs(): HostedPluginTab[] {
@@ -356,14 +365,81 @@ function makePluginHost(pluginId: string): VlxPluginHost {
     },
     setTabs: (nextTabs: VlxPluginTabDescriptor[]) => {
       if (nextTabs.length === 0) {
-        if (!(pluginId in tabs)) return;
-        const copy = { ...tabs };
-        delete copy[pluginId];
-        tabs = copy;
-      } else {
-        tabs = { ...tabs, [pluginId]: nextTabs };
+        if (pluginId in tabs) {
+          const copy = { ...tabs };
+          delete copy[pluginId];
+          tabs = copy;
+          emitStore(true);
+        }
+        if (!reloadingPlugins.has(pluginId)) {
+          useTermStore.getState().syncManagedPluginTabs(pluginId, [], false);
+        }
+        return;
       }
+      tabs = { ...tabs, [pluginId]: nextTabs };
       emitStore(true);
+      const routeActive = readPluginRoute(window.location.search)?.pluginId === pluginId;
+      const syncItems = nextTabs.map((desc) => {
+        const parsed = extractPluginHrefState(desc.href);
+        return {
+          subKey: desc.id,
+          label: desc.label,
+          tooltip: desc.tooltip,
+          active: desc.active,
+          href: desc.href,
+          route: parsed.route,
+          params: parsed.params,
+          icon: desc.icon,
+          dirty: desc.dirty,
+          onActivate: desc.onActivate,
+          onClose: desc.onClose,
+          contextMenu: desc.contextMenu,
+        };
+      });
+      useTermStore.getState().syncManagedPluginTabs(pluginId, syncItems, routeActive);
+    },
+    openTab: (opts: VlxPluginOpenTabOptions = {}) => {
+      const subKey = opts.subKey || "main";
+      const route = opts.route || "overview";
+      const params = opts.params ?? {};
+      recordPluginParamKeys(Object.keys(params));
+      const shouldActivate = opts.activate !== false;
+      const id = useTermStore.getState().upsertPluginTab({
+        pluginId,
+        subKey,
+        managed: false,
+        route,
+        params,
+        label: opts.label,
+        tooltip: opts.tooltip,
+        icon: opts.icon,
+        dirty: opts.dirty,
+        contextMenu: opts.contextMenu,
+        activate: shouldActivate,
+      });
+      if (shouldActivate) {
+        const href = pluginUrl(pluginId, route, params);
+        if (href !== window.location.href) pluginNavigate(href);
+      }
+      return id;
+    },
+    updateTab: (subKey: string, patch: VlxPluginTabPatch) => {
+      if (patch.params) recordPluginParamKeys(Object.keys(patch.params));
+      useTermStore.getState().updatePluginTab(pluginId, subKey, patch);
+    },
+    closeTab: (subKey = "main") => {
+      useTermStore.getState().closeTab(makePluginTabId(pluginId, subKey));
+    },
+    useTabContext: (): VlxPluginTabContext | null => {
+      const surface = useContext(PluginSurfaceContext);
+      if (!surface || surface.pluginId !== pluginId) return null;
+      return {
+        tabId: surface.tabId,
+        subKey: surface.subKey,
+        route: surface.route,
+        params: surface.params,
+        active: surface.active,
+      };
     },
     useRunningSessions: (): VlxPluginRunningSession[] => {
       const sessions = useTermStore((s) => s.sessions);
@@ -404,11 +480,17 @@ function makePluginHost(pluginId: string): VlxPluginHost {
       if (href !== window.location.href) pluginNavigate(href, replace);
     },
     useRoute: () => {
+      const surface = useContext(PluginSurfaceContext);
       const loc = usePluginLocation();
+      if (surface && surface.pluginId === pluginId) return surface.route;
       const active = readPluginRoute(loc);
       return active && active.pluginId === pluginId ? active.route : null;
     },
-    useLocationSearch: () => usePluginLocation(),
+    useLocationSearch: () => {
+      const surface = useContext(PluginSurfaceContext);
+      const loc = usePluginLocation();
+      return surface && surface.pluginId === pluginId ? surface.search : loc;
+    },
     useWorkspaceProjects: () => {
       const rawProjects = useTermStore((s) => s.projects);
       const selectedCwd = useTermStore((s) => {
@@ -507,12 +589,15 @@ function makePluginHost(pluginId: string): VlxPluginHost {
 function unloadPlugin(pluginId: string, clearRoute = true): void {
   const prev = loaded[pluginId];
   if (!prev) return;
+  if (!clearRoute) reloadingPlugins.add(pluginId);
   try {
     prev.registration?.dispose?.();
   } catch (err) {
     console.error(`[plugin:${pluginId}] dispose failed:`, err);
+  } finally {
+    if (!clearRoute) reloadingPlugins.delete(pluginId);
   }
-  if (prev.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+  if (prev.blobUrl) URL.revokeObjectURL(blobUrlSafe(prev.blobUrl));
   if (prev.styleEl) prev.styleEl.remove();
   const next = { ...loaded };
   delete next[pluginId];
@@ -524,7 +609,14 @@ function unloadPlugin(pluginId: string, clearRoute = true): void {
     flatTabs = rebuildFlatTabs();
     for (const cb of tabListeners) cb();
   }
-  if (clearRoute) clearPluginSearchParams(pluginId);
+  if (clearRoute) {
+    useTermStore.getState().closePluginTabsByPlugin(pluginId);
+    clearPluginSearchParams(pluginId);
+  }
+}
+
+function blobUrlSafe(url: string): string {
+  return url;
 }
 
 async function loadPluginUi(summary: PluginSummary): Promise<void> {

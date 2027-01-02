@@ -128,9 +128,40 @@ export interface VlxPluginTabDescriptor {
   active: boolean;
   href: string;
   icon?: "folder" | "trash" | "plugin";
+  dirty?: boolean;
   onActivate: () => void;
   onClose: () => void;
   contextMenu?: MenuItem[];
+}
+
+export interface VlxPluginOpenTabOptions {
+  subKey?: string;
+  label?: string;
+  tooltip?: string;
+  route?: string;
+  params?: Record<string, string>;
+  icon?: "folder" | "trash" | "plugin";
+  dirty?: boolean;
+  contextMenu?: MenuItem[];
+  activate?: boolean;
+}
+
+export interface VlxPluginTabPatch {
+  label?: string;
+  tooltip?: string;
+  route?: string;
+  params?: Record<string, string>;
+  icon?: "folder" | "trash" | "plugin";
+  dirty?: boolean;
+  contextMenu?: MenuItem[];
+}
+
+export interface VlxPluginTabContext {
+  tabId: string | null;
+  subKey: string | null;
+  route: string;
+  params: Record<string, string>;
+  active: boolean;
 }
 
 export interface VlxPluginRunningSession {
@@ -204,6 +235,14 @@ export interface VlxPluginHost {
   openRightPanel: () => void;
   /** Publish multi-tab entries into VelaTerm's unified TabBar (replaces the single default PluginTab). */
   setTabs: (tabs: VlxPluginTabDescriptor[]) => void;
+  /** Open or focus a host-managed center-pane tab owned by termStore without maintaining active flags manually. */
+  openTab?: (opts?: VlxPluginOpenTabOptions) => string;
+  /** Update title, dirty indicator, route, or context menu on an open host-managed tab for this plugin. */
+  updateTab?: (subKey: string, patch: VlxPluginTabPatch) => void;
+  /** Close a specific sub-tab (default `"main"`) of this plugin and let the host restore the prior tab. */
+  closeTab?: (subKey?: string) => void;
+  /** Read the current tab's scoped route, parameters, and visibility inside a keep-alive CenterPage. */
+  useTabContext?: () => VlxPluginTabContext | null;
   /** Reactively read running terminal and agent sessions with their working directories. */
   useRunningSessions: () => VlxPluginRunningSession[];
   /** Update the unread/pending counter badge shown on this plugin's SidebarRail icon. */

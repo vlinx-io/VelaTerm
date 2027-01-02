@@ -37,14 +37,15 @@ interface TabStateView {
   ephemeralSessions: Record<string, unknown>;
   /** Document-tab metadata; valid tabs without pane trees are exempted from invariants 1/2 through this map. */
   docTabs: Record<string, unknown>;
-  /** Browser, task and New Session tabs also live in openTabs without a pane tree. */
+  /** Browser, task, New Session and plugin tabs also live in openTabs without a pane tree. */
   browserTabs?: Record<string, unknown>;
   taskTabs?: Record<string, unknown>;
   newSessionTabs?: Record<string, unknown>;
+  pluginTabs?: Record<string, unknown>;
 }
 
 const hasTabContent = (s: TabStateView, id: string) => !!(s.paneTrees[id] || s.docTabs[id]
-  || s.browserTabs?.[id] || s.taskTabs?.[id] || s.newSessionTabs?.[id]);
+  || s.browserTabs?.[id] || s.taskTabs?.[id] || s.newSessionTabs?.[id] || s.pluginTabs?.[id]);
 
 /**
  * Validate invariants that must hold after closing/switching tabs. Any violation directly produces a blank center

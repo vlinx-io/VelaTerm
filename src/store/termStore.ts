@@ -4,6 +4,7 @@ import { diagnosticEvent, } from "../ipc/transport";
 //! The center area uses tabs containing recursively splittable pane trees.
 
 import { create } from "zustand";
+import type { MenuItem } from "../components/ContextMenu";
 import { navigateProjectDialog, readProjectDialog, readProjectDialogCollection, unlockProjectDialog, writeDialogDraft } from "../remote/dialogNavigation";
 import { isProjectsPluginSection } from "../plugins/host";
 import { pluginNavigate, pluginUrl } from "../plugins/navigation";
@@ -765,7 +766,9 @@ function reconcileTabs(state: {
   browserTabs: Record<string, BrowserTab>;
   taskTabs: Record<string, TaskTab>;
   newSessionTabs: Record<string, NewSessionTab>;
+  pluginTabs?: Record<string, PluginTab>;
 }) {
+  const inPluginTabs = state.pluginTabs ?? {};
   const valid = new Set([
     ...state.sessions.map((s) => s.id),
     ...Object.keys(state.ephemeralSessions),
@@ -781,7 +784,8 @@ function reconcileTabs(state: {
       state.docTabs[tabId] ||
       state.browserTabs[tabId] ||
       state.taskTabs[tabId] ||
-      state.newSessionTabs[tabId]
+      state.newSessionTabs[tabId] ||
+      inPluginTabs[tabId]
     ) {
       // Preserve metadata-backed document/browser/task/git tabs without pane trees. A browser tab bound to a
       // tree node uses the node ID and closes when that node is deleted or archived.
@@ -873,6 +877,10 @@ function reconcileTabs(state: {
   for (const [id, draft] of Object.entries(state.newSessionTabs)) {
     if (inOpen.has(id)) newSessionTabs[id] = draft;
   }
+  const pluginTabs: Record<string, PluginTab> = {};
+  for (const [id, pTab] of Object.entries(inPluginTabs)) {
+    if (inOpen.has(id)) pluginTabs[id] = pTab;
+  }
   let activeTabId = state.activeTabId
     ? (renamed.get(state.activeTabId) ?? state.activeTabId)
     : null;
@@ -885,9 +893,10 @@ function reconcileTabs(state: {
     (docTabs[activeTabId] ||
       browserTabs[activeTabId] ||
       taskTabs[activeTabId] ||
-      newSessionTabs[activeTabId])
+      newSessionTabs[activeTabId] ||
+      pluginTabs[activeTabId])
   ) {
-    // Document/browser/task tabs have no active session or focused pane.
+    // Document/browser/task/plugin tabs have no active session or focused pane.
     activeSessionId = null;
     focusedPaneId = null;
   } else {
@@ -950,6 +959,7 @@ function reconcileTabs(state: {
     browserTabs,
     taskTabs,
     newSessionTabs,
+    pluginTabs,
   };
 }
 
@@ -1054,6 +1064,74 @@ export interface NewSessionTarget {
   parentSessionId?: string | null;
   worktreePath?: string | null;
 }
+
+export const PLUGIN_TAB_ID_PREFIX = "plugin:";
+
+export const makePluginTabId = (pluginId: string, subKey = "main"): string =>
+  `${PLUGIN_TAB_ID_PREFIX}${pluginId}:${subKey}`;
+
+export function parsePluginTabId(
+  tabId: string,
+): { pluginId: string; subKey: string } | null {
+  if (!tabId.startsWith(PLUGIN_TAB_ID_PREFIX)) return null;
+  const rest = tabId.slice(PLUGIN_TAB_ID_PREFIX.length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0 || sep === rest.length - 1) return null;
+  return { pluginId: rest.slice(0, sep), subKey: rest.slice(sep + 1) };
+}
+
+/** First-class center-pane plugin tab owned by termStore so focus, shortcuts, ordering, and keep-alive stay unified. */
+export interface PluginTab {
+  id: string;
+  pluginId: string;
+  subKey: string;
+  /** True when synced from `host.setTabs(...)`; false for standard host-managed plugin tabs. */
+  managed: boolean;
+  route: string;
+  params: Record<string, string>;
+  label?: string;
+  tooltip?: string;
+  href?: string;
+  icon?: "folder" | "trash" | "plugin";
+  dirty?: boolean;
+  onActivate?: () => void;
+  onClose?: () => void;
+  contextMenu?: MenuItem[];
+  returnTabId?: string;
+  returnPaneId?: string;
+}
+
+export interface UpsertPluginTabInput {
+  pluginId: string;
+  subKey?: string;
+  managed?: boolean;
+  route?: string;
+  params?: Record<string, string>;
+  label?: string;
+  tooltip?: string;
+  href?: string;
+  icon?: "folder" | "trash" | "plugin";
+  dirty?: boolean;
+  contextMenu?: MenuItem[];
+  activate?: boolean;
+}
+
+export interface ManagedPluginTabSyncItem {
+  subKey: string;
+  label: string;
+  tooltip?: string;
+  active: boolean;
+  href: string;
+  route: string;
+  params: Record<string, string>;
+  icon?: "folder" | "trash" | "plugin";
+  dirty?: boolean;
+  onActivate: () => void;
+  onClose: () => void;
+  contextMenu?: MenuItem[];
+}
+
+const closingManagedPluginTabIds = new Set<string>();
 
 /** Target for the unified Git merge dialog: an entity ID or an explicit repository/worktree path. */
 export type MergeTarget = SessionId | { repoDir: string; displayName?: string };
@@ -1160,6 +1238,8 @@ interface TermStore {
   taskTabs: Record<string, TaskTab>;
   /** Metadata for `new-session-` entries in `openTabs`. Client-local, see `NewSessionTab`. */
   newSessionTabs: Record<string, NewSessionTab>;
+  /** Metadata for `plugin:` entries in `openTabs`. Client-local, see `PluginTab`. */
+  pluginTabs: Record<string, PluginTab>;
 
   // Mirror mode: one shared arrangement across every client of this service (see mirrorSync.ts).
   /**
@@ -1636,6 +1716,18 @@ interface TermStore {
   openNewSessionTab: (target: NewSessionTarget, id?: string) => string;
   /** Moves an open New Session tab to another location, such as when its project is changed. */
   retargetNewSessionTab: (id: string, target: NewSessionTarget) => void;
+  /** Opens or updates a host-owned plugin tab in `openTabs` and returns its tab ID. */
+  upsertPluginTab: (input: UpsertPluginTabInput) => string;
+  /** Updates metadata on an open plugin tab without altering active focus. */
+  updatePluginTab: (
+    pluginId: string,
+    subKey: string,
+    patch: Partial<Pick<PluginTab, "label" | "tooltip" | "route" | "params" | "href" | "icon" | "dirty" | "contextMenu">>,
+  ) => void;
+  /** Reconciles `host.setTabs(...)` descriptors into `openTabs`, trusting `active` only while `routeActive` holds. */
+  syncManagedPluginTabs: (pluginId: string, nextTabs: ManagedPluginTabSyncItem[], routeActive: boolean) => void;
+  /** Closes every open tab belonging to `pluginId`, restoring the prior tab if one of them was active. */
+  closePluginTabsByPlugin: (pluginId: string) => void;
   /** Applies Save As path/title/kind and converts a draft to normal read/write mode. */
   setDocTabPath: (id: string, path: string) => void;
   /** Refreshes a document by incrementing its reload nonce. */
@@ -2463,6 +2555,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
   browserTabs: {},
   taskTabs: {},
   newSessionTabs: {},
+  pluginTabs: {},
 
   mirrorEnabled: false,
   remoteClients: 0,
@@ -2585,22 +2678,27 @@ export const useTermStore = create<TermStore>((set, get) => ({
               if (!runtimes[id]) runtimes[id] = { status: "idle" };
             }
             // Prune invalid leaves and repair active state through reconciliation.
+            const existingPluginIds = Object.keys(state.pluginTabs);
             const reconciled = reconcileTabs({
               sessions: t.sessions,
               ephemeralSessions: restoredEph,
-              openTabs: saved.openTabs,
+              openTabs: [...saved.openTabs, ...existingPluginIds],
               pinnedTabs: Array.isArray(saved.pinnedTabs) ? saved.pinnedTabs : [],
               paneTrees: saved.paneTrees,
-              activeTabId: saved.activeTabId,
+              activeTabId:
+                state.activeTabId && state.pluginTabs[state.activeTabId]
+                  ? state.activeTabId
+                  : saved.activeTabId,
               lastActiveSessionTabId: state.lastActiveSessionTabId,
               activeSessionId: saved.activeSessionId,
               focusedPaneId: saved.focusedPaneId,
               liveTabs: saved.liveTabs ?? [],
-              // Document, browser, task, and new-session tabs are not persisted across restart.
+              // Document, browser, task, and new-session tabs are not persisted across restart; keep any URL-opened plugin tabs.
               docTabs: {},
               browserTabs: {},
               taskTabs: {},
               newSessionTabs: {},
+              pluginTabs: state.pluginTabs,
             });
             // Restore visible tabs, background tabs, and split trees intact.
             layoutPatch = {
@@ -2640,6 +2738,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
           browserTabs: state.browserTabs,
           taskTabs: state.taskTabs,
           newSessionTabs: state.newSessionTabs,
+          pluginTabs: state.pluginTabs,
         });
       }
       const sidebarTreeViews = state.sidebarTreeViews;
@@ -3560,6 +3659,27 @@ export const useTermStore = create<TermStore>((set, get) => ({
 
   setActiveTab: (tabId) => {
     set((state) => {
+      if (state.pluginTabs[tabId]) {
+        const prevIsNonPlugin =
+          Boolean(state.activeTabId && state.activeTabId !== tabId && !state.pluginTabs[state.activeTabId]);
+        const currentPlugin = state.pluginTabs[tabId];
+        const pluginTabs = prevIsNonPlugin
+          ? {
+              ...state.pluginTabs,
+              [tabId]: {
+                ...currentPlugin,
+                returnTabId: state.activeTabId ?? undefined,
+                returnPaneId: state.focusedPaneId ?? undefined,
+              },
+            }
+          : state.pluginTabs;
+        return {
+          pluginTabs,
+          activeTabId: tabId,
+          activeSessionId: null,
+          focusedPaneId: null,
+        };
+      }
       if (
         state.docTabs[tabId] ||
         state.browserTabs[tabId] ||
@@ -3574,11 +3694,13 @@ export const useTermStore = create<TermStore>((set, get) => ({
         };
       }
       const t = state.paneTrees[tabId];
-      const task = state.activeTabId ? state.taskTabs[state.activeTabId] ?? state.newSessionTabs[state.activeTabId] : undefined;
+      const task = state.activeTabId
+        ? state.taskTabs[state.activeTabId] ?? state.newSessionTabs[state.activeTabId] ?? state.pluginTabs[state.activeTabId]
+        : undefined;
       const leaf = t ? taskReturnLeaf(t, tabId, task) : null;
       return {
         activeTabId: tabId,
-        // Update the reusable-session anchor only for session tabs, preserving it while viewing documents/browsers.
+        // Update the reusable-session anchor only for session tabs, preserving it while viewing documents/browsers/plugins.
         lastActiveSessionTabId: t ? tabId : state.lastActiveSessionTabId,
         activeSessionId: leaf?.sessionId ?? tabId,
         focusedPaneId: leaf?.paneId ?? null,
@@ -3610,6 +3732,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       get().closeDockDoc(tabId);
       return;
     }
+    const closingPluginSnapshot = get().pluginTabs[tabId];
     // Explicit tab closure terminates all contained sessions here. Unmount also serves automatic detach-only
     // flows in browser mode, so it cannot express user intent reliably. Repeated stops are idempotent.
     stopTabSessions(get(), tabId);
@@ -3618,7 +3741,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       const openTabs = state.openTabs.filter((t) => t !== tabId);
       const paneTrees = { ...state.paneTrees };
       delete paneTrees[tabId];
-      // Remove document/browser/task metadata when those tabs close.
+      // Remove document/browser/task/plugin metadata when those tabs close.
       const docTabs = { ...state.docTabs };
       const closingPlan = docTabs[tabId]?.plan;
       delete docTabs[tabId];
@@ -3626,13 +3749,16 @@ export const useTermStore = create<TermStore>((set, get) => ({
       delete browserTabs[tabId];
       const taskTabs = { ...state.taskTabs };
       const newSessionTabs = { ...state.newSessionTabs };
-      const closingTask = taskTabs[tabId] ?? newSessionTabs[tabId];
+      const pluginTabs = { ...state.pluginTabs };
+      const closingPlugin = pluginTabs[tabId];
+      const closingTask = taskTabs[tabId] ?? newSessionTabs[tabId] ?? closingPlugin;
       delete taskTabs[tabId];
       delete newSessionTabs[tabId];
+      delete pluginTabs[tabId];
 
       let { activeTabId, activeSessionId, focusedPaneId } = state;
       if (activeTabId === tabId) {
-        const returnTab = closingPlan?.returnTabId;
+        const returnTab = (closingPlan ?? closingPlugin)?.returnTabId;
         const nextTab = returnTab && openTabs.includes(returnTab) ? returnTab : openTabs[idx] ?? openTabs[idx - 1] ?? null;
         activeTabId = nextTab;
         if (nextTab && paneTrees[nextTab]) {
@@ -3640,7 +3766,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
           activeSessionId = leaf.sessionId;
           focusedPaneId = leaf.paneId;
         } else {
-          // A document/browser/task/git next tab, or no tab, means no active session.
+          // A document/browser/task/plugin next tab, or no tab, means no active session.
           activeSessionId = null;
           focusedPaneId = null;
         }
@@ -3661,6 +3787,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
         browserTabs,
         taskTabs,
         newSessionTabs,
+        pluginTabs,
         pinnedTabs,
         activeTabId,
         lastActiveSessionTabId,
@@ -3668,6 +3795,14 @@ export const useTermStore = create<TermStore>((set, get) => ({
         focusedPaneId,
       };
     });
+    if (closingPluginSnapshot?.managed && closingPluginSnapshot.onClose && !closingManagedPluginTabIds.has(tabId)) {
+      closingManagedPluginTabIds.add(tabId);
+      try {
+        closingPluginSnapshot.onClose();
+      } finally {
+        closingManagedPluginTabIds.delete(tabId);
+      }
+    }
     get().pruneEphemeral();
     saveLayoutTick();
   },
@@ -3883,6 +4018,244 @@ export const useTermStore = create<TermStore>((set, get) => ({
         projectId: target.projectId, groupId: target.groupId ?? null, parentSessionId: target.parentSessionId ?? null,
         worktreePath: target.worktreePath ?? null,
       } } };
+    }),
+
+  upsertPluginTab: (input) => {
+    const subKey = input.subKey || "main";
+    const id = makePluginTabId(input.pluginId, subKey);
+    const shouldActivate = input.activate !== false;
+    set((state) => {
+      const existing = state.pluginTabs[id];
+      const currentLocal = state.activeTabId
+        ? state.taskTabs[state.activeTabId] ?? state.newSessionTabs[state.activeTabId] ?? state.pluginTabs[state.activeTabId]
+        : undefined;
+      const prevIsNonPlugin =
+        shouldActivate && Boolean(state.activeTabId && state.activeTabId !== id && !state.pluginTabs[state.activeTabId]);
+      const returnTabId = prevIsNonPlugin
+        ? (currentLocal ? currentLocal.returnTabId : state.activeTabId ?? undefined)
+        : (existing?.returnTabId ?? (currentLocal ? currentLocal.returnTabId : state.activeTabId ?? undefined));
+      const returnPaneId = prevIsNonPlugin
+        ? ((currentLocal ? currentLocal.returnPaneId : undefined) ?? state.focusedPaneId ?? undefined)
+        : (existing?.returnPaneId ?? ((currentLocal ? currentLocal.returnPaneId : undefined) ?? state.focusedPaneId ?? undefined));
+      const nextParams = input.params ?? existing?.params ?? {};
+      const nextRoute = input.route ?? existing?.route ?? "overview";
+      const nextTab: PluginTab = {
+        id,
+        pluginId: input.pluginId,
+        subKey,
+        managed: input.managed ?? existing?.managed ?? false,
+        route: nextRoute,
+        params: nextParams,
+        label: input.label !== undefined ? input.label : existing?.label,
+        tooltip: input.tooltip !== undefined ? input.tooltip : existing?.tooltip,
+        href: input.href !== undefined ? input.href : existing?.href,
+        icon: input.icon !== undefined ? input.icon : existing?.icon,
+        dirty: input.dirty !== undefined ? input.dirty : existing?.dirty,
+        onActivate: existing?.onActivate,
+        onClose: existing?.onClose,
+        contextMenu: input.contextMenu !== undefined ? input.contextMenu : existing?.contextMenu,
+        returnTabId,
+        returnPaneId,
+      };
+      const alreadyInOpen = state.openTabs.includes(id);
+      if (
+        existing &&
+        alreadyInOpen &&
+        existing.route === nextTab.route &&
+        existing.label === nextTab.label &&
+        existing.tooltip === nextTab.tooltip &&
+        existing.href === nextTab.href &&
+        existing.icon === nextTab.icon &&
+        existing.dirty === nextTab.dirty &&
+        existing.contextMenu === nextTab.contextMenu &&
+        Object.keys(existing.params).length === Object.keys(nextParams).length &&
+        Object.entries(nextParams).every(([k, v]) => existing.params[k] === v) &&
+        (!shouldActivate || state.activeTabId === id)
+      ) {
+        return {};
+      }
+      return {
+        pluginTabs: { ...state.pluginTabs, [id]: nextTab },
+        openTabs: alreadyInOpen ? state.openTabs : [...state.openTabs, id],
+        ...(shouldActivate
+          ? { activeTabId: id, activeSessionId: null, focusedPaneId: null }
+          : {}),
+      };
+    });
+    return id;
+  },
+
+  updatePluginTab: (pluginId, subKey, patch) =>
+    set((state) => {
+      const id = makePluginTabId(pluginId, subKey || "main");
+      const existing = state.pluginTabs[id];
+      if (!existing) return {};
+      return {
+        pluginTabs: {
+          ...state.pluginTabs,
+          [id]: {
+            ...existing,
+            ...patch,
+            params: patch.params !== undefined ? patch.params : existing.params,
+          },
+        },
+      };
+    }),
+
+  syncManagedPluginTabs: (pluginId, nextTabs, routeActive) =>
+    set((state) => {
+      const existingOfPlugin = Object.values(state.pluginTabs).filter((t) => t.pluginId === pluginId);
+      if (nextTabs.length === 0) {
+        if (existingOfPlugin.length === 0) return {};
+        const removeSet = new Set(existingOfPlugin.map((t) => t.id));
+        const firstIdx = state.openTabs.findIndex((t) => removeSet.has(t));
+        const openTabs = state.openTabs.filter((t) => !removeSet.has(t));
+        const pluginTabs = { ...state.pluginTabs };
+        for (const id of removeSet) delete pluginTabs[id];
+        const pinnedTabs = state.pinnedTabs.filter((t) => !removeSet.has(t));
+        let { activeTabId, activeSessionId, focusedPaneId } = state;
+        if (activeTabId && removeSet.has(activeTabId)) {
+          const closing = state.pluginTabs[activeTabId] ?? existingOfPlugin[0];
+          const returnTab = closing?.returnTabId;
+          const nextTab =
+            returnTab && openTabs.includes(returnTab)
+              ? returnTab
+              : openTabs[Math.max(0, firstIdx)] ?? openTabs[Math.max(0, firstIdx - 1)] ?? null;
+          activeTabId = nextTab;
+          if (nextTab && state.paneTrees[nextTab]) {
+            const leaf = taskReturnLeaf(state.paneTrees[nextTab], nextTab, closing);
+            activeSessionId = leaf.sessionId;
+            focusedPaneId = leaf.paneId;
+          } else {
+            activeSessionId = null;
+            focusedPaneId = null;
+          }
+        }
+        return { openTabs, pluginTabs, pinnedTabs, activeTabId, activeSessionId, focusedPaneId };
+      }
+
+      const currentLocal = state.activeTabId
+        ? state.taskTabs[state.activeTabId] ?? state.newSessionTabs[state.activeTabId] ?? state.pluginTabs[state.activeTabId]
+        : undefined;
+      const inheritedReturnTabId =
+        existingOfPlugin[0]?.returnTabId ?? (currentLocal ? currentLocal.returnTabId : state.activeTabId ?? undefined);
+      const inheritedReturnPaneId =
+        existingOfPlugin[0]?.returnPaneId ??
+        ((currentLocal ? currentLocal.returnPaneId : undefined) ?? state.focusedPaneId ?? undefined);
+
+      const incomingIds = nextTabs.map((item) => makePluginTabId(pluginId, item.subKey));
+      const incomingSet = new Set(incomingIds);
+      const mainPlaceholderId = makePluginTabId(pluginId, "main");
+      const openTabs: string[] = [];
+      const placed = new Set<string>();
+
+      for (const tabId of state.openTabs) {
+        if (tabId === mainPlaceholderId && !incomingSet.has(mainPlaceholderId) && !placed.has(incomingIds[0])) {
+          openTabs.push(incomingIds[0]);
+          placed.add(incomingIds[0]);
+          continue;
+        }
+        if (state.pluginTabs[tabId]?.pluginId === pluginId) {
+          if (incomingSet.has(tabId) && !placed.has(tabId)) {
+            openTabs.push(tabId);
+            placed.add(tabId);
+          }
+          continue;
+        }
+        openTabs.push(tabId);
+      }
+      for (const id of incomingIds) {
+        if (!placed.has(id)) {
+          openTabs.push(id);
+          placed.add(id);
+        }
+      }
+
+      const pluginTabs = { ...state.pluginTabs };
+      for (const old of existingOfPlugin) {
+        if (!incomingSet.has(old.id)) delete pluginTabs[old.id];
+      }
+      nextTabs.forEach((item, idx) => {
+        const id = incomingIds[idx];
+        const prev = state.pluginTabs[id];
+        pluginTabs[id] = {
+          id,
+          pluginId,
+          subKey: item.subKey,
+          managed: true,
+          route: item.route,
+          params: item.params,
+          label: item.label,
+          tooltip: item.tooltip,
+          href: item.href,
+          icon: item.icon,
+          dirty: item.dirty,
+          onActivate: item.onActivate,
+          onClose: item.onClose,
+          contextMenu: item.contextMenu,
+          returnTabId: prev?.returnTabId ?? inheritedReturnTabId,
+          returnPaneId: prev?.returnPaneId ?? inheritedReturnPaneId,
+        };
+      });
+
+      let { activeTabId, activeSessionId, focusedPaneId } = state;
+      if (routeActive) {
+        // Only grant active focus to a plugin's reported active tab while the host route is actually on this plugin.
+        const activeItem = nextTabs.find((item) => item.active) ?? nextTabs[0];
+        activeTabId = makePluginTabId(pluginId, activeItem.subKey);
+        activeSessionId = null;
+        focusedPaneId = null;
+      } else if (activeTabId === mainPlaceholderId && !incomingSet.has(mainPlaceholderId)) {
+        activeTabId = incomingIds[0];
+        activeSessionId = null;
+        focusedPaneId = null;
+      } else if (activeTabId && state.pluginTabs[activeTabId]?.pluginId === pluginId && !incomingSet.has(activeTabId)) {
+        const closing = state.pluginTabs[activeTabId];
+        const returnTab = closing?.returnTabId;
+        const nextTab = returnTab && openTabs.includes(returnTab) ? returnTab : openTabs[0] ?? null;
+        activeTabId = nextTab;
+        if (nextTab && state.paneTrees[nextTab]) {
+          const leaf = taskReturnLeaf(state.paneTrees[nextTab], nextTab, closing);
+          activeSessionId = leaf.sessionId;
+          focusedPaneId = leaf.paneId;
+        } else {
+          activeSessionId = null;
+          focusedPaneId = null;
+        }
+      }
+
+      return { openTabs, pluginTabs, activeTabId, activeSessionId, focusedPaneId };
+    }),
+
+  closePluginTabsByPlugin: (pluginId) =>
+    set((state) => {
+      const matching = Object.values(state.pluginTabs).filter((t) => t.pluginId === pluginId);
+      if (matching.length === 0) return {};
+      const removeSet = new Set(matching.map((t) => t.id));
+      const firstIdx = state.openTabs.findIndex((t) => removeSet.has(t));
+      const openTabs = state.openTabs.filter((t) => !removeSet.has(t));
+      const pluginTabs = { ...state.pluginTabs };
+      for (const id of removeSet) delete pluginTabs[id];
+      const pinnedTabs = state.pinnedTabs.filter((t) => !removeSet.has(t));
+      let { activeTabId, activeSessionId, focusedPaneId } = state;
+      if (activeTabId && removeSet.has(activeTabId)) {
+        const closing = state.pluginTabs[activeTabId] ?? matching[0];
+        const returnTab = closing?.returnTabId;
+        const nextTab =
+          returnTab && openTabs.includes(returnTab)
+            ? returnTab
+            : openTabs[Math.max(0, firstIdx)] ?? openTabs[Math.max(0, firstIdx - 1)] ?? null;
+        activeTabId = nextTab;
+        if (nextTab && state.paneTrees[nextTab]) {
+          const leaf = taskReturnLeaf(state.paneTrees[nextTab], nextTab, closing);
+          activeSessionId = leaf.sessionId;
+          focusedPaneId = leaf.paneId;
+        } else {
+          activeSessionId = null;
+          focusedPaneId = null;
+        }
+      }
+      return { openTabs, pluginTabs, pinnedTabs, activeTabId, activeSessionId, focusedPaneId };
     }),
 
   setDocTabPath: (id, rawPath) =>
@@ -5116,6 +5489,7 @@ export const useTermStore = create<TermStore>((set, get) => ({
       local.activeTabId &&
       (local.taskTabs[local.activeTabId] ||
         local.newSessionTabs[local.activeTabId] ||
+        local.pluginTabs[local.activeTabId] ||
         local.docTabs[local.activeTabId]?.kind === "plan")
     );
     const activeSessionId = inTaskTab ? local.activeSessionId : c.activeSessionId;
@@ -5142,12 +5516,14 @@ export const useTermStore = create<TermStore>((set, get) => ({
         },
         { ...s.dormantSessions } as Record<SessionId, true>,
       ),
-      // Task, plan and New Session tabs are client-local and absent from the peer's snapshot; keep this
+      // Task, plan, New Session, and plugin tabs are client-local and absent from the peer's snapshot; keep this
       // client's own at the end so following the layout never closes them.
       openTabs: [
         ...c.openTabs,
         ...s.openTabs.filter(
-          (id) => (s.taskTabs[id] || s.newSessionTabs[id] || s.docTabs[id]?.kind === "plan") && !c.openTabs.includes(id),
+          (id) =>
+            (s.taskTabs[id] || s.newSessionTabs[id] || s.pluginTabs[id] || s.docTabs[id]?.kind === "plan") &&
+            !c.openTabs.includes(id),
         ),
       ],
       liveTabs: c.liveTabs,
