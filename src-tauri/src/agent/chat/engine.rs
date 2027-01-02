@@ -1606,6 +1606,7 @@ impl Drop for SessionEngineGuard<'_> {
 /// All chat-engine sessions, keyed by VelaTerm session id.
 #[derive(Default)]
 pub struct ChatManager {
+    pub(crate) codex_names: Mutex<crate::agent::codex_names::Queue>,
     codex_metadata: Mutex<codex_read_state::MetadataQueue>,
     sessions: Mutex<HashMap<String, Arc<ChatProcess>>>,
     permission_restarts: Mutex<HashSet<String>>,
@@ -7086,6 +7087,9 @@ fn handle_codex_notification(
         }
         "turn/started" => {
             if let Some(id) = params.pointer("/turn/id").and_then(Value::as_str) {
+                if let Some(thread) = params["threadId"].as_str() {
+                    crate::agent::codex_names::started(app, session_id, thread);
+                }
                 *proc.current_turn.lock().unwrap() = Some(id.to_string());
                 for row_id in proc.pending_user_rows.lock().unwrap().drain(..) {
                     proc.user_targets.lock().unwrap().entry(row_id).or_insert(

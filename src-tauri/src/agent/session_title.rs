@@ -476,6 +476,7 @@ fn generate_and_save(app: &AppCtx, id: &str, agent: Option<SessionKind>, model: 
     let title = title?;
     let saving = Instant::now();
     task.save(app, &session, &title)?;
+    crate::agent::codex_names::renamed(app, id, &title);
     audit(id, "save", "program", "success", 1, 1, saving.elapsed().as_millis() as u64);
     app.emit(TREE_CHANGED, ());
     Ok(GeneratedTitle { title, agent: kind })

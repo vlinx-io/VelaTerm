@@ -457,7 +457,7 @@ const AGENT_TITLES_SETTING: &str = "session.agentTitle";
 /// How many adopted titles are kept; entries belong to old sessions that will never claim them again.
 const AGENT_TITLES_LIMIT: usize = 512;
 
-fn adopted_titles(conn: &rusqlite::Connection) -> HashMap<String, String> {
+pub(super) fn adopted_titles(conn: &rusqlite::Connection) -> HashMap<String, String> {
     crate::db::repo::get_app_settings(conn).ok()
         .and_then(|settings| settings.get(AGENT_TITLES_SETTING).cloned())
         .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -465,7 +465,7 @@ fn adopted_titles(conn: &rusqlite::Connection) -> HashMap<String, String> {
 }
 
 /// Remember, or with `None` forget, the agent title this app adopted for a session.
-fn remember_adopted_title(conn: &rusqlite::Connection, sid: &str, title: Option<&str>) {
+pub(super) fn remember_adopted_title(conn: &rusqlite::Connection, sid: &str, title: Option<&str>) {
     let mut titles = adopted_titles(conn);
     match title {
         Some(title) => { titles.insert(sid.to_string(), title.to_string()); }
@@ -2838,7 +2838,7 @@ pub(crate) fn split_http_url(url: &str) -> Option<(String, u16, String)> {
 mod reference_tests;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -3063,7 +3063,7 @@ mod tests {
     }
 
     /// A headless backend holding one session, for the naming rules that read and write the database.
-    fn app_with_session(name: &str, kind: &str, engine: &str) -> (std::path::PathBuf, AppCtx) {
+    pub(in crate::agent) fn app_with_session(name: &str, kind: &str, engine: &str) -> (std::path::PathBuf, AppCtx) {
         let root = std::env::temp_dir().join(format!("vlx-name-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let db = crate::db::Db::open(&root.join("test.db")).unwrap();
@@ -3079,7 +3079,7 @@ mod tests {
         (root, app)
     }
 
-    fn session_name(app: &AppCtx) -> String {
+    pub(in crate::agent) fn session_name(app: &AppCtx) -> String {
         crate::db::repo::get_session_name(&app.db().conn.lock().unwrap(), "s").unwrap().unwrap()
     }
 
